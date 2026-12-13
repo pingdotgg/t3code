@@ -6523,6 +6523,8 @@
   "d87189f4efe88d9a": "Try again in a moment.",
   "1599751736a9273d": ["Starting ", ["name"], "…"],
   "18f7f54dec798575": "Could not dismiss",
+  "6ab739d0cf2da4f0": "Could not dismiss all items",
+  "3ed5fd8f21977301": "Some items could not be dismissed. Try again.",
   "e1f56be642be4aaa": "Could not create the issue",
   "a7fabf0986e6fa4a": "Issue creation started",
   "9b7232250e2cee98": "The issue creation session was started.",

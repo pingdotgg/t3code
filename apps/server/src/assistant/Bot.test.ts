@@ -713,25 +713,107 @@ describe("BotService", () => {
           const initialMem = yield* service.readMemory();
           assert.isTrue(initialMem.exists);
           assert.equal(initialMem.content, "# Custom Notes\nKeep this!\n");
+          assert.isTrue(initialMem.revision.length > 0);
 
           const appendedMem = yield* service.updateMemory({
             mode: "append",
             entry: "Prefer HTML mockups for UI proposals",
           });
           assert.isTrue(appendedMem.exists);
+          assert.notEqual(appendedMem.revision, initialMem.revision);
           assert.equal(
             appendedMem.content,
             "# Custom Notes\nKeep this!\n- Prefer HTML mockups for UI proposals\n",
           );
 
+          const staleReplace = yield* Effect.result(
+            service.updateMemory({
+              mode: "replace",
+              content: "# Stale overwrite\n",
+              expectedRevision: initialMem.revision,
+            }),
+          );
+          assert.isTrue(Result.isFailure(staleReplace));
+          if (Result.isFailure(staleReplace)) {
+            assert.equal(staleReplace.failure.reason, "conflict");
+          }
+          assert.equal(yield* fileSystem.readFileString(memoryPath), appendedMem.content);
+
           const replacedMem = yield* service.updateMemory({
             mode: "replace",
             content: "# Fresh Notes\n- Keep PRs concise\n",
+            expectedRevision: appendedMem.revision,
           });
           assert.equal(replacedMem.content, "# Fresh Notes\n- Keep PRs concise\n");
           assert.equal(yield* fileSystem.readFileString(memoryPath), replacedMem.content);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("propagates getThreadShell errors instead of falling back on memory read/update", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "bot-mem-err-" });
+      const settings: ServerSettingsType = {
+        ...DEFAULT_SERVER_SETTINGS,
+        botEnabled: true,
+        botThreadId: ThreadId.make("bot-thread-lookup-fails"),
+      };
+      const layer = BotService.layer.pipe(
+        Layer.provide(ServerConfig.ServerConfig.layerTest(baseDir, baseDir)),
+        Layer.provide(
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed(settings),
+            updateSettings: () => Effect.succeed(settings),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            scratchRoot: Effect.succeed(Option.some(`${baseDir}/scratch`)),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProjectService.ProjectService)({
+            bootstrapWorkspace: () => Effect.die("unused"),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.fail(new Error("projection unavailable") as never),
+            updateThread: () => Effect.die("unused"),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launchThread: () => Effect.die("unused"),
+          }),
+        ),
+        Layer.provide(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const readResult = yield* Effect.result(service.readMemory());
+        assert.isTrue(Result.isFailure(readResult));
+        if (Result.isFailure(readResult)) {
+          assert.equal(readResult.failure.reason, "io_failed");
+        }
+        const writeResult = yield* Effect.result(
+          service.updateMemory({ mode: "append", entry: "Should not write to fallback" }),
+        );
+        assert.isTrue(Result.isFailure(writeResult));
+        if (Result.isFailure(writeResult)) {
+          assert.equal(writeResult.failure.reason, "io_failed");
+        }
+        const fallbackMemoryPath = `${baseDir}/scratch/bot/MEMORY.md`;
+        assert.isFalse(yield* fileSystem.exists(fallbackMemoryPath));
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -5622,10 +5704,12 @@ describe("BotSupervisionLaneService triage forwarding", () => {
           sweepNewIssues: () => Effect.void,
           listPendingInboxItems: () => Effect.succeed([]),
           ignoreProposal: (itemId) =>
-            Effect.sync(() => {
-              ignored.push(itemId);
-              return { ok: true };
-            }),
+            itemId === "triage:boom"
+              ? Effect.die(new Error("triage storage failed"))
+              : Effect.sync(() => {
+                  ignored.push(itemId);
+                  return { ok: true };
+                }),
           actOnProposal: () => Effect.die("actOnProposal is not used by this test"),
         },
       });
@@ -5657,8 +5741,26 @@ describe("BotSupervisionLaneService triage forwarding", () => {
         const batch = yield* lane.dismissInboxItems([...ids, ids[0]!]);
         assert.isTrue(batch.ok);
         assert.equal(batch.dismissedCount, 2);
+        assert.deepEqual(batch.dismissedIds, ids);
+        assert.isUndefined(batch.failedIds);
         const after = yield* lane.getRouterOverview();
         assert.equal(after.inboxItems.length, 0);
+
+        // Partial batch failure: ordinary entries still report as dismissed alongside failed triage IDs.
+        yield* lane.recordEscalation({
+          targetThreadId: threadId,
+          targetTitle: "Sync upstream",
+          kind: "mention",
+          summary: "Mentioned again",
+          dedupeKey: "thread:batch:m2",
+        });
+        const nextOverview = yield* lane.getRouterOverview();
+        const nextId = nextOverview.inboxItems[0]!.id;
+        const partial = yield* lane.dismissInboxItems([nextId, "triage:boom"]);
+        assert.isFalse(partial.ok);
+        assert.equal(partial.dismissedCount, 1);
+        assert.deepEqual(partial.dismissedIds, [nextId]);
+        assert.deepEqual(partial.failedIds, ["triage:boom"]);
       }).pipe(Effect.provide(fixture.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -5758,7 +5860,8 @@ function makeLaneMock(input: {
     resolveInboxItems: (resolution) =>
       Ref.update(input.resolvedRef, (items) => [...items, resolution]).pipe(Effect.asVoid),
     dismissInboxItem: () => Effect.succeed({ ok: false }),
-    dismissInboxItems: () => Effect.succeed({ ok: false, dismissedCount: NonNegativeInt.make(0) }),
+    dismissInboxItems: () =>
+      Effect.succeed({ ok: false, dismissedCount: NonNegativeInt.make(0), dismissedIds: [] }),
     proposeIssueCreate: () => Effect.die("proposeIssueCreate is not used by this mock"),
     confirmIssueCreate: () => Effect.die("confirmIssueCreate is not used by this mock"),
     executeIssueCreateProposal: () =>

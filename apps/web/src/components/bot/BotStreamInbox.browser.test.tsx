@@ -396,7 +396,7 @@ it("groups repeated mentions and milestones for one thread and clears them in on
   const threadId = ThreadId.make("thread:sync");
   state.commands.dismissInboxItems = vi.fn(async () => ({
     _tag: "Success",
-    value: { ok: true, dismissedCount: 3 },
+    value: { ok: true, dismissedCount: 3, dismissedIds: ["ms:1", "m:2", "m:1"] },
   }));
   state.overview = overview([
     {
@@ -454,6 +454,44 @@ it("groups repeated mentions and milestones for one thread and clears them in on
     environmentId: ENV,
     input: { itemIds: ["ms:1", "m:2", "m:1"] },
   });
+
+  state.overview = overview([]);
+  await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
+  await userEvent.click(page.getByRole("button", { name: /Handled/ }));
+  expect(screen.container.textContent).toContain("Dismissed · Sync upstream");
+});
+
+it("does not record handled receipts when batch dismiss confirms zero dismissed items", async () => {
+  reset();
+  const threadId = ThreadId.make("thread:stale");
+  state.commands.dismissInboxItems = vi.fn(async () => ({
+    _tag: "Success",
+    value: { ok: false, dismissedCount: 0, dismissedIds: [] },
+  }));
+  state.overview = overview([
+    {
+      id: "m:stale",
+      kind: "mention",
+      targetThreadId: threadId,
+      targetTitle: "Stale update",
+      laneThreadId: null,
+      summary: "Mentioned",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T02:00:00Z",
+      resolvedAt: null,
+    },
+  ]);
+
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Clear all" }));
+  state.overview = overview([]);
+  await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
+  expect(page.getByRole("button", { name: /Handled/ }).query()).toBeNull();
 });
 
 function setupDraft(botEnabled: boolean, botGlobalSupervision: boolean) {

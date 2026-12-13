@@ -29,6 +29,7 @@ import {
   MessageId,
   NonNegativeInt,
   PositiveInt,
+  TrimmedNonEmptyString,
   botLaneTargetThreadId,
   botLaneThreadIdFor,
   isBotLaneThreadId,
@@ -1159,25 +1160,42 @@ const make = Effect.gen(function* () {
     "BotSupervisionLaneService.dismissInboxItems",
   )(function* (itemIds) {
     const uniqueIds = [...new Set(itemIds)];
-    let dismissedCount = 0;
+    const dismissedIds: Array<TrimmedNonEmptyString> = [];
+    const failedIds: Array<TrimmedNonEmptyString> = [];
     const atMs = yield* nowMs();
     for (const itemId of uniqueIds) {
       if (itemId.startsWith("triage:")) {
         if (Option.isSome(triage)) {
-          const result = yield* triage.value.ignoreProposal(itemId);
-          if (result.ok) dismissedCount += 1;
+          const outcome = yield* triage.value.ignoreProposal(itemId).pipe(
+            Effect.map((result) => ({ ok: result.ok, failed: false })),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Bot batch dismiss failed for triage proposal", {
+                    itemId,
+                    cause,
+                  }).pipe(Effect.as({ ok: false, failed: true })),
+            ),
+          );
+          if (outcome.ok) {
+            dismissedIds.push(TrimmedNonEmptyString.make(itemId));
+          } else if (outcome.failed) {
+            failedIds.push(TrimmedNonEmptyString.make(itemId));
+          }
         }
         continue;
       }
       const entry = inbox.find((candidate) => candidate.id === itemId);
       if (entry !== undefined && entry.resolvedAtMs === null) {
         entry.resolvedAtMs = atMs;
-        dismissedCount += 1;
+        dismissedIds.push(TrimmedNonEmptyString.make(itemId));
       }
     }
     return {
-      ok: dismissedCount > 0,
-      dismissedCount: NonNegativeInt.make(dismissedCount),
+      ok: dismissedIds.length > 0 && failedIds.length === 0,
+      dismissedCount: NonNegativeInt.make(dismissedIds.length),
+      dismissedIds,
+      ...(failedIds.length > 0 ? { failedIds } : {}),
     } satisfies BotRouterDismissInboxItemsResult;
   });
 

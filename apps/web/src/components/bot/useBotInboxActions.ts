@@ -265,7 +265,7 @@ export function useBotInboxActions({
     const result = await dismissItem({ environmentId, input: { itemId: item.id } });
     end(item.id);
     if (result._tag === "Success") {
-      recordReceipt(item, "dismiss");
+      if (result.value.ok) recordReceipt(item, "dismiss");
       onRefresh();
       return;
     }
@@ -295,8 +295,20 @@ export function useBotInboxActions({
       return next;
     });
     if (result._tag === "Success") {
-      const first = group.items[0];
-      if (first !== undefined) recordReceipt(first, "dismiss");
+      const dismissedSet = new Set(result.value.dismissedIds);
+      const dismissedItem = group.items.find((entry) => dismissedSet.has(entry.id));
+      if (dismissedItem !== undefined) {
+        recordReceipt(dismissedItem, "dismiss");
+      }
+      if ((result.value.failedIds?.length ?? 0) > 0) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not dismiss all items`,
+            description: gt`Some items could not be dismissed. Try again.`,
+          }),
+        );
+      }
       onRefresh();
       return;
     }
@@ -312,7 +324,8 @@ export function useBotInboxActions({
   };
 
   const dismissAllUpdates = async () => {
-    const allIds = buckets.updates.flatMap((group) => group.itemIds);
+    const targetGroups = buckets.updates;
+    const allIds = targetGroups.flatMap((group) => group.itemIds);
     if (!canDismiss || allIds.length === 0 || clearingAllRef.current) return;
     clearingAllRef.current = true;
     setClearingAllUpdates(true);
@@ -323,9 +336,19 @@ export function useBotInboxActions({
     clearingAllRef.current = false;
     setClearingAllUpdates(false);
     if (result._tag === "Success") {
-      for (const group of buckets.updates) {
-        const first = group.items[0];
-        if (first !== undefined) recordReceipt(first, "dismiss");
+      const dismissedSet = new Set(result.value.dismissedIds);
+      for (const group of targetGroups) {
+        const dismissedItem = group.items.find((entry) => dismissedSet.has(entry.id));
+        if (dismissedItem !== undefined) recordReceipt(dismissedItem, "dismiss");
+      }
+      if ((result.value.failedIds?.length ?? 0) > 0) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not dismiss all items`,
+            description: gt`Some items could not be dismissed. Try again.`,
+          }),
+        );
       }
       onRefresh();
       return;

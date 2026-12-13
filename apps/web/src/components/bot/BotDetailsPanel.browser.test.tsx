@@ -1,24 +1,36 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  BotMemoryError,
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
-import type * as React from "react";
+import * as Cause from "effect/Cause";
+import * as React from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-const state = vi.hoisted(() => ({
-  configs: null as unknown,
-  threads: [] as unknown[],
-  projects: [] as unknown[],
-  delegated: new Set<string>(),
-  settings: null as Record<string, unknown> | null,
-  watchdog: null as unknown,
-  navigate: vi.fn(),
-}));
+const state = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    configs: null as unknown,
+    threads: [] as unknown[],
+    projects: [] as unknown[],
+    delegated: new Set<string>(),
+    settings: null as Record<string, unknown> | null,
+    watchdog: null as unknown,
+    listeners,
+    setWatchdog(value: unknown) {
+      this.watchdog = value;
+      for (const listener of listeners) listener();
+    },
+    commandHandler: null as ((call: unknown) => Promise<unknown>) | null,
+    refresh: vi.fn(),
+    navigate: vi.fn(),
+  };
+});
 
 vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -39,12 +51,21 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   // The panel only needs the query shape; the atom registry is not built in this test.
-  useEnvironmentQuery: (() => ({
-    data: state.watchdog,
-    isPending: false,
-    error: null,
-    refresh: () => {},
-  })) as never,
+  useEnvironmentQuery: (() => {
+    const data = React.useSyncExternalStore(
+      (listener) => {
+        state.listeners.add(listener);
+        return () => state.listeners.delete(listener);
+      },
+      () => state.watchdog,
+    );
+    return {
+      data,
+      isPending: false,
+      error: null,
+      refresh: state.refresh,
+    };
+  }) as never,
 }));
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -53,8 +74,13 @@ vi.mock(import("../../state/environments"), async (importOriginal) => ({
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   // Applying the patch in place lets a rerender observe the new supervision settings.
-  useAtomCommand: (() => (call: { readonly input: { readonly patch: object } }) => {
-    if (state.settings !== null) Object.assign(state.settings, call.input.patch);
+  useAtomCommand: (() => (call: { readonly input?: { readonly patch?: object } }) => {
+    if (state.commandHandler !== null) {
+      return state.commandHandler(call);
+    }
+    if (state.settings !== null && call.input?.patch !== undefined) {
+      Object.assign(state.settings, call.input.patch);
+    }
     return Promise.resolve({ _tag: "Success" });
   }) as never,
 }));
@@ -85,7 +111,10 @@ import { act, render } from "../../../test/render";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { PopoverCreateHandle } from "../ui/popover";
 import { BotDetailsPanel } from "./BotDetailsPanel";
+import { BotInstructionsPanel } from "./BotInstructionsPanel";
+import { BotMemoryPanel } from "./BotMemoryPanel";
 import { BotSupervisedThreadsPanel } from "./BotSupervisedThreadsPanel";
+import "../../index.css";
 
 const ENV = EnvironmentId.make("env:local");
 const THREAD = ThreadId.make("bot-thread");
@@ -126,6 +155,8 @@ function setupState(settings: Record<string, unknown>) {
   state.projects = [];
   state.delegated = new Set();
   state.watchdog = null;
+  state.commandHandler = null;
+  state.refresh.mockClear();
   state.navigate.mockClear();
 }
 
@@ -236,6 +267,7 @@ it("pauses and resumes supervision from the Bot details card", async () => {
   await using screen = await render(<BotSupervisedThreadsPanel environmentId={ENV} />);
 
   await expect.element(page.getByText("Alpha", { exact: true })).toBeVisible();
+  await page.getByText("Alpha", { exact: true }).hover();
 
   await page.getByRole("button", { name: "Pause Bot supervision" }).click();
   await screen.rerender(<BotSupervisedThreadsPanel environmentId={ENV} />);
@@ -245,6 +277,7 @@ it("pauses and resumes supervision from the Bot details card", async () => {
   await expect.element(pausedGroup).toBeVisible();
 
   await pausedGroup.click();
+  await page.getByText("Alpha", { exact: true }).hover();
   await expect.element(page.getByRole("button", { name: "Resume Bot supervision" })).toBeVisible();
 
   await page.getByRole("button", { name: "Resume Bot supervision" }).click();
@@ -350,4 +383,85 @@ it("pins active background work at the top of Supervised threads with Stop", asy
   await expect.element(page.getByText("Inspect BotQueueDock count bug")).toBeVisible();
   await page.getByRole("button", { name: "Stop" }).click();
   expect(onStop).toHaveBeenCalledTimes(1);
+});
+
+it("resets open standing instructions editor when switching environments", async () => {
+  const ENV_TWO = EnvironmentId.make("env:remote");
+  setupState({
+    ...DEFAULT_SERVER_SETTINGS,
+    botEnabled: true,
+    botCustomInstructions: "Env one rule",
+  });
+  state.configs = new Map([
+    [
+      ENV,
+      {
+        settings: { ...DEFAULT_SERVER_SETTINGS, botCustomInstructions: "Env one rule" },
+        environment: { capabilities: { commandOutputStreaming: false } },
+      },
+    ],
+    [
+      ENV_TWO,
+      {
+        settings: { ...DEFAULT_SERVER_SETTINGS, botCustomInstructions: "Env two rule" },
+        environment: { capabilities: { commandOutputStreaming: false } },
+      },
+    ],
+  ]);
+
+  await using screen = await render(<BotInstructionsPanel environmentId={ENV} />);
+  await page.getByRole("button", { name: "Edit standing instructions" }).click();
+  await expect.element(page.getByRole("textbox", { name: "Standing instructions" })).toBeVisible();
+
+  await screen.rerender(<BotInstructionsPanel environmentId={ENV_TWO} />);
+  expect(page.getByRole("textbox", { name: "Standing instructions" }).query()).toBeNull();
+  await expect.element(page.getByText("Env two rule")).toBeVisible();
+});
+
+it("passes expectedRevision when replacing MEMORY.md and surfaces conflict reload", async () => {
+  setupState({ ...DEFAULT_SERVER_SETTINGS, botEnabled: true });
+  state.watchdog = {
+    exists: true,
+    content: "- Keep PRs concise\n",
+    updatedAt: "2026-08-07T10:00:00Z",
+    revision: "rev-1",
+  };
+  const calls: Array<unknown> = [];
+  state.commandHandler = vi.fn(async (call) => {
+    calls.push(call);
+    return {
+      _tag: "Failure",
+      cause: Cause.fail(new BotMemoryError({ reason: "conflict" })),
+    };
+  });
+
+  await using _screen = await render(<BotMemoryPanel environmentId={ENV} />);
+  await page.getByRole("button", { name: "Edit MEMORY.md" }).click();
+  await expect.element(page.getByRole("textbox", { name: "MEMORY.md contents" })).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+
+  expect(calls[0]).toEqual({
+    environmentId: ENV,
+    input: {
+      mode: "replace",
+      content: "- Keep PRs concise\n",
+      expectedRevision: "rev-1",
+    },
+  });
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    state.setWatchdog({
+      exists: true,
+      content: "- Keep PRs concise\n- Agent added line\n",
+      updatedAt: "2026-08-07T10:05:00Z",
+      revision: "rev-2",
+    });
+  });
+  await page.getByRole("button", { name: "Reload latest" }).click();
+  expect(page.getByRole("alert").query()).toBeNull();
+  await expect
+    .element(page.getByRole("textbox", { name: "MEMORY.md contents" }))
+    .toHaveValue("- Keep PRs concise\n- Agent added line\n");
 });

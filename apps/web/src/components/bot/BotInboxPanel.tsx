@@ -19,7 +19,7 @@ import {
   ExternalLinkIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import { useServerConfigs } from "../../state/entities";
@@ -448,7 +448,12 @@ export function BotInboxPanel({
       ? serverEnvironment.workItemsLive({ environmentId, input: { limit: 50 } })
       : null,
   );
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances the 30-day ledger staleness cutoff while the panel stays open across days
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const ledger = partitionBotLedgerItems(workItemsQuery.data?.items ?? EMPTY_WORK_ITEMS, {
     nowMs,
     includeHistory: false,

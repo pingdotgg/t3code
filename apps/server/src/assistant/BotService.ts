@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import {
   BOT_MEMORY_MAX_CHARS,
   BotEnsureError,
@@ -447,13 +448,16 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const computeMemoryRevision = (exists: boolean, content: string): string =>
+    exists ? NodeCrypto.createHash("sha256").update(content, "utf8").digest("hex") : "missing";
+
   const resolveMemoryWorkspaceDir = Effect.fn("BotService.resolveMemoryWorkspaceDir")(function* (
     settings: ServerSettings,
   ) {
     if (settings.botThreadId !== null) {
       const existing = yield* threadManagement
         .getThreadShell(settings.botThreadId)
-        .pipe(Effect.orElseSucceed(() => null));
+        .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
       if (existing?.worktreePath != null) {
         return existing.worktreePath;
       }
@@ -478,7 +482,12 @@ const make = Effect.gen(function* () {
         .exists(memoryPath)
         .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
       if (!exists) {
-        return { exists: false, content: "", updatedAt: null } satisfies BotMemorySnapshot;
+        return {
+          exists: false,
+          content: "",
+          updatedAt: null,
+          revision: computeMemoryRevision(false, ""),
+        } satisfies BotMemorySnapshot;
       }
       const [content, stat] = yield* Effect.all([
         fileSystem
@@ -490,7 +499,12 @@ const make = Effect.gen(function* () {
         stat !== null && Option.isSome(stat.mtime)
           ? IsoDateTime.make(stat.mtime.value.toISOString())
           : null;
-      return { exists: true, content, updatedAt } satisfies BotMemorySnapshot;
+      return {
+        exists: true,
+        content,
+        updatedAt,
+        revision: computeMemoryRevision(true, content),
+      } satisfies BotMemorySnapshot;
     },
   );
 
@@ -512,6 +526,25 @@ const make = Effect.gen(function* () {
 
           let nextContent: string;
           if (input.mode === "replace") {
+            if (input.expectedRevision !== undefined) {
+              const exists = yield* fileSystem
+                .exists(memoryPath)
+                .pipe(
+                  Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+                );
+              const current = exists
+                ? yield* fileSystem
+                    .readFileString(memoryPath)
+                    .pipe(
+                      Effect.mapError(
+                        (cause) => new BotMemoryError({ reason: "io_failed", cause }),
+                      ),
+                    )
+                : "";
+              if (computeMemoryRevision(exists, current) !== input.expectedRevision) {
+                return yield* new BotMemoryError({ reason: "conflict" });
+              }
+            }
             nextContent = input.content.replaceAll("\r\n", "\n");
           } else {
             const exists = yield* fileSystem
@@ -544,6 +577,7 @@ const make = Effect.gen(function* () {
             exists: true,
             content: nextContent,
             updatedAt: IsoDateTime.make(DateTime.formatIso(now)),
+            revision: computeMemoryRevision(true, nextContent),
           } satisfies BotMemorySnapshot;
         }),
       );

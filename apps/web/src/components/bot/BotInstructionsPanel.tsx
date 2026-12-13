@@ -25,6 +25,10 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 const INITIAL_VISIBLE_BULLETS = 3;
 
 export function BotInstructionsPanel({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  return <BotInstructionsPanelContent key={environmentId} environmentId={environmentId} />;
+}
+
+function BotInstructionsPanelContent({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
   const serverConfig = useServerConfigs().get(environmentId);

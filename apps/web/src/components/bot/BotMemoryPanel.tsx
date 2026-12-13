@@ -33,7 +33,22 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 
 const INITIAL_VISIBLE_MEMORIES = 5;
 
+function isMemoryConflictError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "BotMemoryError" &&
+    "reason" in error &&
+    error.reason === "conflict"
+  );
+}
+
 export function BotMemoryPanel({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  return <BotMemoryPanelContent key={environmentId} environmentId={environmentId} />;
+}
+
+function BotMemoryPanelContent({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
   const memoryQuery = useEnvironmentQuery(
@@ -48,10 +63,13 @@ export function BotMemoryPanel({ environmentId }: { readonly environmentId: Envi
   const [quickEntry, setQuickEntry] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editorDraft, setEditorDraft] = useState("");
+  const [baseRevision, setBaseRevision] = useState<string | null>(null);
+  const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
-  const content = memoryQuery.data?.content ?? "";
+  const snapshot = memoryQuery.data;
+  const content = snapshot?.content ?? "";
   const entries = parseBotMemoryEntries(content);
   const entryCounts = new Map<string, number>();
   const keyedEntries = entries.map((text, offset) => {
@@ -63,8 +81,18 @@ export function BotMemoryPanel({ environmentId }: { readonly environmentId: Envi
   const hiddenCount = keyedEntries.length - visibleEntries.length;
 
   const openEditor = () => {
-    setEditorDraft(content);
+    if (snapshot === null) return;
+    setEditorDraft(snapshot.content);
+    setBaseRevision(snapshot.revision);
+    setConflict(false);
     setDialogOpen(true);
+  };
+
+  const reloadLatestIntoEditor = () => {
+    if (snapshot === null) return;
+    setEditorDraft(snapshot.content);
+    setBaseRevision(snapshot.revision);
+    setConflict(false);
   };
 
   const handleQuickAdd = async (event: FormEvent) => {
@@ -95,24 +123,35 @@ export function BotMemoryPanel({ environmentId }: { readonly environmentId: Envi
   };
 
   const handleSaveAll = async () => {
-    if (!canUpdate || saving) return;
+    if (!canUpdate || saving || conflict) return;
     setSaving(true);
     const result = await updateMemory({
       environmentId,
-      input: { mode: "replace", content: editorDraft },
+      input: {
+        mode: "replace",
+        content: editorDraft,
+        ...(baseRevision !== null ? { expectedRevision: baseRevision } : {}),
+      },
     });
     setSaving(false);
     if (result._tag === "Success") {
+      setConflict(false);
       setDialogOpen(false);
       memoryQuery.refresh();
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      if (isMemoryConflictError(failure)) {
+        setConflict(true);
+        memoryQuery.refresh();
+        return;
+      }
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: gt`Could not update Bot memory`,
-          description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+          description: thrownErrorMessage(failure, m) ?? gt`Try again.`,
         }),
       );
     }
@@ -122,7 +161,7 @@ export function BotMemoryPanel({ environmentId }: { readonly environmentId: Envi
     <>
       <ThreadDetailsSection
         headingId="bot-details-memory-heading"
-        title={gt`Memory`}
+        title={gt({ context: "bot details item: persistent MEMORY.md notes" })`Memory`}
         data-bot-memory-panel
         actions={
           canUpdate ? (
@@ -150,6 +189,7 @@ export function BotMemoryPanel({ environmentId }: { readonly environmentId: Envi
                     size="icon-xs"
                     variant="ghost"
                     part="icon"
+                    disabled={snapshot === null}
                     aria-label={gt`Edit MEMORY.md`}
                     onClick={openEditor}
                   >
@@ -231,7 +271,13 @@ export function BotMemoryPanel({ environmentId }: { readonly environmentId: Envi
         </div>
       </ThreadDetailsSection>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) setConflict(false);
+        }}
+      >
         <DialogPopup>
           <DialogHeader>
             <DialogTitle>{gt`Bot memory`}</DialogTitle>
@@ -240,14 +286,35 @@ export function BotMemoryPanel({ environmentId }: { readonly environmentId: Envi
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
-            <Textarea
-              rows={12}
-              value={editorDraft}
-              disabled={saving}
-              maxLength={BOT_MEMORY_MAX_CHARS}
-              aria-label={gt`MEMORY.md contents`}
-              onChange={(event) => setEditorDraft(event.target.value)}
-            />
+            <div className="flex flex-col gap-2">
+              {conflict ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground"
+                >
+                  <span className="min-w-0 flex-1">
+                    {gt`MEMORY.md changed while you were editing. Reload the latest version before saving.`}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={saving || memoryQuery.isPending || snapshot === null}
+                    onClick={reloadLatestIntoEditor}
+                  >
+                    {memoryQuery.isPending ? <Spinner size="xs" /> : null}
+                    {gt`Reload latest`}
+                  </Button>
+                </div>
+              ) : null}
+              <Textarea
+                rows={12}
+                value={editorDraft}
+                disabled={saving}
+                maxLength={BOT_MEMORY_MAX_CHARS}
+                aria-label={gt`MEMORY.md contents`}
+                onChange={(event) => setEditorDraft(event.target.value)}
+              />
+            </div>
           </DialogPanel>
           <DialogFooter>
             <span className="mr-auto text-2xs tabular-nums text-muted-foreground">
@@ -257,14 +324,17 @@ export function BotMemoryPanel({ environmentId }: { readonly environmentId: Envi
               size="sm"
               variant="ghost-muted"
               disabled={saving}
-              onClick={() => setDialogOpen(false)}
+              onClick={() => {
+                setConflict(false);
+                setDialogOpen(false);
+              }}
             >
               {gt`Cancel`}
             </Button>
             <Button
               size="sm"
               variant="default"
-              disabled={saving}
+              disabled={saving || conflict}
               onClick={() => void handleSaveAll()}
             >
               {saving ? <Spinner size="xs" /> : null}

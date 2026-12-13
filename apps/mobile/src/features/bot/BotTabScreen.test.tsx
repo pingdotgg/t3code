@@ -746,7 +746,7 @@ it("pins Open supervision inside the queue sheet and opens the supervision route
 it("groups repeated mentions and milestones inside the mobile queue sheet and clears them in one batch", async () => {
   mocks.commands.dismissInboxItems = vi.fn(async () => ({
     _tag: "Success",
-    value: { ok: true, dismissedCount: 3 },
+    value: { ok: true, dismissedCount: 3, dismissedIds: ["ms:1", "m:2", "m:1"] },
   }));
   mocks.overview = overviewWith([
     {
