@@ -4,6 +4,7 @@
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "921d084f1108785b": "Dator",
+  "d168aa43f84324d6": "Kontrollera projekt och basgren",
   "246f4ced8ab2303e": "Hämta basgren",
   "3086508951da85a5": "Checka ut filer",
   "fcf990eb937638a9": "Initiera submoduler",
@@ -50,6 +51,11 @@
     "Policyn för ",
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
+  ],
+  "7f077a6f7a5a8548": [
+    "Förbered kontexten medan agenten arbetar med ",
+    ["providers"],
+    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
@@ -6538,6 +6544,7 @@
   "809d0e3585ae77f9": "Subagenttrådar kan inte starta sidochattar.",
   "2bf8fbd744403f7e": "Sidochattar är inte redo än. Försök igen om en stund.",
   "d8eefaa63f4e7c6d": "Uppdatera den här miljöns T3 Code-server för att använda sidochattar.",
+  "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
   "f8abce94738017ae": "Det gick inte att komprimera kontexten.",
@@ -6630,6 +6637,7 @@
   "518bcedca1107e81": "Fäst projekt",
   "48ac658eee08010e": "Projektinställningar",
   "7bb1f03cc97c271a": "Det gick inte att lägga till projektet",
+  "49bebc42afdc9546": "Mappnamnet slutar med ett blanktecken som inte kan bevaras i en projektsökväg. Byt namn på mappen och välj den igen.",
   "26e917e1e9996511": "Sökvägar i Windows-stil stöds bara i Windows.",
   "2f2d2f8df1924538": "Relativa sökvägar kräver ett aktivt projekt.",
   "d147f1131d17866e": "Det gick inte att avarkivera projektet",
@@ -8331,6 +8339,7 @@
   "0f1b6a056664b5d9": "Det gick inte att öppna sökvägen",
   "6a3e1703658aff72": "Det gick inte att initiera libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Stäng och öppna terminalen igen för att försöka igen."],
+  "75564189a4660dd1": "Sök i terminalen",
   "7ddf4a6c388df5f9": "Enkel",
   "8439849a7c713585": "Staplade",
   "bceed73aed25e9b6": "Sida vid sida",
@@ -8375,6 +8384,7 @@
   "5c6a6009aedbf1d0": "Markera allt",
   "24c98c5086b8e76e": "Välj ingen",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
+  "d5fee41d56b41893": "Filutdrag",
   "ebabfd5ade14ab44": "Granskningskommentar",
   "46514921584caa25": [
     [
@@ -10993,6 +11003,16 @@
   "3a02a2fef4bc8115": "Aktivitet",
   "2e3883e61e916493": "bild",
   "ba2e438fdf4bed98": "Verktygsanrop",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiv agent"],
+        "other": [["count"], " aktiva agenter"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Konfigurationsskript",
   "573cc24c455d486e": [
     "Konfigurationen i bakgrunden körs fortfarande: ",
@@ -11077,6 +11097,7 @@
     }
   ],
   "55b936e3014e16c8": "Öppna diff",
+  "0a669d9783403000": "Öppna diff",
   "61ec59d311a6d89f": "I kö",
   "faafe7a671300409": "Körs",
   "38d6f9a6c39ef905": "Väntar",
@@ -12137,6 +12158,7 @@
   "3c36a7c887389a2b": "Det gick inte att ta en skärmbild. Försök igen.",
   "d42b8c628ac8a27d": "Oväntat vikningssvar från Android.",
   "c586847a4804bd0e": ["Vikkommandot misslyckades (", ["status"], ")."],
+  "1d693f240f41851d": "Citera",
   "f3722f25e8b86480": "Ta bort kommentar",
   "af7899e312a4e8a6": "Lägg till en kommentar…",
   "2460963f1dc69e20": ["Kommentera raderna ", ["rangeLabel"]],
@@ -12348,6 +12370,9 @@
     },
     ". Kontrollera länkens sökväg eller leta upp filen i Filer."
   ],
+  "dcb66ca96253d444": "Citera markering i inmatningsfältet",
+  "d1e9fedec3944e77": "Kommentera markering",
+  "742ebcf8df19d4d8": "Kommentera",
   "a88409ec4e4a99a3": "Teckensnittet kunde inte läsas in.",
   "e57f07999371a29c": "Förhandsvisningar av teckensnitt är begränsade till 10 MB.",
   "2e6b284aee404f34": "Teckensnittet är inte tillgängligt.",
@@ -14499,18 +14524,8 @@
   "0bfeccb3889fefd7": "Kommentar",
   "c92c71007261fb79": "Granskningen skickades",
   "1549a5d96bbb3b25": "Godkänn",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Ändringsbegäran",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " godkänd"
-  ],
+  "f398801cdffd7c63": "Du godkände",
+  "7a05b13179a956f4": "Utan skrivbehörighet syns ditt godkännande, men det räknas inte till de obligatoriska granskningarna.",
   "0521b5748d7f17ca": "Begär ändringar",
   "3b15f9504d621ef8": "Granskningen kunde inte skickas",
   "796008d45d7ae861": "Värden nekade granskningen. Ditt utkast finns kvar så att du kan försöka igen.",
@@ -15275,6 +15290,7 @@
   "1b604ba15b1939c0": "Öppna på värden",
   "90affb45e8855742": ["Öppna på ", ["host"]],
   "3e8600bbd366d3b6": "Kopiera länk",
+  "dbffeb94bb6f66bb": "Kopiera annat",
   "6a3ad942ccef649c": "Kunde inte kopiera länken",
   "aa33f1bf18961089": "Granskning begärd",
   "01ae2533bad86ff9": "Skapade av mig",
@@ -17382,6 +17398,7 @@
   "bb45f1f3e73b1a88": "Blandat",
   "1fdf38562bbcf86e": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
+  "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
   "889c35cc22f62748": "MCP-gateway",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
@@ -20520,8 +20537,21 @@
   "e63d54d19bfab6c5": [["server"], " togs bort"],
   "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
-  "4f9386d0bebc066a": ["Mer för ", ["server"]],
   "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server kräver åtgärd"],
+        "other": [["count"], " MCP-servrar kräver åtgärd"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
+  "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
+  "961326a902d7b9df": ["Ta bort ", ["server"], " från T3 Code"],
+  "84f36e855a325b37": "Agenter i T3 Code slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
   "ed16b7112186fcee": "Hittade i dina agenter",
   "ac0e43322ffe0fa7": "Visa servrar från",
   "79a8700babd53540": "Redan i T3 Code.",
@@ -20556,7 +20586,7 @@
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
   "ce3e67b64d87bb9c": "Loggar ut …",
-  "b8754f7527d78d38": "Agenterna slutar få den från T3 Code, och T3 Code loggar ut från den.",
+  "1982fcdabf3508e7": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
   "e1c877654d08f0ac": "Agenterna slutar få den från T3 Code.",
   "871c4d2ef9412bb1": "Servrar från dina agenters egna konfigurationer. När du lägger till en kopieras den till T3 Code utan att ändra deras filer.",
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
@@ -21014,6 +21044,7 @@
   "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
+  "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
   "c6fcc247fc1ddb08": "Återställ förslag på nästa prompt till standard",
   "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
@@ -21786,6 +21817,26 @@
       {
         "one": [["servers"], " server"],
         "other": [["servers"], " servrar"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Uppdatera ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ],
+    " på ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " dator"],
+        "other": [["machines"], " datorer"]
       }
     ]
   ],
@@ -23062,7 +23113,11 @@
   "42b160509203f90d": "Visa fönster",
   "4e4aef4304d3d46b": "Återgå till huvudfönstret",
   "fdce7a834dd0dc4e": "Öppna i eget fönster",
-  "3c308ae0ad70a2b1": "Högerklicka på en tråd för att öppna den i ett eget fönster.",
+  "1fc9a5b50f2757e7": "Det gick inte att öppna trådfönstret",
+  "9bcd5d376f71671d": "Den här webbläsarfliken finns i huvudfönstret",
+  "8d5cae422ef84b98": "Återgå till huvudfönstret för att visa webbläsaren",
+  "33f48a29f21532b7": "Tråd: öppna i eget fönster",
+  "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
   "d5955ff43dc976f4": "Fristående trådfönster",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "1157f537c401b4c1": "Visa subagenter",
@@ -23109,6 +23164,10 @@
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
   "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
+  "0385e3e3daecde0e": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar. Sparas på den här enheten.",
+  "1665f300c7036112": "Återställ storleksändring av bifogade bilder till standard",
+  "299583213d216715": "skala förminska 2000px original full upplösning foto skärmdump uppladdning redigerare",
   "ade31d8f3cd4a6ba": [
     "Kopiera ",
     [
@@ -23185,7 +23244,6 @@
   "3929694003d683ca": "Ta bort…",
   "fcdec2506ba52c87": "Organisera",
   "73d28359cd450c43": "Byt namn…",
-  "5d17cc8341b19ee1": "Trådlänk",
   "1d0c0c1419decff5": "Fäst",
   "aefb74928bd5de6a": "Markera som klar",
   "4412f47232ce48f8": "Lämna över",
@@ -23218,6 +23276,19 @@
     ],
     ")"
   ],
+  "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Flytta upp",
+  "020d18c320e5dd3f": "Flytta ned",
+  "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
+  "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+  "eaf3beb8101eccd9": "Inget valt",
+  "6a1d62b29c4562f0": "Labs-funktioner är inte stabila",
+  "d35a2f7b216acf35": "Allt i Labs är fortfarande under utveckling. Funktionerna här kan ändras, sluta fungera eller försvinna i vilken uppdatering som helst, och vissa påverkar dina trådar och datorer.",
+  "66825eec862c9c1c": "Slå bara på det du vill prova. Du kan stänga av dem här senare.",
+  "454bb336dd9f898e": "Tillbaka",
+  "0cba1f5dd57f69fe": "Jag förstår",
+  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
   "6cf5b9dbed4c9ccb": "Inga nya chattar att importera",
   "4e7908fd2b66ba13": "Chatthistorik",
   "37a2e1be2dcc287f": "Importera chatthistorik",

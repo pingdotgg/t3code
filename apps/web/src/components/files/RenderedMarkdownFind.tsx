@@ -111,14 +111,23 @@ function firstMatchBelow(matches: RowMatches, top: number): number {
     for (let index = 0; index < count; index++) if (isBelow(index)) return index;
     return count;
   }
+  // A hidden match, such as one in a diagram's searchable source, has an empty box out of order.
+  const firstShown = (index: number, end: number): [number, DOMRect | null] => {
+    for (; index < end; index++) {
+      const rect = matchRange(matches, index)?.getBoundingClientRect();
+      if (rect?.height) return [index, rect];
+    }
+    return [end, null];
+  };
   let low = 0;
   let high = count;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (isBelow(mid)) high = mid;
-    else low = mid + 1;
+    const [probe, rect] = firstShown(mid, high);
+    if (!rect || rect.bottom > top) high = mid;
+    else low = probe + 1;
   }
-  return low;
+  return firstShown(low, count)[0];
 }
 
 let fileHighlights: { readonly all: Highlight; readonly active: Highlight } | null = null;
