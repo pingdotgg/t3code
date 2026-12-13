@@ -99,6 +99,52 @@ it.effect.each([
   ),
 );
 
+it.effect("resumes a paused interval using the schedule saved during enable", () =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "UTC");
+    yield* TestClock.setTime(Date.parse("2026-07-01T08:50:00.000Z"));
+    const enabling = yield* Deferred.make<void>();
+    const edited = yield* Deferred.make<void>();
+    const pauseNextLookup = yield* Ref.make(false);
+    const origin = Effect.gen(function* () {
+      if (yield* Ref.getAndSet(pauseNextLookup, false)) {
+        yield* Deferred.succeed(enabling, undefined);
+        yield* Deferred.await(edited);
+      }
+      return { relayHookBaseUrl: null };
+    });
+
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const paused = yield* decodeInput({
+        ...input,
+        enabled: false,
+        schedule: { type: "interval", everyMs: 60_000 },
+      });
+      const { task } = yield* service.upsert(paused);
+      yield* Ref.set(pauseNextLookup, true);
+      const enable = yield* Effect.forkChild(service.setEnabled({ id: task.id, enabled: true }));
+      yield* Deferred.await(enabling);
+      const schedule = { type: "fixed_time", timeOfDay: "09:00" } as const;
+      yield* service.upsert({ ...paused, id: task.id, schedule });
+      yield* Deferred.succeed(edited, undefined);
+      yield* Fiber.join(enable);
+
+      expect((yield* service.list()).tasks[0]).toMatchObject({
+        enabled: true,
+        schedule,
+        nextRunAt: "2026-07-01T09:00:00.000Z",
+      });
+    }).pipe(
+      Effect.provide(serviceLayer),
+      Effect.provideService(ScheduledTaskService.ScheduledTaskWebhookOrigin, origin),
+    );
+  }).pipe(
+    Effect.provideService(ServerActivation, Effect.never),
+    Effect.provide(SqlitePersistence.layerMemory),
+  ),
+);
+
 it.effect.each([
   { from: "2026-03-07T23:30:00.000Z", expected: "2026-03-08T13:00:00.000Z" },
   { from: "2026-10-31T23:30:00.000Z", expected: "2026-11-01T14:00:00.000Z" },
