@@ -14,6 +14,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
@@ -472,6 +473,69 @@ it.effect("updates an older supported managed installation to the pinned release
     expect((yield* terminalState(restarted.installation)).phase).toBe("succeeded");
     expect((yield* restarted.installation.resolve()).version).toBe("0.156.1");
     expect(restarted.downloads()).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+const processHandle = (stdout: string) =>
+  ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(1),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) } as const),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    unref: Effect.succeed(Effect.void),
+    stdin: Sink.drain,
+    stdout: Stream.make(new TextEncoder().encode(stdout)),
+    stderr: Stream.empty,
+    all: Stream.empty,
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+  });
+const windowsPackage: Record<string, string> = {
+  "bin/codex.exe": "codex",
+  "bin/codex-code-mode-host.exe": "host",
+  "codex-path/rg.exe": "rg",
+  "codex-package.json": JSON.stringify({
+    layoutVersion: 1,
+    version: asset.version,
+    target: asset.target,
+    entrypoint: "bin/codex.exe",
+  }),
+};
+// Stands in for Windows' System32 tar, which the installer uses there.
+const makeWindowsTar = (fs: FileSystem.FileSystem) =>
+  ChildProcessSpawner.make((command) =>
+    Effect.gen(function* () {
+      const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+      const names = Object.keys(windowsPackage);
+      if (args[0] === "-tzf") return processHandle(`${names.join("\r\n")}\r\n`);
+      if (args[0] === "-tvzf")
+        return processHandle(`${names.map((name) => `-rwxr-xr-x 0 0 ${name}`).join("\r\n")}\r\n`);
+      const runtime = args[3] ?? "";
+      for (const [name, contents] of Object.entries(windowsPackage)) {
+        yield* fs.makeDirectory(`${runtime}/${name.split("/").slice(0, -1).join("/")}`, {
+          recursive: true,
+        });
+        yield* fs.writeFileString(`${runtime}/${name}`, contents);
+      }
+      return processHandle("");
+    }).pipe(Effect.orDie),
+  );
+
+it.effect("waits for Windows to release a locked runtime before completing the install", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const h = yield* makeHarness({
+      platform: "win32",
+      spawner: makeWindowsTar(fs),
+      runtimeRenameFailures: 15,
+    });
+    yield* h.installation.start;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      yield* Queue.take(h.failedRenames);
+      yield* TestClock.adjust("1 second");
+    }
+    expect(yield* terminalState(h.installation)).toMatchObject({ phase: "succeeded" });
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
