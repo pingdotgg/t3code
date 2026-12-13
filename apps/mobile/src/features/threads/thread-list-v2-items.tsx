@@ -1666,14 +1666,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           },
           m,
         );
-  const snoozePresetActions = useMemo<MenuAction[]>(
+  const snoozePresetActions = useMemo(
     () => [
       ...snoozePresets.map((preset) => ({
         id: `snooze:${preset.id}`,
         title: preset.label,
         subtitle: preset.whenLabel,
       })),
-      { id: "snooze:custom", title: gt({ context: "custom snooze time" })`Custom…` },
+      { id: "snooze:custom", title: gt({ context: "custom snooze time" })`Custom…`, subtitle: "" },
     ],
     [gt, snoozePresets],
   );
@@ -2139,6 +2139,28 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   function swipeButton(id: typeof buttons.primary) {
     if (id === null) return null;
     if (id === swipeActions.primary) return defaultAction;
+    if (id === "snooze") {
+      const title = gt`Snooze until`;
+      return {
+        accessibilityLabel: gt`Choose when to snooze ${{ title: thread.title }}`,
+        icon: "clock" as const,
+        label: gt({ context: "verb, thread action" })`Snooze`,
+        menu: { actions: snoozePresetActions, onPressAction: handleMenuAction, title },
+        onPress: () =>
+          Dialog.alert(
+            title,
+            undefined,
+            [
+              ...snoozePresetActions.map((item) => ({
+                text: [item.title, item.subtitle].filter(Boolean).join(" · "),
+                onPress: () => handleMenuAction({ nativeEvent: { event: item.id } }),
+              })),
+              { text: gt`Cancel`, style: "cancel" },
+            ],
+            { cancelable: true },
+          ),
+      };
+    }
     const [label, icon] =
       id === "pin"
         ? ([gt({ context: "verb, thread action" })`Pin`, "pin"] as const)
@@ -2159,21 +2181,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       onPress: () => handleMenuAction({ nativeEvent: { event: id } }),
     };
   }
-  const primaryAction = swipeButton(buttons.primary);
-  const secondaryAction =
-    buttons.secondary === "snooze"
-      ? {
-          accessibilityLabel: gt`Choose when to snooze ${{ title: thread.title }}`,
-          icon: "clock" as const,
-          label: gt({ context: "verb, thread action" })`Snooze`,
-          menu: {
-            actions: snoozePresetActions,
-            onPressAction: handleMenuAction,
-            title: gt`Snooze until`,
-          },
-          onPress: () => undefined,
-        }
-      : swipeButton(buttons.secondary);
+  const primaryAction = swipeButton(buttons.primary ?? buttons.secondary);
+  const secondaryAction = buttons.primary === null ? null : swipeButton(buttons.secondary);
   const canUseMenu =
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
   const swipeAccessibilityHint =
@@ -2698,7 +2707,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           compactActions={variant !== "card"}
           containerStyle={swipeContainerStyle}
           enableTrackpadSwipe
-          fullSwipeAction="primary"
+          fullSwipeAction={buttons.primary === null ? "none" : "primary"}
           fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
           listAnimatesLayout
           onDelete={handleDelete}

@@ -208,11 +208,16 @@ export function resolveThreadListV2SwipeActions(input: {
   };
 }
 
-export const FULL_SWIPE_ACTIONS = ["settle", "pin", "copy-thread", "mark-unread"] as const;
-export const THREAD_SWIPE_ACTIONS = [...FULL_SWIPE_ACTIONS, "snooze"] as const;
+export const THREAD_SWIPE_ACTIONS = [
+  "settle",
+  "pin",
+  "copy-thread",
+  "mark-unread",
+  "snooze",
+] as const;
 
 export const ThreadSwipePreferences = Schema.Struct({
-  full: Schema.Literals(FULL_SWIPE_ACTIONS),
+  full: Schema.Literals(THREAD_SWIPE_ACTIONS),
   secondary: Schema.Literals(THREAD_SWIPE_ACTIONS),
 }).check(Schema.makeFilter(({ full, secondary }) => full !== secondary));
 export type ThreadSwipePreferences = typeof ThreadSwipePreferences.Type;
@@ -234,15 +239,15 @@ export function changeThreadSwipe(
   slot: keyof ThreadSwipePreferences,
   id: string,
 ): ThreadSwipePreferences {
-  if (slot === "full") {
-    const full = FULL_SWIPE_ACTIONS.find((action) => action === id);
-    if (full)
-      return { full, secondary: full === current.secondary ? current.full : current.secondary };
-  } else {
-    const secondary = THREAD_SWIPE_ACTIONS.find((action) => action === id);
-    if (secondary && secondary !== current.full) return { full: current.full, secondary };
+  const action = THREAD_SWIPE_ACTIONS.find((choice) => choice === id);
+  if (!action || current[slot] === action) return current;
+  if (slot === "secondary") {
+    return action === current.full ? current : { ...current, secondary: action };
   }
-  return current;
+  return {
+    full: action,
+    secondary: action === current.secondary ? current.full : current.secondary,
+  };
 }
 
 export function resolveThreadSwipeButtons(
@@ -255,6 +260,7 @@ export function resolveThreadSwipeButtons(
   if (defaults.primary === "unsnooze" || hasDefaultThreadSwipes(preferences)) return defaults;
   function resolve(id: ThreadSwipePreferences["full"]) {
     if (id === "settle") return defaults.primary;
+    if (id === "snooze") return defaults.secondary;
     if (!canOperate) return null;
     if (id === "pin") return pinningSupported ? (thread.pinnedAt == null ? "pin" : "unpin") : null;
     if (
@@ -264,11 +270,10 @@ export function resolveThreadSwipeButtons(
       return null;
     return id;
   }
-  // Native full swipe always commits the first button. Never promote the other action.
+  // A missing primary leaves the second button tap-only.
   return {
     primary: resolve(preferences.full),
-    secondary:
-      preferences.secondary === "snooze" ? defaults.secondary : resolve(preferences.secondary),
+    secondary: resolve(preferences.secondary),
   } as const;
 }
 

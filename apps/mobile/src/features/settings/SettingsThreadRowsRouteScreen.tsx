@@ -2,7 +2,6 @@ import {
   changeThreadSwipe,
   hasDefaultThreadSwipes,
   DEFAULT_THREAD_SWIPES,
-  FULL_SWIPE_ACTIONS,
   THREAD_SWIPE_ACTIONS,
 } from "@t3tools/client-runtime/state/thread-list";
 import { Menu } from "../../components/ui/Menu";
@@ -260,7 +259,7 @@ export function SettingsThreadRowsRouteScreen() {
     snooze: gt({ context: "verb, thread action" })`Snooze`,
   };
   const swipeRows = [
-    { slot: "full", title: gt`Full swipe`, choices: FULL_SWIPE_ACTIONS },
+    { slot: "full", title: gt`Full swipe`, choices: THREAD_SWIPE_ACTIONS },
     {
       slot: "secondary",
       title: gt`Second button`,

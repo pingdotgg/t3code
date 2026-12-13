@@ -4,7 +4,6 @@ import {
   changeThreadSwipe,
   hasDefaultThreadSwipes,
   DEFAULT_THREAD_SWIPES,
-  FULL_SWIPE_ACTIONS,
   THREAD_SWIPE_ACTIONS,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
@@ -197,7 +196,7 @@ export function ThreadRowsScreen() {
     snooze: m(msg({ context: "verb, thread action" })`Snooze`),
   };
   const swipeRows = [
-    { slot: "full", title: m(msg("Full swipe")), choices: FULL_SWIPE_ACTIONS },
+    { slot: "full", title: m(msg("Full swipe")), choices: THREAD_SWIPE_ACTIONS },
     {
       slot: "secondary",
       title: m(msg("Second button")),
