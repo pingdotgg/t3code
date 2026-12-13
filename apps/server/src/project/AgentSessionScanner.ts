@@ -542,7 +542,17 @@ const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 const CLAUDE_TITLE_PREAMBLE =
   /^(?:\s*(?:<(system-reminder|ide_opened_file|ide_selection)>[\s\S]*?<\/\1>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
 
+// Pi stores `/skill:name request` as the skill file in a `<skill>` block, then the request.
+// Same pattern as Pi's own parseSkillBlock.
+const PI_SKILL_BLOCK =
+  /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
+
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function piRequestText(text: string): string {
+  const skill = PI_SKILL_BLOCK.exec(text);
+  return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : text;
+}
 
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {
   const request = (
@@ -550,7 +560,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
       ? text.replace(CODEX_TITLE_PREAMBLE, "")
       : source === "claudeAgent"
         ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
-        : text
+        : piRequestText(text)
   ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n")[0] ?? "";
   if (line.length <= 100) return line.trim() || undefined;
