@@ -308,6 +308,27 @@ describe("followPreviewSessions", () => {
     expect(miniPlayerSource()).toBeUndefined();
   });
 
+  it("ends a side chat's float over its host chat when the side chat's tab closes", () => {
+    setup();
+    const sideChatRef = scopeThreadRef(ref.environmentId, ThreadId.make("side-chat-1"));
+    const stopHosting = hostRightPanel(sideChatRef, ref);
+    try {
+      usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab_own"));
+      followPreviewSessions(sideChatRef, previewState([]));
+      expect(miniPlayerSource()).toMatchObject({ tabId: "tab_own" });
+
+      usePreviewMiniPlayerStore
+        .getState()
+        .open(ref, browserMiniPlayerSource("tab_side", sideChatRef.threadId));
+      followPreviewSessions(sideChatRef, previewState([snapshot("tab_side")]));
+      expect(miniPlayerSource()).toMatchObject({ tabId: "tab_side" });
+      followPreviewSessions(sideChatRef, previewState([]));
+      expect(miniPlayerSource()).toBeUndefined();
+    } finally {
+      stopHosting();
+    }
+  });
+
   it("opens the person's tab from the shortcut while an agent's hidden tab is active", () => {
     const tabs = [snapshot("tab_a"), snapshot("tab_b"), snapshot("tab_agent", false)];
     const pick = (
