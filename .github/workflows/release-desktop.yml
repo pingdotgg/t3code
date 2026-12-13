@@ -13,6 +13,8 @@ on:
         required: false
       CSC_KEY_PASSWORD:
         required: false
+      FORK_MAC_SIGNING_PEM:
+        required: false
       APPLE_API_KEY:
         required: false
       APPLE_API_KEY_ID:
@@ -74,6 +76,10 @@ on:
         required: false
         default: false
         type: boolean
+      fork_mac_identity:
+        required: false
+        default: ""
+        type: string
       # Whether the JS bundle came from a pull request. This job holds the
       # signing secrets, so packaging then skips every step that runs the bundle.
       untrusted_bundle:
@@ -595,6 +601,13 @@ jobs:
           path: wsl-runtime
           github-token: ${{ github.token }}
 
+      - name: Import the fork's Mac signing identity
+        if: inputs.platform == 'mac' && inputs.fork_mac_identity != '' && !inputs.untrusted_bundle
+        uses: ./.github/actions/setup-fork-mac-signing
+        env:
+          FORK_MAC_SIGNING_PEM: ${{ secrets.FORK_MAC_SIGNING_PEM }}
+          IDENTITY: ${{ inputs.fork_mac_identity }}
+
       - name: Build desktop artifact
         shell: bash
         env:
@@ -661,6 +674,8 @@ jobs:
 
               echo "macOS signing enabled."
               args+=(--signed)
+            elif [[ -n "${T3CODE_FORK_MAC_IDENTITY:-}" ]]; then
+              echo "Signing with the fork's Mac release identity."
             else
               echo "macOS signing disabled (missing one or more Apple signing secrets)."
             fi
@@ -686,6 +701,13 @@ jobs:
           fi
 
           vp run dist:desktop:artifact "${args[@]}"
+
+      - name: Remove the fork signing keychain
+        if: always() && inputs.platform == 'mac' && inputs.fork_mac_identity != '' && !inputs.untrusted_bundle
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/fork-signing.keychain-db"
+          if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
 
       # The CLI was submitted without waiting so Apple reviews it while the
       # desktop builds. Notarization does not change the archive bytes, but
@@ -743,6 +765,8 @@ jobs:
       - name: Launch check
         if: inputs.launch_check
         shell: bash
+        env:
+          FORK_MAC_IDENTITY: ${{ inputs.fork_mac_identity }}
         run: |
           set -euo pipefail
           check=(node scripts/smoke-desktop-app.ts --artifacts-dir "$RUNNER_TEMP/desktop-launch-check")
@@ -754,6 +778,12 @@ jobs:
             hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$(ls "$GITHUB_WORKSPACE"/release/*.dmg)"
             trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
             app=$(ls -d "$mount"/*.app)
+            if [[ -n "$FORK_MAC_IDENTITY" ]]; then
+              requirement="identifier \"com.t3tools.t3code\" and certificate leaf = H\"$FORK_MAC_IDENTITY\""
+              unpacked="$RUNNER_TEMP/fork-update-zip"
+              ditto -x -k "$GITHUB_WORKSPACE"/release/*-arm64.zip "$unpacked"
+              codesign --verify --deep --strict -R="$requirement" "$app" "$unpacked"/*.app
+            fi
             executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
             "${check[@]}" --executable "$app/Contents/MacOS/$executable"
           else

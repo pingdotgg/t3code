@@ -110,8 +110,11 @@ jobs:
   mac:
     needs: bundle
     uses: ./.github/workflows/release-desktop.yml
+    secrets:
+      FORK_MAC_SIGNING_PEM: ${{ secrets.FORK_MAC_SIGNING_PEM }}
     with:
       label: macOS ARM64
+      fork_mac_identity: 83CDFB5C51170D4428CA5891AD197B351837C8D0
       runner: macos-26
       platform: mac
       target: dmg
@@ -182,7 +185,7 @@ jobs:
           rm -f builder-debug.yml builder-effective-config.yaml
           sha256sum ./* > SHA256SUMS
 
-      - name: Publish unsigned installers
+      - name: Publish fork installers
         run: |
           set -euo pipefail
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
@@ -192,7 +195,7 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           T3 Code $VERSION with the sidebar status strip and left-edge hover reveal (Settings > Appearance), built from $GITHUB_REF_NAME at $GITHUB_SHA.
 
-          Downloads: Mac Apple Silicon (.dmg or .zip) and Windows x64 (.exe, including the WSL runtime). Both builds are unsigned. From this release on, Settings > Fork (or the sidebar update button) downloads and installs newer releases and restarts the app; on Mac it replaces the app in /Applications and clears the quarantine flag. Chat data is stored separately. Checksums are in SHA256SUMS.
+          Download the app for Mac Apple Silicon (.dmg or .zip) or Windows x64 (.exe, including the WSL runtime). The Mac app is self-signed and hasn't been notarized by Apple. Windows builds are unsigned. Use Settings > Fork or the sidebar update button to install newer releases and restart the app. On Mac, the update replaces the app in /Applications and clears the quarantine flag. Chat data is stored separately. Checksums are in SHA256SUMS.
           EOF
           gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --draft --title "T3 Code $VERSION — Sidebar edition ($RELEASE_TAG)" --notes-file "$RUNNER_TEMP/release-notes.md"
           gh release upload "$RELEASE_TAG" release/*

@@ -2916,6 +2916,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac") {
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
+    const forkIdentity = yield* Config.String("T3CODE_FORK_MAC_IDENTITY").pipe(
+      Config.withDefault(""),
+    );
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
@@ -2964,6 +2967,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         },
       ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      ...(!signed && forkIdentity
+        ? {
+            identity: "-",
+            hardenedRuntime: false,
+            sign: path.join(repoRoot, "scripts/sign-fork-macos.ts"),
+          }
+        : {}),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,

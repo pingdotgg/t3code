@@ -1,0 +1,30 @@
+name: Set up Mac signing for the fork
+description: Import the pinned certificate and its non-exportable key into a temporary keychain.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        if [[ -z "${FORK_MAC_SIGNING_PEM:-}" ]]; then
+          echo "::error::Missing fork signing certificate and key." >&2
+          exit 1
+        fi
+        umask 077
+        pem=$(mktemp "$RUNNER_TEMP/fork-signing.XXXXXXXX")
+        trap 'rm -f "$pem"' EXIT
+        printf '%s\n' "$FORK_MAC_SIGNING_PEM" > "$pem"
+        unset FORK_MAC_SIGNING_PEM
+        fingerprint=$(/usr/bin/openssl x509 -in "$pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
+        if [[ "$fingerprint" != "$IDENTITY" ]]; then
+          echo "::error::The signing certificate does not match the fork's Mac release identity."
+          exit 1
+        fi
+        keychain="$RUNNER_TEMP/fork-signing.keychain-db"
+        password=$(openssl rand -hex 24)
+        security create-keychain -p "$password" "$keychain"
+        security unlock-keychain -p "$password" "$keychain"
+        security import "$pem" -f pemseq -x -k "$keychain" -P "$password" -T /usr/bin/codesign
+        security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+        echo "T3CODE_FORK_MAC_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+        echo "T3CODE_FORK_MAC_IDENTITY=$fingerprint" >> "$GITHUB_ENV"

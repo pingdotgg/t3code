@@ -130,6 +130,11 @@ or summary if it does nothing on mobile, and make sure it does not break the mob
 
 Releases are built by `.github/workflows/sidebar-release.yml`, which runs only on demand.
 
+Keep the same Mac signing identity across releases so Keychain remembers approvals. The
+`FORK_MAC_SIGNING_PEM` Actions secret holds the self-signed certificate and private key in PEM
+format. Its certificate's SHA-1 fingerprint must match `fork_mac_identity` in the workflow.
+Replacing the certificate means users will need to approve Keychain access again.
+
 The workflow stays enabled between releases. Its only trigger is a manual dispatch, so disabling it
 protects nothing and makes step 2 fail. If you find it disabled, run
 `gh workflow enable sidebar-release.yml -R Dylan-Grinboju/t3code` and leave it enabled. Do not
