@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Local socket ownership checks need lstat, an atomic rename, and a directory watch at the Node adapter boundary.
-// oxlint-disable effecttsgo/global-timers -- The socket server owns an unreferenced timer outside the Effect runtime.
 import { pipe } from "effect/Function";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -268,6 +267,7 @@ export async function startDesktopAppControlServer(input: {
   const checkSocket = async () => {
     await reclaim().catch(input.onReclaimError);
     if (!closed && input.platform === "darwin") {
+      // oxlint-disable-next-line effecttsgo/global-timers -- The socket poll needs unref() so it cannot keep Electron alive.
       pollTimer = setTimeout(checkSocket, MACOS_SOCKET_RECLAIM_INTERVAL_MS).unref();
     }
   };
