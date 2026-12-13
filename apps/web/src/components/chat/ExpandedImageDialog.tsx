@@ -203,7 +203,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     : source;
 
   const exitEdit = () => {
-    // Commit saving: false before focusing so the draw button is enabled in the DOM.
+    // Commit the exit before focusing so the hidden header and its draw button show again.
     flushSync(() => {
       setEditing(false);
       setEditStatus({ dirty: false, saving: false });
@@ -230,7 +230,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       event.stopPropagation();
       return;
     }
-    if (preview.images.length <= 1) return;
+    if (imageCount <= 1) return;
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       event.stopPropagation();
@@ -318,7 +318,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             </Button>
           </div>
         )}
-        {preview.images.length > 1 && (
+        {imageCount > 1 && (
           <Button
             type="button"
             size="icon"
@@ -333,7 +333,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         )}
         <MediaActions source={actionsSource} showTooltip={false}>
           <div className="relative isolate z-10 flex max-h-full max-w-[var(--media-width)] flex-col items-center">
-            {/* Drawing hides the header; the floating drawing toolbar takes its place. */}
             <div
               className={cn(
                 "mb-2 flex w-full min-w-[min(14rem,var(--media-width))] items-center gap-2 contain-inline-size",
@@ -346,7 +345,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 aria-atomic="true"
               >
                 {item.name}
-                {preview.images.length > 1 ? ` (${index + 1}/${preview.images.length})` : ""}
+                {imageCount > 1 ? ` (${index + 1}/${imageCount})` : ""}
               </span>
               {accessibilityDetails && item.source ? (
                 <SharedTooltipTrigger
@@ -354,7 +353,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                     <Button
                       aria-label={contentsLabel}
                       aria-pressed={showingAccessibilityDetails}
-                      disabled={editing}
                       onClick={() =>
                         setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                       }
@@ -378,8 +376,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   source={actionsSource}
                   disabled={
                     (item.src === null && actionsSource.asset === undefined) ||
-                    (!isVideo && failedImageSrc === item.src) ||
-                    editing
+                    (!isVideo && failedImageSrc === item.src)
                   }
                   onAttach={onAttachFile}
                 />
@@ -395,9 +392,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                     <Button
                       ref={editButtonRef}
                       aria-label={gt`Draw on image`}
-                      disabled={
-                        showingAccessibilityDetails || imageUnavailable || editStatus.saving
-                      }
+                      disabled={showingAccessibilityDetails || imageUnavailable}
                       onClick={() => setEditing(true)}
                       size="icon"
                       variant="media-close"
@@ -466,7 +461,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             )}
           </div>
         </MediaActions>
-        {preview.images.length > 1 && (
+        {imageCount > 1 && (
           <Button
             type="button"
             size="icon"
