@@ -305,7 +305,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private var liveReply: Bool {
-        !isCached && (filter.activeRun != nil || items.last?.isStreaming == true) && bottom > -list.contentInset.top + 1
+        // A touch can precede the first line that makes the reply scroll.
+        !isCached && !rows.isEmpty && (filter.activeRun != nil || items.last?.isStreaming == true)
     }
 
     fileprivate func holdReply(at point: CGPoint) {
