@@ -23,12 +23,18 @@ export function changeRequestReferenceAutolinker(
 }
 
 /**
- * Forges link uploads root-relative, as GitCafe's `/api/attachments/<id>`. In a change request
- * body that always means the forge's origin, never a path on the machine rendering it.
+ * GitLab writes project uploads with a leading slash even though they belong to the project.
+ * Other root-relative paths, such as GitCafe's `/api/attachments/<id>`, belong to the origin.
  */
 export function resolveChangeRequestMediaUrl(url: string, changeRequestUrl: string): string {
   if (!/^\/(?![/\\])/u.test(url)) return url;
   try {
+    if (url.startsWith("/uploads/")) {
+      const request = sourceControlClients.parseChangeRequestUrl(changeRequestUrl);
+      if (request?.definition.kind === "gitlab") {
+        return new URL(url.slice(1), `${request.link.repositoryUrl}/`).href;
+      }
+    }
     return new URL(url, changeRequestUrl).href;
   } catch {
     return url;

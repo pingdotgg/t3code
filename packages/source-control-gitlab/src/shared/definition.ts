@@ -29,6 +29,18 @@ const ISSUE_PATH =
 // Every GitLab page inside a project sits below its first `/-/`.
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/-\//u;
 
+export function gitLabUpload(url: URL) {
+  if (url.protocol !== "https:" || url.username || url.password) return null;
+  const match =
+    /^\/([\w.-]+(?:\/[\w.-]+)+)\/uploads\/([a-f0-9]{32})\/([\w.-]+\.(?:png|jpe?g|gif|webp))$/iu.exec(
+      url.pathname,
+    );
+  if (!match) return null;
+  const [, repository, secret, fileName] = match;
+  if (!repository || !secret || !fileName) return null;
+  return { repository, secret, fileName, fetchUrl: `${url.origin}${url.pathname}` };
+}
+
 const KIND = SourceControlProviderKind.make("gitlab");
 
 // GitLab.com also serves SSH on port 443 from this host but names every project on `gitlab.com`.
@@ -67,6 +79,7 @@ export const definition = defineSourceControl({
     plural: "merge requests",
   },
   repositoryPathHint: "group/project",
+  mediaUrl: gitLabUpload,
   publicHost: "gitlab.com",
   publishDescription: "gitlab.com",
   publishHost: () => "gitlab.com",

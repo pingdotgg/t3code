@@ -154,7 +154,7 @@ export function pullRequestMarkdownExtensions(
   if (extensions === undefined) {
     extensions = {
       changeRequest: {
-        repositoryUrl,
+        url: changeRequest.url,
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
       githubEmoji: changeRequest.provider === "github",

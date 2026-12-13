@@ -23,6 +23,7 @@ import type * as SourceControlProvider from "./SourceControlProvider.ts";
 import type * as SourceControlRateLimit from "./SourceControlRateLimit.ts";
 
 export interface SourceControlMediaRequest {
+  readonly cwd?: string;
   /** A `fetchUrl` this host's definition returned from `mediaUrl`. */
   readonly url: string;
   /** Request headers to forward, such as `range`. */
