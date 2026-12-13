@@ -1,10 +1,13 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
+  mcpAppFromToolItem,
   readToolOutputImage,
   toolOutputImageBlocks,
 } from "@t3tools/shared/toolOutput";
+import { MAX_ON_DEMAND_BYTES } from "./WireProjection.ts";
 
 const IMAGE_MIME_KEYS = ["mimeType", "mime_type", "media_type", "type"] as const;
 const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);
@@ -102,6 +105,28 @@ function strip(
   return next ?? record;
 }
 
+/**
+ * An MCP app item stores its `CallToolResult` beside the app reference, and the app is sent that
+ * result when it fits the detail projection; a larger one is sent without image data.
+ */
+function servedOutput(item: {
+  readonly toolName: string | null;
+  readonly output: object;
+}): unknown {
+  const { output } = item;
+  if (!(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) return output;
+  if (mcpAppFromToolItem(item) === undefined) return output;
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(output.result);
+  } catch {
+    return output;
+  }
+  return json !== undefined && Buffer.byteLength(json, "utf8") <= MAX_ON_DEMAND_BYTES
+    ? output.result
+    : output;
+}
+
 /** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.
  * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools. */
 export function stripUnservedToolOutputImageBytes(
@@ -111,6 +136,11 @@ export function stripUnservedToolOutputImageBytes(
     return item;
   }
   const served = viewedImagePreviewPath(item.viewedImagePath) === undefined ? undefined : [];
-  const output = strip(item.output, undefined, { output: item.output, served }, 0);
+  const output = strip(
+    item.output,
+    undefined,
+    { output: servedOutput({ toolName: item.toolName, output: item.output }), served },
+    0,
+  );
   return output === item.output ? item : { ...item, output };
 }
