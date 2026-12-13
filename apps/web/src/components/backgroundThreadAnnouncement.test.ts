@@ -4,10 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   type BackgroundThreadMemory,
   type BackgroundThreadSnapshot,
-  type InitialTitleFailureMemory,
   nextBackgroundThreadAnnouncement,
-  nextInitialTitleFailures,
-  resolveInitialTitleFailure,
 } from "./backgroundThreadAnnouncement";
 
 const firstRun = RunId.make("run-1");
@@ -101,52 +98,5 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
-  });
-});
-
-describe("nextInitialTitleFailures", () => {
-  const failed = (requestId: string, message?: string) => ({
-    initialTitleFailure: { requestId, message },
-  });
-
-  it("reports a new initial failure once and stays quiet for a pre-existing one", () => {
-    let memory: InitialTitleFailureMemory = new Map();
-    const frames = [
-      [login(failed("req-old", "model unavailable"))],
-      [login(failed("req-old", "model unavailable"))],
-      [login(failed("req-new", "model unavailable"))],
-      [login(failed("req-new", "model unavailable"))],
-      [login()],
-      [login(failed("req-newer", "quota exhausted"))],
-    ];
-    const reported: Array<string | undefined> = [];
-    for (const threads of frames) {
-      const next = nextInitialTitleFailures(memory, threads);
-      memory = next.memory;
-      reported.push(...next.failures.map((failure) => failure.message));
-    }
-    expect(reported).toEqual(["model unavailable", "quota exhausted"]);
-  });
-
-  it("only resolves failed initial outcomes", () => {
-    const source = (lastTitleRegeneration: unknown) =>
-      ({ source: { lastTitleRegeneration } }) as Parameters<typeof resolveInitialTitleFailure>[0];
-    expect(
-      resolveInitialTitleFailure(
-        source({ status: "failed", kind: "initial", requestId: "req-1", message: "nope" }),
-      ),
-    ).toEqual({ requestId: "req-1", message: "nope" });
-    expect(
-      resolveInitialTitleFailure(
-        source({ status: "failed", kind: "regenerate", requestId: "req-2", message: "nope" }),
-      ),
-    ).toBeNull();
-    expect(
-      resolveInitialTitleFailure(
-        source({ status: "renamed", kind: "initial", requestId: "req-3" }),
-      ),
-    ).toBeNull();
-    expect(resolveInitialTitleFailure(source(null))).toBeNull();
-    expect(resolveInitialTitleFailure(source(undefined))).toBeNull();
   });
 });

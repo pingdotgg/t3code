@@ -520,6 +520,7 @@ describe("ThreadTitleRegenerationService", () => {
           assert.notInclude(call?.forkSource?.history, "Rolled back attempt");
           const fork = yield* threads.getThreadRecords(forkThreadId, []);
           assert.equal(fork.thread.title, "Generated title");
+          assert.isNotOk(fork.thread.lastTitleRegeneration);
         }).pipe(Effect.provide(harness.layer));
       }),
   );
@@ -559,7 +560,6 @@ describe("ThreadTitleRegenerationService", () => {
         assert.deepInclude(projection.thread.lastTitleRegeneration, {
           requestId,
           status: "failed",
-          kind: "regenerate",
           message: "model unavailable",
         });
       }).pipe(Effect.provide(harness.layer));
@@ -615,7 +615,6 @@ describe("ThreadTitleRegenerationService", () => {
         assert.deepInclude(projection.thread.lastTitleRegeneration, {
           requestId,
           status: "failed",
-          kind: "initial",
           message: "model unavailable",
         });
       }).pipe(Effect.provide(harness.layer));

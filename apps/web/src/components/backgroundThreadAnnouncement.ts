@@ -1,8 +1,4 @@
-import type {
-  OrchestrationV2RunStatus,
-  OrchestrationV2ThreadShell,
-  RunId,
-} from "@t3tools/contracts";
+import type { OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
@@ -29,10 +25,6 @@ export interface BackgroundThreadSnapshot {
   readonly activeRunId: RunId | null;
   /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
   readonly snoozed: boolean;
-  readonly initialTitleFailure?: {
-    readonly requestId: string;
-    readonly message: string | undefined;
-  } | null;
 }
 
 /** The request and its id come from the same source, so a subagent's request never takes the parent's id. */
@@ -50,15 +42,6 @@ export function resolveBackgroundThreadRequest(
   if (thread.hasPendingUserInput) return { request: "input", requestId: ownRequestId };
   if (thread.pendingSubagentRequest === "user_input") return { request: "input", requestId: null };
   return { request: null, requestId: null };
-}
-
-/** Manual regeneration reports through its own waiter; only initial failures surface here. */
-export function resolveInitialTitleFailure(thread: {
-  readonly source: Pick<OrchestrationV2ThreadShell, "lastTitleRegeneration">;
-}): { readonly requestId: string; readonly message: string | undefined } | null {
-  const last = thread.source.lastTitleRegeneration;
-  if (last == null || last.status !== "failed" || last.kind !== "initial") return null;
-  return { requestId: last.requestId, message: last.message };
 }
 
 /** Suppresses Done announcements for stopped runs, awaited background work, and monitor wakes. */
@@ -135,40 +118,4 @@ export function nextBackgroundThreadAnnouncement(
     memory,
     announcement: announcements.length === 0 ? null : announcements.join(". "),
   };
-}
-
-export type InitialTitleFailureMemory = ReadonlyMap<string, string>;
-
-export interface InitialTitleFailure {
-  readonly title: string;
-  readonly message: string | undefined;
-}
-
-/**
- * First sightings establish a silent baseline, matching the run announcements
- * above, so a failure that predates this session is not toasted on load.
- */
-export function nextInitialTitleFailures(
-  previous: InitialTitleFailureMemory,
-  threads: ReadonlyArray<
-    Pick<BackgroundThreadSnapshot, "key" | "title" | "initialTitleFailure">
-  >,
-): {
-  readonly memory: InitialTitleFailureMemory;
-  readonly failures: ReadonlyArray<InitialTitleFailure>;
-} {
-  const memory = new Map<string, string>();
-  const failures: InitialTitleFailure[] = [];
-  for (const thread of threads) {
-    const failure = thread.initialTitleFailure ?? null;
-    memory.set(thread.key, failure?.requestId ?? "");
-    if (
-      failure !== null &&
-      previous.get(thread.key) !== undefined &&
-      previous.get(thread.key) !== failure.requestId
-    ) {
-      failures.push({ title: thread.title, message: failure.message });
-    }
-  }
-  return { memory, failures };
 }
