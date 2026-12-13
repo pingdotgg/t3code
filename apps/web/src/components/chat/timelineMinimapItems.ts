@@ -23,7 +23,7 @@ export interface TimelineMinimapItem {
   readonly assistantText: string | null;
 }
 
-export function deriveTimelineMinimapItems(
+function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
 ): TimelineMinimapItem[] {
   const items: TimelineMinimapItem[] = [];
@@ -43,6 +43,20 @@ export function deriveTimelineMinimapItems(
   return items;
 }
 
+export function createTimelineMinimapItemsProjector() {
+  let previous: TimelineMinimapItem[] = [];
+  return (rows: ReadonlyArray<MessagesTimelineRow>) => {
+    const next = deriveTimelineMinimapItems(rows);
+    const same = (item: TimelineMinimapItem, index: number) =>
+      item.id === previous[index]?.id &&
+      item.rowIndex === previous[index].rowIndex &&
+      item.userText === previous[index].userText &&
+      item.assistantText === previous[index].assistantText;
+    if (next.length !== previous.length || !next.every(same)) previous = next;
+    return previous;
+  };
+}
+
 function resolveFinalAssistantTextForTurn(
   rows: ReadonlyArray<MessagesTimelineRow>,
   userRowIndex: number,
@@ -57,7 +71,9 @@ function resolveFinalAssistantTextForTurn(
       break;
     }
     if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
-      finalAssistantText = row.message.text;
+      // Only the tooltip's excerpt is kept, so text streamed past it leaves the item unchanged.
+      const text = row.message.text;
+      finalAssistantText = text.slice(0, splitsSurrogatePair(text, 1_500) ? 1_499 : 1_500);
     }
   }
   return finalAssistantText;
