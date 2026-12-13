@@ -259,7 +259,7 @@ function updateLockKey(capabilities: ProviderMaintenanceCapabilities): string | 
   return capabilities.update?.lockKey ?? capabilities.managedUpdate?.lockKey ?? null;
 }
 
-function installationTargetKey(
+export function installationTargetKey(
   provider: ProviderDriverKind,
   capabilities: ProviderMaintenanceCapabilities,
 ): string | null {

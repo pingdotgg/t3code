@@ -360,6 +360,7 @@ describe("providerMaintenanceRunner", () => {
       } satisfies ServerProvider;
       const { registry } = yield* makeRegistry([
         candidate,
+        { ...candidate, instanceId: ProviderInstanceId.make("native_work") },
         { ...baseProvider, versionAdvisory: { ...candidate.versionAdvisory, canUpdate: false } },
         { ...baseOpenCodeProvider, enabled: false, versionAdvisory: candidate.versionAdvisory },
         {
@@ -423,6 +424,7 @@ describe("providerMaintenanceRunner", () => {
       yield* sweep;
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
+      assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -433,7 +435,7 @@ describe("providerMaintenanceRunner", () => {
           layerLatestVersionHttpClient("1.0.0"),
           layerMockSpawner((command) => {
             installed.push(command);
-            return { stdout: "updated" };
+            return { exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)) };
           }),
         ),
       ),

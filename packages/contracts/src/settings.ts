@@ -2423,7 +2423,8 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
 export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<AuthEnvironmentScope> {
-  let changesProviders = patch.removeProjectMcpServer !== undefined;
+  let changesProviders =
+    patch.removeProjectMcpServer !== undefined || patch.autoUpdateProviders !== undefined;
   let changesSettings = false;
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {

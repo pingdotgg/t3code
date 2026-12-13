@@ -587,6 +587,7 @@ export function EnvironmentProviderSettings({
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
@@ -1126,6 +1127,7 @@ export function EnvironmentProviderSettings({
                 disabled={
                   readOnly ||
                   !canWriteSettings ||
+                  !canManageProviders ||
                   (!settings.enableProviderUpdateChecks && !settings.autoUpdateProviders)
                 }
                 onCheckedChange={(checked) =>

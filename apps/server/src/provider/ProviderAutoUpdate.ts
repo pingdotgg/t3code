@@ -25,11 +25,8 @@ const isAutoUpdateCandidate = (provider: ServerProvider): boolean =>
   provider.updateState?.status !== "queued" &&
   provider.updateState?.status !== "running";
 
-const attemptKey = (provider: ServerProvider) =>
-  `${provider.instanceId}\0${provider.versionAdvisory?.latestVersion ?? ""}`;
-
 /**
- * Updates each eligible instance once per latest version, so a failure stays on its card until a
+ * Updates each eligible installation once per latest version, so a failure stays on its card until a
  * newer release appears or the server restarts. Stops as soon as a run starts or the setting turns off.
  */
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (attempted: Set<string>) {
@@ -54,12 +51,22 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (attempted:
       ),
     ),
   );
+  const visited = new Set<string>();
   while (yield* canStart) {
     // Re-read each time: an update also refreshes siblings that share its installation.
     const next = (yield* registry.getProviders).find(
-      (provider) => isAutoUpdateCandidate(provider) && !attempted.has(attemptKey(provider)),
+      (provider) => isAutoUpdateCandidate(provider) && !visited.has(provider.instanceId),
     );
     if (next === undefined) return;
+    visited.add(next.instanceId);
+    const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
+      next.instanceId,
+      next.driver,
+    );
+    const installation = ProviderMaintenanceRunner.installationTargetKey(next.driver, capabilities);
+    if (installation === null) continue;
+    const key = `${installation}\0${next.versionAdvisory?.latestVersion}`;
+    if (attempted.has(key)) continue;
     let deferred = false;
     yield* Effect.logInfo("auto-updating provider", {
       provider: next.driver,
@@ -87,7 +94,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (attempted:
         ),
       );
     if (deferred) return;
-    attempted.add(attemptKey(next));
+    attempted.add(key);
   }
 });
 
