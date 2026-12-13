@@ -122,6 +122,41 @@ export class WebExtension extends Context.Service<WebExtension, WebExtensionApi>
   "@t3tools/browser-extension/background/WebExtension",
 ) {}
 
+/** Who sent a `runtime` message: a script this extension put in a tab names that tab. */
+export interface MessageSender {
+  readonly id?: string;
+  readonly tab?: { readonly id?: number };
+}
+
+export type PageMessageEvent = BrowserEvent<[message: unknown, sender: MessageSender]>;
+
+/** What the scripts this extension puts in pages send it. */
+export class PageMessages extends Context.Service<PageMessages, PageMessageEvent>()(
+  "@t3tools/browser-extension/background/WebExtension/PageMessages",
+) {}
+
+/**
+ * Holds what an event fires until something listens. A message that wakes the worker is
+ * delivered once, to a listener added while its entry module loads, before any layer is built.
+ */
+export const buffered = <Args extends ReadonlyArray<unknown>>(
+  event: BrowserEvent<Args>,
+): BrowserEvent<Args> => {
+  const early: Array<Args> = [];
+  const listeners = new Set<(...args: Args) => void>();
+  event.addListener((...args) => {
+    if (listeners.size === 0) early.push(args);
+    for (const listener of listeners) listener(...args);
+  });
+  return {
+    addListener: (listener) => {
+      listeners.add(listener);
+      for (const args of early.splice(0)) listener(...args);
+    },
+    removeListener: (listener) => void listeners.delete(listener),
+  };
+};
+
 export class WebExtensionError extends Schema.TaggedError<WebExtensionError>()(
   "WebExtensionError",
   { api: Schema.String, message: Schema.String, cause: Schema.Defect() },

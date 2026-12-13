@@ -173,6 +173,7 @@ const layerPopup = PopupRpcs.toLayer(
       DecideOrigin: ({ approvalId, decision }) => automation.decide(approvalId, decision),
       FocusAgentTab: ({ tabId }) => automation.focusTab(tabId),
       CloseAgentTab: ({ tabId }) => automation.closeTab(tabId),
+      TakeBackAgentTab: ({ tabId }) => automation.takeBack(tabId),
     };
   }),
 );

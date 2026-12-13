@@ -150,6 +150,8 @@ interface PendingRequest {
   readonly queue: ClientConnection["queue"];
   readonly deferred: Deferred.Deferred<unknown, PreviewAutomationError>;
   readonly context: PreviewAutomationRequestErrorContext;
+  /** The host words its own refusals for the agent: the server's browser, or the user's. */
+  readonly showsReason: boolean;
 }
 
 /** A lease belongs to this exact connectionId/queue; replacing the host invalidates it. */
@@ -321,7 +323,7 @@ const truncateReason = (reason: string): string => {
 const decodeTimeoutDetail = Schema.decodeUnknownOption(PreviewAutomationTimeoutDetail);
 
 const classifyResponseError = (
-  context: PreviewAutomationRequestErrorContext,
+  { context, showsReason }: PendingRequest,
   error: NonNullable<PreviewAutomationResponse["error"]>,
 ): PreviewAutomationError => {
   const remoteDiagnostics = {
@@ -458,9 +460,7 @@ const classifyResponseError = (
       return new PreviewAutomationExecutionError({
         ...context,
         ...remoteDiagnostics,
-        ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
-          ? { reason: truncateReason(error.message) }
-          : {}),
+        ...(showsReason ? { reason: truncateReason(error.message) } : {}),
       });
   }
 };
@@ -694,7 +694,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       yield* Deferred.fail(
         pending.deferred,
         response.error
-          ? classifyResponseError(pending.context, response.error)
+          ? classifyResponseError(pending, response.error)
           : new PreviewAutomationMalformedResponseError(pending.context),
       );
     }
@@ -766,7 +766,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         ...selectorDiagnostics,
       };
       const pending = new Map(current.pending);
-      pending.set(requestId, { queue: connection.queue, deferred, context });
+      pending.set(requestId, {
+        queue: connection.queue,
+        deferred,
+        context,
+        showsReason:
+          connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID ||
+          connection.external !== undefined,
+      });
       return [
         { connection, requestId, requestContext: context, requestSequence },
         { ...current, assignments, pending, requestSequence: current.requestSequence + 1 },

@@ -8,6 +8,7 @@ import {
   PreviewAutomationHoverInput,
   PreviewAutomationNavigateInput,
   PreviewAutomationOpenInput,
+  type PreviewAutomationOperation,
   PreviewAutomationPressInput,
   type PreviewAutomationRequest,
   PreviewAutomationScrollInput,
@@ -54,7 +55,8 @@ import {
   privateNetworkRules,
   protectedTabIds,
 } from "./PagePolicy.ts";
-import { call, listen, type ResponseDetails, WebExtension } from "./WebExtension.ts";
+import { HUD_TAKE_BACK, type HudCommand, pageHud } from "./pageHud.ts";
+import { call, listen, PageMessages, type ResponseDetails, WebExtension } from "./WebExtension.ts";
 import {
   type AgentTab,
   type PairedEnvironment,
@@ -89,6 +91,36 @@ const inputs = {
   waitFor: decodeInput(PreviewAutomationWaitForInput),
   setColorScheme: decodeInput(PreviewAutomationSetColorSchemeInput),
   dialog: decodeInput(PreviewAutomationDialogInput),
+};
+
+const TAKEN_BACK = "The user took this tab back. Open a new tab if you still need one.";
+
+const decodeTakeBack = Schema.decodeUnknownOption(
+  Schema.Struct({ type: Schema.Literal(HUD_TAKE_BACK), nonce: Schema.String }),
+);
+
+const ACTIVITIES: Partial<Record<PreviewAutomationOperation, string>> = {
+  navigate: "Opening a page",
+  snapshot: "Reading the page",
+  click: "Clicking",
+  hover: "Pointing",
+  type: "Typing",
+  press: "Pressing a key",
+  scroll: "Scrolling",
+  select: "Choosing an option",
+  evaluate: "Running a script",
+  waitFor: "Waiting for the page",
+};
+
+/** What the tab's badge says the agent is doing, with the name of what it clicks if it gave one. */
+const activityOf = (request: PreviewAutomationRequest) => {
+  const activity = ACTIVITIES[request.operation];
+  const locator = (request.input as { readonly locator?: unknown } | null)?.locator;
+  const name =
+    request.operation === "click" && typeof locator === "string"
+      ? /(?:\[name=|^text\s*=\s*)["']?([^"'\]]+)/.exec(locator)?.[1]
+      : undefined;
+  return name === undefined ? activity : `${activity} “${name.slice(0, 40)}”`;
 };
 
 const tabNotFound = (message: string) =>
@@ -148,6 +180,8 @@ export class Automation extends Context.Service<
     ) => Effect.Effect<void>;
     readonly focusTab: (tabId: string) => Effect.Effect<void>;
     readonly closeTab: (tabId: string) => Effect.Effect<void>;
+    /** Ends the agent's control of a tab, which stays open as the user's own. */
+    readonly takeBack: (tabId: string) => Effect.Effect<void>;
     /** Closes every tab an environment's agents opened. */
     readonly closeEnvironment: (environmentId: EnvironmentId) => Effect.Effect<void>;
   }
@@ -160,6 +194,8 @@ export const layer = Layer.effect(
     const state = yield* WorkerState;
     const engine = yield* PageEngine;
     const random = yield* SecureRandom.SecureRandom;
+    const pageMessages = yield* PageMessages;
+    const scope = yield* Effect.scope;
     /** Requests waiting on an answer. An approval outlives them, so a retry finds the answer. */
     const waiting = new Map<string, Deferred.Deferred<ExternalBrowserOriginDecision>>();
 
@@ -209,10 +245,88 @@ export const layer = Layer.effect(
         if (listener !== undefined) api.webRequest?.onResponseStarted.removeListener(listener);
       });
 
+    /** What each tab's agent is doing now, for its badge. */
+    const activities = new Map<string, string>();
+    /** Tabs the user took back, so their agent hears why they are gone. */
+    const takenBack = new Set<string>();
+    /** Ends what is still running in a tab once the user takes it back. */
+    const leaving = new Map<string, Deferred.Deferred<never, AutomationFailure>>();
+    const leavingOf = (tabId: string) => {
+      const known = leaving.get(tabId) ?? Deferred.makeUnsafe<never, AutomationFailure>();
+      leaving.set(tabId, known);
+      return known;
+    };
+
+    // A page that has loaded runs this at once, and only such a page has a badge. One still
+    // loading would hold the call until it has, so nothing waits on it for long.
+    const hud = (browserTabId: number, command: HudCommand) =>
+      call("scripting.executeScript", () =>
+        api.scripting.executeScript({
+          target: { tabId: browserTabId },
+          world: "ISOLATED",
+          func: pageHud as (...args: Array<never>) => unknown,
+          args: [command, HUD_TAKE_BACK],
+        }),
+      ).pipe(
+        Effect.ignore,
+        Effect.timeoutOrElse({ duration: "300 millis", orElse: () => Effect.void }),
+      );
+
+    // Untraced: drawn twice for every request. Never waited on, so no request is slower for it.
+    const drawHud = Effect.fnUntraced(function* (tabId: string) {
+      const current = yield* state.get;
+      const tab = current.tabs.find((candidate) => candidate.tabId === tabId);
+      const environment = current.environments.find(
+        (paired) => paired.environmentId === tab?.environmentId,
+      );
+      if (tab === undefined || environment === undefined) return;
+      const activity = activities.get(tabId);
+      yield* hud(tab.browserTabId, {
+        kind: "show",
+        state: {
+          owner: "agent",
+          environmentLabel: environment.label,
+          ...(activity === undefined ? {} : { activity }),
+        },
+        nonce: tab.hudNonce,
+      }).pipe(Effect.forkIn(scope, { startImmediately: true }));
+    });
+
+    /** Runs with the badge out of the picture and of the pointer's way: no agent meets it. */
+    const unseen = <A, E>(browserTabId: number, effect: Effect.Effect<A, E>) =>
+      hud(browserTabId, { kind: "hide", hidden: true }).pipe(
+        Effect.andThen(effect),
+        Effect.ensuring(hud(browserTabId, { kind: "hide", hidden: false })),
+      );
+
+    /** Runs a request in its tab for as long as the tab is the agent's, and says so there. */
+    // Untraced: a step of a request that has its own span.
+    const working = Effect.fnUntraced(function* <A>(
+      { tabId }: AgentTab,
+      request: PreviewAutomationRequest,
+      effect: Effect.Effect<A, AutomationFailure>,
+    ) {
+      const held = Effect.raceFirst(effect, Deferred.await(leavingOf(tabId)));
+      const activity = activityOf(request);
+      if (activity === undefined) return yield* held;
+      activities.set(tabId, activity);
+      yield* drawHud(tabId);
+      return yield* held.pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            activities.delete(tabId);
+            return drawHud(tabId);
+          }),
+        ),
+      );
+    });
+
     const forget: (tabId: string) => Effect.Effect<void> = Effect.fn("Automation.forget")(
       function* (tabId) {
         const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
         if (tab === undefined) return;
+        activities.delete(tabId);
+        leaving.delete(tabId);
         yield* state.update((current) => withoutTab(current, tabId));
         yield* engine.release(tab.browserTabId);
         yield* unwatch(tab.browserTabId);
@@ -264,9 +378,11 @@ export const layer = Layer.effect(
 
     // Tabs the browser closed while the worker was stopped are found here, on waking. The
     // records are of this run of the browser only, so an id that exists is still that tab.
-    yield* Effect.forEach((yield* state.get).tabs, (tab) => Effect.ignore(browserTab(tab)), {
-      discard: true,
-    });
+    yield* Effect.forEach(
+      (yield* state.get).tabs,
+      (tab) => browserTab(tab).pipe(Effect.andThen(drawHud(tab.tabId)), Effect.ignore),
+      { discard: true },
+    );
     // The rules outlive the worker and its listeners do not, so the tabs they name are
     // watched again. What such a tab loaded while the worker was stopped went unseen.
     const stillProtected = yield* call("declarativeNetRequest.getSessionRules", async () =>
@@ -304,6 +420,13 @@ export const layer = Layer.effect(
                     title: tab.title ?? null,
                     ...(tab.favIconUrl === undefined ? {} : { favicon: tab.favIconUrl }),
                   },
+            ).pipe(
+              // Each page the tab loads starts without the badge.
+              Effect.andThen(change.status === "complete" ? state.get : Effect.succeed(null)),
+              Effect.flatMap((current) => {
+                const loaded = current?.tabs.find((known) => known.browserTabId === browserTabId);
+                return loaded === undefined ? Effect.void : drawHud(loaded.tabId);
+              }),
             ),
       ),
       Effect.forkScoped,
@@ -532,6 +655,7 @@ export const layer = Layer.effect(
         );
       }
       const tab = current.tabs.find((candidate) => candidate.tabId === request.tabId);
+      if (takenBack.has(request.tabId)) return yield* executionFailure(TAKEN_BACK);
       if (tab === undefined || tab.environmentId !== environment.environmentId) {
         return yield* tabNotFound(`This browser has no tab ${request.tabId}.`);
       }
@@ -644,6 +768,7 @@ export const layer = Layer.effect(
             title: null,
             active: created.active,
             usedAtMs: yield* Clock.currentTimeMillis,
+            hudNonce: yield* random.uuidV4(),
           };
           yield* state.update((current) => ({ ...current, tabs: [...current.tabs, opened] }));
           return opened;
@@ -670,6 +795,33 @@ export const layer = Layer.effect(
       yield* call("tabs.remove", () => api.tabs.remove(tab.browserTabId)).pipe(Effect.ignore);
       yield* forget(tabId);
     });
+
+    const takeBack = Effect.fn("Automation.takeBack")(function* (tabId: string) {
+      const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
+      if (tab === undefined) return;
+      const left = leavingOf(tabId);
+      takenBack.add(tabId);
+      yield* forget(tabId);
+      yield* Deferred.fail(left, executionFailure(TAKEN_BACK));
+      yield* hud(tab.browserTabId, { kind: "remove" });
+    });
+
+    // Only the badge this worker drew in that very tab knows the tab's nonce, and the browser
+    // names the tab a message came from, so no page can take a tab back or name another's.
+    yield* listen(pageMessages).pipe(
+      Stream.runForEach(([message, sender]) => {
+        const asked = decodeTakeBack(message);
+        if (sender.id !== api.runtime.id || Option.isNone(asked)) return Effect.void;
+        return Effect.flatMap(state.get, (current) => {
+          const tab = current.tabs.find(
+            (candidate) =>
+              candidate.browserTabId === sender.tab?.id && candidate.hudNonce === asked.value.nonce,
+          );
+          return tab === undefined ? Effect.void : takeBack(tab.tabId);
+        });
+      }),
+      Effect.forkScoped,
+    );
 
     /** An element's centre, waiting as a person would for a page that is still drawing it. */
     const locate = (page: PageTarget, target: ElementTarget, timeoutMs: number | undefined) =>
@@ -731,31 +883,34 @@ export const layer = Layer.effect(
               // A capture that cannot be taken, as in a browser that captures only what its
               // window shows, leaves the picture out; what was read of the page still answers.
               screenshot: wantsPixels
-                ? yield* engine
-                    .screenshot(page, read)
-                    .pipe(Effect.orElseSucceed((): { width: number; height: number } => size))
+                ? yield* unseen(browserTabId, engine.screenshot(page, read)).pipe(
+                    Effect.orElseSucceed((): { width: number; height: number } => size),
+                  )
                 : size,
             },
           };
         }
         case "click": {
           const input = yield* inputs.click(request.input);
-          yield* engine.pointer(page, {
-            action: "click",
-            ...(yield* point(page, input)),
-            button: input.button ?? "left",
-            clickCount: input.clickCount ?? 1,
-          });
+          const at = yield* point(page, input);
+          yield* unseen(
+            browserTabId,
+            engine.pointer(page, {
+              action: "click",
+              ...at,
+              button: input.button ?? "left",
+              clickCount: input.clickCount ?? 1,
+            }),
+          );
           return yield* acted(tab);
         }
         case "hover": {
           const input = yield* inputs.hover(request.input);
-          yield* engine.pointer(page, {
-            action: "hover",
-            ...(yield* point(page, input)),
-            button: "left",
-            clickCount: 0,
-          });
+          const at = yield* point(page, input);
+          yield* unseen(
+            browserTabId,
+            engine.pointer(page, { action: "hover", ...at, button: "left", clickCount: 0 }),
+          );
           return yield* acted(tab);
         }
         case "type": {
@@ -791,7 +946,8 @@ export const layer = Layer.effect(
         }
         case "press": {
           const input = yield* inputs.press(request.input);
-          yield* engine.press(page, input.key, input.modifiers ?? []);
+          // Hidden, the badge's button takes no focus, so no key the agent sends can press it.
+          yield* unseen(browserTabId, engine.press(page, input.key, input.modifiers ?? []));
           return yield* acted(tab);
         }
         case "scroll": {
@@ -888,7 +1044,11 @@ export const layer = Layer.effect(
           if (input.url === undefined) {
             return yield* executionFailure("This browser opens an address, not a port elsewhere.");
           }
-          yield* navigate(environment, request, tab, input.url, input.readiness !== "none");
+          yield* working(
+            tab,
+            request,
+            navigate(environment, request, tab, input.url, input.readiness !== "none"),
+          );
           return { result: yield* statusOf(tab) };
         }
         case "close": {
@@ -900,7 +1060,7 @@ export const layer = Layer.effect(
       }
 
       const { tab, page } = yield* useTab(environment, request);
-      const outcome = yield* act(request, tab, page);
+      const outcome = yield* working(tab, request, act(request, tab, page));
       // What was read may be of a page that stopped the tab while this ran.
       yield* unlessStopped(tab.tabId);
       return outcome;
@@ -956,6 +1116,7 @@ export const layer = Layer.effect(
       decide,
       focusTab,
       closeTab,
+      takeBack,
       closeEnvironment: Effect.fn("Automation.closeEnvironment")(function* (environmentId) {
         const { tabs } = yield* state.get;
         yield* Effect.forEach(
