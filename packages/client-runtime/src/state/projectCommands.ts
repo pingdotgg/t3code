@@ -39,12 +39,17 @@ export type {
   UpdateProjectInput,
 } from "../operations/commands.ts";
 
+export interface ProjectFileConflict {
+  readonly backupPath: string | undefined;
+  readonly unsafeReplacement: boolean;
+}
+
 export type OptimisticProjectFile = {
   readonly data: ProjectReadFileResult;
 } & (
   | {
       readonly saved: false;
-      readonly conflict?: { readonly backupPath: string | undefined } | undefined;
+      readonly conflict?: ProjectFileConflict | undefined;
     }
   | {
       readonly saved: true;

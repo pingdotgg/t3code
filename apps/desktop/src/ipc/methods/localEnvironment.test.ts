@@ -21,7 +21,7 @@ const layerUnusedLifecycleRuntime = Layer.mergeAll(
       {} as DesktopEnvironment.DesktopEnvironment["Service"],
     ),
   ),
-  Layer.mock(DesktopWindow.DesktopWindow, {}),
+  Layer.mock(DesktopWindow.DesktopWindow, { confirmDiscardFileDrafts: () => true }),
   Layer.mock(ElectronApp.ElectronApp, {}),
   Layer.mock(ElectronTheme.ElectronTheme, {}),
 );

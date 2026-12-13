@@ -492,7 +492,7 @@ export const ProjectReadFileResult = Schema.Struct({
   truncated: Schema.Boolean,
   // Omitted by older servers; false only for an absent optional file.
   exists: Schema.optional(Schema.Boolean),
-  // True when a link takes a workspace path outside the root, where writes are refused.
+  // True when the workspace editor cannot safely replace the file.
   readOnly: Schema.optional(Schema.Boolean),
   // Identifies the complete bytes on disk. Older servers omit it.
   revision: Schema.optional(Schema.NonEmptyString),
@@ -505,6 +505,7 @@ export const ProjectFileFailure = Schema.Literals([
   "path_not_file",
   "binary_file",
   "file_changed",
+  "unsafe_replacement",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;

@@ -30,7 +30,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
-import { makeEditorFileExchange } from "./editorFileExchange.ts";
+import { makeEditorFileAttributes, makeEditorFileExchange } from "./editorFileExchange.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
@@ -124,7 +124,11 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
 
 export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
   "WorkspaceFileChangedError",
-  { relativePath: Schema.String, backupPath: Schema.optional(Schema.String) },
+  {
+    relativePath: Schema.String,
+    backupPath: Schema.optional(Schema.String),
+    unsafeReplacement: Schema.optional(Schema.Boolean),
+  },
 ) {
   override get message(): string {
     return `Workspace file '${this.relativePath}' changed on disk.`;
@@ -170,7 +174,11 @@ const fileRevision = (bytes: Uint8Array) => NodeCrypto.hash("sha256", bytes, "ba
 
 const editorFileFlags = (NodeFS.constants.O_NOFOLLOW ?? 0) | (NodeFS.constants.O_NONBLOCK ?? 0);
 
-async function readEditorVersion(filePath: string, forWrite = false) {
+async function readVersion(
+  attributes: ReturnType<typeof makeEditorFileAttributes>,
+  filePath: string,
+  forWrite = false,
+) {
   const handle = await NodeFSP.open(
     filePath,
     (forWrite ? NodeFS.constants.O_RDWR : NodeFS.constants.O_RDONLY) | editorFileFlags,
@@ -193,6 +201,10 @@ async function readEditorVersion(filePath: string, forWrite = false) {
       hash.update(buffer.subarray(0, bytesRead));
       position += bytesRead;
     }
+    const metadata =
+      stat.nlink === 1n && (stat.mode & 0o7000n) === 0n
+        ? await attributes(filePath, handle.fd, buffer)
+        : null;
     const now = await NodeFSP.lstat(filePath, { bigint: true }).catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return null;
@@ -207,7 +219,14 @@ async function readEditorVersion(filePath: string, forWrite = false) {
       stat.mtimeNs !== now.mtimeNs
     )
       return null;
-    return { revision: hash.digest("base64url"), bom, mode: Number(stat.mode & 0o777n) };
+    return {
+      revision: hash.digest("base64url"),
+      bom,
+      mode: Number(stat.mode & 0o777n),
+      uid: stat.uid,
+      gid: stat.gid,
+      metadata,
+    };
   } finally {
     await handle.close();
   }
@@ -580,7 +599,9 @@ export const make = Effect.gen(function* () {
             byteLength: truncated ? stat.size : offset,
             truncated,
             ...(!truncated ? { revision: fileRevision(fileBytes) } : {}),
-            ...(target.outsideRoot ? { readOnly: true } : {}),
+            ...(target.outsideRoot || stat.nlink !== 1 || (stat.mode & 0o7000) !== 0
+              ? { readOnly: true }
+              : {}),
           };
         }),
       (handle) =>
@@ -698,7 +719,9 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
-  const replace = makeEditorFileExchange(yield* HostProcess.Platform);
+  const platform = yield* HostProcess.Platform;
+  const readEditorVersion = readVersion.bind(null, makeEditorFileAttributes(platform));
+  const replace = makeEditorFileExchange(platform);
   async function exchange(target: string, staged: string) {
     const result = await replace(target, staged);
     if (typeof result === "string") return result;
@@ -732,8 +755,13 @@ export const make = Effect.gen(function* () {
     // The previous attempt may have succeeded before its reply was lost.
     if (current.revision === revision) return revision;
     if (current.revision !== expectedRevision) return null;
+    if (current.metadata === null) return { unsafeReplacement: true };
     const matches = (file: Awaited<ReturnType<typeof readEditorVersion>>, hash: string) =>
-      file?.revision === hash && file.mode === current.mode;
+      file?.revision === hash &&
+      file.mode === current.mode &&
+      file.uid === current.uid &&
+      file.gid === current.gid &&
+      file.metadata === current.metadata;
 
     const directory = await NodeFSP.mkdtemp(path.join(path.dirname(filePath), ".t3-save-"));
     const temporary = path.join(directory, "draft");
@@ -748,9 +776,9 @@ export const make = Effect.gen(function* () {
         await staged.close();
       }
 
-      if (!matches(await readEditorVersion(temporary), revision)) {
-        throw new Error("Incomplete editor save.");
-      }
+      const candidate = await readEditorVersion(temporary);
+      if (candidate?.revision !== revision) throw new Error("Incomplete editor save.");
+      if (!matches(candidate, revision)) return { unsafeReplacement: true };
       if (!matches(await readEditorVersion(filePath, true), expectedRevision)) return null;
 
       const previous = await exchange(filePath, temporary);
@@ -806,7 +834,7 @@ export const make = Effect.gen(function* () {
       if (typeof revision !== "string")
         return yield* new WorkspaceFileChangedError({
           relativePath: target.relativePath,
-          backupPath: revision?.backupPath,
+          ...revision,
         });
       return { relativePath: target.relativePath, revision };
     }

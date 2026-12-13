@@ -1580,6 +1580,11 @@ function FilePreviewPanelContent({
     m,
   );
   const diskRevision = file.disk?.readOnly ? undefined : file.disk?.revision;
+  // A rendered table or HTML preview can show the conflict without an editor.
+  useFileSaveSession(
+    { environmentId, cwd, relativePath: file.conflict && !attachment ? relativePath : null },
+    handlePendingChange,
+  );
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
@@ -2041,48 +2046,51 @@ function FilePreviewPanelContent({
         <div className="max-h-[45%] shrink-0 overflow-auto border-b border-warning/20 bg-warning-surface px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span role="alert" className="mr-auto text-warning-foreground">
-              <T>File changed on disk. Autosave paused.</T>
+              {file.conflict.unsafeReplacement ? (
+                <T>Could not save file</T>
+              ) : (
+                <T>File changed on disk. Autosave paused.</T>
+              )}
             </span>
             <Button
               size="xs"
               variant="outline"
               onClick={() =>
-                resolveFileSaveConflict(
-                  { environmentId, cwd, relativePath },
-                  handlePendingChange,
-                  "discard",
-                )
+                resolveFileSaveConflict({ environmentId, cwd, relativePath }, "discard")
               }
             >
               <T>Discard draft</T>
             </Button>
-            {canWriteFiles ? (
-              <Button
-                size="xs"
-                variant="destructive-outline"
-                disabled={!diskRevision}
-                onClick={() =>
-                  diskRevision &&
-                  resolveFileSaveConflict(
-                    { environmentId, cwd, relativePath },
-                    handlePendingChange,
-                    { overwriteRevision: diskRevision },
-                  )
-                }
-              >
-                <T>Overwrite file</T>
-              </Button>
-            ) : null}
           </div>
           {file.conflict.backupPath ? (
             <p className="mt-1 break-all select-text">{gt`Backup: ${{ path: file.conflict.backupPath }}`}</p>
           ) : null}
           {file.disk && !file.disk.truncated ? (
-            <details className="mt-1">
+            <details key={diskRevision} className="mt-1">
               <summary className="cursor-pointer">
                 <T>View file on disk</T>
               </summary>
               <pre className="mt-1 overflow-auto select-text">{file.disk.contents}</pre>
+              {canWriteFiles && !file.conflict.unsafeReplacement ? (
+                <div className="mt-2 flex justify-end">
+                  <Button
+                    size="xs"
+                    variant="destructive-outline"
+                    disabled={!diskRevision}
+                    onClick={() =>
+                      diskRevision &&
+                      resolveFileSaveConflict(
+                        { environmentId, cwd, relativePath },
+                        {
+                          overwriteRevision: diskRevision,
+                        },
+                      )
+                    }
+                  >
+                    <T>Overwrite file</T>
+                  </Button>
+                </div>
+              ) : null}
             </details>
           ) : null}
         </div>

@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { ProjectFileConflict } from "@t3tools/client-runtime/state/projects";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 import {
@@ -38,9 +39,19 @@ export function optimisticFileAtom(
 // Dirty contents must survive a closed preview, including failed or unauthorized saves.
 const unsavedFileMounts = new Map<ReturnType<typeof optimisticFileAtom>, () => void>();
 
+// The last tab can close while its save is still in flight. The draft owns this
+// guard until confirmation or an explicit discard, even with no editor mounted.
+function warnBeforeLosingDraft(event: BeforeUnloadEvent) {
+  event.preventDefault();
+}
+
 function releaseUnsavedFile(atom: ReturnType<typeof optimisticFileAtom>): void {
   const unmount = unsavedFileMounts.get(atom);
   unsavedFileMounts.delete(atom);
+  if (unmount && unsavedFileMounts.size === 0) {
+    window.removeEventListener("beforeunload", warnBeforeLosingDraft);
+    window.desktopBridge?.setFileDraftPending?.(false);
+  }
   unmount?.();
 }
 
@@ -52,7 +63,7 @@ interface ProjectQueryState<A> {
 }
 
 interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult> {
-  readonly conflict: { readonly backupPath: string | undefined } | undefined;
+  readonly conflict: ProjectFileConflict | undefined;
   readonly disk: ProjectReadFileResult | null;
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
@@ -95,6 +106,10 @@ export function setProjectFileQueryData(
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const draft = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath);
   if (!unsavedFileMounts.has(atom)) {
+    if (unsavedFileMounts.size === 0) {
+      window.addEventListener("beforeunload", warnBeforeLosingDraft);
+      window.desktopBridge?.setFileDraftPending?.(true);
+    }
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
   appAtomRegistry.set(atom, {
@@ -144,12 +159,12 @@ export function markProjectFileConflict(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
-  backupPath: string | undefined,
+  conflict: ProjectFileConflict,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const draft = appAtomRegistry.get(atom);
   if (!draft || draft.saved) return;
-  appAtomRegistry.set(atom, { ...draft, conflict: { backupPath } });
+  appAtomRegistry.set(atom, { ...draft, conflict });
   appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
 }
 

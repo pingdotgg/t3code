@@ -296,6 +296,11 @@ export const make = DesktopLifecycle.of({
       );
     });
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
+      // Normal quit destroys the renderer without sending beforeunload.
+      if (quit.phase === "running" && !desktopWindow.confirmDiscardFileDrafts()) {
+        event.preventDefault();
+        return;
+      }
       handleBeforeQuit(event, runEffect, quit);
     });
     yield* electronApp.on("activate", () => {

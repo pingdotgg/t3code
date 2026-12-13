@@ -118,23 +118,16 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
         const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
-        if (isProjectWriteFileError(error) && error.failure === "file_changed") {
+        if (
+          isProjectWriteFileError(error) &&
+          (error.failure === "file_changed" || error.failure === "unsafe_replacement")
+        ) {
           visibleFailures.get(key)?.();
           visibleFailures.delete(key);
-          markProjectFileConflict(
-            target.environmentId,
-            target.cwd,
-            target.relativePath,
-            error.backupPath,
-          );
-          if (session.leases === 0) {
-            toastManager.add({
-              id: key,
-              type: "warning",
-              title: m(msg`${{ path: target.relativePath }} changed on disk`),
-              description: m(msg("Reopen the file to review your unsaved draft.")),
-            });
-          }
+          markProjectFileConflict(target.environmentId, target.cwd, target.relativePath, {
+            backupPath: error.backupPath,
+            unsafeReplacement: error.failure === "unsafe_replacement",
+          });
           return;
         }
         if (visibleFailures.has(key)) return;
@@ -149,6 +142,23 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         if (session.leases === 0) {
           if (sessions.get(key) === session) sessions.delete(key);
           session.unsubscribeWritable();
+          const { environmentId, cwd, relativePath } = target;
+          const conflict = getUnsavedProjectFileQueryData(
+            environmentId,
+            cwd,
+            relativePath,
+          )?.conflict;
+          if (conflict) {
+            toastManager.add({
+              id: key,
+              type: "warning",
+              timeout: 0,
+              title: conflict.unsafeReplacement
+                ? m(msg("Could not save file"))
+                : m(msg`${{ path: relativePath }} changed on disk`),
+              description: m(msg("Reopen the file to review your unsaved draft.")),
+            });
+          }
         } else if (coordinator.unconfirmedContents !== null) {
           // A surface rejoined while the release flush failed; retry it once.
           recover(target, coordinator);
@@ -168,6 +178,12 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
 
   const acquire = (target: FileSaveTarget, onPendingChange: FilePendingListener): (() => void) => {
     const key = fileSaveKey(target);
+    if (
+      getUnsavedProjectFileQueryData(target.environmentId, target.cwd, target.relativePath)
+        ?.conflict
+    ) {
+      toastManager.close(key);
+    }
     const existing = sessions.get(key);
     const session = existing ?? create(key, target);
     sessions.set(key, session);
@@ -255,15 +271,19 @@ const fileSaveSessions = createFileSaveSessions({
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(
-  { environmentId, cwd, relativePath }: FileSaveTarget,
+  {
+    environmentId,
+    cwd,
+    relativePath,
+  }: Omit<FileSaveTarget, "relativePath"> & {
+    readonly relativePath: string | null;
+  },
   onPendingChange: FilePendingListener,
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(() => {
+    if (relativePath === null) return;
     const target = { environmentId, cwd, relativePath };
-    if (getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.conflict) {
-      toastManager.close(fileSaveKey(target));
-    }
     return fileSaveSessions.acquire(target, onPendingChange);
   }, [environmentId, cwd, relativePath, onPendingChange]);
 }
@@ -274,14 +294,11 @@ export function changeFileSaveSession(target: FileSaveTarget, contents: string):
 
 export function resolveFileSaveConflict(
   target: FileSaveTarget,
-  onPendingChange: FilePendingListener,
   choice: "discard" | { overwriteRevision: string },
 ) {
   const { environmentId, cwd, relativePath } = target;
   const draft = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath);
   if (!draft?.conflict) return;
-  // A rendered preview may have replaced the editor while its last save was in flight.
-  const release = fileSaveSessions.acquire(target, onPendingChange);
   if (choice === "discard") {
     fileSaveSessions.discard(target);
     clearProjectFileQueryData(environmentId, cwd, relativePath);
@@ -293,5 +310,4 @@ export function resolveFileSaveConflict(
     });
     fileSaveSessions.change(target, draft.data.contents);
   }
-  release();
 }

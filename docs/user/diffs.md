@@ -22,7 +22,7 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
 
-If the file changes on disk while you edit, autosave pauses. Select **View file on disk** to compare it with your draft. Use **Discard draft** to load the file from disk or **Overwrite file** to save your edits. You can close and reopen the file tab to return to the draft. Resolve the conflict before you reload or quit the app.
+If the file changes on disk while you edit, autosave pauses. Use **Discard draft** to load the file from disk. To keep your edits, select **View file on disk**, compare the versions, then select **Overwrite file**. If the file changes again, review the new version before overwriting it. You can close and reopen the file tab to return to the draft. Resolve the conflict before you reload or quit the app.
 
 ## Inline review comments
 

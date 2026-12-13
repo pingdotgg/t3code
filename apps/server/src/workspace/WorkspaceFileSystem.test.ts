@@ -415,31 +415,60 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("writeFile", () => {
-    it.effect("restores an edit that arrived after the last check but before publication", () =>
+    it.effect("refuses to split hard links when saving an editor draft", () =>
       Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const cwd = yield* makeTempDir;
+        const path = yield* Path.Path;
         const target = { cwd, relativePath: "notes.txt" };
         yield* writeTextFile(cwd, target.relativePath, "original");
-        const makeExchange = EditorFileExchange.makeEditorFileExchange;
-        using _swap = vi
-          .spyOn(EditorFileExchange, "makeEditorFileExchange")
-          .mockImplementationOnce((platform) => {
-            const exchange = makeExchange(platform);
-            return vi.fn(exchange).mockImplementationOnce(async (path, staged) => {
-              await NodeFSP.writeFile(path, "agent edit");
-              return exchange(path, staged);
-            });
-          });
-        const files = yield* WorkspaceFileSystem.make.pipe(
-          Effect.provide(layerKnownWorkspacesTest),
-        );
+        const original = path.join(cwd, target.relativePath);
         const { revision } = yield* files.readFile(target);
-        const error = yield* files
+        yield* Effect.promise(() => NodeFSP.link(original, path.join(cwd, "alias.txt")));
+        yield* files
           .writeFile({ ...target, contents: "draft", expectedRevision: revision })
           .pipe(Effect.flip);
-        expect(error._tag).toBe("WorkspaceFileChangedError");
-        expect((yield* files.readFile(target)).contents).toBe("agent edit");
+        expect((yield* files.readFile(target)).contents).toBe("original");
+        expect((yield* Effect.promise(() => NodeFSP.stat(original))).nlink).toBe(2);
       }),
+    );
+
+    it.effect.each(["restore", "keep backup"])(
+      "preserves a competing edit between the final check and publication (%s)",
+      (recovery) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir;
+          const target = { cwd, relativePath: "notes.txt" };
+          yield* writeTextFile(cwd, target.relativePath, "original");
+          const makeExchange = EditorFileExchange.makeEditorFileExchange;
+          using _swap = vi
+            .spyOn(EditorFileExchange, "makeEditorFileExchange")
+            .mockImplementationOnce((platform) => {
+              const exchange = makeExchange(platform);
+              const swap = vi.fn(exchange).mockImplementationOnce(async (path, staged) => {
+                await NodeFSP.writeFile(path, "agent edit");
+                return exchange(path, staged);
+              });
+              if (recovery === "keep backup")
+                swap.mockRejectedValueOnce(new Error("Restore failed"));
+              return swap;
+            });
+          const files = yield* WorkspaceFileSystem.make.pipe(
+            Effect.provide(layerKnownWorkspacesTest),
+          );
+          const { revision } = yield* files.readFile(target);
+          const error = yield* files
+            .writeFile({ ...target, contents: "draft", expectedRevision: revision })
+            .pipe(Effect.flip);
+          if (error._tag !== "WorkspaceFileChangedError") throw error;
+          if (recovery === "keep backup") {
+            const fs = yield* FileSystem.FileSystem;
+            expect(yield* fs.readFileString(error.backupPath!)).toBe("agent edit");
+          } else {
+            expect(error.backupPath).toBeUndefined();
+            expect((yield* files.readFile(target)).contents).toBe("agent edit");
+          }
+        }),
     );
 
     it.effect("leaves the original intact when the disk fills partway through an editor save", () =>
@@ -678,7 +707,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const cwdAlias = path.join(parentDir, "workspace-alias");
           yield* writeTextFile(cwd, "docs/README.md", "old\n");
           yield* fileSystem.symlink(path.join(cwd, "docs"), path.join(cwd, "docs-alias"));
-          yield* fileSystem.symlink("docs/README.md", path.join(cwd, "README.md"));
+          const linkTarget = path.join("docs", "README.md");
+          yield* fileSystem.symlink(linkTarget, path.join(cwd, "README.md"));
           yield* fileSystem.symlink(cwd, cwdAlias);
 
           yield* workspaceFileSystem.writeFile({
@@ -686,9 +716,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             relativePath: "docs-alias/plans/plan.md",
             contents: "# Plan\n",
           });
+          const linked = { cwd, relativePath: "README.md" };
+          const { revision } = yield* workspaceFileSystem.readFile(linked);
           yield* workspaceFileSystem.writeFile({
-            cwd,
-            relativePath: "README.md",
+            ...linked,
+            expectedRevision: revision,
             contents: "new\n",
           });
           yield* workspaceFileSystem.writeFile({
@@ -708,7 +740,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             "# Plan\n",
           );
           expect(yield* fileSystem.readFileString(path.join(cwd, "docs/README.md"))).toBe("new\n");
-          expect(yield* fileSystem.readLink(path.join(cwd, "README.md"))).toBe("docs/README.md");
+          expect(yield* fileSystem.readLink(path.join(cwd, "README.md"))).toBe(linkTarget);
           expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("notes\n");
           expect(yield* fileSystem.readFileString(path.join(cwd, "dotdot.md"))).toBe("dotdot\n");
         }),

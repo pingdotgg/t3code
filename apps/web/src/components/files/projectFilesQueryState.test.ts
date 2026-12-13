@@ -44,7 +44,8 @@ describe("project files queries", () => {
   });
 
   it("keeps the latest optimistic draft when an older write finishes", () => {
-    vi.stubGlobal("window", {});
+    vi.stubGlobal("window", new EventTarget());
+    const canUnload = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
     const initial = {
       relativePath: "convex.json",
       contents: '{"nodeVersion":"20"}',
@@ -62,6 +63,7 @@ describe("project files queries", () => {
       revision: "original",
     });
     expect(confirmProjectFileQueryData(...target, first, "first")).toBe(false);
+    expect(canUnload()).toBe(false);
     expect(resolveProjectFileQueryData(...target, initial)).toEqual({
       ...initial,
       contents: latest,
@@ -69,6 +71,7 @@ describe("project files queries", () => {
     });
 
     expect(confirmProjectFileQueryData(...target, latest, "last")).toBe(true);
+    expect(canUnload()).toBe(true);
     drainRegistryTasks();
     // With no preview open, the saved overlay stays after its unsaved mount is released.
     expect(getOptimisticProjectFileQueryData(...target)?.contents).toBe(latest);

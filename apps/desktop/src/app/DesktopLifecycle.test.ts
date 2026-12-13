@@ -88,6 +88,7 @@ function layerDesktopWindow(
   input: {
     readonly activate?: Effect.Effect<void>;
     readonly flushMainWindowBounds?: Effect.Effect<void>;
+    readonly confirmDiscardFileDrafts?: () => boolean;
   } = {},
 ) {
   return Layer.succeed(DesktopWindow.DesktopWindow, {
@@ -100,6 +101,7 @@ function layerDesktopWindow(
     handleBackendReady: () => Effect.void,
     handleBackendNotReady: Effect.void,
     flushMainWindowBounds: input.flushMainWindowBounds ?? Effect.void,
+    confirmDiscardFileDrafts: input.confirmDiscardFileDrafts ?? (() => true),
     prepareCaptureReveal: Effect.void,
     dispatchMenuAction: () => Effect.void,
     dispatchSnapShotEvent: () => Effect.void,
@@ -176,6 +178,7 @@ describe("DesktopLifecycle", () => {
       const allowShutdown = yield* Deferred.make<void>();
       const quitRequested = yield* Deferred.make<void>();
       const events: string[] = [];
+      let discardDrafts = false;
 
       const quit = Effect.sync(() => {
         events.push("quit");
@@ -206,7 +209,12 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerElectronApp(appListeners, quit)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(layerElectronWindow(destroyAll)),
-        Layer.provideMerge(layerDesktopWindow({ flushMainWindowBounds })),
+        Layer.provideMerge(
+          layerDesktopWindow({
+            flushMainWindowBounds,
+            confirmDiscardFileDrafts: () => discardDrafts,
+          }),
+        ),
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(layerDesktopShutdown),
         Layer.provideMerge(DesktopState.layer),
@@ -218,6 +226,16 @@ describe("DesktopLifecycle", () => {
           yield* lifecycle.register;
 
           const event = { preventDefault: () => undefined } as Electron.Event;
+          let cancelled = false;
+          appListeners.get("before-quit")?.({
+            preventDefault: () => {
+              cancelled = true;
+            },
+          });
+          assert.isTrue(cancelled);
+          assert.deepEqual(events, []);
+          assert.isFalse(yield* Ref.get((yield* DesktopState.DesktopState).quitting));
+          discardDrafts = true;
           appListeners.get("before-quit")?.(event);
 
           yield* Deferred.await(shutdownRequested);

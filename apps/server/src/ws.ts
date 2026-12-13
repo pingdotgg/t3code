@@ -1178,7 +1178,10 @@ function projectFileFailureContext(
 } {
   switch (error._tag) {
     case "WorkspaceFileChangedError":
-      return { failure: "file_changed", backupPath: error.backupPath };
+      return {
+        failure: error.unsafeReplacement ? "unsafe_replacement" : "file_changed",
+        backupPath: error.backupPath,
+      };
     case "WorkspacePathOutsideRootError":
     case "UnknownWorkspaceError":
       return { failure: "workspace_path_outside_root" };

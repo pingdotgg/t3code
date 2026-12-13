@@ -24,6 +24,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
@@ -31,6 +32,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  FILE_DRAFT_PENDING_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -121,6 +123,7 @@ type DesktopWindowRuntimeServices =
   | DesktopAppSettings.DesktopAppSettings
   | DesktopClientSettings.DesktopClientSettings
   | ElectronApp.ElectronApp
+  | ElectronDialog.ElectronDialog
   | ElectronMenu.ElectronMenu
   | ElectronShell.ElectronShell
   | ElectronTheme.ElectronTheme
@@ -147,6 +150,7 @@ export class DesktopWindow extends Context.Service<
     readonly handleBackendReady: (httpBaseUrl: URL) => Effect.Effect<void, DesktopWindowError>;
     readonly handleBackendNotReady: Effect.Effect<void>;
     readonly flushMainWindowBounds: Effect.Effect<void>;
+    readonly confirmDiscardFileDrafts: () => boolean;
     readonly prepareCaptureReveal: Effect.Effect<void>;
     readonly dispatchMenuAction: (
       action: string,
@@ -419,6 +423,7 @@ export const make = Effect.gen(function* () {
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const electronApp = yield* ElectronApp.ElectronApp;
+  const dialog = yield* ElectronDialog.ElectronDialog;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const backendReadyRef = yield* Ref.make(false);
   let backendHasStarted = false;
@@ -433,6 +438,28 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
+  let hasFileDrafts = false;
+  function confirmDiscardFileDrafts() {
+    if (!hasFileDrafts) return true;
+    return Effect.runSyncWith(context)(
+      dialog
+        .showMessageBoxSync({
+          type: "question",
+          buttons: [
+            m(msg({ context: "button, stays on a page with unsaved changes" })`Stay`),
+            m(msg({ context: "button, leaves a page with unsaved changes" })`Leave`),
+          ],
+          defaultId: 0,
+          cancelId: 0,
+          message: m(msg("Leave this page?")),
+          detail: m(msg("Changes you made may not be saved.")),
+        })
+        .pipe(
+          Effect.map((choice) => choice === 1),
+          Effect.orElseSucceed(() => false),
+        ),
+    );
+  }
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
   // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
   // process and state. One IPC call from the app's top frame buys one window with that name.
@@ -889,7 +916,9 @@ export const make = Effect.gen(function* () {
         }
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
-      concealWindow: () => concealPendingQuitWindow(window),
+      concealWindow: () => {
+        if (!hasFileDrafts) concealPendingQuitWindow(window);
+      },
       quit: () => {
         void runPromise(electronApp.quit);
       },
@@ -941,8 +970,19 @@ export const make = Effect.gen(function* () {
     const closeThreadPopouts = () => {
       for (const popout of threadPopouts.values()) popout.destroy();
     };
-    // A committed load replaces the page. A link that `will-navigate` cancels does not.
-    window.webContents.on("did-navigate", closeThreadPopouts);
+    window.webContents.ipc.on(FILE_DRAFT_PENDING_CHANNEL, (event, pending: unknown) => {
+      if (event.senderFrame === window.webContents.mainFrame && typeof pending === "boolean") {
+        hasFileDrafts = pending;
+      }
+    });
+    window.webContents.on("will-prevent-unload", (event) => {
+      if (hasFileDrafts && confirmDiscardFileDrafts()) event.preventDefault();
+    });
+    // A committed load replaces the page. A cancelled navigation keeps the drafts.
+    window.webContents.on("did-navigate", () => {
+      hasFileDrafts = false;
+      closeThreadPopouts();
+    });
     const altMenuTap =
       environment.platform === "darwin"
         ? undefined
@@ -1216,6 +1256,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      hasFileDrafts = false;
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
@@ -1414,6 +1455,7 @@ export const make = Effect.gen(function* () {
     handleBackendNotReady: Ref.set(backendReadyRef, false).pipe(
       Effect.withSpan("desktop.window.handleBackendNotReady"),
     ),
+    confirmDiscardFileDrafts,
     flushMainWindowBounds: Effect.suspend(() => flushMainWindowBounds).pipe(
       Effect.withSpan("desktop.window.flushMainWindowBounds"),
     ),
