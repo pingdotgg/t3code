@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   updateToast: vi.fn(),
   projects: [] as unknown[],
   pullRequests: [] as unknown[],
+  threadProjectId: null as string | null,
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
 }));
 
@@ -49,7 +50,13 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     ])) as never,
   useProjects: (() => state.projects) as never,
   useQuietThreadShell: ((ref: unknown) =>
-    ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
+    ref === null
+      ? null
+      : {
+          branch: null,
+          pullRequests: state.pullRequests,
+          projectId: state.threadProjectId,
+        }) as never,
 }));
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 
@@ -241,6 +248,7 @@ async function setup() {
   state.mergeMethods = ["merge"];
   state.projects = [];
   state.pullRequests = [];
+  state.threadProjectId = null;
   state.projectMergeMethods = {};
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
@@ -285,31 +293,42 @@ it.each([
     thread: repositoryClone,
     repository: "owner/repo",
     expected: "merge",
+    expand: false,
   },
-])("merges a linked pull request with $name", async ({ thread, repository, expected }) => {
+  {
+    name: "the thread's own project from an expanded row",
+    thread: repositoryClone,
+    repository: "owner/repo",
+    expected: "merge",
+    expand: true,
+  },
+])("merges a linked pull request with $name", async ({ thread, repository, expected, expand }) => {
   await using screen = await setup();
   state.mergeMethods = ["merge", "squash", "rebase"];
   state.projects = [scratchProject, repositoryProject, repositoryClone];
   state.projectMergeMethods = { scratch: "squash", repository: "rebase", clone: "merge" };
   useUiStateStore.getState().setPullRequestMergeMethod("squash");
-  state.pullRequests = [
-    {
-      host: "github.com",
-      repository,
-      number: 1,
-      url: `https://github.com/${repository}/pull/1`,
-      source: "manual",
-      linkedAt: "2026-10-30T00:00:00.000Z",
-      snapshot: null,
-      stack: null,
-    },
-  ];
+  state.threadProjectId = thread.id;
+  state.pullRequests = (expand ? [1, 2] : [1]).map((number) => ({
+    host: "github.com",
+    repository,
+    number,
+    url: `https://github.com/${repository}/pull/${number}`,
+    source: "manual",
+    linkedAt: `2026-10-3${number - 1}T00:00:00.000Z`,
+    snapshot: null,
+    stack: null,
+  }));
   await act(async () => {
     await screen.rerender(
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
     );
   });
-  await clickButton(screen.container, "Merge");
+  if (expand) await clickButton(screen.container, "Show 1 more");
+  await clickButton(
+    screen.container.querySelector("[data-thread-details-pr-list]") ?? screen.container,
+    "Merge",
+  );
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );

@@ -60,7 +60,9 @@ function ThreadDetailsPrLinkRow({
     parsed === undefined
       ? null
       : (findProjectOnChangeRequestHost(
-          projects.filter((candidate) => candidate.environmentId === environmentId),
+          projects
+            .filter((candidate) => candidate.environmentId === environmentId)
+            .toSorted((a, b) => Number(b.id === projectId) - Number(a.id === projectId)),
           parsed,
         ) ?? null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
