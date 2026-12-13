@@ -13947,5 +13947,8 @@
   "0c4be7438a3bdded": "Features here can change or go away in any update.",
   "7d2f836f6eff012a": "Things can break",
   "a5c40a364c408a84": "Some act on your threads and machines, so expect rough edges.",
-  "d0a912f64f4ba86f": "You stay in control"
+  "d0a912f64f4ba86f": "You stay in control",
+  "5a880d5a7ba95979": "Skip compaction and send",
+  "d2df20a7faeba496": ["Skip compaction and send, queued message ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Skip & send"
 }
