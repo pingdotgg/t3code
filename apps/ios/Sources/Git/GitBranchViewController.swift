@@ -6,6 +6,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     private let destination: String
     private let projectRoot: String?
     private let currentBranch: String?
+    private let startingPoint: JSON?
     private let isRepo: Bool
     private let select: (GitBranchChoice) -> Void
     private var atRepositoryRoot = false
@@ -15,12 +16,14 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     private var task: Task<Void, Never>?
 
     init(
-        rpc: RPCClient, cwd: String, destination: String, projectRoot: String?, currentBranch: String?, isRepo: Bool,
+        rpc: RPCClient, cwd: String, destination: String, projectRoot: String?, currentBranch: String?,
+        startingPoint: JSON?, isRepo: Bool,
         select: @escaping (GitBranchChoice) -> Void
     ) {
         self.isRepo = isRepo
         self.projectRoot = projectRoot
         self.currentBranch = currentBranch
+        self.startingPoint = startingPoint
         self.rpc = rpc
         self.cwd = cwd
         self.destination = destination
@@ -190,9 +193,16 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
         present(alert, animated: true)
     }
 
+    private var checkout: String {
+        let name = currentBranch.map(visibleApprovalText) ?? String(localized: "Detached HEAD")
+        if let revision = startingPoint?["head"].string { return name + " · " + revision.prefix(8) }
+        if startingPoint != nil { return name }
+        return name + "\n" + String(localized: "This host cannot check for a branch or commit change after confirmation.")
+    }
+
     private func confirm(_ branch: String) {
         let prompt = String(localized: "Switch to \(visibleApprovalText(branch))?")
-        let alert = paneConfirmation(title: [prompt, destination, visibleApprovalText(cwd)].joined(separator: "\n"))
+        let alert = paneConfirmation(title: [prompt, destination, checkout, visibleApprovalText(cwd)].joined(separator: "\n"))
         alert.addAction(UIAlertAction(title: String(localized: "Switch"), style: .default) { [weak self] _ in
             self?.finish(.checkout(branch))
         })
@@ -200,8 +210,10 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     }
 
     private func create(worktree: Bool) {
+        let path = visibleApprovalText(worktree ? projectRoot ?? cwd : cwd)
+        let location = [destination, worktree ? nil : checkout, path].compactMap { $0 }.joined(separator: "\n")
         let form = BranchForm(base: worktree ? currentBranch ?? "HEAD" : nil, name: worktree ? "" : query,
-                              location: destination + "\n" + visibleApprovalText(worktree ? projectRoot ?? cwd : cwd)) {
+                              location: location) {
             [weak self] choice in self?.finish(choice)
         }
         navigationItem.searchController?.searchBar.resignFirstResponder()

@@ -746,6 +746,7 @@ describe("VcsStatusBroadcaster", () => {
         Layer.provide(
           Layer.succeed(VcsStatusBroadcaster.VcsAutoPullPolicy, {
             isEnabled: (cwd) => Effect.succeed(cwd === configuredWorkspaceRoot),
+            checkIdle: () => Effect.void,
           }),
         ),
         Layer.provide(

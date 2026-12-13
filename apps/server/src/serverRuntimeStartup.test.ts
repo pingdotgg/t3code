@@ -22,6 +22,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as TaskFolders from "./workspace/TaskFolders.ts";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
@@ -210,6 +212,8 @@ it.effect.each([
         prepareTrial: () => Effect.undefined,
       }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+      Layer.mock(TaskFolders.TaskFolders)({}),
       Layer.mock(AnalyticsService.AnalyticsService)({}),
       // No provider logins or Connect link, so startup records no owners.
       FileSystem.layerNoop({}),
@@ -272,6 +276,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     const facts = (cwd: string) => ({
       isRepo: true,
       isDefaultBranch: cwd !== "/feature",
+      branch: "main",
+      upstreamRef: "origin/main",
       hasUpstream: true,
       aheadCount: cwd === "/ahead" ? 1 : 0,
       behindCount: cwd === "/current" ? 0 : 1,
@@ -320,6 +326,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         project("/feature"),
         project("/disabled"),
       ],
+      ({ cwd }) => git.pullCurrentBranch(cwd),
       overrides({
         "/clean": true,
         "/current": true,
@@ -336,6 +343,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(
       [project("/inherited"), project("/opted-out"), project("/dirty")],
+      ({ cwd }) => git.pullCurrentBranch(cwd),
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
     ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
     assert.deepStrictEqual(pulled, ["/inherited"]);

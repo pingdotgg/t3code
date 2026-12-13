@@ -246,6 +246,10 @@ final class GitViewController: UITableViewController {
         if let detachedAt { return ["detachedAt": .string(detachedAt)] }
         return .null
     }
+    private var startingPoint: JSON? {
+        guard let head = local["workingTree"].object?["head"] else { return nil }
+        return ["refName": local["refName"], "head": head]
+    }
     private var hasStagedChanges: Bool { local["workingTree"]["stagedDigest"].string != nil }
     private var onlyStagedChanges: Bool {
         hasStagedChanges && local["workingTree"]["files"].array?.allSatisfy { $0["indexOnly"] == true } == true
@@ -300,6 +304,7 @@ final class GitViewController: UITableViewController {
     private weak var sourceSheet: UIAlertController?
     private weak var branchAction: UIAlertAction?
     private weak var requestAction: UIAlertAction?
+    private weak var pullAction: UIAlertAction?
 
     func refreshAgentActivity() {
         if isViewLoaded, displayedAccess != branchAccess { render() }
@@ -319,6 +324,7 @@ final class GitViewController: UITableViewController {
         stagedAction?.isEnabled = hasStagedChanges
         let canSwitch = access.socket != nil
         branchAction?.isEnabled = canSwitch
+        pullAction?.isEnabled = canSwitch
         requestAction?.isEnabled = local["isDefaultRef"].bool != true || canSwitch
         // Adding lines to an open popover clips the last action on iPhone.
         let state = switch access {
@@ -864,6 +870,7 @@ extension GitViewController {
         stagedAction = nil
         branchAction = nil
         requestAction = nil
+        pullAction = nil
         @discardableResult
         func add(_ title: String, _ run: @escaping () -> Void) -> UIAlertAction {
             let action = UIAlertAction(title: title, style: .default) { [weak self, cwd, commitTarget] _ in
@@ -888,25 +895,42 @@ extension GitViewController {
             }
         }
         if let branch, local["hasPrimaryRemote"].bool == true {
-            add(String(localized: "Pull…")) {
+            pullAction = add(String(localized: "Pull…")) {
                 guard let workspace = self.enclosingWorkspace, workspace.catalogReady, let socket = workspace.socketID else {
                     self.reportFailure(RPCError(String(localized: "Reconnecting…")))
                     return
                 }
+                guard self.branchAccess.socket == socket else {
+                    self.reportFailure(self.branchAccess.error ?? RPCSubscription.changed)
+                    return
+                }
                 let guarded = workspace.catalog?.supportsGuardedPull == true
-                let message = guarded ? self.cwd : String(localized: "This host pulls into the current branch even if it changes after confirmation.")
+                let start = self.startingPoint
+                let head = start?["head"].string
+                let warning: String?
+                if !guarded {
+                    warning = String(localized: "This host pulls into the current branch even if it changes after confirmation.")
+                } else if start == nil {
+                    warning = String(localized: "This host cannot check for new agent work after confirmation.")
+                } else { warning = nil }
+                let context = [self.destination, head.map { String($0.prefix(8)) }].compactMap { $0 }.joined(separator: " · ")
+                let message = [context, visibleApprovalText(self.cwd), warning].compactMap { $0 }.joined(separator: "\n")
                 let source = self.upstream
                 let prompt = source.map { String(localized: "Pull from \(visibleApprovalText($0)) into \(visibleApprovalText(branch))?") }
                     ?? String(localized: "Pull into \(visibleApprovalText(branch))?")
                 self.confirm(prompt, message, button: String(localized: "Pull")) { [cwd = self.cwd] in
                     guard self.branch?.utf8.elementsEqual(branch.utf8) == true, self.cwd.utf8.elementsEqual(cwd.utf8),
-                          self.upstream.map({ Data($0.utf8) }) == source.map({ Data($0.utf8) }) else {
+                          self.startingPoint == start, self.upstream.map({ Data($0.utf8) }) == source.map({ Data($0.utf8) }) else {
                         self.reportFailure(RPCError(String(localized: "The checkout changed. Reopen Changes to check the branch.")))
                         return
                     }
                     self.run(String(localized: "Pulling…")) {
+                        guard self.branchAccess.socket == socket else {
+                            throw self.branchAccess.error ?? RPCSubscription.changed
+                        }
                         var input: JSON = ["cwd": .string(cwd), "expectedBranch": .string(branch)]
                         if let source { input["expectedUpstream"] = .string(source) }
+                        if let head { input["expectedHead"] = .string(head) }
                         let response = try await self.rpc.call("vcs.pull", input, on: socket)
                         return response["status"].string == "pulled"
                             ? String(localized: "Pulled changes") : String(localized: "Up to date")
@@ -1006,8 +1030,8 @@ extension GitViewController {
         guard activity == nil, let socket = branchAccess.socket else { return }
         let picker = GitBranchViewController(
             rpc: rpc, cwd: cwd, destination: destination, projectRoot: threadID == nil ? nil : project?.workspaceRoot,
-            currentBranch: branch, isRepo: local["isRepo"].bool == true
-        ) { [weak self, cwd, threadID, commitTarget] choice in
+            currentBranch: branch, startingPoint: startingPoint, isRepo: local["isRepo"].bool == true
+        ) { [weak self, cwd, threadID, commitTarget, startingPoint] choice in
             guard let self else { return }
             let access = branchAccess
             guard access.socket == socket else {
@@ -1019,13 +1043,13 @@ extension GitViewController {
             run(String(localized: "Changing checkout…")) {
                 guard self.branchAccess.socket == socket, self.cwd.utf8.elementsEqual(cwd.utf8),
                       self.threadID == threadID, self.commitTarget == commitTarget else { throw RPCSubscription.changed }
-                return try await self.changeCheckout(choice, threadID: threadID, socket: socket)
+                return try await self.changeCheckout(choice, threadID: threadID, socket: socket, expected: startingPoint)
             }
         }
         presentPicker(picker)
     }
 
-    private func changeCheckout(_ choice: GitBranchChoice, threadID: String?, socket: Int) async throws -> String {
+    private func changeCheckout(_ choice: GitBranchChoice, threadID: String?, socket: Int, expected: JSON?) async throws -> String {
         let original = cwd
         let root = project?.workspaceRoot ?? cwd
         let target: GitWorkspace
@@ -1033,6 +1057,10 @@ extension GitViewController {
         case .checkout(let name), .create(let name):
             let create = choice == .create(name)
             var input: JSON = ["cwd": .string(cwd), "refName": .string(name)]
+            guard startingPoint == expected else {
+                throw RPCError(String(localized: "The checkout changed. Reopen Changes to check the branch."))
+            }
+            if let expected { input["expectedCheckout"] = expected }
             if create { input["switchRef"] = true }
             let result = try await rpc.call(create ? "vcs.createRef" : "vcs.switchRef", input, on: socket)
             guard original == cwd else { return String(localized: "The thread moved during checkout.") }

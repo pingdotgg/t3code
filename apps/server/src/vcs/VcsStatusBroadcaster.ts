@@ -23,6 +23,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import type {
+  GitCommandError,
   GitManagerServiceError,
   VcsStatusInput,
   VcsBranchStatus,
@@ -42,7 +43,9 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import { makeCheckoutGuard } from "../git/sharedCheckoutGuard.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
@@ -240,8 +243,9 @@ interface ActiveRemotePoller {
 
 export class VcsAutoPullPolicy extends Context.Reference<{
   readonly isEnabled: (cwd: string) => Effect.Effect<boolean, never>;
+  readonly checkIdle: (cwd: string) => Effect.Effect<void, GitCommandError>;
 }>("t3/vcs/VcsAutoPullPolicy", {
-  defaultValue: () => ({ isEnabled: () => Effect.succeed(false) }),
+  defaultValue: () => ({ isEnabled: () => Effect.succeed(false), checkIdle: () => Effect.void }),
 }) {}
 
 export const layerAutoPullPolicy = Layer.effect(
@@ -249,7 +253,12 @@ export const layerAutoPullPolicy = Layer.effect(
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const threads = yield* ProjectionStore.ProjectionStoreV2;
+    const check = yield* makeCheckoutGuard(threads.getShellSnapshot);
     return {
+      checkIdle: Effect.fn("VcsAutoPullPolicy.checkIdle")((cwd: string) =>
+        check("VcsAutoPullPolicy.pull", cwd),
+      ),
       isEnabled: Effect.fn("VcsAutoPullPolicy.isEnabled")(
         function* (cwd: string) {
           const project = yield* projects.findActiveByWorkspaceRoot(cwd);
@@ -838,13 +847,21 @@ export const make = Effect.gen(function* () {
       if (
         !local.isRepo ||
         !local.isDefaultRef ||
+        local.refName === null ||
         local.hasWorkingTreeChanges ||
         local.refName !== remoteRead?.branch
       )
         return null;
 
       pullAttempted = true;
-      yield* workflow.pullCurrentBranch(cwd);
+      yield* workflow.pullCurrentBranch(
+        {
+          cwd,
+          expectedBranch: local.refName,
+          ...(remote.upstreamRef === undefined ? {} : { expectedUpstream: remote.upstreamRef }),
+        },
+        autoPullPolicy.checkIdle(cwd),
+      );
       yield* workflow.invalidateStatus(cwd);
       yield* refreshLocalStatusCore(cwd);
       const { remote: refreshedRemote } = yield* readRemoteStatus(cwd, { refreshUpstream: false });

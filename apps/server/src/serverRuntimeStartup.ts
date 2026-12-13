@@ -5,6 +5,9 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
   isListedThreadLineage,
+  type GitCommandError,
+  type VcsPullInput,
+  type VcsPullResult,
   type ModelSelection,
   type Project,
   ProjectId,
@@ -43,6 +46,8 @@ import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import { makeCheckoutGuard } from "./git/sharedCheckoutGuard.ts";
+import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
@@ -194,6 +199,7 @@ interface AutoBootstrapWelcomeTargets {
 
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
+  pull: (input: VcsPullInput) => Effect.Effect<VcsPullResult, GitCommandError>,
   settings = DEFAULT_SERVER_SETTINGS,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
@@ -224,8 +230,14 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 
         const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
         if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
+        if (local.branch === null || local.branch !== remote.branch)
+          return yield* skip("branch-changed");
 
-        const result = yield* git.pullCurrentBranch(cwd);
+        const result = yield* pull({
+          cwd,
+          expectedBranch: local.branch,
+          ...(remote.upstreamRef === null ? {} : { expectedUpstream: remote.upstreamRef }),
+        });
         yield* Effect.logDebug("Automatic project pull completed", {
           cwd,
           status: result.status,
@@ -584,7 +596,13 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const autoPullEnabledProjects = Effect.gen(function* () {
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
-      yield* autoPullProjects(projects, settings);
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const check = yield* makeCheckoutGuard(orchestrator.getShellSnapshot);
+      yield* autoPullProjects(
+        projects,
+        (input) => workflow.pullCurrentBranch(input, check("autoPullProjects", input.cwd)),
+        settings,
+      );
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),

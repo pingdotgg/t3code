@@ -40,6 +40,7 @@ import {
   type ReviewDiffPreviewSource,
   trimAsciiWhitespace,
   type VcsCreateWorktreeInput,
+  type VcsSwitchRefInput,
   type VcsRef,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -4454,6 +4455,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       hasWorkingTreeChanges,
       workingTree: {
         ...(repositoryPaths?.worktreeRoot ? { rootPath: repositoryPaths.worktreeRoot } : {}),
+        head: headOid,
         ...(refName === null && headOid ? { detachedAt: headOid } : {}),
         ...(held && headOid ? { heldCommit: headOid } : {}),
         ...(stagedRecords.length
@@ -6418,7 +6420,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
     "pullCurrentBranch",
-  )(function* (cwd, expectedBranch, expectedUpstream) {
+  )(function* (cwd, review, beforeCheckout) {
+    const { expectedBranch, expectedUpstream, expectedHead } = review ?? {};
     const [refName, currentUpstreamRef] = yield* Effect.all(
       [
         readCurrentBranch("GitVcsDriver.pullCurrentBranch.branch", cwd),
@@ -6502,6 +6505,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["rev-parse", "HEAD"],
       true,
     ).pipe(Effect.map((stdout) => stdout.trim()));
+    if (
+      expectedHead !== undefined &&
+      (expectedBranch === undefined || beforeSha !== expectedHead)
+    ) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation: "GitVcsDriver.pullCurrentBranch", cwd, args: ["pull"] }),
+        detail: "The checkout changed. Reopen Changes and check the branch and commit.",
+      });
+    }
     // After a successful pull, HEAD before and after decides the result, so its output is not
     // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
     // pull Git applied.
@@ -6566,51 +6578,51 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ])).trim();
       const root = (yield* readWorktreeRoot(cwd)) ?? cwd;
       const checkout = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+      const merge = withLockedIndex(cwd, "git pull", (env) =>
+        Effect.gen(function* () {
+          const [current, currentRemote, currentMerge, head] = yield* Effect.all(
+            [
+              readCurrentBranch(`${operation}.branch`, cwd),
+              readConfigValue(cwd, `branch.${refName}.remote`),
+              mergeRefs,
+              runGitStdout(operation, cwd, ["rev-parse", "HEAD"], true),
+            ],
+            { concurrency: 4 },
+          );
+          if (current !== expectedBranch) return yield* changedBranch();
+          if (remote !== currentRemote || currentMerge !== mergeRef || head.trim() !== beforeSha) {
+            return yield* new GitCommandError({
+              ...gitCommandContext({ operation, cwd, args: ["pull"] }),
+              detail:
+                "The branch or its upstream changed during the fetch. Review Changes and pull again.",
+            });
+          }
+          const upToDate = beforeSha === sha || (yield* isAncestorRef(cwd, sha, beforeSha));
+          yield* executeGitWithStableDiagnostics(
+            `${operation}.merge`,
+            cwd,
+            ["merge", "--ff-only", "--no-autostash", "--", sha],
+            {
+              env,
+              timeoutMs: null,
+              appendTruncationMarker: true,
+              fallbackErrorDetail:
+                "Could not fast-forward. Check local changes and branch history in Terminal.",
+            },
+          );
+          return {
+            status: upToDate ? ("skipped_up_to_date" as const) : ("pulled" as const),
+            refName,
+            upstreamRef,
+          };
+        }),
+      );
+      // A turn can start during the fetch. Keep the reservation through the index update.
       return yield* withGitCheckoutLease(
         checkout,
-        withLockedIndex(cwd, "git pull", (env) =>
-          Effect.gen(function* () {
-            const [current, currentRemote, currentMerge, head] = yield* Effect.all(
-              [
-                readCurrentBranch(`${operation}.branch`, cwd),
-                readConfigValue(cwd, `branch.${refName}.remote`),
-                mergeRefs,
-                runGitStdout(operation, cwd, ["rev-parse", "HEAD"], true),
-              ],
-              { concurrency: 4 },
-            );
-            if (current !== expectedBranch) return yield* changedBranch();
-            if (
-              remote !== currentRemote ||
-              currentMerge !== mergeRef ||
-              head.trim() !== beforeSha
-            ) {
-              return yield* new GitCommandError({
-                ...gitCommandContext({ operation, cwd, args: ["pull"] }),
-                detail:
-                  "The branch or its upstream changed during the fetch. Review Changes and pull again.",
-              });
-            }
-            const upToDate = beforeSha === sha || (yield* isAncestorRef(cwd, sha, beforeSha));
-            yield* executeGitWithStableDiagnostics(
-              `${operation}.merge`,
-              cwd,
-              ["merge", "--ff-only", "--no-autostash", "--", sha],
-              {
-                env,
-                timeoutMs: null,
-                appendTruncationMarker: true,
-                fallbackErrorDetail:
-                  "Could not fast-forward. Check local changes and branch history in Terminal.",
-              },
-            );
-            return {
-              status: upToDate ? ("skipped_up_to_date" as const) : ("pulled" as const),
-              refName,
-              upstreamRef,
-            };
-          }),
-        ),
+        beforeCheckout
+          ? beforeCheckout(checkout).pipe(Effect.andThen(merge), Effect.scoped)
+          : merge,
       );
     }
     const pull = (args: string[]) =>
@@ -10695,6 +10707,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
+  const checkStartingPoint = Effect.fn("GitVcsDriver.checkStartingPoint")(function* ({
+    cwd,
+    expectedCheckout,
+  }: VcsSwitchRefInput) {
+    if (expectedCheckout === undefined) return;
+    const operation = "GitVcsDriver.checkStartingPoint";
+    const args = ["rev-parse", "--verify", "--quiet", "HEAD"];
+    const [branch, revision] = yield* Effect.all(
+      [
+        executeGit(operation, cwd, ["symbolic-ref", "--quiet", "HEAD"], {
+          timeoutMs: 5_000,
+          allowNonZeroExit: true,
+        }),
+        executeGit(operation, cwd, args, { timeoutMs: 5_000, allowNonZeroExit: true }),
+      ],
+      { concurrency: 2 },
+    );
+    const sameBranch =
+      expectedCheckout.refName === null
+        ? branch.exitCode === 1
+        : branch.exitCode === 0 &&
+          branchNameFromHeadRef(branch.stdout) === expectedCheckout.refName;
+    const sameHead =
+      expectedCheckout.head === null
+        ? revision.exitCode === 1 && expectedCheckout.refName !== null
+        : revision.exitCode === 0 && revision.stdout.trim() === expectedCheckout.head;
+    if (!sameHead || !sameBranch) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation, cwd, args }),
+        detail: "The checkout changed. Reopen Changes and check the branch and commit.",
+      });
+    }
+  });
+
   const switchRef: GitVcsDriver.GitVcsDriver["Service"]["switchRef"] = Effect.fn("switchRef")(
     function* (input) {
       const [localInputExists, remoteExists] = yield* Effect.all(
@@ -10774,6 +10820,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? localTrackedBranchCandidate
           : null;
 
+      yield* checkStartingPoint(input);
       const checkoutArgs = localInputExists
         ? ["checkout", input.refName]
         : newTrackingBranch
@@ -10863,10 +10910,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
+      yield* checkStartingPoint(input);
+      // Name the reviewed commit even if an external tool moves HEAD after the check.
+      const start = input.startPoint ?? input.expectedCheckout?.head;
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
-        ["branch", "--", input.refName, ...(input.startPoint ? [input.startPoint] : [])],
+        ["branch", "--", input.refName, ...(start ? [start] : [])],
         {
           timeoutMs: 10_000,
           fallbackErrorDetail: "git branch create failed",

@@ -4935,6 +4935,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                     cwd: nestedCwd,
                     refName: "second-client",
                     switchRef: true,
+                    expectedCheckout: { refName: "main", head: mainCommit },
                   },
                   checkIdle,
                 )
@@ -4951,12 +4952,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(events).toEqual([]);
         yield* Deferred.succeed(gate.release, undefined);
         const prepared = yield* Fiber.join(preparing);
+        if (operation === "create-and-switch") {
+          // The PR checkout replaced the start point while this request waited for the lease.
+          const error = yield* Effect.flip(Fiber.join(switching));
+          expect(error).toMatchObject({ detail: expect.stringContaining("checkout changed") });
+          expect(events).toEqual(["check-idle", operation]);
+          expect(
+            (yield* runGit(repoDir, ["branch", "--list", "second-client"])).stdout.trim(),
+          ).toBe("");
+          expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(pullHead);
+          return;
+        }
         const switched = yield* Fiber.join(switching);
-        expect(events).toEqual(
-          operation === "switch" || operation === "create-and-switch"
-            ? ["check-idle", operation]
-            : [operation],
-        );
+        expect(events).toEqual(operation === "switch" ? ["check-idle", operation] : [operation]);
         expect(prepared).toMatchObject({ branch: "feature/pr-safe", isOnPullRequestHead: true });
         expect((yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim()).toBe(mainCommit);
         const pullBranch = operation === "commit" ? "feature/pr-safe^" : "feature/pr-safe";

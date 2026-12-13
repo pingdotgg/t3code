@@ -597,6 +597,7 @@ export interface ProjectionTimelinePage {
 }
 
 export interface ShellSnapshotOptions {
+  readonly withUnfinishedRuns?: boolean;
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
   readonly unsettledOnly?: boolean;
@@ -10532,6 +10533,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         location,
         projectId,
         unsettledOnly = false,
+        withUnfinishedRuns = false,
         familyOf,
         worktreePath,
         threadIds,
@@ -10752,6 +10754,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }${
               unsettledOnly
                 ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
+                : sql``
+            }${
+              // Match the recovery index. This includes archived threads and excludes finished history.
+              withUnfinishedRuns
+                ? sql` AND t.thread_id IN (
+                    SELECT r.thread_id FROM orchestration_v2_projection_runs r
+                    WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  )`
                 : sql``
             }${
               familyOf === undefined

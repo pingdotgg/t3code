@@ -10,7 +10,14 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
-import { assertCheckoutIdle, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";
+import { makeCheckoutGuard, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";
+
+const assertCheckoutIdle = (operation: string, cwd: string) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const check = yield* makeCheckoutGuard(threads.getShellSnapshot);
+    return yield* check(operation, cwd);
+  });
 
 const projectId = ProjectId.make("project-a");
 const otherProjectId = ProjectId.make("project-b");

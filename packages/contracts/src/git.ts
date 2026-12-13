@@ -129,15 +129,17 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
 });
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
+const CommitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+
 export const VcsPullInput = Schema.Struct({
   cwd: NonBlankString,
   expectedBranch: Schema.optionalKey(GitRefName),
   expectedUpstream: Schema.optionalKey(GitRefName),
+  expectedHead: Schema.optionalKey(CommitObjectId),
 });
 export type VcsPullInput = typeof VcsPullInput.Type;
 
 const CommitPaths = Schema.Array(GitFilePath).check(Schema.isMinLength(1));
-const CommitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 const GitReviewVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const GitCommitFile = Schema.Struct({
   path: GitFilePath,
@@ -288,9 +290,19 @@ export const VcsRemoveWorktreeInput = Schema.Struct({
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 
-export const VcsCreateRefInput = Schema.Struct({
+const VcsRefChange = {
   cwd: NonBlankString,
   refName: GitRefName,
+  expectedCheckout: Schema.optionalKey(
+    Schema.Struct({
+      refName: Schema.NullOr(GitRefName),
+      head: Schema.NullOr(CommitObjectId),
+    }),
+  ),
+};
+
+export const VcsCreateRefInput = Schema.Struct({
+  ...VcsRefChange,
   switchRef: Schema.optional(Schema.Boolean),
 });
 export type VcsCreateRefInput = typeof VcsCreateRefInput.Type;
@@ -300,10 +312,7 @@ export const VcsCreateRefResult = Schema.Struct({
 });
 export type VcsCreateRefResult = typeof VcsCreateRefResult.Type;
 
-export const VcsSwitchRefInput = Schema.Struct({
-  cwd: NonBlankString,
-  refName: GitRefName,
-});
+export const VcsSwitchRefInput = Schema.Struct(VcsRefChange);
 export type VcsSwitchRefInput = typeof VcsSwitchRefInput.Type;
 
 export const VcsInitInput = Schema.Struct({
@@ -334,6 +343,8 @@ const VcsStatusLocalShape = {
     // Absolute worktree root on the environment that every files[].path is
     // relative to. Absent when the server could not resolve it.
     rootPath: Schema.optional(GitFilePath),
+    /** Null on an unborn branch. Hosts that cannot check ref changes omit this field. */
+    head: Schema.optionalKey(Schema.NullOr(CommitObjectId)),
     detachedAt: Schema.optionalKey(CommitObjectId),
     /** A reviewed action stopped before pushing this commit on the current checkout. */
     heldCommit: Schema.optionalKey(CommitObjectId),

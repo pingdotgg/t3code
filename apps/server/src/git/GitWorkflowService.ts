@@ -10,6 +10,8 @@ import {
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
+  type VcsPullInput,
+  type VcsPullResult,
   type VcsCreateRefResult,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
@@ -81,7 +83,10 @@ export class GitWorkflowService extends Context.Service<
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
-    readonly pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"];
+    readonly pullCurrentBranch: (
+      input: VcsPullInput,
+      checkIdle: Effect.Effect<void, GitCommandError>,
+    ) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly previewPush: (
       input: GitPreviewPushInput,
     ) => Effect.Effect<GitPushPreview, GitManagerServiceError>;
@@ -472,17 +477,22 @@ export const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => null),
         );
     }),
-    pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(
-      function (cwd, expectedBranch, expectedUpstream) {
-        return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
-          Effect.flatMap((handle) =>
-            expectedBranch === undefined
-              ? withCheckoutLease(handle.repository.rootPath, () => git.pullCurrentBranch(cwd))
-              : git.pullCurrentBranch(cwd, expectedBranch, expectedUpstream),
+    pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(function* (
+      { cwd, ...review },
+      checkIdle,
+    ) {
+      const { repository } = yield* ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd);
+      if (review.expectedBranch === undefined) {
+        // Legacy pulls fetch and update the checkout in a single Git process.
+        return yield* withCheckoutLease(repository.rootPath, (root) =>
+          reserveCheckout(root, checkIdle).pipe(
+            Effect.andThen(git.pullCurrentBranch(cwd, review)),
+            Effect.scoped,
           ),
         );
-      },
-    ),
+      }
+      return yield* git.pullCurrentBranch(cwd, review, (root) => reserveCheckout(root, checkIdle));
+    }),
     previewPush: Effect.fn("GitWorkflowService.previewPush")(function* (input) {
       yield* ensureGitCommand("GitWorkflowService.previewPush", input.cwd);
       return yield* gitManager.previewPush(input);

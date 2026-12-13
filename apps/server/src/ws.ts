@@ -277,7 +277,7 @@ import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
-import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
+import { makeCheckoutGuard } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -2578,10 +2578,7 @@ export const layerWsRpc = (
         };
       });
 
-      const checkoutServices =
-        yield* Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>();
-      const checkCheckout = (operation: string, cwd: string) =>
-        assertCheckoutIdle(operation, cwd).pipe(Effect.provide(checkoutServices));
+      const checkCheckout = yield* makeCheckoutGuard(threadManagement.getShellSnapshot);
 
       const refreshGitStatus = (cwd: string) =>
         vcsStatusBroadcaster
@@ -4231,7 +4228,10 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.vcsPull]: (input) =>
           gitWorkflow
-            .pullCurrentBranch(input.cwd, input.expectedBranch, input.expectedUpstream)
+            .pullCurrentBranch(
+              input,
+              checkCheckout("GitWorkflowService.pullCurrentBranch", input.cwd),
+            )
             .pipe(
               Effect.matchCauseEffect({
                 onFailure: (cause) => Effect.failCause(cause),

@@ -1287,13 +1287,47 @@ describe("pullCurrentBranch", () => {
       yield* git(cwd, ["switch", "-c", "other"]);
       yield* git(cwd, ["branch", `--set-upstream-to=origin/${initialBranch}`]);
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      const error = yield* Effect.flip(driver.pullCurrentBranch(cwd, initialBranch));
+      const error = yield* Effect.flip(
+        driver.pullCurrentBranch(cwd, { expectedBranch: initialBranch }),
+      );
       assert.include(error.detail, "no longer checked out");
       assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
-      const changed = yield* Effect.flip(driver.pullCurrentBranch(cwd, "other", "different/main"));
+      const changed = yield* Effect.flip(
+        driver.pullCurrentBranch(cwd, {
+          expectedBranch: "other",
+          expectedUpstream: "different/main",
+        }),
+      );
       assert.include(changed.detail, "upstream changed");
       assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
-      yield* driver.pullCurrentBranch(cwd, "other", `origin/${initialBranch}`);
+      const review = {
+        expectedBranch: "other",
+        expectedUpstream: `origin/${initialBranch}`,
+        expectedHead: before,
+      };
+      const busy = yield* Effect.flip(
+        driver.pullCurrentBranch(cwd, review, () =>
+          Effect.gen(function* () {
+            // Simulate an agent starting after the fetch has completed.
+            const tip = yield* git(cwd, [
+              "for-each-ref",
+              "--format=%(objectname)",
+              "refs/t3code/pull/",
+            ]).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
+            assert.equal(tip, remoteHead);
+            return yield* new GitCommandError({
+              operation: "pull",
+              command: "git pull",
+              cwd,
+              detail: "Agent started",
+            });
+          }),
+        ),
+      );
+      assert.equal(busy.detail, "Agent started");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
+      assert.equal(yield* git(cwd, ["for-each-ref", "refs/t3code/pull/"]), "");
+      yield* driver.pullCurrentBranch(cwd, review);
       assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
       assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), before);
       assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
