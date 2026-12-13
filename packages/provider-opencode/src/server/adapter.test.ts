@@ -873,6 +873,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
         ]);
 
         const dirs = new Map<string, string>();
+        const moved: Array<string> = [];
         const prompted: Array<string> = [];
         let n = 0;
         const c = yield* openHarness({
@@ -885,6 +886,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
                 body: { sessionID: string; destination: { directory: string } };
               }) => {
                 assert.equal(i.url, "/experimental/control-plane/move-session");
+                moved.push(i.body.sessionID);
                 dirs.set(i.body.sessionID, i.body.destination.directory);
                 return ok(undefined);
               },
@@ -907,6 +909,8 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
         assert.equal(dirs.get("root"), "/repo");
         yield* c.thread.resume({ runtimePolicy: c.policy });
         yield* c.thread.startTurn("continue");
+        assert.deepEqual(moved, ["root"]);
+        assert.deepEqual(prompted, ["root"]);
         assert.deepEqual(
           prompted.map((id) => dirs.get(id)),
           ["/workspace"],
@@ -1605,7 +1609,10 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           assert.equal((yield* fx.thread.readSnapshot()).runtimeRequests.length, 0);
           const turn = yield* fx.startContinuation();
           yield* fx.harness.awaitRequest((r) => r.kind === "user_input");
-          assert.includeMembers(asstTexts(fx.harness), ["HELD_CHILD_OK", "HELD_DELTA"]);
+          const contTurnId = yield* turn.providerTurnId;
+          assert.isDefined(contTurnId);
+          assert.include(asstTexts(fx.harness, contTurnId), "HELD_DELTA");
+          assert.include(asstTexts(fx.harness), "HELD_CHILD_OK");
           assert.isTrue(fx.harness.eventsOf("plan.updated").length > 0);
           assert.isTrue(fx.harness.turnItems().some((i) => i.type === "compaction"));
           for (const r of fx.harness.requests())
@@ -1898,8 +1905,12 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
         patterns: ["OpenCode documentation"],
         results: [{ snippet: "---\nfile body" }],
       });
-      assert.isUndefined(fsItems.find((i) => i.pattern === "missing")?.results);
-      assert.isUndefined(wsItems.find((i) => i.patterns === undefined)?.results);
+      const emptyFs = fsItems.find((i) => i.pattern === "missing");
+      assert.isDefined(emptyFs);
+      assert.isUndefined(emptyFs?.results);
+      const emptyWs = wsItems.find((i) => i.patterns === undefined);
+      assert.isDefined(emptyWs);
+      assert.isUndefined(emptyWs?.results);
 
       let statusReads = 0;
       const b = yield* openHarness({

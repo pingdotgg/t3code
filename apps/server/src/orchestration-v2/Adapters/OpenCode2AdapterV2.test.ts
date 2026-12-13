@@ -950,6 +950,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const pt = thread.currentProviderThread();
         assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(pt));
         for (const awaited of [true, false, true]) {
+          const seen = new Set(harness.events());
           assert.deepEqual(
             yield* session.awaitBackgroundTasks!({
               providerThread: pt,
@@ -961,6 +962,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* harness.awaitEventOf(
             "provider_thread.updated",
             (e) =>
+              !seen.has(e) &&
               e.providerThread.pendingBackgroundTasks?.some(
                 (t) => t.taskId === shellID && (t.awaited === true) === awaited,
               ) === true,
@@ -2123,16 +2125,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { external: true },
         );
         yield* thread.startTurn("hi");
-        yield* harness.awaitEventOf(
+        const pendingEvent = yield* harness.awaitEventOf(
           "provider_thread.updated",
           (e) =>
             e.providerThread.pendingBackgroundTasks?.some((t) => t.taskId === "image_test") ===
             true,
         );
-        const seen = new Set(harness.events());
+        const pendingIndex = harness.events().indexOf(pendingEvent);
         yield* harness.awaitEventOf(
           "provider_thread.updated",
-          (e) => !seen.has(e) && e.pendingBackgroundWork === false,
+          (e) => harness.events().indexOf(e) > pendingIndex && e.pendingBackgroundWork === false,
         );
         const items = harness
           .eventsOf("turn_item.updated")
@@ -2914,46 +2916,59 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const now = yield* DateTime.now;
         const dropped = "msg_t3_turn_run-attempt:dropped:1";
-        const { harness, thread } = yield* openResumed([
-          ...promptSeq(),
-          execStart(),
-          execOk(),
-          ...promptSeq(),
-          execStart(),
-          execOk(),
-          ...messageGet(turnNativeId(2)),
-          ...revertSeq(turnNativeId(2), turnNativeId(1)),
-          ...messageGet("msg_lost", "missing"),
-          ...messageGet("msg_next"),
-          ...revertSeq("msg_next", "msg_kept"),
-          ...messageGet("msg_earlier"),
-          ...revertSeq("msg_earlier", null),
-          ...promptSeq("<any>", "<any>"),
-          execStart(),
-          execOk(),
-          ...messageGet(dropped),
-          ...reqData(
-            "session.revert.stage",
-            { sessionID: SESSION, messageID: dropped, files: false },
-            { messageID: dropped, files: [] },
-          ),
-          ...req(
-            "session.revert.commit",
-            { sessionID: SESSION },
-            { status: 500, body: { _tag: "UnknownError", message: "disk I/O error" } },
-          ),
-          ...req(
-            "session.revert.clear",
-            { sessionID: SESSION },
-            { status: 500, body: { _tag: "UnknownError", message: "busy" } },
-          ),
-          ...req("session.revert.clear", { sessionID: SESSION }),
-          execStart(),
-          execOk(),
-          ...promptSeq("<any>", "<any>"),
-          execStart(),
-          execOk(),
-        ]);
+        const rollbackHeld = yield* Deferred.make<void>();
+        const releaseRollback = yield* Deferred.make<void>();
+        let listCount = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            execOk(),
+            ...promptSeq(),
+            execStart(),
+            execOk(),
+            ...messageGet(turnNativeId(2)),
+            ...revertSeq(turnNativeId(2), turnNativeId(1)),
+            ...messageGet("msg_lost", "missing"),
+            ...messageGet("msg_next"),
+            ...revertSeq("msg_next", "msg_kept"),
+            ...messageGet("msg_earlier"),
+            ...revertSeq("msg_earlier", null),
+            ...promptSeq("<any>", "<any>"),
+            execStart(),
+            execOk(),
+            ...messageGet(dropped),
+            ...reqData(
+              "session.revert.stage",
+              { sessionID: SESSION, messageID: dropped, files: false },
+              { messageID: dropped, files: [] },
+            ),
+            ...req(
+              "session.revert.commit",
+              { sessionID: SESSION },
+              { status: 500, body: { _tag: "UnknownError", message: "disk I/O error" } },
+            ),
+            ...req(
+              "session.revert.clear",
+              { sessionID: SESSION },
+              { status: 500, body: { _tag: "UnknownError", message: "busy" } },
+            ),
+            ...req("session.revert.clear", { sessionID: SESSION }),
+            execStart(),
+            execOk(),
+            ...promptSeq("<any>", "<any>"),
+            execStart(),
+            execOk(),
+          ],
+          {
+            beforeResponse: (p) =>
+              p.endsWith("/message") && ++listCount === 3
+                ? Deferred.succeed(rollbackHeld, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRollback)),
+                  )
+                : Effect.void,
+          },
+        );
         yield* thread.turn("hi");
         yield* thread.turn("hi");
         const [first, second] = harness.providerTurns();
@@ -2971,9 +2986,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             [recordedTurn(ptId, "earlier", 1, "msg_earlier", now)],
           )
           .pipe(Effect.forkScoped);
+        yield* Deferred.await(rollbackHeld);
+        const competingTurn = yield* thread
+          .startTurn("hi", { providerTurnOrdinal: 1 })
+          .pipe(Effect.forkScoped);
         yield* Effect.yieldNow;
-        const turn = yield* thread.startTurn("hi", { providerTurnOrdinal: 1 });
+        assert.isUndefined(competingTurn.pollUnsafe());
+        yield* Deferred.succeed(releaseRollback, undefined);
         yield* Fiber.join(rb);
+        const turn = yield* Fiber.join(competingTurn);
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         const failTurns = [
           recordedTurn(ptId, "kept", 1, "msg_kept_c", now),
@@ -3392,11 +3413,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ],
           { version: "2.2.5" },
         );
-        assert.equal((yield* thread.turn("/goal Write proof.txt")).terminal.status, "completed");
+        const { terminal } = yield* thread.turn("/goal Write proof.txt");
+        assert.equal(terminal.status, "completed");
+        const allEvents = harness.events();
+        const terminalIndex = allEvents.indexOf(terminal);
+        assert.isAtLeast(terminalIndex, 0);
+        const preTerminal = allEvents.slice(0, terminalIndex);
         assert.includeDeepMembers(
-          harness
-            .eventsOf("provider_thread.updated")
-            .flatMap((e) => (e.providerThread.goal ? [e.providerThread.goal] : [])),
+          preTerminal.flatMap((e) =>
+            e.type === "provider_thread.updated" && e.providerThread.goal
+              ? [e.providerThread.goal]
+              : [],
+          ),
           [
             {
               objective: "Write proof.txt",
@@ -3407,7 +3435,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { objective: "Write proof.txt", status, checks: 2, lastCheck: "Checked proof.txt" },
           ],
         );
-        if (status === "complete") assert.include(asstTexts(harness), "Final goal output");
+        if (status === "complete") {
+          assert.include(
+            preTerminal.flatMap((e) =>
+              e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"
+                ? [e.turnItem.text]
+                : [],
+            ),
+            "Final goal output",
+          );
+        }
       }),
   );
 });
