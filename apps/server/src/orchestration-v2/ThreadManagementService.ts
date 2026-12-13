@@ -488,7 +488,7 @@ export interface ThreadManagementServiceShape {
       | "unsettledOnly"
       | "worktreePath"
       | "threadIds"
-      | "withUnfinishedRuns"
+      | "withUnfinishedWork"
     >,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>;
   readonly listActiveSubagentThreadIds: Orchestrator.OrchestratorV2["Service"]["listActiveSubagentThreadIds"];

@@ -597,7 +597,7 @@ export interface ProjectionTimelinePage {
 }
 
 export interface ShellSnapshotOptions {
-  readonly withUnfinishedRuns?: boolean;
+  readonly withUnfinishedWork?: boolean;
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
   readonly unsettledOnly?: boolean;
@@ -1459,6 +1459,7 @@ type ShellThreadRow = {
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
+  readonly activity_run_id: string | null;
   readonly active_run_status: string | null;
   readonly activity_run_status: string | null;
   readonly activity_run_started_at: string | null;
@@ -2212,6 +2213,7 @@ export function threadShellFromProjection(
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
+    ...(activityRun?.status === "waiting" ? { waitingRunId: activityRun.id } : {}),
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
@@ -2357,6 +2359,7 @@ type ShellThreadState = {
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
+  readonly waitingRunId?: RunId;
   readonly blockedOnThreadWait: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
@@ -2540,6 +2543,7 @@ function shellFromState(input: {
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
+    ...(input.state.waitingRunId === undefined ? {} : { waitingRunId: input.state.waitingRunId }),
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
@@ -10527,13 +10531,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    // The planner otherwise scans the whole (thread_id, type, status) index for this list.
+    const PENDING_ITEMS_INDEX = sql.literal(
+      "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
+    );
+    // Matches migration 098's partial index on provider threads with pending background tasks.
+    const providerThreadHasPendingTasksSql = sql`
+      CASE WHEN json_valid(provider_thread.payload_json)
+        THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+        ELSE 0 END
+    `;
+    // A command or provider agent can keep working after its turn completes.
+    const unfinishedWorkThreadIds = sql`
+        SELECT r.thread_id FROM orchestration_v2_projection_runs r
+        WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        UNION ALL
+        SELECT item.thread_id
+        FROM orchestration_v2_projection_turn_items item ${PENDING_ITEMS_INDEX}
+        WHERE item.type IN ('command_execution', 'dynamic_tool', 'subagent')
+          AND item.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
+        UNION ALL
+        SELECT provider_thread.thread_id
+        FROM orchestration_v2_projection_provider_threads provider_thread
+        WHERE ${providerThreadHasPendingTasksSql}
+    `;
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
         location,
         projectId,
         unsettledOnly = false,
-        withUnfinishedRuns = false,
+        withUnfinishedWork = false,
         familyOf,
         worktreePath,
         threadIds,
@@ -10571,32 +10600,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
-              (
-                SELECT r.status
-                -- Read active runs by status. Walking the ordinal index to skip this sort
-                -- reads every run of a thread with none active.
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND NOT ${isSilentShellRun("r")}
-                ORDER BY r.ordinal DESC, r.run_id DESC
-                LIMIT 1
-              ) AS activity_run_status,
-              (
-                -- Mirrors orchestrationV2RunWorkStartedAt.
-                SELECT COALESCE(
-                  json_extract(r.payload_json, '$.workStartedAt'),
-                  json_extract(r.payload_json, '$.startedAt'),
-                  r.requested_at
-                )
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND NOT ${isSilentShellRun("r")}
-                ORDER BY r.ordinal DESC, r.run_id DESC
-                LIMIT 1
+              activity.run_id AS activity_run_id,
+              activity.status AS activity_run_status,
+              -- Mirrors orchestrationV2RunWorkStartedAt.
+              COALESCE(
+                json_extract(activity.payload_json, '$.workStartedAt'),
+                json_extract(activity.payload_json, '$.startedAt'),
+                activity.requested_at
               ) AS activity_run_started_at,
               (
                 SELECT json_extract(session.payload_json, '$.lastError')
@@ -10722,6 +10732,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY r.ordinal DESC, r.run_id DESC
               LIMIT 1
             )
+            -- Search by status so idle threads do not read their entire history.
+            LEFT JOIN orchestration_v2_projection_runs activity ON activity.run_id = (
+              SELECT r.run_id
+              FROM orchestration_v2_projection_runs r
+                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+              WHERE r.thread_id = t.thread_id
+                AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+                AND NOT ${isSilentShellRun("r")}
+              ORDER BY r.ordinal DESC, r.run_id DESC
+              LIMIT 1
+            )
             LEFT JOIN orchestration_v2_projection_runs presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
             LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = (
@@ -10755,15 +10776,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               unsettledOnly
                 ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
                 : sql``
-            }${
-              // Match the recovery index. This includes archived threads and excludes finished history.
-              withUnfinishedRuns
-                ? sql` AND t.thread_id IN (
-                    SELECT r.thread_id FROM orchestration_v2_projection_runs r
-                    WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-                  )`
-                : sql``
-            }${
+            }${withUnfinishedWork ? sql` AND t.thread_id IN (${unfinishedWorkThreadIds})` : sql``}${
               familyOf === undefined
                 ? sql``
                 : sql` AND CASE WHEN json_valid(t.payload_json)
@@ -11488,6 +11501,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunStopRequested,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
+          ...(row.activity_run_status === "waiting" && row.activity_run_id !== null
+            ? { waitingRunId: RunId.make(row.activity_run_id) }
+            : {}),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
             activeRun:
               row.active_run_id === null || row.active_run_status !== "running"
@@ -11715,21 +11731,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql.literal(
         `CASE WHEN json_valid(t.payload_json) THEN ${read}(t.payload_json, '${path}') END`,
       );
-    // The planner otherwise scans the whole (thread_id, type, status) index for this list.
-    const PENDING_ITEMS_INDEX = sql.literal(
-      "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
-    );
-    // Matches migration 098's partial index on provider threads with pending background tasks.
-    const providerThreadHasPendingTasksSql = sql`
-      CASE WHEN json_valid(provider_thread.payload_json)
-        THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
-        ELSE 0 END
-    `;
     const mayBeLiveSql = sql`
-      t.thread_id IN (
-        SELECT r.thread_id FROM orchestration_v2_projection_runs r
-        WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-      )
+      t.thread_id IN (${unfinishedWorkThreadIds})
       -- Matches migration 079's partial index: an open delegated completion delivery can hold a
       -- completed parent in running until its wake run starts.
       OR t.thread_id IN (
@@ -11744,19 +11747,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )
       -- Same predicates as the shell's pending item and link reads, for their partial indexes.
       OR t.thread_id IN (
-        SELECT item.thread_id
-        FROM orchestration_v2_projection_turn_items item ${PENDING_ITEMS_INDEX}
-        WHERE item.type IN ('command_execution', 'dynamic_tool', 'subagent')
-          AND item.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
-      )
-      OR t.thread_id IN (
         SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
         WHERE link_request.type = 'link_request' AND link_request.status = 'waiting'
-      )
-      OR t.thread_id IN (
-        SELECT provider_thread.thread_id
-        FROM orchestration_v2_projection_provider_threads provider_thread
-        WHERE ${providerThreadHasPendingTasksSql}
       )
       -- Only a thread with a pull request link reads its payload. CASE, not AND: SQLite
       -- 3.50 evaluates both AND operands here.

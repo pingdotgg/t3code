@@ -8159,6 +8159,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           // A queued message steered or removed before it started never ran, so the run that did presents.
           for (const shell of [sqlShell, memoryShell]) {
             assert.equal(shell.latestRunId, status === "cancelled" ? runId : "run:clock:newer");
+            assert.equal(shell.waitingRunId, activityStatus === "waiting" ? runId : undefined);
           }
         }
       }
@@ -11100,6 +11101,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const environmentId = EnvironmentId.make("environment:held-completion");
       yield* assertShellIndexCoversShells();
       const held = yield* store.getThreadShell(threadId);
+      const unfinished = store
+        .getShellSnapshot({ withUnfinishedWork: true })
+        .pipe(Effect.map((page) => page.threads.find((row) => row.id === threadId)));
+      assert.deepEqual((yield* unfinished)?.pendingBackgroundTasks, held?.pendingBackgroundTasks);
       assert.equal(
         held && projectThreadAwarenessV2({ environmentId, project, thread: held })?.phase,
         "running",
@@ -11116,6 +11121,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       yield* assertShellIndexCoversShells();
       const released = yield* store.getThreadShell(threadId);
+      assert.isUndefined(yield* unfinished);
       const state =
         released && projectThreadAwarenessV2({ environmentId, project, thread: released });
       assert.equal(state?.phase, "completed");

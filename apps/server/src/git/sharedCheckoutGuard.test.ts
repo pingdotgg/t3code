@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { type OrchestrationV2PendingBackgroundTask, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -34,9 +34,12 @@ const thread = (
     readonly worktreePath?: string | null;
     readonly activityRunStatus?: "preparing" | "starting" | "running" | "waiting" | null;
     readonly archived?: boolean;
+    readonly pendingBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   } = {},
 ) => ({
+  status: "completed" as const,
   archived: overrides.archived ?? false,
+  pendingBackgroundTasks: overrides.pendingBackgroundTasks ?? [],
   id: ThreadId.make(title),
   title,
   projectId: overrides.projectId ?? projectId,
@@ -159,6 +162,28 @@ describe("assertCheckoutIdle", () => {
               ),
       }),
     );
+
+  it.effect("holds the checkout for work that outlives a turn but not a passive watch", () =>
+    Effect.gen(function* () {
+      const finished = (title: string, kind: OrchestrationV2PendingBackgroundTask["kind"]) =>
+        thread(title, {
+          activityRunStatus: null,
+          pendingBackgroundTasks: [{ taskId: title, kind }],
+        });
+      const watch = finished("Checks", "monitor");
+      const check = (threads: ReadonlyArray<ReturnType<typeof thread>>) =>
+        assertCheckoutIdle("test", "/repo").pipe(
+          Effect.provide(guardLayer({ repositoryRoot: "/repo", threads })),
+        );
+      const error = yield* check([
+        watch,
+        finished("Build", "command"),
+        finished("Edit", "subagent"),
+      ]).pipe(Effect.flip);
+      expect(error.detail).toContain("'Build' and 'Edit' are still working");
+      yield* check([watch]);
+    }),
+  );
 
   it.effect("refuses a switch from a subdirectory of a busy checkout", () =>
     Effect.gen(function* () {

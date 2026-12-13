@@ -20,8 +20,23 @@ import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 
 type CheckoutThread = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "title" | "projectId" | "worktreePath" | "activityRunStatus"
+  | "id"
+  | "title"
+  | "status"
+  | "projectId"
+  | "worktreePath"
+  | "activityRunStatus"
+  | "pendingBackgroundTasks"
 >;
+
+// Watchers don't operate on the checkout. A delegated child has its own shell and may
+// be working in a separate worktree. Native agents and commands can outlive a turn.
+const usesCheckout = (thread: CheckoutThread) =>
+  thread.activityRunStatus != null ||
+  thread.status === "queued" ||
+  thread.pendingBackgroundTasks?.some(
+    (task) => task.kind !== "monitor" && (task.kind !== "subagent" || task.childThreadId == null),
+  ) === true;
 
 const samePath = (left: string, right: string) => workspaceRelativeFilePath(left, right) === ".";
 
@@ -30,14 +45,14 @@ const isStrictlyInside = (candidate: string, parent: string) => {
   return relative !== null && relative !== ".";
 };
 
-/** Threads with an active run whose working directory is one of `checkoutPaths`. */
+/** Threads with work in one of `checkoutPaths`. */
 export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
   readonly checkoutPaths: ReadonlyArray<string>;
   readonly projectIds: ReadonlySet<ProjectId>;
   readonly threads: ReadonlyArray<T>;
 }): ReadonlyArray<T> {
   return input.threads.filter((thread) => {
-    if ((thread.activityRunStatus ?? null) === null) return false;
+    if (!usesCheckout(thread)) return false;
     const { worktreePath } = thread;
     return worktreePath === null
       ? input.projectIds.has(thread.projectId)
@@ -87,13 +102,11 @@ const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutIdle")(f
       cause,
     });
   // A status watcher can pass the physical checkout while an agent uses a symlink.
-  // Look up only threads with pending runs, including archived ones.
-  const snapshot = yield* getShellSnapshot({ withUnfinishedRuns: true }).pipe(
+  // Look up only threads with unfinished work, including archived ones.
+  const snapshot = yield* getShellSnapshot({ withUnfinishedWork: true }).pipe(
     Effect.mapError(unavailable),
   );
-  const active = [...snapshot.threads, ...snapshot.archivedThreads].filter(
-    (thread) => thread.activityRunStatus != null,
-  );
+  const active = [...snapshot.threads, ...snapshot.archivedThreads].filter(usesCheckout);
   if (active.length === 0) return;
   const fs = yield* FileSystem.FileSystem;
   const physical = (path: string) => fs.realPath(path).pipe(Effect.orElseSucceed(() => path));
