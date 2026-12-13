@@ -129,12 +129,8 @@ type ProviderRetryItem = ProviderErrorItem & {
 };
 /** Suggestions outlive their sessions, so keep only the most recently updated threads. */
 const MAX_PROMPT_SUGGESTIONS = 256;
-const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
-  "preparing",
-  "starting",
-  "running",
-  "waiting",
-]);
+const WORKING_RUN_STATUS_LIST = ["preparing", "starting", "running", "waiting"] as const;
+const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set(WORKING_RUN_STATUS_LIST);
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
 const delegatedTaskWillWake = (records: {
@@ -1984,19 +1980,7 @@ export const layerWithOptions = (
               pinnedForMs: now - pinnedSinceMs,
             });
           }
-          // Closing skips the threads' own idle unloads, so archive delivered children first.
-          yield* Effect.forEach(
-            entry.idleThreadUnloads,
-            ([providerThreadId, pending]) =>
-              unloadIdleThread({
-                providerSessionId: input.providerSessionId,
-                threadId: pending.threadId,
-                providerThreadId,
-                generation: pending.generation,
-                archiveOnly: true,
-              }),
-            { discard: true },
-          );
+          yield* archiveDeliveredChildren(entry);
           // Adapter probes yield; guard busyTurns and idleGeneration atomically when removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
@@ -2703,6 +2687,21 @@ export const layerWithOptions = (
         },
       );
 
+      /** Releasing a runtime skips its threads' own idle unloads, so archive delivered children first. */
+      const archiveDeliveredChildren = (entry: LiveSessionEntry) =>
+        Effect.forEach(
+          entry.idleThreadUnloads,
+          ([providerThreadId, pending]) =>
+            unloadIdleThread({
+              providerSessionId: entry.runtime.providerSessionId,
+              threadId: pending.threadId,
+              providerThreadId,
+              generation: pending.generation,
+              archiveOnly: true,
+            }),
+          { discard: true },
+        );
+
       /** Reopens a runtime once nothing would be lost when an update may have replaced the files it runs from. */
       const releaseIfOutdated = Effect.fn("ProviderSessionManager.releaseIfOutdated")(function* (
         entry: LiveSessionEntry,
@@ -2729,6 +2728,7 @@ export const layerWithOptions = (
           projectionStore
             .getThreadRecords(threadId, ["runtimeRequests", "providerThreads", "runs"], {
               runtimeRequestStatuses: ["pending"],
+              runStatuses: WORKING_RUN_STATUS_LIST,
             })
             .pipe(Effect.map((projection) => ({ threadId, projection }))),
         ).pipe(
@@ -2751,6 +2751,7 @@ export const layerWithOptions = (
           ),
           Effect.orElseSucceed(() => true),
         );
+        yield* archiveDeliveredChildren(entry);
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",

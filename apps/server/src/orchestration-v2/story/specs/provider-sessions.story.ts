@@ -160,4 +160,48 @@ describe("Spec: Provider Sessions", () => {
       );
     },
   );
+
+  it.effect(
+    "[#52327] reopening an outdated session first archives a delivered delegated child",
+    () => {
+      const story = Story.make({
+        name: "session-update-archives-delivered-child",
+        providers: { codex: { driver: "codex", scriptOpenSession: true } },
+      });
+      const parent = Thread.ref("update-archive-parent");
+      const child = Thread.ref("update-archive-child");
+      return story(
+        Story.when(Thread.create(parent)),
+        Story.when(Thread.send(parent, "delegate a review")),
+        Story.call(Provider.openSession, { threadId: parent }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /review diff/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "FOUND_BUG_42")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FOUND_BUG_42/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) =>
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered"),
+        ),
+
+        // The child's idle unload, which archives it, has not run when the update lands.
+        Story.updateProvider("codex"),
+
+        // The parent's next turn retires the outdated session, which must archive the child first,
+        // as an idle release does.
+        Story.when(Thread.send(parent, "next")),
+        Story.call(Provider.unloadThread, { threadId: child, archive: true }),
+        Story.succeed(Provider.unloadThread),
+        // Only then is the session retired and reopened from the new install.
+        Story.call(Provider.openSession, { threadId: parent }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(parent, "next"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed", "completed"]),
+      );
+    },
+  );
 });
