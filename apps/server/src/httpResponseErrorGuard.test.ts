@@ -279,6 +279,43 @@ describe("rejectRequestsUntilServing", () => {
     expect(writeErrors).toEqual([]);
   });
 
+  it("lets a cross-origin web client read the startup status and its preflight", async () => {
+    const server = HttpResponseErrorGuard.rejectRequestsUntilServing(NodeHttp.createServer());
+    const port = await listen(server);
+    const request = (method: string) =>
+      new Promise<NodeHttp.IncomingMessage>((resolve, reject) => {
+        NodeHttp.request(
+          {
+            host: "127.0.0.1",
+            port,
+            path: "/.well-known/t3/environment",
+            method,
+            agent: false,
+            headers: {
+              origin: "https://app.t3.codes",
+              "access-control-request-method": "GET",
+              "access-control-request-headers": "authorization,dpop",
+            },
+          },
+          (response) => {
+            response.resume();
+            response.on("end", () => resolve(response));
+          },
+        )
+          .on("error", reject)
+          .end();
+      });
+
+    const startup = await request("GET");
+    expect(startup.statusCode).toBe(503);
+    expect(startup.headers["access-control-allow-origin"]).toBe("*");
+    expect(startup.headers["access-control-expose-headers"]).toContain("retry-after");
+
+    const preflight = await request("OPTIONS");
+    expect(preflight.statusCode).toBe(204);
+    expect(preflight.headers["access-control-allow-origin"]).toBe("*");
+  });
+
   it.effect(
     "rejects early requests on NodeHttpServer, which adds its own listener before listening",
     () =>
