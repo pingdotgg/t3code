@@ -545,9 +545,10 @@ it.effect("serves a command's snapshots before resuming a cut batch", () =>
 
 it.effect.each([
   { keys: ["a", "b", "a", "b", "a", "b"], kept: [0, 4, 5] },
+  { keys: ["a", "a", "a"], threads: ["first", "second", "second"], kept: [0, 2] },
   // A first appearance between two snapshots of an entity keeps the earlier snapshot.
   { keys: ["a", "b", "a", "b", "c", "a", "b"], kept: [0, 2, 3, 4, 5, 6] },
-])("combines superseded snapshots queued behind a busy commit: $keys", ({ keys, kept }) =>
+])("combines superseded snapshots queued behind a busy commit: $keys", ({ keys, threads, kept }) =>
   Effect.gen(function* () {
     const writer = yield* blockFirstCommit;
     const recorder = yield* recordBatches(writer.block);
@@ -555,7 +556,7 @@ it.effect.each([
       .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
       .pipe(Effect.forkScoped({ startImmediately: true }));
     yield* Deferred.await(writer.started);
-    const snapshots = keys.map((key, index) => snapshot(key, `${key}:${index}`));
+    const snapshots = keys.map((key, index) => snapshot(key, `${key}:${index}`, threads?.[index]));
     const pulled = yield* Deferred.make<void>();
     const consumer = yield* recorder
       .consume(

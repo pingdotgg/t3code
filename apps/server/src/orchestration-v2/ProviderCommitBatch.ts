@@ -58,7 +58,9 @@ const snapshotEntity = (event: Snapshot) => {
         : event.type === "turn_item.updated"
           ? event.turnItem
           : event.plan;
-  return { key: `${event.type}:${entity.id}`, threadId: entity.threadId };
+  // A single stream can carry the same native ID for several threads before ingestion.
+  const { threadId, id } = entity;
+  return { key: `${event.type}:${threadId.length}:${threadId}${id}`, threadId };
 };
 
 /** Who a provider stream writes for; ranks its snapshots against other streams'. */
