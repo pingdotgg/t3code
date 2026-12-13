@@ -38,6 +38,8 @@ const oauthServer = (
     readonly oversizedMetadata?: boolean;
     /** Its metadata names a `{tenantid}` template issuer, as Microsoft Entra's multi-tenant one does. */
     readonly templatedIssuer?: boolean;
+    /** Its metadata answers 503 this many times first. */
+    readonly metadataFailures?: number;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -55,6 +57,7 @@ const oauthServer = (
           readonly close: () => void;
         }>((resolve) => {
           const discovery = options.discovery ?? "standard";
+          let metadataFailures = options.metadataFailures ?? 0;
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
           const server = NodeHttp.createServer((request, response) => {
@@ -88,6 +91,10 @@ const oauthServer = (
                   ? "/tenant/.well-known/openid-configuration"
                   : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
+                if (metadataFailures > 0) {
+                  metadataFailures -= 1;
+                  return json(503, {});
+                }
                 if (options.oversizedMetadata) {
                   response.writeHead(200, { "content-type": "application/json" });
                   return response.end(JSON.stringify({ issuer, padding: "x".repeat(1024 * 1024) }));
@@ -481,6 +488,21 @@ it.effect("offers sign-in for a multi-tenant issuer whose metadata names a tenan
       new URL(authorizationUrl).origin + new URL(authorizationUrl).pathname,
       `${mock.base}/authorize`,
     );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("says which discovery step failed and asks again after a failure that may pass", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ metadataFailures: 2 });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "flaky",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "noSignIn");
+    const error = yield* Effect.flip(oauth.start(server));
+    assert.include(error.detail, "authorization server's metadata couldn't be fetched");
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

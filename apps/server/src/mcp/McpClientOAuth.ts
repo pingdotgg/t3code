@@ -222,12 +222,14 @@ const grantMatches = (
 function discoveryFrom(
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
-  authServer: Readonly<Record<string, unknown>> | undefined,
-): Discovery | null {
+  authServer: Readonly<Record<string, unknown>>,
+): Discovery | string {
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
   // stand in for it (RFC 8414 §3.3).
-  const named = stringOf(authServer?.issuer);
-  if (named === undefined || !namesIssuer(named, issuer)) return null;
+  const named = stringOf(authServer.issuer);
+  if (named === undefined || !namesIssuer(named, issuer)) {
+    return "its authorization server's metadata names a different issuer";
+  }
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
   // same policy as the server itself; a discovery document can name any address.
   const endpoint = (value: unknown) => {
@@ -236,7 +238,9 @@ function discoveryFrom(
   };
   const authorizationEndpoint = endpoint(authServer?.authorization_endpoint);
   const tokenEndpoint = endpoint(authServer?.token_endpoint);
-  if (authorizationEndpoint === undefined || tokenEndpoint === undefined) return null;
+  if (authorizationEndpoint === undefined || tokenEndpoint === undefined) {
+    return "its authorization server's metadata lacks a usable authorization or token endpoint";
+  }
   const scopes = protectedResource?.scopes_supported;
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
@@ -293,7 +297,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const pending = new Map<string, PendingSignIn>();
-  const discovered = new Map<string, { readonly at: number; readonly value: Discovery | null }>();
+  const discovered = new Map<string, { readonly at: number; readonly value: Discovery | string }>();
   // Per server, so one slow sign-in server never holds another server's requests.
   const refreshLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
@@ -360,46 +364,77 @@ const make = Effect.gen(function* () {
       Effect.flatMap((url) => (url === undefined ? Effect.undefined : metadata(url.toString()))),
     );
 
-  const metadata = (url: string) =>
+  /** A 4xx means no document there; a timeout, network error, 408, 429 or 5xx may pass. */
+  const metadataOrFailure = (url: string) =>
     send(HttpClientRequest.get(url)).pipe(
-      Effect.map((response) => (response.status === 200 ? response.body : undefined)),
-      Effect.orElseSucceed(() => undefined),
+      Effect.map((response) => ({
+        body: response.status === 200 ? response.body : undefined,
+        failed: response.status >= 500 || response.status === 408 || response.status === 429,
+      })),
+      Effect.orElseSucceed(() => ({ body: undefined, failed: true })),
     );
+  const metadata = (url: string) =>
+    metadataOrFailure(url).pipe(Effect.map((result) => result.body));
 
-  /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
+  /**
+   * RFC 9728 resource metadata, then RFC 8414 server metadata; otherwise why sign-in can't start,
+   * safe to show. A failure that may pass is not cached, so the next status or sign-in asks again.
+   */
   const discover = Effect.fn("McpClientOAuth.discover")(function* (url: string) {
     const now = yield* Clock.currentTimeMillis;
     const cached = discovered.get(url);
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
+    let transient = false;
+    const fetchMetadata = (metadataUrl: string) =>
+      metadataOrFailure(metadataUrl).pipe(
+        Effect.map((result) => {
+          if (result.failed) transient = true;
+          return result.body;
+        }),
+      );
+    const settle = (value: Discovery | string) => {
+      if (typeof value !== "string" || !transient) discovered.set(url, { at: now, value });
+      return value;
+    };
     const resource = parseCredentialDestination(url);
-    if (resource === undefined) return null;
+    if (resource === undefined) return "its address isn't one T3 signs in to";
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
     const protectedResource =
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
+      (yield* fetchMetadata(
+        `${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`,
+      )) ??
+      (yield* fetchMetadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
       (yield* challengedMetadata(resource));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
-      discovered.set(url, { at: now, value: null });
-      return null;
+      return settle("its OAuth resource metadata names another server");
     }
     const servers = protectedResource?.authorization_servers;
     const issuerText =
       Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : resource.origin;
     const issuer = parseCredentialDestination(issuerText);
-    if (issuer === undefined) return null;
+    if (issuer === undefined) {
+      return settle("its authorization server's address isn't one T3 signs in to");
+    }
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
     const authServer =
-      (yield* metadata(`${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`)) ??
-      (yield* metadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`)) ??
+      (yield* fetchMetadata(
+        `${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`,
+      )) ??
+      (yield* fetchMetadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`)) ??
       // OpenID Connect Discovery appends to an issuer's path instead.
       (issuerPath === ""
         ? undefined
-        : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
-    discovered.set(url, { at: now, value });
-    return value;
+        : yield* fetchMetadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
+    if (authServer === undefined) {
+      return settle(
+        transient
+          ? "its authorization server's metadata couldn't be fetched; try again"
+          : "its authorization server publishes no OAuth metadata",
+      );
+    }
+    return settle(discoveryFrom(issuer.toString(), protectedResource, authServer));
   });
 
   const readStored = Effect.fn("McpClientOAuth.readStored")(function* (server: ResolvedMcpServer) {
@@ -514,8 +549,8 @@ const make = Effect.gen(function* () {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
     }
     const discovery = yield* discover(url);
-    if (discovery === null) {
-      return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in.`);
+    if (typeof discovery === "string") {
+      return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in: ${discovery}.`);
     }
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
@@ -776,7 +811,7 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    if (typeof (yield* discover(url)) !== "string") return "signedOut" as const;
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);
