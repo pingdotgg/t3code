@@ -24,6 +24,9 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
 
 const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
+// Checking a bundle's prerequisites walks every ref, which in a large partial clone with tens of
+// thousands of refs and many packs outlasts the default. Local work only; network fetches keep it.
+const BUNDLE_CHECK_TIMEOUT_MS = 600_000;
 const MAX_SUBMODULE_DEPTH = 16;
 
 const LFS_POINTER_MAX_BYTES = 1024;
@@ -1944,7 +1947,11 @@ const make = Effect.gen(function* () {
       );
       // The bundle builds on commits the sender's base remote has; fetch them if missing.
       // This checkout may not track the branch yet, so try its other remotes after that one.
-      if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
+      const verifyBundle = git(repoRoot, ["bundle", "verify", input.bundlePath], {
+        allowNonZeroExit: true,
+        timeoutMs: BUNDLE_CHECK_TIMEOUT_MS,
+      }).pipe(Effect.map((result) => result.exitCode === 0));
+      if (!(yield* verifyBundle)) {
         const remotes = (yield* out(repoRoot, ["remote"]))
           .split(/\r?\n/)
           .filter((name) => name !== "");
@@ -1965,7 +1972,7 @@ const make = Effect.gen(function* () {
               () => Effect.void,
             ),
           );
-          verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
+          verified = yield* verifyBundle;
           if (verified) break;
         }
         if (!verified) {
@@ -2000,7 +2007,8 @@ const make = Effect.gen(function* () {
           ...(hasStaged ? [`+${fetchedStaged}:${fetchedStaged}`] : []),
           ...(extras.length ? [`+${fetchedBranches}:${fetchedBranches}`] : []),
         ],
-        { env: noHooksEnv },
+        // Fetching from the bundle checks its prerequisites again.
+        { env: noHooksEnv, timeoutMs: BUNDLE_CHECK_TIMEOUT_MS },
       );
       if ((yield* out(repoRoot, ["rev-parse", fetched])) !== input.snapshot) {
         return yield* new HandoffGitStepError({
