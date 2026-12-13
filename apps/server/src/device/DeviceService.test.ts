@@ -140,6 +140,33 @@ it.effect.each<{ emulatorTooling: boolean | string; adbFails: boolean }>([
     }),
 );
 
+it.effect("lists stopped AVDs when the hub finds avdmanager outside the emulator's SDK", () =>
+  Effect.gen(function* () {
+    const operations = makeDeviceHubOperations({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      origin: "http://device.test",
+      http: HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(request, Response.json({ simulators: [], emulators: [] })),
+        ),
+      ),
+      run: (command) =>
+        Effect.succeed(
+          command === "emulator"
+            ? { code: 0, stdout: "Medium_Phone_API_31\n", stderr: "" }
+            : { code: 0, stdout: "", stderr: "" },
+        ),
+      platformAvailable: (platform) => Effect.succeed(platform === "android"),
+      avdsAvailable: Effect.succeed("Command-line Tools are missing."),
+    });
+    const listed = yield* operations.list;
+    expect(listed.devices).toContainEqual(
+      expect.objectContaining({ id: "Medium_Phone_API_31", booted: false }),
+    );
+    expect(listed.detail).toBeUndefined();
+  }),
+);
+
 const fixture = Effect.fn("fixture")(function* (
   onBoot: Effect.Effect<void> = Effect.void,
   bootError?:

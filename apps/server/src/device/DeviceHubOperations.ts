@@ -230,7 +230,12 @@ export const makeDeviceHubOperations = (options: {
     const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
     const androidAvailable = yield* options.platformAvailable("android");
     const avdTooling = androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
-    const avdsAvailable = avdTooling === true;
+    const avdmanagerFailed =
+      hubList.errors?.some((error) => error.message.startsWith(AVDMANAGER_LIST_FAILED)) ?? false;
+    // The hub can resolve avdmanager from another SDK root, so only its failure confirms the gap.
+    const avdsUnbootable = typeof avdTooling === "string" && avdmanagerFailed;
+    const avdsAvailable =
+      avdTooling === true || (typeof avdTooling === "string" && !avdmanagerFailed);
     const warnings = hubList.errors?.filter(
       (error) =>
         // The host summary already explains a missing Android SDK; the hub's failed probes are noise.
@@ -249,10 +254,10 @@ export const makeDeviceHubOperations = (options: {
         const head = errorHead(error.error ?? "");
         return boundDiagnostics(head ? `${error.message} ${head}` : error.message);
       }) ?? [];
-    if (typeof avdTooling === "string") details.push(avdTooling);
+    if (avdsUnbootable) details.push(avdTooling);
     let androidDiscoveryIncomplete = false;
     if (androidAvailable) {
-      if (hubList.errors?.some((error) => error.message.startsWith(AVDMANAGER_LIST_FAILED))) {
+      if (avdmanagerFailed) {
         const adbDevices = yield* listAdbDevices;
         if (adbDevices === undefined) {
           androidDiscoveryIncomplete = true;
