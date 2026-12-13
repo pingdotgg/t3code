@@ -3182,17 +3182,20 @@ const make = Effect.gen(function* () {
           enabledForCaller(provider) ? provider : { ...provider, enabled: false },
           orchestrationCapableInstanceIds.has(provider.instanceId),
         );
-      const project =
+      const projectRead =
         parent === undefined
-          ? Option.none()
-          : yield* projects
-              .getById(parent.thread.projectId)
-              .pipe(Effect.orElseSucceed(() => Option.none()));
-      const defaultSelection = resolveProjectSettings(
-        settings,
-        parent?.thread.projectId ?? null,
-        Option.getOrNull(project),
-      ).settings.defaultModelSelection;
+          ? Option.some(Option.none())
+          : yield* projects.getById(parent.thread.projectId).pipe(Effect.option);
+      // A failed read could hide the project's own default, so report none rather than the global one.
+      const defaultSelection = Option.match(projectRead, {
+        onNone: () => null,
+        onSome: (project) =>
+          resolveProjectSettings(
+            settings,
+            parent?.thread.projectId ?? null,
+            Option.getOrNull(project),
+          ).settings.defaultModelSelection,
+      });
       const defaultProvider = providers.find(
         (provider) => provider.instanceId === defaultSelection?.instanceId,
       );
