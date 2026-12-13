@@ -2305,20 +2305,23 @@ export const layer: Layer.Layer<
                                 { runId: input.run.id, cause: interruptCause },
                               ).pipe(Effect.as(false)),
                             ),
-                            // A failed interrupt leaves the stored turn running so the next start
-                            // retries it. The snapshot is cached before it is published, so it may
-                            // not be stored: replay a terminal one as-is.
-                            Effect.map((interrupted) =>
-                              !interrupted || rootProviderTurn === null
-                                ? null
-                                : isTerminalProviderTurnStatus(rootProviderTurn.status)
-                                  ? rootProviderTurn
-                                  : {
-                                      ...rootProviderTurn,
-                                      status: "interrupted" as const,
-                                      completedAt,
-                                    },
-                            ),
+                            Effect.map((interrupted) => {
+                              // Commit held usage with the failure, but leave the turn running
+                              // so the next start retries the failed interrupt.
+                              if (!interrupted) return usage.finish()?.providerTurn ?? null;
+                              // A terminal snapshot cached before a failed write still needs replay.
+                              if (
+                                rootProviderTurn === null ||
+                                isTerminalProviderTurnStatus(rootProviderTurn.status)
+                              ) {
+                                return rootProviderTurn;
+                              }
+                              return {
+                                ...rootProviderTurn,
+                                status: "interrupted" as const,
+                                completedAt,
+                              };
+                            }),
                           )
                       : null;
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
