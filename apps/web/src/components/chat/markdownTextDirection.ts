@@ -72,7 +72,8 @@ function blockTextDirections(tree: HastNode) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
-    const dir = scriptOf(block) === "rtl" ? textDirection(proseText(block)) : scriptOf(block);
+    const script = scriptOf(block);
+    const dir = textDirection(proseText(block)) ?? script;
     if (dir) block.properties = { ...block.properties, dir };
   }
 }
@@ -87,7 +88,7 @@ function scriptOf(node: HastNode): "rtl" | "ltr" | undefined {
       if (!found && LETTER.test(value)) found = "ltr";
       return false;
     }
-    if (isLtrIsland(current)) return false;
+    if (current.tagName === "code") return false;
     return (current.children ?? []).some(visit);
   };
   return visit(node) ? "rtl" : found;
