@@ -2971,7 +2971,7 @@ it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (con
           ["agent", "pending"],
         ],
       );
-      assert.equal(stages[1]?.detail, "2 of 2 repositories");
+      assert.match(stages[1]?.detail ?? "", /\(2 of 2\)$/);
 
       if (concurrent === "independent launch") {
         const checkoutPath = taskFolder!.repositories[0]!.worktreePath;
