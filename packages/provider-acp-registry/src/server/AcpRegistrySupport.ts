@@ -1750,11 +1750,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   // Each version installs beside the last. Best effort: a file another process holds open
   // stays until the next launch of this agent retries.
-  const pruneInactiveBinaryVersions = (agent: AcpRegistryAgent) => {
-    const agentRoot = path.join(installsDirectory, agent.id);
-    const activeRoot = agentInstallRoot(agent);
-    return Effect.gen(function* () {
-      for (const version of yield* fileSystem.readDirectory(agentRoot)) {
+  const pruneInactiveBinaryVersions = Effect.fn("AcpRegistryCatalog.pruneInactiveBinaryVersions")(
+    function* (agent: AcpRegistryAgent) {
+      const agentRoot = path.join(installsDirectory, agent.id);
+      const activeRoot = agentInstallRoot(agent);
+      const versions = yield* fileSystem
+        .readDirectory(agentRoot)
+        .pipe(Effect.orElseSucceed((): Array<string> => []));
+      for (const version of versions) {
         const versionRoot = path.join(agentRoot, version);
         if (versionRoot === activeRoot || binaryVersionLeases.has(versionRoot)) continue;
         yield* Effect.gen(function* () {
@@ -1769,8 +1772,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             yield* fileSystem.remove(versionRoot, { recursive: true });
         }).pipe(Effect.ignore);
       }
-    }).pipe(Effect.ignore, Effect.withSpan("AcpRegistryCatalog.pruneInactiveBinaryVersions"));
-  };
+    },
+  );
 
   const installBinary = Effect.fn("AcpRegistryCatalog.installBinary")(function* (
     agent: AcpRegistryAgent,
