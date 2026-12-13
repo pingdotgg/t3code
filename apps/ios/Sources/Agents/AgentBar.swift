@@ -156,14 +156,54 @@ final class AgentBar: UIStackView {
     }
 
     func confirm(_ target: AgentStop, name: String, from source: UIViewController) {
-        guard roster?.permits(target) == true, !stopping.contains(target),
-              let commands = host?.liveCommands, let workspace = host?.workspace else { return }
-        let childRun: String?
-        if case .child(_, _, _, let id) = target,
-           let child = workspace.snapshot.threads.first(where: { $0.id == id }) {
-            // A waiting run can be absent from the shell's interruptible run field.
-            childRun = child.activeRunId ?? (child.status == "waiting" ? child.raw["latestRunId"].string : nil)
-        } else { childRun = nil }
+        guard !stopping.contains(target) else { return }
+        guard let host, let commands = host.liveCommands else {
+            source.reportFailure(RPCSubscription.changed)
+            return
+        }
+        // Paged and archived children can be missing from the inbox. Resolve the turn
+        // before confirmation, then send that same ID even if the agent starts another.
+        if case .child(_, _, _, let id) = target {
+            stopping.insert(target)
+            refreshSheet()
+            Task { [weak source] in
+                defer { self.stopping.remove(target); self.refreshSheet() }
+                do {
+                    let child = try await host.data.lookupThread(id)
+                    guard let source, source.viewIfLoaded?.window != nil, source.presentedViewController == nil else { return }
+                    self.showStop(target, name: name, from: source, commands: commands, child: child)
+                } catch {
+                    if source?.viewIfLoaded?.window != nil { source?.reportFailure(error) }
+                }
+            }
+        } else {
+            showStop(target, name: name, from: source, commands: commands, child: nil)
+        }
+    }
+
+    private func canStop(_ target: AgentStop, using commands: ChatCommands, from source: UIViewController) -> Bool {
+        guard let subscription = commands.subscription, host?.activeSubscription == subscription else {
+            source.reportFailure(RPCSubscription.changed)
+            return false
+        }
+        guard roster?.permits(target) == true else {
+            source.reportFailure(ComposerProblem("The work changed. Check the agent before you stop it."))
+            return false
+        }
+        return true
+    }
+
+    private func showStop(_ target: AgentStop, name: String, from source: UIViewController,
+                          commands: ChatCommands, child: ThreadSummary?) {
+        guard canStop(target, using: commands, from: source), let host else { return }
+        let destination: String
+        if let child {
+            let project = host.workspace?.project(child.projectId)?.title
+            destination = visibleApprovalText([host.machineName, project, child.branch].compactMap { $0 }.joined(separator: " · "))
+        } else { destination = host.checkoutLabel }
+        // A queued follow-up can be the latest run while an earlier run waits for input.
+        let childRun = child?.activeRunId ?? child?.raw["waitingRunId"].string
+            ?? (child?.status == "waiting" ? child?.raw["latestRunId"].string : nil)
         let title: String
         let message: String
         switch target {
@@ -177,14 +217,14 @@ final class AgentBar: UIStackView {
             title = String(localized: "Stop agent?")
             message = name
         }
-        let alert = source.paneConfirmation(title: title, message: message)
+        let alert = source.paneConfirmation(title: title, message: destination + "\n" + visibleApprovalText(message))
         alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .destructive) { [weak self, weak source] _ in
-            guard let self, let roster, roster.permits(target), let chat = host,
-                  chat.activeSubscription == commands.subscription, let workspace = chat.workspace,
-                  stopping.insert(target).inserted else { return }
+            guard let self, let source, !stopping.contains(target),
+                  canStop(target, using: commands, from: source), let workspace = self.host?.workspace else { return }
+            stopping.insert(target)
             let catalog = workspace.catalogReady ? workspace.catalog : nil
             refreshSheet()
-            Task {
+            Task { [weak source] in
                 defer { self.stopping.remove(target); self.refreshSheet() }
                 do { try await target.send(using: commands, catalog: catalog, childRun: childRun) }
                 catch {
