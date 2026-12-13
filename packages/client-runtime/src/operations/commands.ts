@@ -36,6 +36,7 @@ import {
   type GuestMessageId,
 } from "@t3tools/contracts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { normalizeThreadPullRequestKey, visibleThreadPullRequests } from "../threadPullRequests.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -346,9 +347,9 @@ export interface EditQueuedRunInput extends ThreadCommandInput {
   };
 }
 
-const allocateCommandId = Effect.fn("EnvironmentCommands.allocateCommandId")(function* (
-  input: CommandMetadata,
-) {
+const allocateCommandId = Effect.fn("EnvironmentCommands.allocateCommandId", {
+  attributes: routineSpan,
+})(function* (input: CommandMetadata) {
   if (input.commandId !== undefined) return input.commandId;
   const random = yield* SecureRandom.SecureRandom;
   return CommandId.make(yield* random.uuidV4());

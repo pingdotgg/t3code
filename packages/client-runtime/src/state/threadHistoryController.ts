@@ -1,4 +1,5 @@
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -65,7 +66,7 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
   Effect.gen(function* () {
     const handlers = yield* Ref.make(new Map<string, ThreadHistoryHandler>());
     return ThreadHistoryController.of({
-      register: Effect.fn("ThreadHistoryController.register")(
+      register: Effect.fn("ThreadHistoryController.register", { attributes: routineSpan })(
         function (environmentId, threadId, handler) {
           return Ref.update(handlers, (current) => {
             const next = new Map(current);
@@ -80,22 +81,24 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
           );
         },
       ),
-      unregister: Effect.fn("ThreadHistoryController.unregister")(function (registration) {
-        return Ref.update(handlers, (current) => {
-          const key = threadKey({
-            environmentId: registration.environmentId,
-            threadId: registration.threadId,
+      unregister: Effect.fn("ThreadHistoryController.unregister", { attributes: routineSpan })(
+        function (registration) {
+          return Ref.update(handlers, (current) => {
+            const key = threadKey({
+              environmentId: registration.environmentId,
+              threadId: registration.threadId,
+            });
+            // Only remove when this registration still owns the slot. An older
+            // fiber finalizer must not delete a newer handler for the same key.
+            if (current.get(key) !== registration.handler) {
+              return current;
+            }
+            const next = new Map(current);
+            next.delete(key);
+            return next;
           });
-          // Only remove when this registration still owns the slot. An older
-          // fiber finalizer must not delete a newer handler for the same key.
-          if (current.get(key) !== registration.handler) {
-            return current;
-          }
-          const next = new Map(current);
-          next.delete(key);
-          return next;
-        });
-      }),
+        },
+      ),
       loadEarlier: Effect.fn("ThreadHistoryController.loadEarlier")(
         function (environmentId, threadId, throughEntryId, workAnchorId, range) {
           return Ref.get(handlers).pipe(
