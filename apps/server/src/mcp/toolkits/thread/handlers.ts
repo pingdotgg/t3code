@@ -449,6 +449,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
           break;
         }
+        case "tag":
+        case "untag": {
+          const tag = yield* required(input.tag, "tag");
+          command = { ...common, type: "thread.tag.set", tag, tagged: input.action === "tag" };
+          break;
+        }
         default:
           command = { ...common, type: `thread.${input.action}` };
       }

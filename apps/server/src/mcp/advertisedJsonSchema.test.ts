@@ -104,3 +104,17 @@ it("advertises target.options and modelSelection.options as an object map, not a
     expect(options, tool.name).not.toHaveProperty("items");
   }
 });
+
+it("advertises background on t3_thread_launch and tag/untag on t3_thread_organize", () => {
+  expect(advertisedOptions(ProjectToolkit.tools.t3_thread_launch, ["background"])).toEqual({
+    type: "boolean",
+    description: "Tag the new thread `background`.",
+  });
+  expect(advertisedOptions(ThreadToolkit.tools.t3_thread_organize, ["tag"])).toEqual({
+    type: "string",
+  });
+  expect(advertisedOptions(ThreadToolkit.tools.t3_thread_organize, ["action"])).toMatchObject({
+    type: "string",
+    enum: expect.arrayContaining(["tag", "untag"]),
+  });
+});

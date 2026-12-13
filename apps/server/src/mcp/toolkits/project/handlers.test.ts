@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
+  DEFAULT_BACKGROUND_THREAD_TAGS,
   EnvironmentId,
   GitCommandError,
   ProjectId,
@@ -1363,6 +1364,38 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
       modelSelection: fallbackModel,
     });
     expect(launched[0]?.modelSelection).toEqual(fallbackModel);
+  }),
+);
+
+it.effect("t3_thread_launch stamps the default background tag only when background is true", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "auto",
+      launched,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const launch = (background?: boolean) =>
+      toolkit
+        .handle("t3_thread_launch", {
+          title: "Worker",
+          projectId,
+          ...(background === undefined ? {} : { background }),
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect((yield* launch(true)).at(-1)?.result).toMatchObject({ projectId });
+    expect((yield* launch(false)).at(-1)?.result).toMatchObject({ projectId });
+    expect((yield* launch()).at(-1)?.result).toMatchObject({ projectId });
+    expect(launched.map((input) => input.tags)).toEqual([
+      DEFAULT_BACKGROUND_THREAD_TAGS,
+      undefined,
+      undefined,
+    ]);
   }),
 );
 

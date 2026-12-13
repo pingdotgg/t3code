@@ -43,9 +43,11 @@ import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
@@ -851,4 +853,57 @@ it.effect("retries a newest-page read without its cursor when the peer refuses t
     expect(page).toBe("forward page");
     expect(sent).toEqual([newest, params]);
   }),
+);
+
+it.effect(
+  "omits background:false when forwarding t3_thread_launch but preserves background:true",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<Record<string, unknown>> = [];
+      const scope: McpInvocationContext.McpInvocationScope = {
+        environmentId: laptop.environmentId,
+        requestNamespace: "client:session-bg",
+        thread: undefined,
+        client: { sessionId: "session-bg", label: "Test", access: "auto" },
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const layer = PeerForwarding.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            NodeCrypto.layer,
+            Layer.mock(PeerLinks.PeerLinks)({
+              enabled: Effect.succeed(true),
+              get: () => Effect.succeedNone,
+            }),
+            Layer.mock(PeerMcpClient.PeerMcpClient)({
+              call: (input) => {
+                sent.push(input.arguments);
+                return Effect.succeed({} as never);
+              },
+            }),
+            Layer.mock(ThreadManagement.ThreadManagementService)({}),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const forwarding = yield* PeerForwarding.PeerForwarding;
+        yield* forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, box.environmentId, {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Foreground",
+          background: false,
+        });
+        yield* forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, box.environmentId, {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Background",
+          background: true,
+        });
+      }).pipe(Effect.provide(layer));
+
+      expect(sent).toHaveLength(2);
+      expect("background" in sent[0]!).toBe(false);
+      expect(sent[1]!.background).toBe(true);
+    }),
 );
