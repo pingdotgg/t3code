@@ -325,7 +325,7 @@ const make = Effect.gen(function* () {
       Effect.delay(retryDelay),
     );
     return Effect.race(attempt(sharedFetch), retry).pipe(
-      // When both fail, the later failure is the one to report, as it was when the tries ran in turn.
+      // When both fail, the earlier failure may only describe a stale kept connection, so report the later.
       Effect.catchCause((cause) => {
         const last = cause.reasons.findLast(Cause.isFailReason);
         return last === undefined ? Effect.failCause(cause) : Effect.fail(last.error);
