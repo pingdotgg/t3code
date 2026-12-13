@@ -219,7 +219,8 @@ function upsertVisibleTurnItem(
   // Streamed updates land on the newest rows. Item ids are unique, so the
   // search can start there.
   let index = rows.length - 1;
-  // Check for a simple append during the same scan, including any gaps in row positions.
+  // The same scan checks whether a new item can append without the ordering
+  // pass: it is later than every local row and no position needs renumbering.
   let canAppend = true;
   while (index >= 0) {
     const row = rows[index]!;
