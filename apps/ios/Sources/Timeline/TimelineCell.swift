@@ -620,6 +620,10 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         link(at: point, in: collection).flatMap(menu(for:))
     }
 
+    func hitsReply(at point: CGPoint, in collection: UICollectionView) -> Bool {
+        item?.kind == .assistant && !body.isHidden && body.bounds.contains(body.convert(point, from: collection))
+    }
+
     func link(at point: CGPoint, in collection: UICollectionView) -> URL? {
         let local = body.convert(point, from: collection)
         guard !body.isHidden, body.bounds.contains(local), let character = body.characterRange(at: local) else { return nil }

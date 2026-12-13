@@ -122,6 +122,12 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
     }
 
     private func showApproval() {
+        if let location = prompt.approvalLocation {
+            let project = requestWorkspace?.project(location.project)
+            let name = project?.title ?? location.worktree.map(CheckoutPath.folderName)
+            let context = [name, location.branch].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            if !context.isEmpty { stack.addArrangedSubview(promptLabel(visibleApprovalText(context), style: .subheadline)) }
+        }
         let item = prompt.item
         let hooks = item["pushHooks"]
         if let branch = hooks["branch"].string {

@@ -1016,6 +1016,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         add.accessibilityLabel = String(localized: "Attach")
         add.showsMenuAsPrimaryAction = true
         models.accessibilityIdentifier = "composer.model"
+        models.showsLargeContentViewer = true
+        models.addInteraction(UILargeContentViewerInteraction())
         models.addAction(UIAction { [weak self] _ in self?.showModels() }, for: .touchUpInside)
         stop.accessibilityLabel = String(localized: "Stop turn")
         stop.configuration = actionButton("stop.fill", foreground: .white, background: .systemRed)
@@ -1551,7 +1553,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let checking = String(localized: "Checking model…")
         let needsChoice = threadID == nil && enabled && !canLaunch && !display.checking
         let name = needsChoice ? String(localized: "Select model")
-            : display.name ?? (display.checking ? checking : String(localized: "Model"))
+            : display.name ?? (display.checking || !catalogReady ? checking : String(localized: "Select model"))
         let plan = choice?.interactionMode == "plan"
         let access = choice?.runtimeMode ?? ""
         let settings = model?.options ?? []
@@ -1567,7 +1569,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let account = provider?.name ?? (modelHint ?? pendingHint)?.providerName
         models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
         models.configuration = modelLabel(name)
-        models.accessibilityLabel = needsChoice || name == String(localized: "Model") ? name : String(localized: "Model, \(name)")
+        models.largeContentTitle = name
+        models.titleLabel?.adjustsFontSizeToFitWidth = true
+        models.titleLabel?.minimumScaleFactor = 0.82
+        models.accessibilityLabel = needsChoice || display.name == nil ? name : String(localized: "Model, \(name)")
         models.accessibilityValue = [account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
@@ -2019,7 +2024,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         guard running, draft.edit == nil, enabled, !stopping else { return nil }
         let identity = draftIdentity
         let run = (parent as? ChatController)?.thread?.activeRunId
-        return UIAction(title: String(localized: "Stop turn"), image: UIImage(systemName: "stop.fill")) { [weak self] _ in
+        return UIAction(title: String(localized: "Stop turn"), subtitle: destination,
+                        image: UIImage(systemName: "stop.fill"), attributes: .destructive) { [weak self] _ in
             guard let self, draftIdentity == identity, (parent as? ChatController)?.thread?.activeRunId == run else { return }
             interrupt()
         }

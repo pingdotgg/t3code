@@ -1156,12 +1156,24 @@ final class ChatController: UIViewController {
         }
         let subtitle = [host, warning?.title ?? status, projectName, host == nil ? thread?.branch : nil]
             .compactMap { $0 }.joined(separator: " · ")
+        // The cover and large text sizes use the system title. Keep the
+        // destination together there and in the compact title button.
+        var caption = AttributedString(subtitle)
+        if working, let host, workspace?.isCollapsed == true || workspace?.hasHinge == true,
+           let image = UIImage(systemName: "progress.indicator", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10)) {
+            let mark = NSTextAttachment()
+            mark.image = image.withTintColor(.additionInk, renderingMode: .alwaysOriginal)
+            mark.accessibilityLabel = status
+            caption = AttributedString(host + " ") + AttributedString(buttonTitle: NSAttributedString(attachment: mark))
+                + AttributedString(" " + projectName)
+        }
         updateEmptyState()
         if #available(iOS 26, *) {
             navigationItem.title = title
             if !usesTitleButton {
                 if navigationItem.titleView != nil { navigationItem.titleView = nil }
-                navigationItem.setMachineSubtitle(host, in: subtitle)
+                if let host { caption.emphasizeMachine(host) }
+                navigationItem.attributedSubtitle = caption
                 return
             }
             if navigationItem.titleView == nil {
@@ -1178,16 +1190,6 @@ final class ChatController: UIViewController {
         let size = min(18, UIFont.preferredFont(forTextStyle: .subheadline).pointSize)
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer()
             .font(UIFont.systemFont(ofSize: size, weight: .semibold)).foregroundColor(UIColor.label))
-        var caption = AttributedString(subtitle)
-        // Keep the project beside the machine while a reply grows. The full
-        // status stays in the accessible title and the large content viewer.
-        if working, let host, workspace?.isCollapsed == true,
-           let image = UIImage(systemName: "progress.indicator", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10)) {
-            let mark = NSTextAttachment()
-            mark.image = image.withTintColor(.additionInk, renderingMode: .alwaysOriginal)
-            caption = AttributedString(host + " ") + AttributedString(buttonTitle: NSAttributedString(attachment: mark))
-                + AttributedString(" " + projectName)
-        }
         caption.font = .navigationCaption
         caption.foregroundColor = .secondaryLabel
         if let host { caption.emphasizeMachine(host) }

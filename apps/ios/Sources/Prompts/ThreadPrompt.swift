@@ -26,6 +26,14 @@ struct ThreadPrompt: Equatable, Sendable {
     let item: JSON
     let actionable: Bool
     var origin: String?
+    // A parent can display an approval from a child in another checkout.
+    // Include the checkout in equality so a move invalidates an open sheet.
+    struct Location: Equatable, Sendable {
+        let project: String
+        let branch: String?
+        let worktree: String?
+    }
+    var approvalLocation: Location?
     var key: Key { Key(thread: threadID, id: id, kind: kind) }
 
     var title: String {
@@ -156,7 +164,8 @@ extension ThreadDetail {
             return ThreadPrompt(
                 threadID: thread.id, id: id, kind: questions ? .questions : .approval,
                 request: request, item: item ?? .null,
-                actionable: item != nil && (capability == "live" || (questions && capability == "message"))
+                actionable: item != nil && (capability == "live" || (questions && capability == "message")),
+                approvalLocation: questions ? nil : .init(project: thread.projectId, branch: thread.branch, worktree: thread.worktreePath)
             )
         }
         for item in requestItems where item["threadId"].string == thread.id {

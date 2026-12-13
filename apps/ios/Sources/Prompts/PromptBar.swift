@@ -241,7 +241,7 @@ final class PromptBar: UIView {
         }
         let title = feedback ? String(localized: "Decline with this feedback?")
             : String(localized: "Decline pending approvals and send this message?")
-        let summary = ([host.machineName] + declining.compactMap(\.summary)).joined(separator: "\n\n")
+        let summary = ([host.checkoutLabel] + declining.compactMap(\.summary)).joined(separator: "\n\n")
         do {
             try await OutputActions(host).confirm(title, detail: summary, action: String(localized: "Decline and send"))
         } catch is CancellationError {

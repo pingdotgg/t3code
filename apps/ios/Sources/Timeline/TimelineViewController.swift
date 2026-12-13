@@ -4,14 +4,14 @@ extension UIAction.Identifier {
     static let restoreDraft = Self("thread.restoreDraft")
 }
 
-// Stop following a growing reply on contact. UIKit still owns the link,
-// selection, long press and pan gestures.
-private final class LinkContact: UIGestureRecognizer {
+// A link can move before the finger lands. Hold the reply at touch-down
+// and leave activation, selection and scrolling to UIKit.
+private final class ReplyContact: UIGestureRecognizer {
     weak var timeline: TimelineViewController?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         state = .failed
-        if let touch = touches.first { timeline?.holdLink(at: touch.location(in: view)) }
+        if let touch = touches.first { timeline?.holdReply(at: touch.location(in: view)) }
     }
 }
 
@@ -278,7 +278,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         view.backgroundColor = .appBackground
         list.backgroundColor = .clear
         list.accessibilityIdentifier = "thread.timeline"
-        let contact = LinkContact()
+        let contact = ReplyContact()
         contact.timeline = self
         list.addGestureRecognizer(contact)
         list.alwaysBounceVertical = true
@@ -308,9 +308,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         !isCached && (filter.activeRun != nil || items.last?.isStreaming == true) && bottom > -list.contentInset.top + 1
     }
 
-    fileprivate func holdLink(at point: CGPoint) {
+    fileprivate func holdReply(at point: CGPoint) {
         guard followsLatest, liveReply, let index = list.indexPathForItem(at: point),
-              let cell = list.cellForItem(at: index) as? TimelineCell, cell.link(at: point, in: list) != nil else { return }
+              let cell = list.cellForItem(at: index) as? TimelineCell,
+              cell.hitsReply(at: point, in: list) || cell.link(at: point, in: list) != nil else { return }
         holdPosition()
     }
 

@@ -87,6 +87,7 @@ final class ModelPickerController: UITableViewController {
     private var sections: [(title: String, showProvider: Bool, rows: [Row])] = []
     private let search = NavigationSearchField()
     private let settings = UIButton(type: .system)
+    private let destination = UILabel()
 
     init(catalog: ProviderCatalog?, selection: Display, problem: String?, environment: String, rpc: RPCClient) {
         providers = catalog?.providers
@@ -121,6 +122,12 @@ final class ModelPickerController: UITableViewController {
             self?.navigationController?.presentingViewController?.dismiss(animated: true)
         }
         search.accessibilityLabel = String(localized: "Search models and providers")
+        destination.numberOfLines = 3
+        destination.maximumContentSizeCategory = .accessibilityExtraLarge
+        destination.font = .preferredFont(forTextStyle: .footnote)
+        destination.adjustsFontForContentSizeCategory = true
+        destination.textAlignment = .center
+        destination.accessibilityIdentifier = "model.destination"
         tableView.backgroundColor = .systemBackground
         tableView.separatorStyle = .none
         tableView.keyboardDismissMode = .onDrag
@@ -129,6 +136,7 @@ final class ModelPickerController: UITableViewController {
     }
 
     func setOptions(_ title: String?, destination: String?, menu: UIMenu?) {
+        self.destination.text = destination
         guard let title, let menu else {
             settings.menu = nil
             if isViewLoaded { updateHeader() }
@@ -161,21 +169,22 @@ final class ModelPickerController: UITableViewController {
 
     private func updateHeader() {
         let show = settings.menu != nil && (search.text ?? "").isEmpty
-        guard show != (tableView.tableHeaderView === settings) else { return }
-        if show { settings.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52) }
-        tableView.tableHeaderView = show ? settings : nil
+        let header: UIView? = show ? settings : (destination.text == nil ? nil : destination)
+        guard header !== tableView.tableHeaderView else { return }
+        header?.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52)
+        tableView.tableHeaderView = header
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard tableView.tableHeaderView === settings, tableView.bounds.width > 0 else { return }
+        guard let header = tableView.tableHeaderView, tableView.bounds.width > 0 else { return }
         // UIKit can replace the label when search brings the header back.
-        if let label = settings.subtitleLabel, label.numberOfLines != 4 { label.numberOfLines = 4 }
-        let size = settings.sizeThatFits(CGSize(width: tableView.bounds.width, height: .greatestFiniteMagnitude))
-        let height = max(44, ceil(size.height))
-        if settings.frame.height != height {
-            settings.frame.size.height = height
-            tableView.tableHeaderView = settings
+        if header === settings, let label = settings.subtitleLabel, label.numberOfLines != 4 { label.numberOfLines = 4 }
+        let size = header.sizeThatFits(CGSize(width: tableView.bounds.width, height: .greatestFiniteMagnitude))
+        let height = header === settings ? max(44, ceil(size.height)) : ceil(size.height) + 12
+        if header.frame.height != height {
+            header.frame.size.height = height
+            tableView.tableHeaderView = header
         }
     }
 
@@ -192,7 +201,9 @@ final class ModelPickerController: UITableViewController {
 
     @objc private func filter() {
         let terms = (search.text ?? "").split(whereSeparator: \.isWhitespace)
+        let previous = tableView.tableHeaderView
         updateHeader()
+        if tableView.tableHeaderView !== previous { tableView.contentOffset.y = -tableView.adjustedContentInset.top }
         savedByRow.removeAll(keepingCapacity: true)
         let favorites = self.favorites.map { saved in
             let key = saved.favoriteRow(in: providers)
