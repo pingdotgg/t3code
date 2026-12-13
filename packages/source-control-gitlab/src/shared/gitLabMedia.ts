@@ -1,4 +1,7 @@
-import type { SourceControlMediaUrl } from "@t3tools/source-control-core/shared/definition";
+import type {
+  ImageAttributes,
+  SourceControlMediaUrl,
+} from "@t3tools/source-control-core/shared/definition";
 
 /**
  * GitLab writes uploads into a merge request as project-relative `/uploads/<secret>/<name>` links,
@@ -63,4 +66,21 @@ export function gitLabMediaUrl(url: URL): SourceControlMediaUrl | null {
 
 export function isGitLabProjectRelativePath(path: string): boolean {
   return PROJECT_RELATIVE_UPLOAD_PATTERN.test(path);
+}
+
+const IMAGE_ATTRIBUTE_LIST_PATTERN = /^\{([^{}]*)\}/u;
+const IMAGE_ATTRIBUTE_PATTERN = /^(?:\.[\w-]+|(width|height)=("?)(\d+(?:px|%)?)\2)$/u;
+
+/** GitLab 18.6+ adds `{width=… height=…}` to every pasted image; one bad entry leaves the list as text. */
+export function gitLabImageAttributes(text: string): ImageAttributes | null {
+  const list = IMAGE_ATTRIBUTE_LIST_PATTERN.exec(text);
+  const entries = list?.[1]?.trim();
+  if (!list || !entries) return null;
+  const size: { width?: string; height?: string } = {};
+  for (const entry of entries.split(/\s+/u)) {
+    const match = IMAGE_ATTRIBUTE_PATTERN.exec(entry);
+    if (match === null) return null;
+    if (match[1] !== undefined) size[match[1] as "width" | "height"] = match[3]!;
+  }
+  return { length: list[0].length, ...size };
 }

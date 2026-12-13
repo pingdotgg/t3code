@@ -9,7 +9,10 @@ import { decodeHTML, decodeHTMLAttribute } from "entities";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
-import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
+import type {
+  ImageAttributes,
+  ReferenceAutolink,
+} from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
@@ -57,6 +60,8 @@ export interface MarkdownExtensions {
     readonly url: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
   };
+  /** Reads the host's attribute list after an image, which sizes the image instead of showing. */
+  readonly imageAttributes?: ((text: string) => ImageAttributes | null) | undefined;
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
   /**
@@ -978,6 +983,28 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
+function applyImageAttributes(
+  node: Root | Element,
+  read: NonNullable<MarkdownExtensions["imageAttributes"]>,
+) {
+  node.children.forEach((child, index) => {
+    if (child.type !== "element") return;
+    applyImageAttributes(child, read);
+    const next = node.children[index + 1];
+    // Raw HTML has no position, and only a Markdown image takes a list.
+    if (child.tagName !== "img" || !child.position || next?.type !== "text") return;
+    const attributes = read(next.value);
+    if (attributes === null) return;
+    const { length, ...size } = attributes;
+    Object.assign(child.properties, size);
+    next.value = next.value.slice(length);
+  });
+  // An emptied text node would still count as content beside the image.
+  node.children = node.children.filter(
+    (child) => child.type !== "text" || child.value !== "",
+  ) as typeof node.children;
+}
+
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
@@ -1715,6 +1742,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     insightMarker: insights?.marker ?? null,
     breakHeadings: options.breaks && !hasRawHeading(source, renderOptions),
   };
+  if (extensions.imageAttributes) applyImageAttributes(tree, extensions.imageAttributes);
   transform(tree, walk, false, false);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);

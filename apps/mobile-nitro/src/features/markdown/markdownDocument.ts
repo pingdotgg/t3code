@@ -753,6 +753,30 @@ export function markdownWithReadOnlyTasks(markdown: string): string {
   return result + markdown.slice(cursor);
 }
 
+/** Drops the attribute list a forge allows after a Markdown image, which would show as text. */
+export function markdownWithoutImageAttributes(
+  markdown: string,
+  read: (text: string) => { readonly length: number } | null,
+): string {
+  if (!markdown.includes("{")) return markdown;
+  const scan = mediaScanSource(markdown);
+  const definitions = markdown.includes("]:")
+    ? collectReferenceDefinitions(scan.split(/\r?\n/))
+    : new Map<string, string>();
+  let result = "";
+  let cursor = 0;
+  visitMarkdownLines(scan, (line, start, code) => {
+    if (code) return;
+    for (const token of findLineImages(line, definitions)) {
+      const list = line[token.start] === "!" ? read(line.slice(token.end)) : null;
+      if (list === null) continue;
+      result += markdown.slice(cursor, start + token.end);
+      cursor = start + token.end + list.length;
+    }
+  });
+  return result + markdown.slice(cursor);
+}
+
 /**
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.

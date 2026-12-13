@@ -1,5 +1,6 @@
 import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import type { SourceControlDefinition } from "@t3tools/client-runtime/source-control-clients";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -31,27 +32,32 @@ const UNLINKED_TYPES = new Set([
 ]);
 
 /**
- * Rewrites the references `autolinks` finds in the markdown's prose as markdown links, and GitHub's
- * `:alias:` emoji as the emoji, because the native renderer takes markdown text. Text is searched
- * as written, escapes included. The result drops a leading BOM, which the native parser would read
- * as text. `sourceOffset` maps an offset in the result back to `markdown`.
+ * Rewrites what `autolinks` finds in prose as links and GitHub's `:alias:` emoji as the emoji, and
+ * drops `imageAttributes` lists and a leading BOM, which the native renderer would show as text.
+ * Text is searched as written, escapes included. `sourceOffset` maps a result offset to `markdown`.
  */
 export function nativePullRequestMarkdown(
   markdown: string,
   autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
+  imageAttributes?: SourceControlDefinition["imageAttributes"],
 ): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
-  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
+  const maySize = imageAttributes !== undefined && source.includes("{");
+  if (!mayLink && !maySize && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
+  let imageEnd: number | undefined;
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
     const labelled = source[node.position?.start.offset ?? -1] === "[";
     if (node.type === "link" && labelled && !inLink) {
       node.children?.forEach((child) => visit(child, true));
       return;
+    }
+    if (node.type === "image" || node.type === "imageReference") {
+      imageEnd = node.position?.end.offset;
     }
     if (UNLINKED_TYPES.has(node.type)) return;
     if (node.type === "text") {
@@ -60,6 +66,8 @@ export function nativePullRequestMarkdown(
       if (start === undefined || end === undefined) return;
       const text = source.slice(start, end);
       const found: { start: number; end: number; value: string }[] = [];
+      const attributes = start === imageEnd ? imageAttributes?.(text) : null;
+      if (attributes) found.push({ start, end: start + attributes.length, value: "" });
       for (const link of inLink ? [] : (autolinks?.(text) ?? [])) {
         found.push({
           start: start + link.index,

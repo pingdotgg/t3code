@@ -4,6 +4,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -16,6 +17,7 @@ import {
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
+  markdownWithoutImageAttributes,
   markdownWithHtmlImages,
   preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
@@ -55,6 +57,15 @@ describe("markdownWithNativeAutolinks", () => {
   ])("leaves code and links alone: %s", (markdown) => {
     expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
   });
+});
+
+it("drops GitLab's attribute list only right after a Markdown image outside code", () => {
+  const read = sourceControlClients.find("gitlab")!.imageAttributes!;
+  const text =
+    "![a](a.png){width=364 height=600}\n\n`![b](b.png){width=1}` <img src=c.png>{width=1} x {width=1}";
+  expect(markdownWithoutImageAttributes(text, read)).toBe(
+    "![a](a.png)\n\n`![b](b.png){width=1}` <img src=c.png>{width=1} x {width=1}",
+  );
 });
 
 describe("markdownParts", () => {
