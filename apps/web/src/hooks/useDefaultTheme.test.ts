@@ -3,11 +3,15 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 const server = vi.hoisted(() => ({
   settings: null as unknown as import("effect/reactivity").Atom.Writable<ServerSettings>,
+  configs: null as unknown as import("effect/reactivity").Atom.Writable<
+    ReadonlyMap<string, { readonly settings: ServerSettings }>
+  >,
 }));
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
   server.settings = Atom.make<ServerSettings>(DEFAULT_SERVER_SETTINGS);
+  server.configs = Atom.make<ReadonlyMap<string, { readonly settings: ServerSettings }>>(new Map());
   const nightfall = {
     id: "nightfall",
     name: "Nightfall",
@@ -17,6 +21,7 @@ vi.mock(import("../state/server"), async () => {
   } as const;
   return {
     themeServerSettingsAtom: server.settings,
+    environmentServerConfigsAtom: server.configs,
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
   } as never;
 });
@@ -26,10 +31,11 @@ const persistClientSettingsUpdate = vi.hoisted(() =>
 vi.mock(import("./useSettings"), () => ({ persistClientSettingsUpdate }) as never);
 vi.mock(import("../state/primaryEnvironment"), async () => {
   const { Atom } = await import("effect/reactivity");
-  return { localEnvironmentIdAtom: Atom.make("env-1") } as never;
+  return { localEnvironmentIdAtom: Atom.make<string | null>("env-1") } as never;
 });
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "../themePalette";
 import {
   defaultThemeGeneration,
@@ -103,11 +109,11 @@ describe("adopting both defaults together", () => {
 
   it("sets each newer sidebar row layout once, retrying only a failed save", async () => {
     stubWindowStorage();
+    // Hosted web has no local environment; a paired server's set still applies.
+    appAtomRegistry.set(localEnvironmentIdAtom as never, null);
     const adoptLayout = (defaultSidebarRowLayoutSetAt: string) => {
-      appAtomRegistry.set(server.settings, {
-        ...DEFAULT_SERVER_SETTINGS,
-        defaultSidebarRowLayoutSetAt,
-      });
+      const settings = { ...DEFAULT_SERVER_SETTINGS, defaultSidebarRowLayoutSetAt };
+      appAtomRegistry.set(server.configs, new Map([["remote", { settings }]]));
       startDefaultThemeAdoption()();
       return Promise.allSettled(persistClientSettingsUpdate.mock.results.map(({ value }) => value));
     };
@@ -126,6 +132,7 @@ describe("adopting both defaults together", () => {
       await Promise.all(adopting);
       expect(persistClientSettingsUpdate).toHaveBeenCalledTimes(3);
     } finally {
+      appAtomRegistry.set(localEnvironmentIdAtom as never, "env-1");
       vi.unstubAllGlobals();
     }
   });

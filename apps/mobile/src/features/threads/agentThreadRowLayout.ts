@@ -1,16 +1,16 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { newestAgentSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
 import { AsyncResult } from "effect/reactivity";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { newestAgentThreadRowLayout } from "./agentThreadRowLayout.logic";
 
 const newestFor = (preferences: Preferences) =>
-  newestAgentThreadRowLayout(
+  newestAgentSidebarRowLayout(
     appAtomRegistry.get(environmentServerConfigsAtom).values(),
-    preferences.threadRowLayoutSetAt,
+    preferences.threadRowLayoutSetAt ?? "",
   );
 
 /** Like web and desktop, each agent set applies once; later edits in Settings win. */

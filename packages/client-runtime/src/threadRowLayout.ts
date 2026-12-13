@@ -9,6 +9,7 @@ import {
   type SidebarRowLine,
   type StoredSidebarRowLayout,
 } from "@t3tools/shared/sidebarRowLayout";
+import type { ServerSettings } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 export type {
@@ -300,4 +301,35 @@ export function resolveSidebarRowLines(input: {
         ? [...input.lines[line], ...foldedAgents]
         : input.lines[line];
   return { top: resolve("top"), middle: resolve("middle"), bottom: resolve("bottom") };
+}
+
+/**
+ * The newest layout an agent set on any connected server after `localSetAt`, when this device's
+ * layout last changed. Each client applies it once, so later edits in Settings win.
+ */
+export function newestAgentSidebarRowLayout(
+  configs: Iterable<{
+    readonly settings: Pick<
+      ServerSettings,
+      "defaultSidebarRowLayout" | "defaultSidebarRowLayoutSetAt"
+    >;
+  }>,
+  localSetAt: string,
+) {
+  let newest: { layout: StoredSidebarRowLayout; setAt: string } | null = null;
+  for (const { settings } of configs) {
+    const setAt = settings.defaultSidebarRowLayoutSetAt;
+    if (setAt > (newest?.setAt ?? localSetAt)) {
+      newest = { layout: settings.defaultSidebarRowLayout, setAt };
+    }
+  }
+  return newest;
+}
+
+/**
+ * When a local edit happened, never older than the last set time, so an agent set already applied
+ * cannot replay over the edit when a server's clock runs ahead of this device's.
+ */
+export function sidebarRowLayoutEditedAt(localSetAt: string, now: string): string {
+  return localSetAt > now ? localSetAt : now;
 }

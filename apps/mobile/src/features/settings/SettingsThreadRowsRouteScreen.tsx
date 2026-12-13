@@ -19,6 +19,7 @@ import {
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   sidebarRowItemForms,
+  sidebarRowLayoutEditedAt,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowItemForm,
@@ -210,12 +211,8 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
   );
 }
 
-// Never older than the stored time, so an agent set already applied cannot replay over this edit
-// when the server's clock runs ahead of the phone's.
-const editedAt = (current: { readonly threadRowLayoutSetAt?: string }) => {
-  const now = new Date().toISOString();
-  return (current.threadRowLayoutSetAt ?? "") > now ? current.threadRowLayoutSetAt! : now;
-};
+const editedAt = (current: { readonly threadRowLayoutSetAt?: string }) =>
+  sidebarRowLayoutEditedAt(current.threadRowLayoutSetAt ?? "", new Date().toISOString());
 
 export function SettingsThreadRowsRouteScreen() {
   const gt = useGT();
