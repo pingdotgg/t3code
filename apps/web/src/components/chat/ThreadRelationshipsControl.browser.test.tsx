@@ -890,3 +890,20 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
   // Previous agents stays collapsed, so every visible row is in the active group.
   expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
 });
+
+it("lays a right-to-left parent thread title out right to left", async () => {
+  setup();
+  const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة";
+  state.threadTitles = { source: parentTitle };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+  );
+  const title = screen.getByText(parentTitle, { exact: true });
+  await expect.element(title).toBeVisible();
+  expect(title.element().getAttribute("dir")).toBe("rtl");
+});
