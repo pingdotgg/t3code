@@ -291,6 +291,7 @@ final class ChatController: UIViewController {
         filesButton.accessibilityLabel = String(localized: "Files")
         filesButton.accessibilityIdentifier = "thread.files"
         filesButton.accessibilityHint = String(localized: "Touch and hold for tools and file links in view.")
+        resumeButton.accessibilityIdentifier = "thread.resumeTool"
         resumeButton.accessibilityHint = filesButton.accessibilityHint
         filesButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             guard let self else { done([]); return }
@@ -434,7 +435,7 @@ final class ChatController: UIViewController {
     private func updateBarButtons() {
         guard !coveredByTool else { return }
         if workspace?.hasHinge == true, showList.customView == nil {
-            for item in [showList, previousThread, actionButton, filesButton] { item.installDuoButton() }
+            for item in [showList, previousThread, actionButton, filesButton, resumeButton] { item.installDuoButton() }
         }
         // The cover's clock shares this bar. Two trailing buttons displace
         // both the thread title and the machine name.
@@ -455,7 +456,7 @@ final class ChatController: UIViewController {
             if resumeButton.accessibilityLabel != tool.label.title {
                 resumeButton.image = .workspaceIcon(tool.label.symbol)
                 resumeButton.accessibilityLabel = tool.label.title
-                resumeButton.accessibilityIdentifier = "thread.resumeTool"
+                resumeButton.updateChatButton()
             }
             trailing.append(resumeButton)
         } else if showsFilesButton || threadTools?.activeTool != nil { trailing.append(filesButton) }
@@ -1192,7 +1193,7 @@ final class ChatController: UIViewController {
         }
         updateEmptyState()
         if #available(iOS 26, *) {
-            navigationItem.title = title
+            if navigationItem.title != title { navigationItem.title = title }
             if !usesTitleButton {
                 if navigationItem.titleView != nil { navigationItem.titleView = nil }
                 if let host { caption.emphasizeMachine(host, condensed: navigationItem.titleMenuProvider != nil) }

@@ -1080,9 +1080,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             displayColumns()
             revealChat()
         }
-        // Chat changes halves on Duo. Sliding out the sidebar at the same time
-        // leaves a narrow strip of chat under the hinge until the animation ends.
-        if hasHinge, geometry?.pinsSidebar == true, displayMode == .oneBesideSecondary {
+        // On a flat Duo the fold is inactive, but chat still has to change sides.
+        // Sliding the sidebar out squeezes chat between it and the incoming tool.
+        if hasHinge, canShowInspector, geometry?.roomForThree == false, displayMode == .oneBesideSecondary {
             UIView.performWithoutAnimation {
                 attach()
                 view.layoutIfNeeded()
