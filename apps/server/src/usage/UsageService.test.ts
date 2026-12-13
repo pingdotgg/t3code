@@ -99,28 +99,48 @@ async function readWholeScanCache(stateDir: string): Promise<SavedScanCache> {
   const intern = (table: string[], value: string) =>
     table.includes(value) ? table.indexOf(value) : table.push(value) - 1;
   for (const name of (await NodeFSP.readdir(directory)).toSorted()) {
-    if (!/^[0-9a-f]{2}\.json$/.test(name)) continue;
-    const { files, models, sessions, ...extra } = decodeUnknownJsonString(
-      await NodeFSP.readFile(NodePath.join(directory, name), "utf8"),
-    ) as SavedScanCache;
-    const moved = (rows: unknown[][]) =>
-      rows.map((row) =>
-        row.map((value, column) =>
-          typeof value !== "number"
-            ? value
-            : column === 1 || column === 11
-              ? intern(whole.models, models[value]!)
-              : column === 2
-                ? intern(whole.sessions, sessions[value]!)
-                : value,
-        ),
-      );
-    Object.assign(whole, extra);
-    for (const [path, file] of Object.entries(files)) {
-      whole.files[path] = { ...file, r: moved(file.r), t: moved(file.t) };
+    if (!/^[0-9a-f]{2}\.jsonl$/.test(name)) continue;
+    const lines = (await NodeFSP.readFile(NodePath.join(directory, name), "utf8")).split("\n");
+    // After the stamp, each line is a document of entries or an array of removed paths.
+    for (const line of lines.slice(1).filter(Boolean)) {
+      const saved = decodeUnknownJsonString(line) as SavedScanCache | readonly string[];
+      if (Array.isArray(saved)) {
+        for (const path of saved) delete whole.files[path];
+        continue;
+      }
+      const { files, models, sessions, ...extra } = saved as SavedScanCache;
+      const moved = (rows: unknown[][]) =>
+        rows.map((row) =>
+          row.map((value, column) =>
+            typeof value !== "number"
+              ? value
+              : column === 1 || column === 11
+                ? intern(whole.models, models[value]!)
+                : column === 2
+                  ? intern(whole.sessions, sessions[value]!)
+                  : value,
+          ),
+        );
+      Object.assign(whole, extra);
+      for (const [path, file] of Object.entries(files)) {
+        whole.files[path] = { ...file, r: moved(file.r), t: moved(file.t) };
+      }
     }
   }
   return whole;
+}
+
+/** Adds a saved entry the way a save would, keeping the saved file states in step. */
+async function appendToScanCache(stateDir: string, nextTo: string, document: unknown) {
+  const cachePath = scanCacheFileOf(stateDir, nextTo);
+  const line = `\n${encodeUnknownJsonString(document)}`;
+  await NodeFSP.appendFile(cachePath, line);
+  const metaPath = NodePath.join(stateDir, SCAN_CACHE_DIRECTORY_NAME, "meta.json");
+  const meta = decodeUnknownJsonString(await NodeFSP.readFile(metaPath, "utf8")) as {
+    shards: [string, number][];
+  };
+  meta.shards[Number.parseInt(NodePath.basename(cachePath).slice(0, 2), 16)]![1] += line.length;
+  await NodeFSP.writeFile(metaPath, encodeUnknownJsonString(meta));
 }
 
 function claudeLine(
@@ -583,25 +603,23 @@ describe("UsageService", () => {
         yield* service.awaitPersisted;
         const { stateDir } = yield* ServerConfig.ServerConfig;
         const archivedPath = yield* Effect.promise(() => NodeFSP.realpath(compressedPath));
-        const cachePath = scanCacheFileOf(stateDir, archivedPath);
         const originalPath = archivedPath.slice(0, -4);
         yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-            files: Record<
-              string,
-              { cs: Record<string, unknown>; r: unknown[]; t: unknown[]; mr: number }
-            >;
-          };
-          const archived = document.files[await NodeFSP.realpath(compressedPath)];
+          const document = await readWholeScanCache(stateDir);
+          const archived = document.files[archivedPath];
           assert.ok(archived);
-          document.files[originalPath] = {
-            ...archived,
-            r: [],
-            t: [],
-            mr: 1,
-            cs: { ...archived.cs, malformedRecords: 1 },
-          };
-          await NodeFSP.writeFile(cachePath, encodeUnknownJsonString(document));
+          await appendToScanCache(stateDir, archivedPath, {
+            ...document,
+            files: {
+              [originalPath]: {
+                ...archived,
+                r: [],
+                t: [],
+                mr: 1,
+                cs: { ...archived.cs, malformedRecords: 1 },
+              },
+            },
+          });
         });
         const restarted = yield* UsageService.make;
         const restored = yield* restarted.readSummary(WINDOW);
@@ -613,9 +631,7 @@ describe("UsageService", () => {
         );
         yield* restarted.awaitPersisted;
         yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-            files: Record<string, unknown>;
-          };
+          const document = await readWholeScanCache(stateDir);
           assert.strictEqual(document.files[originalPath], undefined);
           await NodeFSP.rm(compressedPath);
         });
@@ -1887,16 +1903,17 @@ describe("UsageService", () => {
           // A saved scan with an entry this server cannot read covers nothing.
           const { stateDir } = yield* ServerConfig.ServerConfig;
           yield* Effect.promise(async () => {
-            const cachePath = scanCacheFileOf(stateDir, await NodeFSP.realpath(transcript));
-            const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-              files: Record<string, Record<string, unknown>>;
-            };
-            const [entry] = Object.values(document.files);
-            document.files[NodePath.join(NodePath.dirname(transcript), "broken.jsonl")] = {
-              ...entry,
-              r: "broken",
-            };
-            await NodeFSP.writeFile(cachePath, JSON.stringify(document));
+            const saved = await NodeFSP.realpath(transcript);
+            const document = await readWholeScanCache(stateDir);
+            await appendToScanCache(stateDir, saved, {
+              ...document,
+              files: {
+                [NodePath.join(NodePath.dirname(transcript), "broken.jsonl")]: {
+                  ...document.files[saved],
+                  r: "broken",
+                },
+              },
+            });
           });
           const reloaded = yield* UsageService.make;
           assert.isUndefined(claude(yield* reloaded.readSummary(provisional))?.refreshing);
@@ -2383,9 +2400,10 @@ describe("UsageService", () => {
         const { stateDir } = yield* ServerConfig.ServerConfig;
         const cacheDirectory = NodePath.join(stateDir, SCAN_CACHE_DIRECTORY_NAME);
         const savedFiles = Effect.promise(async () => {
-          const files = new Map<string, number>();
-          for (const name of await NodeFSP.readdir(cacheDirectory)) {
-            files.set(name, (await NodeFSP.stat(NodePath.join(cacheDirectory, name))).ino);
+          const files = new Map<string, { readonly size: number; readonly inode: number }>();
+          for (const name of (await NodeFSP.readdir(cacheDirectory)).toSorted()) {
+            const { size, ino } = await NodeFSP.stat(NodePath.join(cacheDirectory, name));
+            files.set(name, { size, inode: ino });
           }
           return files;
         });
@@ -2398,10 +2416,27 @@ describe("UsageService", () => {
         assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 52);
         yield* service.awaitPersisted;
         const after = yield* savedFiles;
-        assert.deepStrictEqual(
-          [...after].filter(([name, inode]) => before.get(name) !== inode).map(([name]) => name),
-          [usageCacheShardFileName(yield* Effect.promise(() => NodeFSP.realpath(transcript)))],
+        const appended = usageCacheShardFileName(
+          yield* Effect.promise(() => NodeFSP.realpath(transcript)),
         );
+        const changedSince = (earlier: typeof before, later: typeof before) =>
+          [...later]
+            .filter(
+              ([name, file]) =>
+                file.size !== earlier.get(name)?.size || file.inode !== earlier.get(name)?.inode,
+            )
+            .map(([name]) => name);
+        assert.deepStrictEqual(changedSince(before, after), [appended, "meta.json"]);
+        // One transcript's entry added to its file, not the file's other entries again.
+        assert.strictEqual(after.get(appended)!.inode, before.get(appended)!.inode);
+        assert.isBelow(after.get(appended)!.size - before.get(appended)!.size, 1024);
+
+        // A wider window with nothing new in it changes what is covered, and no entry.
+        const wider = { ...WINDOW, sinceDay: UsageDay.make("2026-07-01") };
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(wider)), 52);
+        yield* service.awaitPersisted;
+        const widened = yield* savedFiles;
+        assert.deepStrictEqual(changedSince(after, widened), ["meta.json"]);
 
         yield* Effect.promise(async () => {
           for (const file of others) await NodeFSP.rm(file);
@@ -2517,6 +2552,77 @@ describe("UsageService", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-service-unread-test", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("keeps the saved order through a restart while a cache file cannot be read", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const copy = (name: string, timestamp: string) =>
+        NodeFSP.writeFile(
+          NodePath.join(NodePath.dirname(transcript), `${name}.jsonl`),
+          `${encodeUnknownJsonString({
+            type: "assistant",
+            timestamp,
+            requestId: "req_1",
+            sessionId: name,
+            message: {
+              id: "msg_1",
+              model: "claude-fable-5",
+              usage: { input_tokens: 10, output_tokens: 5 },
+            },
+          })}\n`,
+        );
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        // Two copies of one message either side of midnight: the transcript read first counts it.
+        yield* Effect.promise(async () => {
+          await copy("earlier", "2026-07-31T23:59:00Z");
+          await copy("later", "2026-08-01T00:01:00Z");
+        });
+        const earlier = NodePath.join(
+          yield* Effect.promise(() => NodeFSP.realpath(NodePath.dirname(transcript))),
+          "earlier.jsonl",
+        );
+        const service = yield* UsageService.make;
+        const first = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          first.buckets.map((bucket) => bucket.day),
+          [UsageDay.make("2026-07-31")],
+        );
+        yield* service.awaitPersisted;
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(earlier);
+          await NodeFSP.rm(NodePath.join(NodePath.dirname(earlier), "later.jsonl"));
+        });
+
+        const unreadable = scanCacheFileOf(stateDir, earlier);
+        const failing = yield* UsageService.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            readFileString: (filePath, encoding) =>
+              filePath === unreadable
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "readFileString",
+                      description: "EIO",
+                    }),
+                  )
+                : fileSystem.readFileString(filePath, encoding),
+          }),
+        );
+        yield* failing.readSummary(WINDOW);
+        yield* failing.awaitPersisted;
+
+        const restarted = yield* UsageService.make;
+        assert.deepStrictEqual((yield* restarted.readSummary(WINDOW)).buckets, first.buckets);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-unread-order-test", home, settings })),
       );
     }),
   );

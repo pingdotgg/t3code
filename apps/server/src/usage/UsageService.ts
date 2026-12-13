@@ -72,7 +72,7 @@ import {
   readPhysicalSourceId,
   readTranscriptRecords,
 } from "./usageTranscriptReader.ts";
-import { makeUsageCacheShards } from "./usageCacheShards.ts";
+import { inUsageCacheOrder, makeUsageCacheShards } from "./usageCacheShards.ts";
 import {
   decodeScanCache,
   encodeScanCache,
@@ -470,7 +470,16 @@ export const make = Effect.gen(function* () {
       path.join(config.stateDir, fileName),
     ),
     ordered: true,
-    encode: (entries, shared) => encodeScanCache(entries, shared as Record<string, unknown>),
+    encode: (entries) => encodeScanCache(entries, {}),
+    decode: (document) => {
+      const entries = decodeScanCache(document, transcriptFormats);
+      const files = (document as { readonly files?: unknown } | null)?.files;
+      return {
+        entries,
+        complete:
+          typeof files === "object" && files !== null && Object.keys(files).length === entries.size,
+      };
+    },
   });
   const summaryCachePath = path.join(config.stateDir, SUMMARY_DISK_CACHE_FILE_NAME);
   const statFingerprint = (filePath: string) =>
@@ -859,65 +868,28 @@ export const make = Effect.gen(function* () {
   });
 
   let scanCacheLoaded = false;
-  const decodeSavedScanCache = (document: unknown) => {
-    const decoded = decodeScanCache(document, transcriptFormats);
-    const files = (document as { readonly files?: unknown } | null)?.files;
-    return {
-      decoded,
-      complete:
-        typeof files === "object" && files !== null && Object.keys(files).length === decoded.size,
-      shared: Option.getOrUndefined(decodeCachedSources(document)),
-    };
-  };
-  // Usage two transcripts share counts in the first one, so files keep the order they were saved in.
-  let savedOrder: ReadonlyArray<string> = [];
-  const inSavedOrder = (entries: ReadonlyArray<readonly [string, CachedFile]>) => {
-    const position = new Map(savedOrder.map((filePath, index) => [filePath, index]));
-    return [
-      ...entries
-        .filter(([filePath]) => position.has(filePath))
-        .toSorted(([a], [b]) => position.get(a)! - position.get(b)!),
-      ...entries.filter(([filePath]) => !position.has(filePath)),
-    ];
-  };
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
-      const { documents, order, legacy, unread } = yield* scanCacheShards.read;
-      const current = legacy === null && documents.some((document) => document !== null);
+      const loaded = yield* scanCacheShards.read;
+      const current = loaded.legacy === null && loaded.saved;
       // Unread files make the next save read them first, before a summary can be saved over them.
-      cacheDirty = legacy !== null || unread;
-      const old = decodeSavedScanCache(legacy);
-      const saved = documents.map(decodeSavedScanCache);
-      savedOrder = order;
-      const entries = new Map([old, ...saved].flatMap(({ decoded }) => [...decoded]));
-      for (const [filePath, entry] of inSavedOrder([...entries])) setFileCache(filePath, entry);
+      cacheDirty = loaded.legacy !== null || loaded.unread;
+      // Usage two transcripts share counts in the first one, so files keep the order they were saved in.
+      for (const [filePath, entry] of loaded.entries) setFileCache(filePath, entry);
       if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
-      const sharedJson = saved.map(({ shared }) =>
-        shared === undefined ? undefined : encodeUsageRecordKey(shared),
+      const shared = Option.orElse(decodeCachedSources(loaded.shared), () =>
+        decodeCachedSources(loaded.legacy),
       );
-      const [first] = saved;
-      const savedSources = saved.find(({ shared }) => shared !== undefined)?.shared ?? old.shared;
-      for (const [key, source] of Object.entries(savedSources?.sources ?? {}))
+      if (Option.isNone(shared)) return;
+      for (const [key, source] of Object.entries(shared.value.sources))
         sourceCache.set(key, source);
       // Coverage describes the saved files, so it needs every one, in this version's format,
-      // and from one save: another server may have replaced some of the files with its own.
-      if (
-        current &&
-        fileCache.size > 0 &&
-        saved.every((file) => file.complete) &&
-        sharedJson.every((json) => json === sharedJson[0])
-      ) {
-        for (const [key, since] of Object.entries(first?.shared?.coveredSince ?? {}))
+      // and as they were when it was saved: another server may have changed some since.
+      if (current && fileCache.size > 0 && loaded.complete && loaded.sharedCurrent) {
+        for (const [key, since] of Object.entries(shared.value.coveredSince ?? {}))
           coveredSince.set(key, since);
-      }
-      const shared = scanCacheShared();
-      const currentJson = encodeUsageRecordKey(shared);
-      for (const [shard, file] of saved.entries()) {
-        if (file.complete && sharedJson[shard] === currentJson) {
-          scanCacheShards.adopt(shard, file.decoded, shared);
-        }
       }
     }),
   );
@@ -926,22 +898,16 @@ export const make = Effect.gen(function* () {
   const restoreUnreadScanCache = Effect.gen(function* () {
     const recovered = yield* scanCacheShards.recover;
     if (recovered === undefined) return;
-    const old = decodeSavedScanCache(recovered.legacy);
-    const saved = recovered.documents.map(
-      ([shard, document]) => [shard, decodeSavedScanCache(document)] as const,
+    for (const [filePath, entry] of recovered.entries) {
+      if (!fileCache.has(filePath)) setFileCache(filePath, entry);
+    }
+    const shared = Option.orElse(decodeCachedSources(recovered.shared), () =>
+      decodeCachedSources(recovered.legacy),
     );
-    for (const { decoded } of [old, ...saved.map(([, file]) => file)]) {
-      for (const [filePath, entry] of decoded) {
-        if (!fileCache.has(filePath)) setFileCache(filePath, entry);
-      }
+    for (const [key, source] of Object.entries(Option.getOrUndefined(shared)?.sources ?? {})) {
+      if (!sourceCache.has(key)) sourceCache.set(key, source);
     }
-    for (const [shard, file] of saved) {
-      if (file.complete && file.shared !== undefined) {
-        scanCacheShards.adopt(shard, file.decoded, file.shared);
-      }
-    }
-    savedOrder = recovered.order ?? savedOrder;
-    const ordered = inSavedOrder([...fileCache]);
+    const ordered = inUsageCacheOrder([...fileCache], recovered.order);
     fileCache.clear();
     for (const [filePath, entry] of ordered) fileCache.set(filePath, entry);
     fileCacheVersion += 1;

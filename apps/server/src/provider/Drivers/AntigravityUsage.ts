@@ -61,40 +61,32 @@ const make = Effect.gen(function* () {
     legacyPaths: [legacyCachePath],
     ordered: false,
     encode: (entries) => encodeAntigravityUsageCache(entries),
+    decode: (document) => {
+      const entries = decodeAntigravityUsageCache(document);
+      const databases = (document as { readonly databases?: object } | null)?.databases;
+      return {
+        entries,
+        complete: databases != null && Object.keys(databases).length === entries.size,
+      };
+    },
   });
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
   // A database read since the cache was loaded is newer than its saved copy.
-  const restore = (
-    legacy: unknown,
-    documents: ReadonlyArray<readonly [shard: number, document: unknown]>,
-  ) => {
-    const old = decodeAntigravityUsageCache(legacy);
-    if (old.size > 0) cache.dirty = true;
-    const saved = documents.map(
-      ([shard, document]) => [shard, document, decodeAntigravityUsageCache(document)] as const,
-    );
-    for (const decoded of [...saved.map(([, , decoded]) => decoded), old]) {
-      for (const [canonical, entry] of decoded) {
-        if (!cache.databases.has(canonical)) cache.databases.set(canonical, entry);
-      }
-    }
-    for (const [shard, document, decoded] of saved) {
-      const databases = (document as { readonly databases?: object } | null)?.databases;
-      if (databases != null && Object.keys(databases).length === decoded.size) {
-        shards.adopt(shard, decoded, null);
-      }
+  const restore = (entries: ReadonlyArray<readonly [string, CachedDatabase]>) => {
+    for (const [canonical, entry] of entries) {
+      if (!cache.databases.has(canonical)) cache.databases.set(canonical, entry);
     }
   };
 
   let legacyCacheSuperseded = false;
   const ensureLoaded = yield* Effect.cached(
     Effect.gen(function* () {
-      const { documents, legacy, unread } = yield* shards.read;
-      restore(legacy, [...documents.entries()]);
+      const loaded = yield* shards.read;
+      restore(loaded.entries);
       // Unread files make the next save read them first.
-      if (unread) cache.dirty = true;
+      if (loaded.legacy !== null || loaded.unread) cache.dirty = true;
     }),
   );
 
@@ -102,7 +94,7 @@ const make = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
     const recovered = yield* shards.recover;
-    if (recovered !== undefined) restore(recovered.legacy, recovered.documents);
+    if (recovered !== undefined) restore(recovered.entries);
     yield* shards.write([...cache.databases], null).pipe(
       Effect.andThen(
         Effect.suspend(() => {
