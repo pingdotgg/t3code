@@ -34,7 +34,7 @@ function sameRange(a: StaticRange | undefined, b: StaticRange | undefined) {
 }
 
 function rowOf(node: Node) {
-  const element = node instanceof Element ? node : node.parentElement;
+  const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
   return element?.closest<HTMLElement>("[data-line]") ?? null;
 }
 
@@ -152,7 +152,7 @@ export class SourceSelection {
    * (`afterRender`) keeps every end its unmounted row left between rows.
    */
   #read(root: ShadowRoot, afterRender: boolean) {
-    const selection = document.getSelection();
+    const selection = root.ownerDocument.getSelection();
     let range: StaticRange | undefined;
     try {
       range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
@@ -233,7 +233,7 @@ export class SourceSelection {
     if (!mounted || !this.#ends) return;
     const anchor = this.#pointAt(this.#ends.anchor, mounted);
     const focus = this.#pointAt(this.#ends.focus, mounted);
-    const selection = document.getSelection();
+    const selection = root.ownerDocument.getSelection();
     const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
     const { anchor: anchorOffset, focus: focusOffset } = this.#ends;
     const clipped =
@@ -284,7 +284,8 @@ export class SourceSelection {
     this.#pressed = false;
     this.#clicking = false;
     if (this.#ends?.anchor === 0 && this.#ends.focus === text.length) {
-      const range = document.getSelection()?.getComposedRanges({ shadowRoots: [root] })[0];
+      const selection = root.ownerDocument.getSelection();
+      const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
       // Redrawing Select All's range here would cancel the click that clears it.
       if (range && !rowOf(range.startContainer) && !rowOf(range.endContainer)) return;
     }
