@@ -5,6 +5,7 @@ import {
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFilePathCandidate,
+  maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   visitMarkdownLines,
@@ -635,6 +636,8 @@ function splitParagraphLineImages(
   };
 }
 
+const mediaScanSource = cached(maskMultilineCodeSpans);
+
 /**
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
@@ -644,8 +647,10 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
   const rawLines = markdown.split(/\r?\n/);
+  const scan = mediaScanSource(markdown);
+  const scanLines = scan === markdown ? rawLines : scan.split(/\r?\n/);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(rawLines)
+    ? collectReferenceDefinitions(scanLines)
     : new Map<string, string>();
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
@@ -667,10 +672,10 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     } else if (marker !== undefined) {
       fence = marker;
     } else {
-      const split = splitParagraphLineImages(line, definitions);
+      const split = splitParagraphLineImages(scanLines[index]!, definitions);
       if (split !== null) {
         if (split.prefix.length > 0) {
-          lines.push(split.prefix);
+          lines.push(line.slice(0, split.prefix.length));
         }
         flush();
         for (const [slot, image] of split.images.entries()) {
@@ -696,12 +701,13 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
  */
 export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return [];
+  const scan = mediaScanSource(markdown);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(markdown.split(/\r?\n/))
+    ? collectReferenceDefinitions(scan.split(/\r?\n/))
     : new Map<string, string>();
   const urls: string[] = [];
   const seen = new Set<string>();
-  visitMarkdownLines(markdown, (line, _start, code) => {
+  visitMarkdownLines(scan, (line, _start, code) => {
     if (code) return;
     for (const token of findLineImages(line, definitions)) {
       if (!seen.has(token.image.url)) {
@@ -741,11 +747,11 @@ export function rewriteInlineMarkdownImageUrls(
   if (!hasHtmlImage && ((!videos?.size && replacements.size === 0) || !markdown.includes("!["))) {
     return markdown;
   }
+  const scan = mediaScanSource(markdown);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(markdown.split(/\r?\n/))
+    ? collectReferenceDefinitions(scan.split(/\r?\n/))
     : new Map<string, string>();
-  const rewriteLine = (source: string) => {
-    let line = source;
+  const rewriteLine = (line: string, source: string) => {
     if (videos?.size) {
       // The same URL can also have a standalone player at the end of this line.
       const inline = splitParagraphLineImages(line, definitions)?.prefix ?? line;
@@ -755,12 +761,11 @@ export function rewriteInlineMarkdownImageUrls(
         const video = videos.get(image.url);
         if (video === undefined) continue;
         linked +=
-          line.slice(startOfText, start) +
+          source.slice(startOfText, start) +
           mediaMarkdown(image.alt || video.name, video.destination, "link");
         startOfText = end;
       }
-      if (startOfText > 0) line = linked + line.slice(startOfText);
-      if (!hasHtmlImage && replacements.size === 0) return line;
+      return startOfText > 0 ? linked + source.slice(startOfText) : source;
     }
 
     let out = "";
@@ -785,12 +790,12 @@ export function rewriteInlineMarkdownImageUrls(
           const replacement = replacements.get(parsed.image.url);
           if (replacement !== undefined) {
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
-              out += line.slice(cursor, parsed.destStart);
+              out += source.slice(cursor, parsed.destStart);
               out += parsed.angled ? replacement : `<${replacement}>`;
               cursor = parsed.destEnd;
             } else {
               const escapedAlt = parsed.image.alt.replace(/[\\[\]]/g, "\\$&");
-              out += line.slice(cursor, parsed.start);
+              out += source.slice(cursor, parsed.start);
               out += `![${escapedAlt}](<${replacement}>)`;
               cursor = parsed.end;
             }
@@ -803,7 +808,7 @@ export function rewriteInlineMarkdownImageUrls(
       if (tag !== null) {
         const parsed = parseHtmlImgTag(tag);
         if (parsed !== null) {
-          out += line.slice(cursor, pos);
+          out += source.slice(cursor, pos);
           const destination = mediaDestination(replacements.get(parsed.url) ?? parsed.url);
           out += mediaMarkdown(parsed.alt, destination, "image");
           cursor = pos + tag.length;
@@ -813,19 +818,23 @@ export function rewriteInlineMarkdownImageUrls(
       }
       pos += 1;
     }
-    if (cursor === 0) return line;
-    return out + line.slice(cursor);
+    if (cursor === 0) return source;
+    return out + source.slice(cursor);
   };
   let out = "";
   let cursor = 0;
-  visitMarkdownLines(markdown, (line, start, code) => {
+  visitMarkdownLines(scan, (line, start, code) => {
     if (code || (!line.includes("![") && !/<img\b/i.test(line))) return;
-    const rewritten = rewriteLine(line);
-    if (rewritten === line) return;
+    const source = scan === markdown ? line : markdown.slice(start, start + line.length);
+    const rewritten = rewriteLine(line, source);
+    if (rewritten === source) return;
     out += markdown.slice(cursor, start) + rewritten;
     cursor = start + line.length;
   });
-  return cursor === 0 ? markdown : out + markdown.slice(cursor);
+  const result = cursor === 0 ? markdown : out + markdown.slice(cursor);
+  return videos?.size && (hasHtmlImage || replacements.size)
+    ? rewriteInlineMarkdownImageUrls(result, replacements)
+    : result;
 }
 
 const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();

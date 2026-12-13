@@ -1006,7 +1006,8 @@ function linkScanSource(text: string) {
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
@@ -1040,6 +1041,7 @@ function visitLinkTails(
         end <= nextBoundary &&
         end - length <= paragraphEnd(bracket.lastIndex)
       ) {
+        visitCode?.(match.index, end);
         bracket.lastIndex = end;
       }
     } else if (match[0].startsWith("\n")) {
@@ -1056,9 +1058,23 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
+}
+
+/** Preserve offsets and non-whitespace boundaries for line-based Markdown scans. */
+export function maskMultilineCodeSpans(text: string): string {
+  if (!text.includes("`") || !text.includes("\n")) return text;
+  let masked = "";
+  let cursor = 0;
+  visitLinkTails(text, undefined, (start, end) => {
+    const span = text.slice(start, end);
+    if (!span.includes("\n")) return;
+    masked += text.slice(cursor, start) + span.replace(/[^\r\n]/g, "x");
+    cursor = end;
+  });
+  return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {

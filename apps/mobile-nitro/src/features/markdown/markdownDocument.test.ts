@@ -170,6 +170,7 @@ describe("inline markdown image extraction and rewriting", () => {
       "    - ![Nested](./clip.mp4)",
       "      ![More](./clip.mp4)",
       "`![Demo](./clip.mp4)` and [![Demo](./clip.mp4)](https://example.com)",
+      "Try `video:\n![Demo](./clip.mp4)` then ![Demo](./clip.mp4) here.",
     ];
     expect(
       inlineVideoLinks(clips.join("\n"), new Map([["./clip.mp4", { name: "clip.mp4" }]])).text,
@@ -181,8 +182,12 @@ describe("inline markdown image extraction and rewriting", () => {
         "    - [Nested](<./clip.mp4>)",
         "      [More](<./clip.mp4>)",
         clips[7],
+        "Try `video:\n![Demo](./clip.mp4)` then [Demo](<./clip.mp4>) here.",
       ].join("\n"),
     );
+    const sample = "Write ``example:\n![Demo](./clip.mp4)\nend``.";
+    expect(markdownParts(sample)).toEqual([{ kind: "markdown", line: 0, text: sample }]);
+    expect(extractInlineMarkdownImageUrls(sample)).toEqual([]);
   });
 
   it("routes escaped video links separately from authored URLs", () => {
