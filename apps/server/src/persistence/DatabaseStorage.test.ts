@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -93,7 +94,7 @@ const reclaimLayer = (
           yield* sql.unsafe(`PRAGMA auto_vacuum = ${autoVacuum}`);
           yield* sql`VACUUM`;
         }),
-      ).pipe(Layer.provideMerge(Sqlite.layerMemory)),
+      ).pipe(Layer.provideMerge(Sqlite.layerConfig)),
     ),
   );
 
@@ -104,45 +105,56 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const config = yield* ServerConfig.ServerConfig;
-      const files = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
-      const request = Effect.flatMap(
-        DatabaseStorage.DatabaseStorage,
-        (storage) => storage.requestReclaim,
-      );
+      const failure = DatabaseMaintenance.reclaimFailurePath(path, config.dbPath);
       const restarted = yield* Deferred.make<void>();
       const restart = Deferred.succeed(restarted, undefined).pipe(Effect.asVoid);
+      const replied = yield* Deferred.make<void>();
 
-      // Nothing starts a server run by hand again, so it keeps pointing at the command.
-      const unsupervised = yield* request.pipe(Effect.flip, Effect.provide(reclaimLayer(null)));
-      assert.equal(unsupervised._tag, "DatabaseReclaimError");
-      // A database that already shrinks on its own (or a stale dialog after another client's
-      // repair) has nothing to reclaim, so it must not restart.
-      for (const autoVacuum of ["FULL", "INCREMENTAL"] as const) {
-        const refused = yield* request.pipe(
-          Effect.flip,
-          Effect.provide(reclaimLayer(restart, autoVacuum)),
+      const server = Effect.gen(function* () {
+        const request = Effect.flatMap(
+          DatabaseStorage.DatabaseStorage,
+          (storage) => storage.requestReclaim,
         );
-        assert.equal(refused._tag, "DatabaseReclaimError", autoVacuum);
-      }
-      assert.isFalse(yield* fs.exists(files.request));
-
-      yield* fs.writeFileString(files.failure, "an earlier failure");
-      yield* Effect.gen(function* () {
-        const storage = yield* DatabaseStorage.DatabaseStorage;
-        const shownFailure = storage.status.pipe(
-          Stream.filter((status) => status !== null),
-          Stream.runHead,
-          Effect.map((status) => Option.getOrThrow(status)?.reclaimFailure),
-        );
-        assert.equal(yield* shownFailure, "an earlier failure");
-        yield* storage.requestReclaim;
-        // The retry clears it at once, so Settings shows the restart, not the old failure.
-        assert.isUndefined(yield* shownFailure);
-      }).pipe(Effect.provide(reclaimLayer(restart)));
-      assert.isTrue(yield* fs.exists(files.request));
-      assert.isFalse(yield* fs.exists(files.failure));
+        const unsupervised = yield* request.pipe(Effect.flip, Effect.provide(reclaimLayer(null)));
+        assert.equal(unsupervised._tag, "DatabaseReclaimError");
+        for (const autoVacuum of ["FULL", "INCREMENTAL"] as const) {
+          const refused = yield* request.pipe(
+            Effect.flip,
+            Effect.provide(reclaimLayer(restart, autoVacuum)),
+          );
+          assert.include(refused.reason, "already shrinks");
+        }
+        yield* fs.writeFileString(failure, "an earlier failure");
+        return yield* Effect.gen(function* () {
+          const storage = yield* DatabaseStorage.DatabaseStorage;
+          const shownFailure = storage.status.pipe(
+            Stream.filter((status) => status !== null),
+            Stream.runHead,
+            Effect.map((status) => Option.getOrThrow(status)?.reclaimFailure),
+          );
+          assert.equal(yield* shownFailure, "an earlier failure");
+          yield* storage.requestReclaim;
+          assert.isUndefined(yield* shownFailure);
+          yield* Deferred.succeed(replied, undefined);
+          return yield* Effect.never;
+        }).pipe(Effect.provide(reclaimLayer(restart)));
+      });
+      const run = yield* DatabaseMaintenance.withReclaimOnExit(config, server).pipe(
+        Effect.forkChild,
+      );
+      yield* Effect.raceFirst(Deferred.await(replied), Fiber.join(run));
+      assert.isFalse(yield* fs.exists(failure));
       assert.isFalse(yield* Deferred.isDone(restarted), "the reply must go out before the restart");
       yield* TestClock.adjust(500);
-      yield* Deferred.await(restarted);
-    }).pipe(Effect.provide(testConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+      yield* Fiber.join(run);
+      assert.isTrue(yield* Deferred.isDone(restarted));
+      const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+      assert.equal((yield* maintenance.inspect(config.dbPath)).autoVacuum, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(testConfig, DatabaseMaintenance.layer).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
 );
