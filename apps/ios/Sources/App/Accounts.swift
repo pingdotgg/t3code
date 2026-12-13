@@ -133,9 +133,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
     }
 
     func machineName(_ machine: SavedEnvironment) -> String {
-        // Match the inbox even when a disabled machine would require a longer ID suffix.
-        let peers = enabled(machine.id) ? saved.filter { enabled($0.id) } : saved
-        return MachineInbox.name(machine, among: peers)
+        MachineInbox.name(machine, among: saved)
     }
 
     func connectionLabel(_ machine: SavedEnvironment) -> String {

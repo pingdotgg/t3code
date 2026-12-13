@@ -20,8 +20,8 @@ final class ConnectRecoveryTests: XCTestCase {
         defer { ComposerDrafts.remove(environmentID: id) }
 
         let page = LocalWorkViewController(machine: machine, session: nil, sessions: nil)
-        let rows = page.messageRows(on: machine)
-        XCTAssertEqual(rows.count, 3)
+        let rows = page.messageRows(on: machine, owner: machine.name)
+        XCTAssertEqual(rows.filter { $0.symbol == "exclamationmark.triangle" && $0.action != nil }.count, 1)
         XCTAssertEqual(rows.filter { $0.symbol == "square.and.arrow.down" }.map(\.title), ["Check route", "Next steps"])
         XCTAssertEqual(try store.read(broken), damaged)
         XCTAssertEqual(try ComposerDrafts.read(queued.key), draft)

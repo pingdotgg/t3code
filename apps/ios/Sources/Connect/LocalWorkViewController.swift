@@ -50,13 +50,16 @@ final class LocalWorkViewController: SettingsList {
 
     private func loadWork() async throws {
         let targets = try await machines()
+        // A removed machine can be the only export target and still share its name with a saved one.
+        let peers = (try? await EnvironmentAuth.shared.saved()) ?? targets
         var groups: [Section] = []
         for target in targets {
-            var rows = messageRows(on: target)
+            let owner = MachineInbox.name(target, among: peers)
+            var rows = messageRows(on: target, owner: owner)
             for review in ReviewDrafts.saved(environmentID: target.id) {
                 let notes = review.comments.map { [$0.location, $0.code, $0.body].joined(separator: "\n") }
                 let text = ([review.summary] + notes).filter { !$0.isEmpty }.joined(separator: "\n\n")
-                rows.append(textRow(text, label: String(localized: "Review"), on: target))
+                rows.append(textRow(text, label: String(localized: "Review"), on: target, owner: owner))
             }
             for (cwd, path, key) in await FileEdits.shared.recoveryKeys(environment: target.id) {
                 rows.append(exportRow(path, detail: cwd, on: target) {
@@ -64,7 +67,7 @@ final class LocalWorkViewController: SettingsList {
                     return draft.exportFiles(path: path)
                 })
             }
-            if !rows.isEmpty { groups.append(Section(MachineInbox.name(target, among: targets), rows)) }
+            if !rows.isEmpty { groups.append(Section(owner, rows)) }
         }
         guard try await machines() == targets else { throw WorkspaceError.unavailable }
         let hint: String
@@ -78,7 +81,7 @@ final class LocalWorkViewController: SettingsList {
         sections = [Section(nil, [Row(hint)])] + groups
     }
 
-    func messageRows(on target: SavedEnvironment) -> [Row] {
+    func messageRows(on target: SavedEnvironment, owner: String) -> [Row] {
         func warning(_ destination: String?) -> Row {
             let detail = [destination, String(localized: "Retry")].compactMap { $0 }.joined(separator: " · ")
             return Row(String(localized: "Couldn’t load the draft."), detail: detail, symbol: "exclamationmark.triangle") {
@@ -109,7 +112,7 @@ final class LocalWorkViewController: SettingsList {
         }
         for (key, draft) in drafts {
             guard let draft else {
-                rows.append(warning(destinations[key]))
+                rows.append(warning(destinations[key] ?? owner))
                 continue
             }
             func append(_ message: DraftMessage, _ label: String) {
@@ -120,7 +123,7 @@ final class LocalWorkViewController: SettingsList {
                 let text = ([message.text] + context).filter { !$0.isEmpty }.joined(separator: "\n\n")
                 if !text.isEmpty {
                     let preview = message.references?.compactMap(\.reviewNotePreview).first ?? message.text
-                    rows.append(textRow(text, label: label, preview: preview, detail: detail, on: target))
+                    rows.append(textRow(text, label: label, preview: preview, detail: detail, on: target, owner: owner))
                 }
                 for file in message.attachments where seen.insert(file.id).inserted {
                     rows.append(exportRow(file.name, detail: detail, on: target) {
@@ -148,11 +151,11 @@ final class LocalWorkViewController: SettingsList {
     }
 
     private func textRow(_ text: String, label: String, preview: String? = nil, detail: String? = nil,
-                         on target: SavedEnvironment) -> Row {
+                         on target: SavedEnvironment, owner: String) -> Row {
         let title = (preview ?? text).prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return exportRow(title.isEmpty ? label : title, detail: detail ?? label, on: target) {
             let file = FileBackup(title: label, label: nil, bytes: Data(text.utf8))
-            let name = LocalAsset.filename(target.name, mime: nil) + " - " + label + ".txt"
+            let name = LocalAsset.filename(owner, mime: nil) + " - " + label + ".txt"
             return [(file.filename(for: name), file.bytes)]
         }
     }

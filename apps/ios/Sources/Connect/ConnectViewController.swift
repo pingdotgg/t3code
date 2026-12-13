@@ -287,15 +287,10 @@ final class ConnectViewController: UITableViewController {
             let signOut = UIAction(title: String(localized: "Sign Out"), image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
                                    attributes: .destructive) { [weak self] _ in self?.confirmSignOut() }
             var menu: [UIMenuElement] = []
-            let registered = rows.compactMap { row -> UIAction? in
-                guard case .environment(let machine) = row, machine.linkedAt != nil else { return nil }
-                return UIAction(title: machineName(machine), attributes: .destructive) {
-                    [weak self] _ in self?.confirmDeregister(machine)
-                }
-            }
             if !registered.isEmpty {
-                menu.append(UIMenu(title: String(localized: "Deregister server…"), image: UIImage(systemName: "minus.circle"),
-                                   children: registered))
+                menu.append(UIAction(title: String(localized: "Deregister server…"), image: UIImage(systemName: "minus.circle")) {
+                    [weak self] _ in self?.chooseServerToDeregister()
+                })
             }
             menu.append(signOut)
             actions.append(UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: menu)))
@@ -538,6 +533,30 @@ final class ConnectViewController: UITableViewController {
         if host.status == "pending", host.verificationCode != nil { add(String(localized: "Add machine"), .approve) }
         add(String(localized: "Reject"), .reject)
         present(alert, animated: true)
+    }
+
+    private var registered: [LinkedEnvironment] {
+        rows.compactMap { row in
+            guard case .environment(let machine) = row, machine.linkedAt != nil else { return nil }
+            return machine
+        }
+    }
+
+    private func chooseServerToDeregister() {
+        guard let session = acceptedSession, client.session == session, !requests.busy else { return }
+        let sheet = UIAlertController(title: String(localized: "Deregister server…"), message: nil, preferredStyle: .actionSheet)
+        for machine in registered {
+            let name = machineName(machine)
+            sheet.addAction(UIAlertAction(title: name, style: .default) { [weak self] _ in
+                guard let self, acceptedSession == session, let current = registered.first(where: {
+                    $0.environmentId == machine.environmentId && $0.linkedAt == machine.linkedAt
+                }), machineName(current) == name else { return }
+                confirmDeregister(current)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        sheet.popoverPresentationController?.sourceItem = navigationItem.rightBarButtonItems?.last
+        present(sheet, animated: true)
     }
 
     private func confirmDeregister(_ machine: LinkedEnvironment) {
