@@ -2119,7 +2119,6 @@ describe("cached pull request detail", () => {
     ).toBeNull();
     expect(readPullRequestDetailSnapshot(makeStorage(), "env-2", reference)).toBeNull();
   });
-
   it("isolates stored and displayed details between hosts with the same repository and number", () => {
     const storage = makeStorage();
     const publicRef = { ...reference, host: "github.com" };
