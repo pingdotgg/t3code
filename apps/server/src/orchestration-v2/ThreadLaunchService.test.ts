@@ -21,6 +21,7 @@ import {
   EnvironmentId,
   GitCommandError,
   MessageId,
+  type Project,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -160,9 +161,11 @@ interface HarnessOptions {
     dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
+  readonly project?: Project;
 }
 
 function makeHarness(options: HarnessOptions = {}) {
+  const activeProject: Project = options.project ?? project;
   const layerDatabase = options.databaseLayer ?? SqlitePersistence.layerMemory;
   const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [adapter]);
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
@@ -223,12 +226,12 @@ function makeHarness(options: HarnessOptions = {}) {
       getById: (id) =>
         Effect.succeed(
           id === projectId
-            ? Option.some(project)
+            ? Option.some(activeProject)
             : id === otherProjectId
               ? Option.some(otherProject)
               : Option.none(),
         ),
-      getByWorkspaceRoot: () => Effect.succeedSome(project),
+      getByWorkspaceRoot: () => Effect.succeedSome(activeProject),
       workspaceScanDirectory: () => Effect.die("unused"),
       snapshot: Effect.die("unused"),
       getShell: () => Effect.die("unused"),
@@ -2311,6 +2314,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
           ),
         checkWorktreeBase: launches.checkWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
+        inspectProjectWorkspace: launches.inspectProjectWorkspace,
         childWorktreeRepositories: launches.childWorktreeRepositories,
         resolveClientWorkspaceStrategy: launches.resolveClientWorkspaceStrategy,
         retryPreparation: launches.retryPreparation,
@@ -3424,6 +3428,162 @@ it.effect.each([{ requested: "werkstatt/baseline", blocking: "werkstatt" }])(
           launchInput({ command: commandId, thread: "thread:branch-conflict", workspace }),
         );
         yield* check(testCase.requested);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect(
+  "inspectProjectWorkspace reports root and tracked folder VCS status and unusable repos",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-inspect-ws-" });
+      const plainRoot = path.join(tempDir, "plain-root");
+      const trackedGit = path.join(tempDir, "tracked-git");
+      const trackedPlain = path.join(tempDir, "tracked-plain");
+      const trackedBroken = path.join(tempDir, "tracked-broken");
+      yield* fileSystem.makeDirectory(plainRoot, { recursive: true });
+      yield* fileSystem.makeDirectory(trackedGit, { recursive: true });
+      yield* fileSystem.makeDirectory(trackedPlain, { recursive: true });
+      yield* fileSystem.makeDirectory(trackedBroken, { recursive: true });
+
+      const customProject = {
+        ...project,
+        workspaceRoot: plainRoot,
+        trackedFolders: [
+          { path: trackedGit, name: "tracked-git" },
+          { path: trackedPlain, name: "tracked-plain" },
+          { path: trackedBroken, name: "tracked-broken" },
+        ],
+      };
+      const harness = makeHarness({
+        project: customProject,
+        isGitRepository: (cwd) => {
+          if (cwd === trackedGit) return Effect.succeed(true);
+          if (cwd === trackedBroken) {
+            return Effect.fail(
+              new VcsProcessExitError({
+                operation: "GitVcsDriver.detectRepository",
+                command: "git rev-parse",
+                cwd,
+                exitCode: 128,
+                detail: "fatal: bad config line 1 in file .git/config",
+              }),
+            );
+          }
+          return Effect.succeed(false);
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const inspected = yield* launches.inspectProjectWorkspace(projectId);
+        assert.deepEqual(inspected, {
+          vcs: null,
+          worktreeSupported: true,
+          folders: [
+            {
+              path: plainRoot,
+              name: "plain-root",
+              role: "root",
+              vcs: null,
+              worktreeSupported: false,
+            },
+            {
+              path: trackedGit,
+              name: "tracked-git",
+              role: "tracked",
+              vcs: "git",
+              worktreeSupported: true,
+            },
+            {
+              path: trackedPlain,
+              name: "tracked-plain",
+              role: "tracked",
+              vcs: null,
+              worktreeSupported: false,
+            },
+            {
+              path: trackedBroken,
+              name: "tracked-broken",
+              role: "tracked",
+              vcs: null,
+              worktreeSupported: false,
+              vcsUnusable: true,
+            },
+          ],
+        });
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "checkWorktreeBase and launch provision worktree in repositoryRoot when project root is non-git",
+  () =>
+    Effect.gen(function* () {
+      const trackedRepo = "/repos/attached-git";
+      const plainRoot = "/plain/workspace";
+      const seenRepositoryRootCwds: Array<string> = [];
+      const seenHasCommitCwds: Array<string> = [];
+      const seenCreateWorktreeCwds: Array<string> = [];
+      const worktreeCreated = yield* Deferred.make<void>();
+      const customProject = {
+        ...project,
+        workspaceRoot: plainRoot,
+        trackedFolders: [{ path: trackedRepo, name: "attached-git" }],
+      };
+      const harness = makeHarness({
+        project: customProject,
+        isGitRepository: (cwd) => Effect.succeed(cwd === trackedRepo),
+        hasCommit: ({ cwd }) => {
+          seenHasCommitCwds.push(cwd);
+          return Effect.succeed(cwd === trackedRepo);
+        },
+        createWorktree: (input) => {
+          seenCreateWorktreeCwds.push(input.cwd);
+          return Deferred.succeed(worktreeCreated, undefined).pipe(
+            Effect.as({
+              worktree: {
+                path: "/repo-worktrees/attached-feature",
+                refName: input.newRefName,
+                headSha: "abc123",
+              },
+            } as never),
+          );
+        },
+        git: {
+          repositoryRoot: (cwd) => {
+            seenRepositoryRootCwds.push(cwd);
+            return Effect.succeed(cwd === trackedRepo ? trackedRepo : null);
+          },
+          listLocalBranchNames: () => Effect.succeed(["main"]),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const workspaceStrategy = {
+          type: "worktree" as const,
+          baseRef: "main",
+          branch: "feature/attached",
+          repositoryRoot: trackedRepo,
+        };
+        yield* launches.checkWorktreeBase({ projectId, workspaceStrategy });
+        assert.deepEqual(seenRepositoryRootCwds, [trackedRepo]);
+        assert.deepEqual(seenHasCommitCwds, [trackedRepo]);
+
+        yield* launches.launch(
+          launchInput({
+            command: CommandId.make("launch:tracked-repo-root"),
+            thread: "thread:tracked-repo-root",
+            workspace: workspaceStrategy,
+          }),
+        );
+        yield* Deferred.await(worktreeCreated);
+        assert.deepEqual(seenCreateWorktreeCwds, [trackedRepo]);
+        assert.equal(
+          seenHasCommitCwds.every((cwd) => cwd === trackedRepo),
+          true,
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
 );

@@ -892,6 +892,7 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
     baseRef: GitRefName,
     branch: Schema.optional(GitRefName),
     startFromOrigin: Schema.optional(Schema.Boolean),
+    repositoryRoot: Schema.optional(TrimmedNonEmptyString),
     repositories: Schema.optional(
       Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
         .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
@@ -1130,6 +1131,22 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+export const OrchestrationV2IsolationFallbackCandidate = Schema.Struct({
+  name: Schema.String,
+  path: Schema.String,
+});
+export type OrchestrationV2IsolationFallbackCandidate =
+  typeof OrchestrationV2IsolationFallbackCandidate.Type;
+
+export const OrchestrationV2IsolationFallback = Schema.Struct({
+  requested: Schema.Literal("worktree"),
+  applied: Schema.Literal("shared"),
+  reason: Schema.String,
+  suggestion: Schema.optional(Schema.Literals(["ask-user-init-git", "specify-workspace-folder"])),
+  candidates: Schema.optional(Schema.Array(OrchestrationV2IsolationFallbackCandidate)),
+});
+export type OrchestrationV2IsolationFallback = typeof OrchestrationV2IsolationFallback.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1148,6 +1165,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   modelSelection: Schema.optional(ModelSelection),
   executedModel: Schema.optional(Schema.String),
+  isolationFallback: Schema.optional(OrchestrationV2IsolationFallback),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
@@ -4205,6 +4223,7 @@ export const OrchestrationV2Command = Schema.Union([
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+    isolationFallback: Schema.optional(OrchestrationV2IsolationFallback),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     createdAt: Schema.optional(Schema.DateTimeUtc),

@@ -83,7 +83,11 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
-  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+  Layer.provide(
+    Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+      inspectProjectWorkspace: () => Effect.succeed(null),
+    }),
+  ),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
 
@@ -2365,6 +2369,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerService = OrchestratorMcpService.layer.pipe(
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              inspectProjectWorkspace: () => Effect.succeed(null),
               isNonGitProject: () => Effect.succeed(true),
               childWorktreeRepositories: () => Effect.succeed([{ path: `${workspaceRoot}/a` }]),
             }),
@@ -2471,6 +2476,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            inspectProjectWorkspace: () => Effect.succeed(null),
             isNonGitProject: () => Effect.succeed(false),
           }),
           Layer.succeed(GitVcsDriver.GitVcsDriver, git),
@@ -2507,6 +2513,421 @@ describe("OrchestratorMcpService provider resolution", () => {
         Effect.scoped,
       ),
   );
+
+  describe("non-git workspace capabilities and isolation fallback", () => {
+    const makeWorkspaceServiceLayer = (options: {
+      readonly workspaceRoot: string;
+      readonly workspace: ThreadLaunchService.ProjectWorkspaceCapabilities | null;
+      readonly resolveCommit?: GitVcsDriver.GitVcsDriver["Service"]["resolveCommit"];
+      readonly commands: Array<Record<string, unknown>>;
+    }) => {
+      let currentTask: Record<string, unknown> | null = null;
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? ({
+                    ...parentProjection(currentTask === null ? [] : [currentTask]),
+                    thread: {
+                      ...parentProjection([]).thread,
+                      worktreePath: null,
+                      branch: null,
+                    },
+                  } as OrchestrationV2ThreadProjection)
+                : childProjection,
+            ),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              const record = command as Record<string, unknown>;
+              options.commands.push(record);
+              currentTask = {
+                id: taskId,
+                threadId: parentThreadId,
+                origin: "app_owned",
+                childThreadId,
+                providerInstanceId: codexInstanceId,
+                model: "gpt-5.4",
+                status: "running",
+                result: null,
+                ...(record.isolationFallback === undefined
+                  ? {}
+                  : { isolationFallback: record.isolationFallback }),
+              };
+              return {
+                sequence: options.commands.length,
+                storedEvents: [{ event: { type: "subagent.updated", payload: currentTask } }],
+              } as never;
+            }),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          refreshInstance: () => Effect.succeed([]),
+          refreshWorkspaceSnapshot: () => Effect.succeed([]),
+        }),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeedSome({
+              id: projectId,
+              title: "Workspace Project",
+              workspaceRoot: options.workspaceRoot,
+            } as never),
+          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      return OrchestratorMcpService.layer.pipe(
+        Layer.provide(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            inspectProjectWorkspace: () => Effect.succeed(options.workspace),
+            isNonGitProject: () => Effect.succeed(options.workspace?.vcs === null),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(GitVcsDriver.GitVcsDriver)({
+            resolveCommit:
+              options.resolveCommit ?? (() => Effect.succeed({ commitSha: "1111111111111111" })),
+          }),
+        ),
+        Layer.provide(dependencies),
+      );
+    };
+
+    it.effect("orchestrator_capabilities exposes workspace VCS status and folder list", () =>
+      Effect.gen(function* () {
+        const commands: Array<Record<string, unknown>> = [];
+        const workspace: ThreadLaunchService.ProjectWorkspaceCapabilities = {
+          vcs: null,
+          worktreeSupported: true,
+          folders: [
+            {
+              path: "/tmp/plain-project",
+              name: "plain-project",
+              role: "root",
+              vcs: null,
+              worktreeSupported: false,
+            },
+            {
+              path: "/tmp/repos/backend",
+              name: "backend",
+              role: "tracked",
+              vcs: "git",
+              worktreeSupported: true,
+            },
+          ],
+        };
+        const layerService = makeWorkspaceServiceLayer({
+          workspaceRoot: "/tmp/plain-project",
+          workspace,
+          commands,
+        });
+        const capabilities = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((service) => service.capabilities(scope)),
+          Effect.provide(layerService),
+        );
+        assert.deepEqual(capabilities.workspace, {
+          vcs: null,
+          worktreeSupported: true,
+          folders: [
+            {
+              path: "/tmp/plain-project",
+              name: "plain-project",
+              role: "root",
+              vcs: null,
+              worktreeSupported: false,
+            },
+            {
+              path: "/tmp/repos/backend",
+              name: "backend",
+              role: "tracked",
+              vcs: "git",
+              worktreeSupported: true,
+            },
+          ],
+        });
+      }),
+    );
+
+    it.effect(
+      "falls back to shared with ask-user-init-git when non-git project has zero git folders",
+      () =>
+        Effect.gen(function* () {
+          const commands: Array<Record<string, unknown>> = [];
+          const layerService = makeWorkspaceServiceLayer({
+            workspaceRoot: "/tmp/plain-project",
+            workspace: {
+              vcs: null,
+              worktreeSupported: false,
+              folders: [
+                {
+                  path: "/tmp/plain-project",
+                  name: "plain-project",
+                  role: "root",
+                  vcs: null,
+                  worktreeSupported: false,
+                },
+              ],
+            },
+            commands,
+          });
+          yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            const delegated = yield* service.delegateTask(scope, {
+              task: "Edit notes.md.",
+              isolation: "worktree",
+              mode: "async",
+              clientRequestId: "non-git-zero-repos",
+            });
+            assert.equal(commands[0]?.workspaceStrategy, undefined);
+            assert.deepInclude(delegated.isolationFallback, {
+              requested: "worktree",
+              applied: "shared",
+              suggestion: "ask-user-init-git",
+            });
+            assert.equal(delegated.isolationFallback?.candidates, undefined);
+            const status = yield* service.taskStatus(scope, delegated.taskId);
+            assert.deepEqual(status.isolationFallback, delegated.isolationFallback);
+          }).pipe(Effect.provide(layerService));
+        }),
+    );
+
+    it.effect(
+      "provisions worktree directly on the single tracked git folder when root is non-git",
+      () =>
+        Effect.gen(function* () {
+          const commands: Array<Record<string, unknown>> = [];
+          const trackedRepo = "/tmp/repos/only-git";
+          const seenCwds: Array<string> = [];
+          const layerService = makeWorkspaceServiceLayer({
+            workspaceRoot: "/tmp/plain-project",
+            workspace: {
+              vcs: null,
+              worktreeSupported: true,
+              folders: [
+                {
+                  path: "/tmp/plain-project",
+                  name: "plain-project",
+                  role: "root",
+                  vcs: null,
+                  worktreeSupported: false,
+                },
+                {
+                  path: trackedRepo,
+                  name: "only-git",
+                  role: "tracked",
+                  vcs: "git",
+                  worktreeSupported: true,
+                },
+                {
+                  path: "/tmp/notes",
+                  name: "notes",
+                  role: "tracked",
+                  vcs: null,
+                  worktreeSupported: false,
+                },
+              ],
+            },
+            resolveCommit: ({ cwd }) => {
+              seenCwds.push(cwd);
+              return Effect.succeed({ commitSha: "deadbeef12345678" });
+            },
+            commands,
+          });
+          yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            const delegated = yield* service.delegateTask(scope, {
+              task: "Fix bug in only-git.",
+              isolation: "worktree",
+              mode: "async",
+              clientRequestId: "non-git-single-tracked-repo",
+            });
+            assert.equal(delegated.isolationFallback, undefined);
+            assert.deepEqual(commands[0]?.workspaceStrategy, {
+              type: "worktree",
+              baseRef: "deadbeef12345678",
+              startFromOrigin: false,
+              repositoryRoot: trackedRepo,
+            });
+            assert.deepEqual(seenCwds, [trackedRepo]);
+          }).pipe(Effect.provide(layerService));
+        }),
+    );
+
+    it.effect(
+      "falls back with candidates when multiple git folders exist unless workspaceFolder selects one",
+      () =>
+        Effect.gen(function* () {
+          const commands: Array<Record<string, unknown>> = [];
+          const repoA = "/tmp/repos/repo-a";
+          const repoB = "/tmp/repos/repo-b";
+          const plainFolder = "/tmp/repos/docs";
+          const layerService = makeWorkspaceServiceLayer({
+            workspaceRoot: "/tmp/plain-project",
+            workspace: {
+              vcs: null,
+              worktreeSupported: true,
+              folders: [
+                {
+                  path: "/tmp/plain-project",
+                  name: "plain-project",
+                  role: "root",
+                  vcs: null,
+                  worktreeSupported: false,
+                },
+                {
+                  path: repoA,
+                  name: "repo-a",
+                  role: "tracked",
+                  vcs: "git",
+                  worktreeSupported: true,
+                },
+                {
+                  path: repoB,
+                  name: "repo-b",
+                  role: "tracked",
+                  vcs: "git",
+                  worktreeSupported: true,
+                },
+                {
+                  path: plainFolder,
+                  name: "docs",
+                  role: "tracked",
+                  vcs: null,
+                  worktreeSupported: false,
+                },
+              ],
+            },
+            commands,
+          });
+          yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            const ambiguous = yield* service.delegateTask(scope, {
+              task: "Work in multi-repo project.",
+              isolation: "worktree",
+              mode: "async",
+              clientRequestId: "multi-repo-unspecified",
+            });
+            assert.equal(commands[0]?.workspaceStrategy, undefined);
+            assert.deepInclude(ambiguous.isolationFallback, {
+              requested: "worktree",
+              applied: "shared",
+              suggestion: "specify-workspace-folder",
+              candidates: [
+                { name: "repo-a", path: repoA },
+                { name: "repo-b", path: repoB },
+              ],
+            });
+
+            const byName = yield* service.delegateTask(scope, {
+              task: "Work in repo-b.",
+              isolation: "worktree",
+              workspaceFolder: "repo-b",
+              mode: "async",
+              clientRequestId: "multi-repo-by-name",
+            });
+            assert.equal(byName.isolationFallback, undefined);
+            assert.deepEqual(commands[1]?.workspaceStrategy, {
+              type: "worktree",
+              baseRef: "1111111111111111",
+              startFromOrigin: false,
+              repositoryRoot: repoB,
+            });
+
+            const nonGitSelected = yield* service.delegateTask(scope, {
+              task: "Work in docs.",
+              isolation: "worktree",
+              workspaceFolder: plainFolder,
+              mode: "async",
+              clientRequestId: "multi-repo-non-git-folder",
+            });
+            assert.equal(commands[2]?.workspaceStrategy, undefined);
+            assert.deepInclude(nonGitSelected.isolationFallback, {
+              requested: "worktree",
+              applied: "shared",
+              suggestion: "specify-workspace-folder",
+              candidates: [
+                { name: "repo-a", path: repoA },
+                { name: "repo-b", path: repoB },
+              ],
+            });
+
+            const unknownError = yield* service
+              .delegateTask(scope, {
+                task: "Work in missing.",
+                isolation: "worktree",
+                workspaceFolder: "nonexistent",
+                mode: "async",
+                clientRequestId: "multi-repo-unknown",
+              })
+              .pipe(Effect.flip);
+            assert.equal(unknownError.code, "invalid_request");
+            assert.include(unknownError.message, "not found");
+          }).pipe(Effect.provide(layerService));
+        }),
+    );
+
+    it.effect("does not swallow real Git errors on unusable repositories into fallback", () =>
+      Effect.gen(function* () {
+        const commands: Array<Record<string, unknown>> = [];
+        const brokenRoot = "/tmp/broken-git";
+        const layerService = makeWorkspaceServiceLayer({
+          workspaceRoot: brokenRoot,
+          workspace: {
+            vcs: null,
+            worktreeSupported: false,
+            folders: [
+              {
+                path: brokenRoot,
+                name: "broken-git",
+                role: "root",
+                vcs: null,
+                worktreeSupported: false,
+                vcsUnusable: true,
+              },
+            ],
+          },
+          resolveCommit: ({ cwd }) =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.resolveCommit",
+                command: "git rev-parse --verify HEAD^{commit}",
+                cwd,
+                detail: "fatal: bad config line 1 in file .git/config",
+              }),
+            ),
+          commands,
+        });
+        const error = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((service) =>
+            service
+              .delegateTask(scope, {
+                task: "Try worktree on corrupt repo.",
+                isolation: "worktree",
+                mode: "async",
+                clientRequestId: "corrupt-git-no-fallback",
+              })
+              .pipe(Effect.flip),
+          ),
+          Effect.provide(layerService),
+        );
+        assert.equal(error.code, "invalid_request");
+        assert.equal(commands.length, 0);
+      }),
+    );
+  });
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>
     Effect.gen(function* () {
@@ -2697,6 +3118,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerService = OrchestratorMcpService.layer.pipe(
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              inspectProjectWorkspace: () => Effect.succeed(null),
               prepareRun: (input) =>
                 input.runId === childRunId ? Deferred.succeed(prepared, undefined) : Effect.void,
             }),
@@ -3437,7 +3859,11 @@ describe("OrchestratorMcpService provider resolution", () => {
       created?: Ref.Ref<ReadonlyArray<ScheduledTask>>,
     ) =>
       OrchestratorMcpService.layer.pipe(
-        Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+        Layer.provide(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            inspectProjectWorkspace: () => Effect.succeed(null),
+          }),
+        ),
         Layer.provide(
           Layer.mock(GitVcsDriver.GitVcsDriver)({
             resolvePrimaryRemoteName: () => Effect.succeed("origin"),
@@ -3665,7 +4091,11 @@ describe("OrchestratorMcpService provider resolution", () => {
       } = { project: existing.modelSelection },
     ) =>
       OrchestratorMcpService.layer.pipe(
-        Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+        Layer.provide(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            inspectProjectWorkspace: () => Effect.succeed(null),
+          }),
+        ),
         Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)(git)),
         Layer.provide(
           Layer.mergeAll(
@@ -4701,5 +5131,123 @@ describe("OrchestratorMcpService thread stop", () => {
         assert.deepEqual(yield* interruptMessages(childThreadId), [stop.message]);
       }).pipe(Effect.provide(layerTest));
     }),
+  );
+
+  it.effect(
+    "delegated_task.request with isolationFallback records fallback on subagent and notifies child thread",
+    () =>
+      Effect.gen(function* () {
+        const layerDatabase = SqlitePersistence.layerMemory;
+        const modelSelection = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4",
+        } as const;
+        const turnStarted = yield* Deferred.make<void>();
+        const adapter = {
+          instanceId: modelSelection.instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+          openSession: () =>
+            Effect.succeed({
+              providerThreadId: ProviderThreadId.make("provider-thread:fallback"),
+              startTurn: () =>
+                Deferred.succeed(turnStarted, undefined).pipe(
+                  Effect.as({
+                    turnId: ProviderTurnId.make("provider-turn:fallback"),
+                    stream: Stream.never,
+                  }),
+                ),
+              steerTurn: () => Effect.void,
+              interruptTurn: () => Effect.void,
+              resolveApproval: () => Effect.void,
+              resolveUserInput: () => Effect.void,
+              close: () => Effect.void,
+            }),
+        } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+        const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+          { name: "isolation-fallback-notice" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        );
+        const layerTest = layerOrchestrator.pipe(Layer.provideMerge(NodeServices.layer));
+        const threadId = ThreadId.make("thread:fallback-parent");
+        const projectId = ProjectId.make("project:fallback-parent");
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-parent"),
+            threadId,
+            projectId,
+            title: "Parent",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-parent"),
+            threadId,
+            messageId: MessageId.make("msg-parent"),
+            text: "delegate work",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const parentBefore = yield* orchestrator.getThreadProjection(threadId);
+          const parentRun = parentBefore.runs[0]!;
+          const fallback = {
+            requested: "worktree" as const,
+            applied: "shared" as const,
+            reason: 'Project directory "/tmp/plain" is not a Git repository.',
+            suggestion: "ask-user-init-git" as const,
+          };
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate-fallback"),
+            parentThreadId: threadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Edit README.md",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            isolationFallback: fallback,
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          const parentAfter = yield* orchestrator.getThreadProjection(threadId);
+          const subagent = parentAfter.subagents[0]!;
+          assert.deepEqual(subagent.isolationFallback, fallback);
+
+          const childProjection = yield* orchestrator.getThreadProjection(subagent.childThreadId!);
+          const notice = childProjection.turnItems.find(
+            (item) =>
+              item.type === "system_notice" &&
+              item.title === "Worktree isolation fell back to shared",
+          );
+          assert.isDefined(notice);
+          if (notice?.type === "system_notice") {
+            assert.equal(notice.level, "warning");
+            assert.include(
+              notice.message,
+              'Project directory "/tmp/plain" is not a Git repository.',
+            );
+            assert.include(notice.message, "do not run git init automatically");
+          }
+          assert.include(childProjection.messages[0]?.text ?? "", "[Isolation fallback:");
+          assert.include(childProjection.messages[0]?.text ?? "", "Edit README.md");
+        }).pipe(Effect.provide(layerTest));
+      }),
   );
 });
