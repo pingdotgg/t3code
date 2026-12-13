@@ -163,6 +163,7 @@ export function PullRequestDiscussionScreen() {
           {thread.path === null ? null : (
             <PrimaryButton
               label={m(msg("View file diff"))}
+              tone="secondary"
               enabled
               onPress={() =>
                 navigation.push("PullRequestDiff", { ...params, path: thread.path ?? "" })
