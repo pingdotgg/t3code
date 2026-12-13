@@ -703,6 +703,26 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
   ),
 );
 
+it.effect("show counts the replacement reply even when a withdrawn draft sorts last", () =>
+  Effect.gen(function* () {
+    const message = { type: "assistant_message", status: "completed", text: "" };
+    const items = [
+      { ...message, position: 0 },
+      { ...message, position: 1, status: "cancelled", text: "Partial" },
+      { ...message, position: 2, text: "Recovered" },
+      { ...message, position: 3, status: "cancelled" },
+    ];
+    const { tools } = scriptedTools({
+      t3_thread_read: [{ thread: { itemCount: items.length } }, { items, hasMore: false }],
+    });
+    const { messages } = yield* readLatestMessages(tools, threadId, 3);
+    assert.deepStrictEqual(
+      messages.map((item) => item.text),
+      ["", "Partial", "Recovered"],
+    );
+  }),
+);
+
 /** Serves t3_thread_read pages the way the server does: positions count every item, and a cursorless read is the newest page. */
 const timelineTools = (types: ReadonlyArray<string>) => {
   const items = types.map((type, position) => ({ position, itemId: `item-${position}`, type }));
