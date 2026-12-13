@@ -52,7 +52,7 @@ import {
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { FreshSessionRow, ModelSwitchNote } from "./V2LifecycleRow";
+import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -328,9 +328,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
-  const note = modelSwitch ? (
-    <ModelSwitchNote environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
-  ) : null;
+  const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
   const specialRow =
     ctx.workflowOpening?.messageId === row.message.id ? (
       <WorkflowOpeningBlock
@@ -352,9 +350,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
       {specialRow ?? <UserTimelineRow row={row} note={note} />}
-      {specialRow && note ? (
-        <div className="flex justify-end pe-1 pt-1 empty:hidden">{note}</div>
-      ) : null}
+      {specialRow && note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
     </>
   );
 }
@@ -1039,7 +1035,7 @@ function UserTimelineRow({
       <div
         className={cn(
           "flex justify-end",
-          note ? "shrink-0" : "w-full max-w-[80%] pe-1",
+          note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
           floatActions && "@min-[37rem]:hidden",
           ACTIONS_REVEAL_CLASS_NAME,
         )}
@@ -1278,7 +1274,7 @@ function UserTimelineRow({
       </div>
       <UserMessageProjectedStatus row={row} />
       {note ? (
-        <div className="flex w-full max-w-[80%] min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1 empty:hidden">
+        <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
           {footerActions}
           {note}
         </div>
