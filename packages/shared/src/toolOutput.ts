@@ -9,6 +9,7 @@ import {
   readHtmlRenderReference,
   type HtmlRenderReference,
 } from "./htmlRender.ts";
+import { readRecordingProofReference, type RecordingProofReference } from "./recordingProof.ts";
 import {
   claudeMcpToolName,
   MCP_APP_OUTPUT_KEY,
@@ -52,6 +53,7 @@ interface CompactToolOutput {
   scheduledTaskId?: string;
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
+  recordingProof?: RecordingProofReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
@@ -194,6 +196,8 @@ export function compactDynamicToolOutput(
     }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
+    const recordingProof = readRecordingProofReference(data.recordingProof);
+    if (recordingProof !== undefined) output.recordingProof = recordingProof;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
@@ -252,6 +256,10 @@ export function compactDynamicToolOutput(
     output[MCP_APP_OUTPUT_KEY] = rest;
   }
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
+  if (oversized() && output.recordingProof !== undefined) {
+    output.recordingProof = { ...output.recordingProof, checkpoints: [] };
+  }
+  if (oversized()) delete output.recordingProof;
   if (readsThread && output.thread && oversized()) {
     output.thread = { threadId: output.thread.threadId };
   }
@@ -290,19 +298,46 @@ export function sentMessageFromToolItem(item: {
   return output?.isError ? undefined : output?.sentMessage;
 }
 
-/** The thread-owned file `preview_recording_stop` stored for the agent. */
+const RECORDING_PROOF_TOOL_NAMES = new Set([
+  "preview_recording_stop",
+  "computer_record",
+  "device_record",
+]);
+
+/** The thread-owned recording file stored by browser, computer, or device recording tools. */
 export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
-  if (resolveT3McpToolId(item.toolName) !== "preview_recording_stop") return undefined;
+  const resolved = resolveT3McpToolId(item.toolName);
+  if (resolved === null || !RECORDING_PROOF_TOOL_NAMES.has(resolved)) return undefined;
   const budget: ResultReadBudget = {
     remainingBytes: MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
     exceeded: false,
   };
   const result = readResult(item.output, budget);
-  return result.failed || budget.exceeded ? undefined : boundedId(result.data?.id);
+  if (result.failed || budget.exceeded) return undefined;
+  return (
+    boundedId(result.data?.id) ??
+    readRecordingProofReference(result.data?.recordingProof)?.attachmentId
+  );
+}
+
+/** Inline chaptered proof recording published by browser, computer, or device recording tools. */
+export function recordingProofFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): RecordingProofReference | undefined {
+  const resolved = resolveT3McpToolId(item.toolName);
+  if (
+    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
+    (resolved === null || !RECORDING_PROOF_TOOL_NAMES.has(resolved))
+  ) {
+    return undefined;
+  }
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  return output?.isError ? undefined : output?.recordingProof;
 }
 
 /**
@@ -316,7 +351,7 @@ export function compactT3McpToolOutput(
   const resolved = resolveT3McpToolId(toolName);
   if (resolved === null) return undefined;
   const compact = compactDynamicToolOutput(value, resolved);
-  if (resolved === "preview_recording_stop" && !compact?.isError) {
+  if (RECORDING_PROOF_TOOL_NAMES.has(resolved) && !compact?.isError) {
     const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
     if (recordingId !== undefined) {
       return { ...compact, id: recordingId };

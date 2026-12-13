@@ -18,7 +18,9 @@ import {
 import {
   BlocksIcon,
   FolderIcon,
+  GlobeIcon,
   MessagesSquareIcon,
+  MonitorIcon,
   PackageIcon,
   SettingsIcon,
   UserRoundIcon,
@@ -103,6 +105,15 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "app";
+      appName: string;
+      bundleId?: string | undefined;
+      isBrowser: boolean;
       label: string;
       description: string;
     };
@@ -356,6 +367,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           aria-hidden="true"
           className="size-4 shrink-0 text-secondary-label"
         />
+      ) : null}
+      {props.item.type === "app" ? (
+        props.item.isBrowser ? (
+          <GlobeIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+        ) : (
+          <MonitorIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+        )
       ) : null}
       {props.item.type === "model" ? (
         <ProviderInstanceIcon

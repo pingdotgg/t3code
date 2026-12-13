@@ -6,7 +6,7 @@ Agent tabs are tabs the agent opened, and tabs you [hand over](#hand-one-of-your
 
 ## Install the extension
 
-Open **Settings → Browser → Connect your browser**, choose **Install extension**, and pick your browser. Your environment ships the extension, so it always matches the server you run.
+Open **Settings → Control → Browser → Connect your browser**, choose **Install extension**, and pick your browser. Your environment ships the extension, so it always matches the server you run.
 
 - **Browser on the same machine as the environment**: T3 Code unpacks the extension and shows the folder and the steps below.
 - **Browser on another machine**: T3 Code shows a command to run there. It downloads the extension into `~/.t3/browser-extension/<browser>` and prints the same steps. There is also a link to the `.zip`.
@@ -22,7 +22,7 @@ Then load it:
 Click the T3 Code icon in the browser's toolbar, then either:
 
 - open T3 Code in that browser and choose **Pair with the T3 Code tab that is open**, or
-- choose **Copy pairing link** in **Settings → Browser** and paste the link into the popup. A link works once.
+- choose **Copy pairing link** in **Settings → Control → Browser** and paste the link into the popup. A link works once.
 
 A paired browser appears under **Connect your browser** with its name, browser, and system. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
 
@@ -82,4 +82,4 @@ Safari has neither protection, so it serves an environment only while the switch
 ## Disconnect
 
 - **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
-- **A browser**: choose **Revoke** next to it in **Settings → Browser**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. **Remove** in the extension's popup only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
+- **A browser**: choose **Revoke** next to it in **Settings → Control → Browser**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. **Remove** in the extension's popup only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.

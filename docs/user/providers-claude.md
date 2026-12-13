@@ -56,7 +56,7 @@ When the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) is
 - T3 Code looks for the extension only on the machine that runs Claude. Claude Code picks the browser it connects to.
 - If T3 Code does not find your browser profile, add `--chrome` to **Launch arguments**.
 - To turn it off, add `--no-chrome` to **Launch arguments**. You can also set `CLAUDE_CODE_ENABLE_CFC=0` in the instance's **Environment → Variables** or in your user or managed Claude settings. Or turn off **Enabled by default** in Claude Code's `/chrome` menu.
-- Turning off **Settings → Browser → Agent browser access** only stops T3 Code from turning it on automatically. Your explicit Claude in Chrome settings still apply. Project settings cannot turn it on.
+- Turning off **Settings → Control → Browser → Agent browser access** only stops T3 Code from turning it on automatically. Your explicit Claude in Chrome settings still apply. Project settings cannot turn it on.
 - Claude acts on sites under your normal Claude permissions. Your permission mode and rules decide when it asks first.
 
 ## OpenRouter and local routers

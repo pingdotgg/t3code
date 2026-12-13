@@ -1,0 +1,218 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Creates an executable fake ffmpeg shim in a temp dir so CI tests do not require libx264.
+import { describe, expect, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
+
+import * as ServerConfig from "../config.ts";
+import * as SurfaceMediaHub from "./SurfaceMediaHub.ts";
+import * as SurfaceProofRecorder from "./SurfaceProofRecorder.ts";
+
+function makeTinyPng(r: number, g: number, b: number, width = 8, height = 8): Uint8Array {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf: Uint8Array) => {
+    let crc = 0xffffffff;
+    for (const byte of buf) {
+      crc = crcTable[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Uint8Array) => {
+    const out = new Uint8Array(12 + data.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, data.length);
+    out.set(Buffer.from(type, "ascii"), 4);
+    out.set(data, 8);
+    view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+    return out;
+  };
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, width);
+  ihdrView.setUint32(4, height);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = new Uint8Array(height * (1 + width * 3));
+  for (let y = 0; y < height; y += 1) {
+    const row = y * (1 + width * 3);
+    raw[row] = 0;
+    for (let x = 0; x < width; x += 1) {
+      raw[row + 1 + x * 3] = r;
+      raw[row + 1 + x * 3 + 1] = g;
+      raw[row + 1 + x * 3 + 2] = b;
+    }
+  }
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const idat = chunk("IDAT", NodeZlib.deflateSync(raw));
+  return Buffer.concat([sig, chunk("IHDR", ihdr), idat, chunk("IEND", new Uint8Array(0))]);
+}
+
+function installFakeFfmpeg(): { readonly dir: string; readonly prev: string | undefined } {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fake-ffmpeg-"));
+  const bin = NodePath.join(dir, "fake-ffmpeg.mjs");
+  NodeFS.writeFileSync(
+    bin,
+    `#!${process.execPath}
+import fs from "node:fs";
+const out = process.argv[process.argv.length - 1];
+const iIdx = process.argv.indexOf("-i");
+const concat = iIdx >= 0 ? fs.readFileSync(process.argv[iIdx + 1], "utf8") : "";
+fs.writeFileSync(out, Buffer.from("FAKE_MP4:" + concat));
+`,
+    { mode: 0o755 },
+  );
+  const prev = process.env.SERVE_EMU_FFMPEG;
+  process.env.SERVE_EMU_FFMPEG = bin;
+  return { dir, prev };
+}
+
+function restoreFakeFfmpeg(state: { readonly dir: string; readonly prev: string | undefined }) {
+  if (state.prev === undefined) delete process.env.SERVE_EMU_FFMPEG;
+  else process.env.SERVE_EMU_FFMPEG = state.prev;
+  NodeFS.rmSync(state.dir, { recursive: true, force: true });
+}
+
+const withFakeFfmpeg = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(installFakeFfmpeg),
+    () => effect,
+    (state) => Effect.sync(() => restoreFakeFfmpeg(state)),
+  );
+
+const testLayer = SurfaceProofRecorder.layer.pipe(
+  Layer.provideMerge(SurfaceMediaHub.layer),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-proof-rec-test-" })),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+describe("SurfaceProofRecorder", () => {
+  it.layer(testLayer)("records MediaHub frames, enforces allowFrame, and cleans up", (it) => {
+    it.effect("gates frames with allowFrame, tracks checkpoints, encodes mp4, and cleans up", () =>
+      withFakeFfmpeg(
+        Effect.gen(function* () {
+          const hub = yield* SurfaceMediaHub.SurfaceMediaHub;
+          const recorder = yield* SurfaceProofRecorder.SurfaceProofRecorder;
+          const threadId = ThreadId.make("thread-proof-1");
+          const streamId = "computer:local";
+          let phase: "blocked" | "record" | "sentinel" = "blocked";
+          let cleaned = false;
+          const frame1Accepted = yield* Deferred.make<void>();
+          const recorded = yield* Deferred.make<void>();
+          const frameConfig = {
+            version: 1 as const,
+            surface: "computer" as const,
+            streamId,
+            codec: "png" as const,
+            mimeType: "image/png",
+            width: 8,
+            height: 8,
+          };
+
+          yield* hub.publishImageFrame(streamId, frameConfig, makeTinyPng(20, 120, 220));
+
+          yield* recorder.startMediaHub({
+            key: `computer:${threadId}`,
+            threadId,
+            surface: "computer",
+            streamId,
+            title: "Obsidian note edit",
+            allowFrame: () =>
+              Effect.gen(function* () {
+                if (phase === "record") {
+                  phase = "sentinel";
+                  yield* Deferred.succeed(frame1Accepted, undefined);
+                  return true;
+                }
+                if (phase === "sentinel") {
+                  // Stream.runForEach is sequential, so reaching this frame proves the recorded frame completed.
+                  yield* Deferred.succeed(recorded, undefined);
+                }
+                return false;
+              }),
+            onStopCleanup: () =>
+              Effect.sync(() => {
+                cleaned = true;
+              }),
+          });
+
+          // Publish one allowed frame, wait until pulled, then publish a sentinel that fires after frame 1 finishes writing.
+          phase = "record";
+          yield* hub.publishImageFrame(streamId, frameConfig, makeTinyPng(220, 80, 40));
+          yield* Deferred.await(frame1Accepted);
+          yield* hub.publishImageFrame(streamId, frameConfig, makeTinyPng(40, 180, 90));
+          yield* Deferred.await(recorded);
+
+          const cp = yield* recorder.checkpoint({
+            key: `computer:${threadId}`,
+            title: "Saved note",
+            status: "passed",
+          });
+          expect(cp.offsetMs).toBe(0);
+          expect(cp.checkpointCount).toBe(1);
+
+          const stopped = yield* recorder.stop({ key: `computer:${threadId}` });
+          expect(cleaned).toBe(true);
+          expect(stopped.mimeType).toBe("video/mp4");
+          expect(stopped.sizeBytes).toBeGreaterThan(0);
+          expect(stopped.recordingProof?.surface).toBe("computer");
+          expect(stopped.recordingProof?.title).toBe("Obsidian note edit");
+          expect(stopped.recordingProof?.checkpoints).toHaveLength(1);
+          const fs = yield* FileSystem.FileSystem;
+          const payload = yield* fs.readFileString(stopped.path);
+          // Only the single allowed frame (f_00000.png) was recorded; the blocked handoff frame was dropped.
+          expect(payload).toContain("f_00000.png");
+          expect(payload).not.toContain("f_00001.png");
+        }),
+      ),
+    );
+
+    it.effect("polls device frames and cleans up via abortThread", () =>
+      Effect.gen(function* () {
+        const recorder = yield* SurfaceProofRecorder.SurfaceProofRecorder;
+        const threadId = ThreadId.make("thread-proof-2");
+        const key = `device:${threadId}:local:sim-1`;
+        let calls = 0;
+        let cleaned = false;
+
+        yield* recorder.startPolling({
+          key,
+          threadId,
+          surface: "device",
+          title: "iOS onboarding",
+          intervalMs: 500,
+          captureFrame: () =>
+            Effect.sync(() => {
+              calls += 1;
+              return makeTinyPng(40, 200, 90);
+            }),
+          onStopCleanup: () =>
+            Effect.sync(() => {
+              cleaned = true;
+            }),
+        });
+
+        expect(calls).toBeGreaterThanOrEqual(1);
+        expect(yield* recorder.hasActive(key)).toBe(true);
+        expect(yield* recorder.findKeyByPrefix(`device:${threadId}:`)).toBe(key);
+
+        yield* recorder.abortThread(threadId);
+        expect(cleaned).toBe(true);
+        expect(yield* recorder.hasActive(key)).toBe(false);
+      }),
+    );
+  });
+});

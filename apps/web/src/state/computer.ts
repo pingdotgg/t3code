@@ -1,0 +1,61 @@
+import { useAtomValue } from "@effect/atom-react";
+import { createComputerEnvironmentAtoms } from "@t3tools/client-runtime/state/computer";
+import type {
+  ComputerApprovalRequest,
+  ComputerControlState,
+  ComputerStateSnapshot,
+  EnvironmentId,
+} from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+
+import { connectionAtomRuntime } from "../connection/runtime";
+
+export const computerEnvironment = createComputerEnvironmentAtoms(connectionAtomRuntime);
+
+export function useComputerSnapshot(
+  environmentId: EnvironmentId | null,
+): ComputerStateSnapshot | null {
+  return useAtomValue(computerEnvironment.snapshot(environmentId));
+}
+
+export interface ComputerThreadSummary {
+  readonly enabled: boolean;
+  readonly control: ComputerControlState | null;
+  readonly pendingApprovals: ReadonlyArray<ComputerApprovalRequest>;
+}
+
+const EMPTY_SUMMARY: ComputerThreadSummary = {
+  enabled: false,
+  control: null,
+  pendingApprovals: [],
+};
+
+const idleSummaryAtom = Atom.make<ComputerThreadSummary>(EMPTY_SUMMARY);
+
+// Narrow atom so ChatView / ComputerThreadBanner do not rerender on journal or window-list updates.
+const computerThreadSummaryAtom = Atom.family((environmentId: EnvironmentId) => {
+  let prev: ComputerThreadSummary = EMPTY_SUMMARY;
+  return Atom.make((get) => {
+    const snap = get(computerEnvironment.snapshot(environmentId));
+    const enabled = snap?.enabled ?? false;
+    const control = snap?.control ?? null;
+    const pendingApprovals = snap?.pendingApprovals ?? EMPTY_SUMMARY.pendingApprovals;
+    if (
+      prev.enabled === enabled &&
+      prev.control === control &&
+      prev.pendingApprovals === pendingApprovals
+    ) {
+      return prev;
+    }
+    prev = { enabled, control, pendingApprovals };
+    return prev;
+  });
+});
+
+export function useComputerThreadSummary(
+  environmentId: EnvironmentId | null,
+): ComputerThreadSummary {
+  return useAtomValue(
+    environmentId === null ? idleSummaryAtom : computerThreadSummaryAtom(environmentId),
+  );
+}

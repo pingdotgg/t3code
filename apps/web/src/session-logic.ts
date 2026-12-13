@@ -20,11 +20,13 @@ import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-lo
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import type { RecordingProofReference } from "@t3tools/shared/recordingProof";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
+  recordingProofFromToolItem,
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import {
@@ -124,6 +126,13 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly htmlRender: HtmlRenderReference;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "recording-proof";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly recordingProof: RecordingProofReference;
     }
   | {
       readonly id: string;
@@ -739,6 +748,23 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         historyOrdinal: item.ordinal,
         runId: item.runId,
         htmlRender,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const recordingProof =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? recordingProofFromToolItem(item)
+        : undefined;
+    if (recordingProof !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "recording-proof",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        recordingProof,
         ...attemptMetadata,
       });
       continue;
