@@ -4210,9 +4210,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
+    // Opening at the last user message lands when that scroll does, not at the end it starts from.
     if (
       settling &&
       ready &&
+      !jumpsToOpenAnchor &&
       (state.distanceFromEnd <= 2 || !state.isFollowingEnd || jumpToMessageId)
     ) {
       setLandedListKey(feedThreadKey);
@@ -4375,8 +4377,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           );
     void Promise.resolve(positioning).then(() => {
       if (cancelled || listRef.current !== list) return;
-      if (jumpsToOpenAnchor) setOpenAnchorMessageId(null);
-      else props.onJumpedToMessage?.();
+      if (jumpsToOpenAnchor) {
+        setOpenAnchorMessageId(null);
+        setLandedListKey(feedThreadKey);
+      } else props.onJumpedToMessage?.();
     });
     return () => {
       cancelled = true;

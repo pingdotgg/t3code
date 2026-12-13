@@ -18,6 +18,7 @@ export function settleListScroll(
   list: Pick<LegendListRef, "getScrollableNode" | "scrollToOffset">,
   target: (element: HTMLElement) => number | undefined,
   isCancelled: () => boolean,
+  onAligned?: () => void,
 ): Promise<void> {
   return new Promise((resolve) => {
     let stableFrames = 0;
@@ -35,6 +36,7 @@ export function settleListScroll(
         });
         return;
       }
+      if (stableFrames === 0) onAligned?.();
       stableFrames += 1;
       if (stableFrames >= 2) resolve();
       else requestAnimationFrame(reconcile);
@@ -86,6 +88,7 @@ export function startTimelinePositionRestore({
   citationPending,
   releaseForFind,
   onLeftEnd,
+  onAligned,
   onPositioned,
 }: {
   readonly list: LegendListRef;
@@ -100,6 +103,8 @@ export function startTimelinePositionRestore({
    */
   readonly anchorLastUserMessage: boolean;
   readonly onLeftEnd: () => void;
+  /** The target row first sits where it belongs; the settle may still confirm it. */
+  readonly onAligned: () => void;
   readonly citationPending: boolean;
   /**
    * Find was open when the list started showing the thread. Opening find is
@@ -135,6 +140,7 @@ export function startTimelinePositionRestore({
   });
   const finish = () => {
     stop();
+    onAligned();
     const element = list.getScrollableNode();
     if (
       anchorsUserMessage &&
@@ -186,6 +192,7 @@ export function startTimelinePositionRestore({
           );
         },
         () => cancelled,
+        onAligned,
       );
     }
     if (!cancelled) finish();

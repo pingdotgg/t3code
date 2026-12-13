@@ -523,6 +523,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : listIdentityKey,
   );
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
+  const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
@@ -895,6 +896,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
       onLeftEnd: reportLeftEnd,
+      onAligned: () => setAlignedThreadKey(listIdentityKey),
       onPositioned: setPositionedThreadKey,
     });
   }, [
@@ -1900,6 +1902,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
               className={cn(
                 "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
                 topFadeEnabled && "topbar-scroll-fade",
+                // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
+                restoringThreadPosition &&
+                  anchorLastUserMessage &&
+                  restoreRowIndex >= 0 &&
+                  alignedThreadKey !== listIdentityKey &&
+                  "invisible",
               )}
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
