@@ -6753,7 +6753,10 @@ describe("AcpAdapterV2", () => {
           sessionId: "mock-session-1",
           subject: { type: "command", command: "rm -rf /tmp/probe", cwd: process.cwd() },
           toolCall: { toolCallId: "tracked-tool-call" },
-          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+          options: [
+            { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+            { optionId: "allow-once-logged", name: "Allow once with logging", kind: "allow_once" },
+          ],
         },
         { requestId: "command-subject-permission-request", method: "session/request_permission" },
       ).pipe(Effect.forkScoped);

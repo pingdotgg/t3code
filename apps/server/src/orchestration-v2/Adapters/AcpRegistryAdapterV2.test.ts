@@ -3195,35 +3195,36 @@ describe("AcpRegistryAdapterV2", () => {
 
   it.effect.each([
     {
-      agent: "Command Code",
-      commandPath: "/usr/local/bin/cmd",
-      commandArgs: ["acp"],
-      // Command Code's requestQuestion() encodes each answer as its own allow_once option.
-      toolCall: {
-        toolCallId: "ask-color",
-        title: "ask_user_question",
-        kind: "other",
-        status: "pending",
-        rawInput: {
-          questions: [
-            {
-              question: "Which color do you prefer?",
-              header: "Color",
-              options: [{ label: "Red (Recommended)" }, { label: "Blue" }],
-              multiSelect: false,
-            },
-          ],
-        },
-      },
-      options: [
-        { optionId: "option_0", name: "Red (Recommended)", kind: "allow_once" },
-        { optionId: "option_1", name: "Blue", kind: "allow_once" },
-      ],
+      outcome: "answers",
+      answers: { "ask-color": "option_1" },
+      response: { outcome: { outcome: "selected", optionId: "option_1" } },
     },
+    { outcome: "declines", answers: {}, response: { outcome: { outcome: "cancelled" } } },
   ])(
-    "asks the user a local $agent agent's question in full access instead of answering it",
-    ({ commandPath, commandArgs, toolCall, options }) =>
+    "asks the user a local Command Code agent's question in full access and $outcome as the user does",
+    ({ answers, response }) =>
       Effect.gen(function* () {
+        const toolCall = {
+          toolCallId: "ask-color",
+          title: "ask_user_question",
+          kind: "other",
+          status: "pending",
+          rawInput: {
+            questions: [
+              {
+                question: "Which color do you prefer?",
+                header: "Color",
+                options: [{ label: "Red (Recommended)" }, { label: "Blue" }],
+                multiSelect: false,
+              },
+            ],
+          },
+        };
+        // Command Code's requestQuestion() encodes each answer as its own allow_once option.
+        const options = [
+          { optionId: "option_0", name: "Red (Recommended)", kind: "allow_once" },
+          { optionId: "option_1", name: "Blue", kind: "allow_once" },
+        ];
         const session = yield* openClaudeReplaySession(
           [
             ...claudeFrames.open.map((entry) =>
@@ -3254,7 +3255,7 @@ describe("AcpRegistryAdapterV2", () => {
               frame: {
                 kind: "response",
                 method: "session/request_permission",
-                result: { outcome: { outcome: "selected", optionId: "option_1" } },
+                result: response,
               },
             },
             {
@@ -3270,7 +3271,7 @@ describe("AcpRegistryAdapterV2", () => {
           ],
           undefined,
           false,
-          { source: "local", commandPath, commandArgs },
+          { source: "local", commandPath: "/usr/local/bin/cmd", commandArgs: ["acp"] },
           undefined,
           "full-access",
         );
@@ -3284,9 +3285,18 @@ describe("AcpRegistryAdapterV2", () => {
         assert.equal(first.type, "runtime_request.updated");
         if (first.type !== "runtime_request.updated") return;
         assert.equal(first.runtimeRequest.kind, "user_input");
+        const card = (yield* session.until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+        )).at(-1);
+        if (card?.type !== "turn_item.updated" || card.turnItem.type !== "user_input_request") {
+          return yield* Effect.die("Missing question card");
+        }
+        // Optional, so the card can be submitted empty to decline.
+        assert.isFalse(card.turnItem.questions[0]?.required);
         yield* session.runtime.respondToRuntimeRequest({
           requestId: first.runtimeRequest.id,
-          answers: { "ask-color": "option_1" },
+          answers,
         });
         assert.equal((yield* session.terminal).status, "completed");
       }).pipe(Effect.provide(layerTest), Effect.scoped),

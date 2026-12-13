@@ -1972,6 +1972,8 @@ function permissionChoiceQuestion(
   request: EffectAcpSchema.RequestPermissionRequest,
 ): ReturnType<NonNullable<AcpAdapterV2Flavor["extractPermissionQuestion"]>> {
   const { options } = request;
+  // A command subject is what the user approves, so it stays on the approval card that shows it.
+  if (request.subject?.type === "command") return undefined;
   if (options.filter((option) => option.kind === "allow_once").length < 2) return undefined;
   if (new Set(options.map((option) => option.optionId)).size !== options.length) return undefined;
   const id = request.toolCall.toolCallId.trim();
@@ -1985,6 +1987,8 @@ function permissionChoiceQuestion(
       question: request.toolCall.title?.trim() || "Choose an option.",
       multiSelect: false,
       allowCustomAnswer: false,
+      // Submitting no choice declines: the agent gets `cancelled`.
+      required: false,
       options: options.map((option) => ({
         value: option.optionId,
         label: label(option),
