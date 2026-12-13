@@ -286,6 +286,13 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [WS_METHODS.projectContextGet]: "project-context",
+  [WS_METHODS.projectContextSetInstructions]: "project-context",
+  [WS_METHODS.projectContextUpsertMemory]: "project-context",
+  [WS_METHODS.projectContextSetMemoryStatus]: "project-context",
+  [WS_METHODS.projectContextAddLibraryItem]: "project-context",
+  [WS_METHODS.projectContextSetLibraryItemArchived]: "project-context",
+  [WS_METHODS.projectContextRemoveLibraryItem]: "project-context",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

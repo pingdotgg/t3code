@@ -57,6 +57,7 @@ import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderRepl
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -790,6 +791,7 @@ const makeLaptop = (
   options?: {
     readonly workspaceRoot?: string;
     readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly projectContextPrompt?: string;
   },
 ) =>
   Effect.gen(function* () {
@@ -856,6 +858,18 @@ const makeLaptop = (
                   repositoryIdentity: null,
                 } as never),
             }),
+          ),
+          Layer.provide(
+            options?.projectContextPrompt === undefined
+              ? Layer.empty
+              : Layer.mock(ProjectContextService.ProjectContextService)({
+                  formatPromptContext: ({ remoteHome }) =>
+                    Effect.succeed(
+                      remoteHome === undefined
+                        ? options.projectContextPrompt!
+                        : `${options.projectContextPrompt!}\n[home=${remoteHome.environmentId}/${remoteHome.projectId}]`,
+                    ),
+                }),
           ),
           Layer.provide(
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -2813,6 +2827,54 @@ it.effect(
         yield* Ref.set(thread.status, "completed");
         yield* Deferred.succeed(thread.finished, undefined);
         expect(yield* taskResult(a, fallbackResult.taskId)).toMatchObject({ status: "completed" });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "passes project context alongside default delegate target and sole-project auto-selection on remote delegation",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread, [soleBoxProject]);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(db, offers, undefined, Effect.void, {
+          workspaceRoot: "/home/me/non-git-folder",
+          projectContextPrompt:
+            "<project_instructions>\nAlways run checks.\n</project_instructions>",
+          serverSettings: {
+            defaultDelegateEnvironment: { environmentId: box.environmentId },
+            defaultDelegateModelSelection: {
+              instanceId: boxClaude.instanceId,
+              model: "claude-sonnet-4-6",
+            },
+          },
+        });
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const delegated = yield* a.call("delegate_task", {
+          task: "Implement feature.",
+          mode: "async",
+          clientRequestId: "remote-default-with-context",
+        });
+        expect(delegated.isError, JSON.stringify(delegated.content)).toBe(false);
+        const payload = delegated.structuredContent as { taskId: NodeId; warning?: string };
+        expect(payload.warning).toBeUndefined();
+        expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
+          instanceId: boxClaude.instanceId,
+          model: "claude-sonnet-4-6",
+        });
+        const launchedMessage = yield* Ref.get(thread.message);
+        expect(launchedMessage).toContain("<project_instructions>");
+        expect(launchedMessage).toContain(`[home=${laptop.environmentId}/`);
+        expect(launchedMessage).toContain("Implement feature.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(a, payload.taskId)).toMatchObject({ status: "completed" });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

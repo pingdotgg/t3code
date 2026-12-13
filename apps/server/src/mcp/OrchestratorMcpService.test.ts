@@ -1260,6 +1260,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(providers),
       refreshInstance: () => Effect.succeed(providers),
+      refreshWorkspaceSnapshot: () => Effect.succeed(providers),
     });
 
   const adapterRegistryLayer = (instanceIds: ReadonlyArray<ProviderInstanceId>) =>
@@ -3996,7 +3997,15 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
         providerRegistryLayer(providers),
         adapterRegistryLayer([codexInstanceId, antigravityId]),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeedSome({
+              id: projectId,
+              title: "MCP Providers Project",
+              workspaceRoot: "/tmp/mcp-providers",
+            } as never),
+          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+        }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({
           checkEnvironment: () =>
@@ -4039,6 +4048,20 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+          inspectProjectWorkspace: () =>
+            Effect.succeed({
+              vcs: null,
+              worktreeSupported: false,
+              folders: [
+                {
+                  path: "/tmp/mcp-providers",
+                  name: "MCP Providers Project",
+                  role: "root" as const,
+                  vcs: null,
+                  worktreeSupported: false,
+                },
+              ],
+            }),
           isNonGitProject: () => Effect.succeed(true),
           childWorktreeRepositories: () => Effect.undefined,
         }),
@@ -4079,6 +4102,19 @@ describe("OrchestratorMcpService provider resolution", () => {
           options: [{ id: "thought_level", value: "high" }],
           environmentId: null,
           environmentReachable: true,
+        });
+        assert.deepEqual(configuredCaps.workspace, {
+          vcs: null,
+          worktreeSupported: false,
+          folders: [
+            {
+              path: "/tmp/mcp-providers",
+              name: "MCP Providers Project",
+              role: "root",
+              vcs: null,
+              worktreeSupported: false,
+            },
+          ],
         });
 
         const gcpEnvId = EnvironmentId.make("env-gcp-devbox");
@@ -4252,6 +4288,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           );
           assert.isDefined(worktreeResult.warning);
           assert.include(worktreeResult.warning!, "worktree isolation");
+          assert.equal(worktreeResult.isolationFallback?.requested, "worktree");
+          assert.equal(worktreeResult.isolationFallback?.applied, "shared");
           assert.equal((yield* Ref.get(worktreeFallback.remoteCalls)).length, 0);
           assert.equal((yield* Ref.get(worktreeFallback.dispatched)).length, 1);
         }),
