@@ -1425,6 +1425,26 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // oxlint-disable-next-line t3code/no-unbounded-retry -- failed setup blocks the thread until storage recovers, ownership changes or the service stops
+  const retryPreparationWrite = Effect.retry(
+    Schedule.exponential("1 second").pipe(
+      Schedule.modifyDelay(({ duration }) =>
+        Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+      ),
+    ),
+  );
+
+  const clearFailedSetup = (commandId: CommandId) => {
+    const clear = receipts
+      .changeWorkspaceSetup(commandId, setupOwner, null)
+      .pipe(Effect.catchCauseIf((cause) => !Cause.hasInterruptsOnly(cause), Effect.fail));
+    // A storage outage must not leave this live process holding an abandoned
+    // claim. Retry only the conditional write, without blocking the caller.
+    return clear.pipe(
+      Effect.catch(() => clear.pipe(retryPreparationWrite, Effect.forkIn(preparationScope))),
+    );
+  };
+
   const failPreparedRun = (
     input: Pick<PreparationInput, "commandId">,
     threadId: ThreadId,
@@ -1487,14 +1507,7 @@ const make = Effect.gen(function* () {
                   ),
                 ),
             ),
-            // oxlint-disable-next-line t3code/no-unbounded-retry -- nothing else moves the run out of preparing; ends when storage recovers, the run settles another way, or the fiber is interrupted
-            Effect.retry(
-              Schedule.exponential("1 second").pipe(
-                Schedule.modifyDelay(({ duration }) =>
-                  Effect.succeed(Duration.min(duration, Duration.seconds(30))),
-                ),
-              ),
-            ),
+            retryPreparationWrite,
             Effect.ignoreCause,
             // Callers reach this from finalizers; shutdown must still be able to stop it.
             Effect.interruptible,
@@ -1559,11 +1572,7 @@ const make = Effect.gen(function* () {
     });
     yield* preparation.pipe(
       Effect.onError(() =>
-        input.emptyLaunchId === undefined
-          ? Effect.void
-          : receipts
-              .changeWorkspaceSetup(input.emptyLaunchId, setupOwner, null)
-              .pipe(Effect.ignore),
+        input.emptyLaunchId === undefined ? Effect.void : clearFailedSetup(input.emptyLaunchId),
       ),
       Effect.onError((cause) =>
         Effect.andThen(
@@ -1952,11 +1961,7 @@ const make = Effect.gen(function* () {
         }).pipe(
           Effect.onError(() =>
             Effect.andThen(
-              ownsSetup
-                ? receipts
-                    .changeWorkspaceSetup(input.commandId, setupOwner, null)
-                    .pipe(Effect.ignore)
-                : Effect.void,
+              ownsSetup ? clearFailedSetup(input.commandId) : Effect.void,
               releasePreparation(input.commandId),
             ),
           ),

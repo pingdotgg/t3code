@@ -766,14 +766,14 @@ function launchResultFor(
   events: ReadonlyArray<OrchestrationV2DomainEvent>,
 ): CommandReceiptV2["launchResult"] {
   if (!isLaunch(command)) return;
-  if (command.type === "thread.metadata.update") return command.emptyLaunch ?? "draft";
-  if (command.type === "thread.create" && command.initialMessage === undefined) {
-    return command.emptyLaunch ?? "empty";
-  }
   for (const event of events) {
     if (event.type === "run.created" && event.threadId === commandThreadId(command)) {
       return { runId: event.payload.id };
     }
+  }
+  if (command.type === "thread.metadata.update") return command.emptyLaunch ?? "draft";
+  if (command.type === "thread.create" && command.initialMessage === undefined) {
+    return command.emptyLaunch ?? "empty";
   }
 }
 
