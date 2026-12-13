@@ -33,9 +33,13 @@ const BLOCK_TAGS = new Set([
   "ul",
 ]);
 
+// Inline math, like inline code, sits in its own left-to-right island; display math does not.
+const isLtrIsland = (node: HastNode) =>
+  node.tagName === "code" || node.properties?.dataMarkdownMath === "inline";
+
 function proseText(node: HastNode): string {
   if (node.type === "text") return node.value ?? "";
-  if (node.tagName === "code") return " ";
+  if (isLtrIsland(node)) return " ";
   const text = (node.children ?? []).map(proseText).join("");
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
@@ -83,7 +87,7 @@ function scriptOf(node: HastNode): "rtl" | "ltr" | undefined {
       if (!found && LETTER.test(value)) found = "ltr";
       return false;
     }
-    if (current.tagName === "code") return false;
+    if (isLtrIsland(current)) return false;
     return (current.children ?? []).some(visit);
   };
   return visit(node) ? "rtl" : found;
