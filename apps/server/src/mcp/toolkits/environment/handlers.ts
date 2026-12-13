@@ -368,7 +368,11 @@ const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* 
 
 const encodedForAgent = (settings: ServerSettings) =>
   encodeSettings(
-    Settings.redactServerSettingsForClient(settings, { secretReferences: false }),
+    // This server's own schema decodes HTTP sources, so they count toward `changed`.
+    Settings.redactServerSettingsForClient(settings, {
+      secretReferences: false,
+      httpUsageLimitSources: true,
+    }),
   ).pipe(Effect.mapError(unavailable)) as Effect.Effect<
     Record<string, Schema.Json | undefined>,
     OrchestratorMcpFailure

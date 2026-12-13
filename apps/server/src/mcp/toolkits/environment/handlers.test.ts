@@ -10,6 +10,7 @@ import {
   ServerSettingsError,
   type ServerSettingsPatch,
   ThreadId,
+  UsageLimitSourceId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -180,15 +181,17 @@ describe("t3_settings_read", () => {
       });
 
       const read = yield* call("t3_settings_read", {
-        keys: ["cloudSpeechCredentials", "mcpServers", "branchNamePrefix"],
+        keys: ["cloudSpeechCredentials", "mcpServers", "branchNamePrefix", "usageLimitSources"],
       });
       expect(JSON.stringify(read)).not.toContain("sk-must-not-escape");
       expect(JSON.stringify(read)).not.toContain("mcp-must-not-escape");
+      expect(JSON.stringify(read)).not.toContain("quota-must-not-escape");
       expect(read).toMatchObject({
         settings: [
           { key: "cloudSpeechCredentials", access: "user", changed: true },
           { key: "mcpServers", access: "user", changed: true },
           { key: "branchNamePrefix", access: "write", changed: true, value: "jl" },
+          { key: "usageLimitSources", access: "user", changed: true },
         ],
         schema: { properties: { branchNamePrefix: { type: "string" } } },
       });
@@ -216,6 +219,14 @@ describe("t3_settings_read", () => {
             {
               branchNamePrefix: "jl",
               cloudSpeechCredentials: { openai: "sk-must-not-escape" },
+              usageLimitSources: {
+                [UsageLimitSourceId.make("quota")]: {
+                  kind: "http",
+                  url: "https://quota.test/v1",
+                  managementKey: "quota-must-not-escape",
+                  enabled: true,
+                },
+              },
               mcpServers: {
                 linear: {
                   enabled: true,
