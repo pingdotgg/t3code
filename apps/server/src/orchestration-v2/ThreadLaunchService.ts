@@ -6,6 +6,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
+  WORKTREE_SETUP_STAGE_ORDER,
   type ChatAttachment,
   type MessageId,
   type ModelSelection,
@@ -17,6 +18,7 @@ import {
   type OrchestrationV2LinkedSender,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadLaunchInput,
   type ProviderDriverKind,
   type ProviderInteractionMode,
   ProjectId,
@@ -109,6 +111,7 @@ export interface ThreadLaunchInput {
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
+  readonly projectCheckStartedAt?: string;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly reviewPullRequest?: ResolvedTarget;
@@ -140,7 +143,12 @@ export interface ThreadLaunchInput {
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
-  "commandId" | "projectId" | "workspaceStrategy" | "initialMessage" | "linkOrigin"
+  | "commandId"
+  | "projectId"
+  | "workspaceStrategy"
+  | "initialMessage"
+  | "linkOrigin"
+  | "projectCheckStartedAt"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
@@ -199,6 +207,15 @@ export class ThreadLaunchBaseRefError extends Schema.TaggedError<ThreadLaunchBas
 ) {
   override get message(): string {
     return `Base ref "${this.baseRef}" does not resolve to a commit in project "${this.projectTitle}" (${this.workspaceRoot}).`;
+  }
+}
+
+export class ThreadLaunchBaseRefRequiredError extends Schema.TaggedError<ThreadLaunchBaseRefRequiredError>()(
+  "ThreadLaunchBaseRefRequiredError",
+  {},
+) {
+  override get message(): string {
+    return "Select a base branch before sending in New worktree mode.";
   }
 }
 
@@ -276,6 +293,16 @@ export class ThreadLaunchService extends Context.Service<
       readonly projectId: ProjectId;
       readonly parentWorktreePath: string | null;
     }) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
+    /**
+     * A person's worktree request runs in the folder when the project is a plain folder with no
+     * repository to check out; agents keep the not-a-repository error from `checkWorktreeBase`.
+     */
+    readonly resolveClientWorkspaceStrategy: (
+      input: Pick<OrchestrationV2ThreadLaunchInput, "projectId" | "workspaceStrategy"> &
+        Partial<
+          Pick<OrchestrationV2ThreadLaunchInput, "commandId" | "reuseExistingThread" | "threadId">
+        >,
+    ) => Effect.Effect<ThreadLaunchWorkspaceStrategy, ThreadLaunchBaseRefRequiredError>;
     readonly retryPreparation: (
       input: ThreadLaunchPreparationInput,
     ) => Effect.Effect<
@@ -419,6 +446,9 @@ const make = Effect.gen(function* () {
     receipts
       .getByCommandId(commandId)
       .pipe(Effect.mapError(mapError(input, "read-receipt", input.threadId)));
+
+  const initialMessageCommandId = (commandId: CommandId) =>
+    CommandId.make(`${commandId}:initial-message`);
 
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
     input: ThreadLaunchInput,
@@ -666,7 +696,8 @@ const make = Effect.gen(function* () {
         threadId,
         branch: input.workspaceStrategy.branch ?? null,
         baseRef: input.workspaceStrategy.baseRef,
-        stages: ["fetch", "checkout", "submodules", "setup-script", "agent"],
+        stages: WORKTREE_SETUP_STAGE_ORDER,
+        ...(input.projectCheckStartedAt && { projectCheckStartedAt: input.projectCheckStartedAt }),
         fiber: yield* Effect.fiber,
       });
     } else if (reused !== undefined) {
@@ -1679,7 +1710,7 @@ const make = Effect.gen(function* () {
           // claim that carried none, takes it in a command of its own.
           let accepted = claimed;
           if (!claimed.storedEvents.some((stored) => stored.event.type === "run.created")) {
-            const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
+            const messageCommandId = initialMessageCommandId(input.commandId);
             const messageReceipt = yield* readReceipt(input, messageCommandId);
             messageWasAlreadyAccepted = Option.isSome(messageReceipt);
             accepted = yield* threads
@@ -1945,6 +1976,41 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const resolveClientWorkspaceStrategy: ThreadLaunchService["Service"]["resolveClientWorkspaceStrategy"] =
+    Effect.fn("ThreadLaunchService.resolveClientWorkspaceStrategy")(function* (input) {
+      const strategy = input.workspaceStrategy;
+      if (strategy.type !== "worktree") return strategy;
+      const { baseRef, plainProjectBaseRef, ...worktree } = strategy;
+      const hasSelectedRepositories = (worktree.repositories?.length ?? 0) > 0;
+      if (baseRef !== undefined && hasSelectedRepositories) return { ...worktree, baseRef };
+      if (yield* isNonGitProject(input.projectId)) {
+        if (!hasSelectedRepositories) {
+          const taskPlan = yield* taskFolders
+            .plan({ projectId: input.projectId })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (taskPlan === null) return { type: "root" };
+        }
+        return { ...worktree, baseRef: baseRef ?? plainProjectBaseRef ?? "HEAD" };
+      }
+      if (baseRef !== undefined) return { ...worktree, baseRef };
+      if (input.commandId !== undefined) {
+        const receipt = yield* receipts
+          .getByCommandId(
+            input.reuseExistingThread ? initialMessageCommandId(input.commandId) : input.commandId,
+          )
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isSome(receipt) &&
+          receipt.value.status === "accepted" &&
+          receipt.value.commandType ===
+            (input.reuseExistingThread ? "message.dispatch" : "thread.create") &&
+          (input.threadId === undefined || receipt.value.threadId === input.threadId)
+        ) {
+          return { ...worktree, baseRef: plainProjectBaseRef ?? "HEAD" };
+        }
+      }
+      return yield* new ThreadLaunchBaseRefRequiredError();
+    });
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
     Effect.fn("ThreadLaunchService.childWorktreeRepositories")(function* (input) {
       const parentFolder =
@@ -1976,6 +2042,7 @@ const make = Effect.gen(function* () {
     launch,
     checkWorktreeBase,
     isNonGitProject,
+    resolveClientWorkspaceStrategy,
     childWorktreeRepositories,
     retryPreparation,
     prepareRun,

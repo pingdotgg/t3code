@@ -2889,6 +2889,43 @@ it.effect(
     }),
 );
 
+it.effect(
+  "a client without a base can launch in a plain folder but must choose a branch in a Git repository",
+  () =>
+    Effect.gen(function* () {
+      const request = { projectId, workspaceStrategy: { type: "worktree" } } as const;
+      const resolve = Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+        launches.resolveClientWorkspaceStrategy(request),
+      );
+      assert.deepEqual(
+        yield* resolve.pipe(
+          Effect.provide(makeHarness({ isGitRepository: () => Effect.succeed(false) }).layer),
+        ),
+        { type: "root" },
+      );
+      const error = yield* resolve.pipe(
+        Effect.provide(makeHarness({ isGitRepository: () => Effect.succeed(true) }).layer),
+        Effect.flip,
+      );
+      assert.instanceOf(error, ThreadLaunch.ThreadLaunchBaseRefRequiredError);
+      const selected = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+        launches.resolveClientWorkspaceStrategy({
+          projectId,
+          workspaceStrategy: {
+            type: "worktree",
+            plainProjectBaseRef: "release",
+            repositories: [{ path: "/repo" }],
+          },
+        }),
+      ).pipe(Effect.provide(makeHarness({ isGitRepository: () => Effect.succeed(false) }).layer));
+      assert.deepEqual(selected, {
+        type: "worktree",
+        baseRef: "release",
+        repositories: [{ path: "/repo" }],
+      });
+    }),
+);
+
 it.effect("prepares a launch whose caller goes away after its first message commits", () =>
   Effect.gen(function* () {
     const messageCommitted = yield* Deferred.make<void>();
