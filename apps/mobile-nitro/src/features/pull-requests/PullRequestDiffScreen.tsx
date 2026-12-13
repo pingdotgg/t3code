@@ -198,7 +198,7 @@ export function PullRequestDiffScreen() {
     : {
         active: "files",
         ...(data.files.length > 0 ? { revealKey: scopeKey } : {}),
-        revision: `${scopeKey}:${hideTests}:${diff.pending}:${diff.nextCursor}:${data.files.map((file) => file.id).join(",")}:${viewedIds.join(",")}:${selectedFileId ?? target?.id ?? ""}`,
+        revision: `${scopeKey}:${detail?.headSha ?? ""}:${replacingDraftId ?? ""}:${hideTests}:${diff.pending}:${diff.nextCursor}:${data.files.map((file) => file.id).join(",")}:${viewedIds.join(",")}:${selectedFileId ?? target?.id ?? ""}`,
         panes: [
           {
             key: "files",
