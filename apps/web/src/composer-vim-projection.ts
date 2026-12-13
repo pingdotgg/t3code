@@ -1,4 +1,5 @@
 import { Fragment, type Mark, type Node as ProseMirrorNode, type Schema } from "@tiptap/pm/model";
+import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 /**
  * The composer as vim reads it: one line per textblock (and per newline inside a code block),
@@ -13,28 +14,23 @@ export interface ComposerVimProjection {
   readonly blockBreaks: ReadonlySet<number>;
 }
 
-export function isPairedLowSurrogate(text: string, offset: number): boolean {
-  if (offset <= 0 || offset >= text.length) return false;
-  const high = text.charCodeAt(offset - 1);
-  const low = text.charCodeAt(offset);
-  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
-}
-
 // Each distinct atom gets one UTF-16 code unit so registers can carry it as text. Lone low
 // surrogates never occur in well-formed text, so typed or pasted text cannot be mistaken for one.
 const FIRST_ATOM_CODE = 0xdc00;
 const LAST_ATOM_CODE = 0xdfff;
 const MAX_ATOM_SLOTS = LAST_ATOM_CODE - FIRST_ATOM_CODE + 1;
-const ATOM_PATTERN = /[\udc00-\udfff]/;
+// Unicode mode skips the low half of real surrogate pairs.
+export const COMPOSER_VIM_ATOM = /[\udc00-\udfff]/gu;
 const atomByCharacter = new Map<string, ProseMirrorNode>();
 const characterByAtom = new Map<string, string>();
-
-function isAtomCharacter(character: string): boolean {
-  return character.length === 1 && ATOM_PATTERN.test(character);
-}
+const atomJsonKeyCache = new WeakMap<ProseMirrorNode, string>();
 
 function atomCharacter(node: ProseMirrorNode): string {
-  const key = JSON.stringify(node.toJSON());
+  let key = atomJsonKeyCache.get(node);
+  if (key === undefined) {
+    key = JSON.stringify(node.toJSON());
+    atomJsonKeyCache.set(node, key);
+  }
   const existing = characterByAtom.get(key);
   if (existing) {
     characterByAtom.delete(key);
@@ -56,10 +52,6 @@ function atomCharacter(node: ProseMirrorNode): string {
   return character;
 }
 
-function containsComposerVimAtom(text: string): boolean {
-  return ATOM_PATTERN.test(text);
-}
-
 /** The atom a character stands for, when it exists in this schema. */
 function composerVimAtom(character: string, schema: Schema): ProseMirrorNode | null {
   const node = atomByCharacter.get(character);
@@ -73,22 +65,15 @@ function composerVimAtom(character: string, schema: Schema): ProseMirrorNode | n
   }
 }
 
-/** Replaces atom characters with what `describe` writes for each, such as its prompt text. */
-export function replaceComposerVimAtoms(
-  text: string,
-  describe: (node: ProseMirrorNode) => string,
-): string {
-  if (!containsComposerVimAtom(text)) return text;
-  let result = "";
-  for (const character of text) {
-    if (!isAtomCharacter(character)) {
-      result += character;
-      continue;
-    }
+/** A chip reads as its prompt reference on the clipboard and in code blocks. */
+export function expandComposerVimAtoms(text: string): string {
+  return text.replace(COMPOSER_VIM_ATOM, (character) => {
     const node = atomByCharacter.get(character);
-    result += node ? describe(node) : "";
-  }
-  return result;
+    if (!node) return "";
+    const { schema } = node.type;
+    const block = node.isInline ? schema.nodes.paragraph!.create(null, node) : node;
+    return serializeEditorDoc(schema.topNodeType.create(null, block)).value;
+  });
 }
 
 /** Inline content for one line of register text, rebuilding chips from their characters. */
@@ -98,29 +83,27 @@ export function composerVimInlineContent(
   marks: ReadonlyArray<Mark> = [],
 ): Fragment {
   const nodes: ProseMirrorNode[] = [];
-  let run = "";
-  const flush = () => {
-    if (run) nodes.push(schema.text(run, marks));
-    run = "";
-  };
-  for (const character of text) {
-    if (!isAtomCharacter(character)) {
-      run += character;
-      continue;
-    }
-    flush();
-    const node = composerVimAtom(character, schema);
+  let start = 0;
+  for (const match of text.matchAll(COMPOSER_VIM_ATOM)) {
+    if (start < match.index) nodes.push(schema.text(text.slice(start, match.index), marks));
+    const node = composerVimAtom(match[0], schema);
     if (node?.isInline) nodes.push(node);
+    start = match.index + 1;
   }
-  flush();
+  if (start < text.length) nodes.push(schema.text(text.slice(start), marks));
   return Fragment.from(nodes);
 }
 
 let projections = new WeakMap<ProseMirrorNode, ComposerVimProjection>();
 
-export function projectComposerVimDocument(doc: ProseMirrorNode): ComposerVimProjection {
-  const cached = projections.get(doc);
-  if (cached) return cached;
+export function projectComposerVimDocument(
+  doc: ProseMirrorNode,
+  cache = true,
+): ComposerVimProjection {
+  if (cache) {
+    const cached = projections.get(doc);
+    if (cached) return cached;
+  }
   let text = "";
   const positions: number[] = [];
   const blockBreaks = new Set<number>();
@@ -162,7 +145,7 @@ export function projectComposerVimDocument(doc: ProseMirrorNode): ComposerVimPro
     lineStarts.push(index + 1);
   }
   const projection = { text, lineStarts, positions, blockBreaks };
-  projections.set(doc, projection);
+  if (cache) projections.set(doc, projection);
   return projection;
 }
 

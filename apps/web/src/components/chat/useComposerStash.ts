@@ -983,7 +983,19 @@ export function useComposerStash(input: {
         view,
         context: readShortcutContext,
         // A side chat's composer claims the keys pressed in its pane or its popups; the main one takes the rest.
-        when: (event) => isSideChatShortcutTarget(event.target) === embedded,
+        when: (event) => {
+          if (isSideChatShortcutTarget(event.target) !== embedded) return false;
+          if (
+            event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            event.target instanceof HTMLElement
+          ) {
+            const claimed = event.target.closest("[data-vim-ctrl]")?.getAttribute("data-vim-ctrl");
+            if (claimed?.split(",").includes(event.key.toLowerCase())) return false;
+          }
+          return true;
+        },
       },
     );
   }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext, view]);

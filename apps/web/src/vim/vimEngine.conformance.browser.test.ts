@@ -80,7 +80,6 @@ const KNOWN_DIFFERENCES = new Set<string>([
   "vim_zz<zt",
   "vim_scrollMotion",
   "vim_gq_and_gw",
-  "vim_rendered_cursor_position_cm6",
   // Insert mode Ctrl keys and editing keys, which stay with the app and the browser.
   "vim_insert_ctrl_o",
   "vim_insert_ctrl_u",
@@ -129,7 +128,11 @@ function paragraphs(value: string) {
   };
 }
 
-function createEditor(place: HTMLElement, options: { value?: string }) {
+function createEditor(
+  place: HTMLElement,
+  options: { value?: string },
+  disposables: Array<() => void>,
+) {
   const element = document.createElement("div");
   place.append(element);
   let controller: ReturnType<typeof createComposerVimController> | null = null;
@@ -154,7 +157,16 @@ function createEditor(place: HTMLElement, options: { value?: string }) {
     parseMarkdown: () => [],
     vimrc: "",
   });
+  disposables.push(() => {
+    controller?.destroy();
+    editor.destroy();
+  });
   const { host } = controller;
+  Object.assign(host, {
+    setSize() {},
+    refresh() {},
+    getMode: () => ({ name: undefined }),
+  });
   // The suite types text by calling this on the focused element.
   Object.assign(editor.view.dom, {
     _handleInputEventForTest(text: string) {
@@ -179,8 +191,10 @@ it("passes the vim engine's own suite", async () => {
   const place = document.createElement("div");
   place.id = "testground";
   document.body.append(place);
+  let caseDisposables: Array<() => void> = [];
   const CodeMirror = Object.assign(
-    (target: HTMLElement, options: { value?: string }) => createEditor(target, options),
+    (target: HTMLElement, options: { value?: string }) =>
+      createEditor(target, options, caseDisposables),
     VimHost,
     { Vim, Pos: VimHost.Pos, isMac: VimHost.isMac, version: "composer" },
   );
@@ -188,22 +202,26 @@ it("passes the vim engine's own suite", async () => {
   vimTests(CodeMirror, (name, run, expectedFail) => {
     cases.push({ name, run, expectedFail: expectedFail === true });
   });
-  const failures: string[] = [];
+  const failures: Array<{ name: string; message: string }> = [];
   for (const test of cases) {
     if (test.expectedFail || NOT_RUN.has(test.name)) continue;
+    caseDisposables = [];
     try {
       await test.run();
-    } catch {
-      failures.push(test.name);
+    } catch (error) {
+      failures.push({
+        name: test.name,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      for (const dispose of caseDisposables) dispose();
+      caseDisposables = [];
+      place.replaceChildren();
     }
-    place.replaceChildren();
   }
   place.remove();
-  const unexpected = failures.filter((name) => !KNOWN_DIFFERENCES.has(name));
-  const fixed = [...KNOWN_DIFFERENCES].filter((name) => !failures.includes(name));
-  expect({ total: cases.length, unexpected, fixed }).toEqual({
-    total: cases.length,
-    unexpected: [],
-    fixed: [],
-  });
+  const failedNames = new Set(failures.map((entry) => entry.name));
+  const unexpected = failures.filter((entry) => !KNOWN_DIFFERENCES.has(entry.name));
+  const fixed = [...KNOWN_DIFFERENCES].filter((name) => !failedNames.has(name));
+  expect({ unexpected, fixed }).toEqual({ unexpected: [], fixed: [] });
 });

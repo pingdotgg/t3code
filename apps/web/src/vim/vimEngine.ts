@@ -1,7 +1,10 @@
-import { initVim, type Pos as VimPosition } from "@replit/codemirror-vim-core";
+import { initVim, type Pos as VimPosition, type Register } from "@replit/codemirror-vim-core";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
+import { COMPOSER_VIM_ATOM, expandComposerVimAtoms } from "../composer-vim-projection";
 import { isMacPlatform } from "~/lib/utils";
 import type { VimBuffer, VimMode } from "./vimBuffer";
+import { parseVimrc, VIM_CONTEXTS } from "./vimrc";
 
 // The engine drives a CodeMirror 5 style editor. VimHost is that editor over a VimBuffer, modeled
 // on @replit/codemirror-vim's CodeMirror 6 adapter, which runs this same engine.
@@ -35,7 +38,7 @@ function signal(
   type: string,
   ...args: unknown[]
 ) {
-  for (const handler of emitter._handlers?.[type] ?? []) handler(...args);
+  signalTo(emitter._handlers?.[type], ...args);
 }
 
 function signalTo(handlers: ReadonlyArray<Handler> | undefined, ...args: unknown[]) {
@@ -52,67 +55,31 @@ class Pos implements VimPosition {
 /** The part of CodeMirror's token stream that the engine's ex command parser reads. */
 class StringStream {
   pos = 0;
-  start = 0;
   constructor(public string: string) {}
   eol() {
     return this.pos >= this.string.length;
   }
-  sol() {
-    return this.pos === 0;
-  }
   peek() {
-    return this.string.charAt(this.pos) || undefined;
+    return this.string[this.pos];
   }
   next() {
     return this.pos < this.string.length ? this.string.charAt(this.pos++) : undefined;
   }
-  eat(match: string | RegExp | ((character: string) => boolean)) {
-    const character = this.string.charAt(this.pos);
-    const ok =
-      typeof match === "string"
-        ? character === match
-        : character !== "" && (match instanceof RegExp ? match.test(character) : match(character));
-    if (!ok) return undefined;
-    this.pos += 1;
-    return character;
+  eat(character: string) {
+    if (this.peek() === character) return this.next();
   }
-  eatWhile(match: string | RegExp | ((character: string) => boolean)) {
-    const start = this.pos;
-    while (this.eat(match) !== undefined);
-    return this.pos > start;
+  eatWhile(character: string) {
+    while (this.eat(character));
   }
   eatSpace() {
-    const start = this.pos;
-    while (/[\s\u00a0]/.test(this.string.charAt(this.pos))) this.pos += 1;
-    return this.pos > start;
-  }
-  skipToEnd() {
-    this.pos = this.string.length;
-  }
-  skipTo(character: string) {
-    const found = this.string.indexOf(character, this.pos);
-    if (found === -1) return undefined;
-    this.pos = found;
-    return true;
+    return this.match(/^\s+/);
   }
   backUp(count: number) {
     this.pos -= count;
   }
-  column() {
-    return this.start;
-  }
-  indentation() {
-    return /^\s*/.exec(this.string)?.[0].length ?? 0;
-  }
-  current() {
-    return this.string.slice(this.start, this.pos);
-  }
-  match(pattern: string | RegExp, consume = true, caseInsensitive = false) {
+  match(pattern: string | RegExp, consume = true) {
     if (typeof pattern === "string") {
-      const fold = (value: string) => (caseInsensitive ? value.toLowerCase() : value);
-      if (fold(this.string.slice(this.pos, this.pos + pattern.length)) !== fold(pattern)) {
-        return undefined;
-      }
+      if (!this.string.startsWith(pattern, this.pos)) return false;
       if (consume) this.pos += pattern.length;
       return true;
     }
@@ -138,7 +105,7 @@ class Marker {
     delete this.host.marks[this.id];
   }
   find() {
-    this.host.buffer.flush?.();
+    this.host.buffer.flush();
     return this.offset === null ? null : this.host.posFromIndex(this.offset);
   }
   update(map: VimChangeMap) {
@@ -173,18 +140,12 @@ export class VimHost {
   state: Record<string, any> = {};
   marks: Record<number, Marker> = Object.create(null);
   $mid = 0;
-  options: Record<string, unknown> = {};
   _handlers: Record<string, Handler[]> = {};
   curOp: Record<string, any> | null = null;
   $lastChangeEndOffset = 0;
   $lineHandleChanges: VimChangeMap[] | undefined;
-  virtualSelection = null;
 
   constructor(readonly buffer: VimBuffer) {}
-
-  get cm6() {
-    return this.buffer;
-  }
 
   // Called by the buffer's owner after the text or selection changed, in any way.
   onChange(map: VimChangeMap, change: VimChange | null) {
@@ -284,7 +245,8 @@ export class VimHost {
   }
   setCursor(line: number | VimPosition, ch?: number) {
     const pos = typeof line === "object" ? line : new Pos(line, ch ?? 0);
-    const offset = this.indexFromPos(pos);
+    let offset = this.indexFromPos(pos);
+    if (splitsSurrogatePair(this.buffer.text, offset)) offset--;
     this.buffer.setSelection(offset, offset);
   }
   listSelections() {
@@ -341,7 +303,7 @@ export class VimHost {
     return { row, index: this.indexFromPos(new Pos(row, 0)) };
   }
   getLineNumber(handle: { index: number }) {
-    this.buffer.flush?.();
+    this.buffer.flush();
     const changes = this.$lineHandleChanges;
     if (!changes) return null;
     let offset: number | null = handle.index;
@@ -364,9 +326,6 @@ export class VimHost {
   }
   focus() {
     this.buffer.input.focus({ preventScroll: true });
-  }
-  blur() {
-    this.buffer.input.blur();
   }
   defaultTextHeight() {
     return this.buffer.lineHeight();
@@ -443,7 +402,7 @@ export class VimHost {
   }
 
   setBookmark(cursor: VimPosition, options?: { insertLeft?: boolean }) {
-    this.buffer.flush?.();
+    this.buffer.flush();
     return new Marker(this, this.indexFromPos(cursor), options?.insertLeft ? 1 : -1);
   }
   getLastEditEnd() {
@@ -460,15 +419,13 @@ export class VimHost {
 
   getSearchCursor(query: RegExp, pos: VimPosition) {
     const host = this;
-    const flags = `g${query.multiline ? "m" : ""}${query.ignoreCase ? "i" : ""}${query.unicode ? "u" : ""}`;
-    const pattern = new RegExp(query.source, flags);
+    const pattern = new RegExp(query.source, query.global ? query.flags : `${query.flags}g`);
     const firstOffset =
       pos.ch === undefined
         ? host.indexFromPos(new Pos(pos.line, Number.MAX_VALUE))
         : host.indexFromPos(pos);
     let last: { from: number; to: number; match: RegExpExecArray } | null = null;
     let afterEmptyMatch = false;
-    let result: { from: VimPosition; to: VimPosition; match: RegExpExecArray } | null = null;
     const next = (from: number) => {
       const { text } = host.buffer;
       if (from > text.length) return null;
@@ -481,17 +438,14 @@ export class VimHost {
       const { text } = host.buffer;
       let found: typeof last = null;
       let previousEnd = -1;
-      let steps = 0;
       pattern.lastIndex = 0;
-      for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-        if (++steps > 10_000) break;
+      for (const match of text.matchAll(pattern)) {
         const to = match.index + match[0].length;
         if (to > endAt || match.index >= endAt) break;
         // An empty match right where the previous one ended is that match's end, not another.
         if (match[0].length > 0 || match.index !== previousEnd)
           found = { from: match.index, to, match };
         previousEnd = to;
-        if (match[0].length === 0) pattern.lastIndex += 1;
       }
       return found;
     };
@@ -508,35 +462,29 @@ export class VimHost {
         } else {
           last = next(last ? (afterEmptyMatch ? last.to + 1 : last.to) : firstOffset);
         }
-        result = last && {
-          from: host.posFromIndex(last.from),
-          to: host.posFromIndex(last.to),
-          match: last.match,
-        };
         afterEmptyMatch = last ? last.from === last.to : false;
         return last?.match;
       },
       from() {
-        return result?.from;
+        return last && host.posFromIndex(last.from);
       },
       to() {
-        return result?.to;
+        return last && host.posFromIndex(last.to);
       },
       replace(text: string) {
         if (!last) return;
         host.buffer.replace(last.from, last.to, text);
         last.to = last.from + text.length;
-        if (result) result.to = host.posFromIndex(last.to);
       },
       get match() {
-        return result?.match ?? null;
+        return last?.match ?? null;
       },
     };
   }
 
   findPosV(start: VimPosition, amount: number, unit: "page" | "line", goalColumn?: number) {
     const { buffer } = this;
-    const box = buffer.scroller.getBoundingClientRect();
+    const box = buffer.input.getBoundingClientRect();
     const lineHeight = buffer.lineHeight();
     let offset = this.indexFromPos(start);
     const forward = amount > 0;
@@ -545,7 +493,7 @@ export class VimHost {
       if (!coords) break;
       // Just inside the goal column, so a character boundary there resolves to the same column.
       const x = (goalColumn !== undefined ? box.left + goalColumn : coords.left) + 1;
-      const distance = unit === "page" ? buffer.scroller.clientHeight : lineHeight / 2;
+      const distance = unit === "page" ? buffer.input.clientHeight : lineHeight / 2;
       const y = forward ? coords.bottom + distance : coords.top - distance;
       const target = buffer.offsetAt(x, y);
       if (target === null || target === offset) break;
@@ -556,9 +504,9 @@ export class VimHost {
     return pos;
   }
   charCoords(pos: VimPosition) {
-    const box = this.buffer.scroller.getBoundingClientRect();
+    const box = this.buffer.input.getBoundingClientRect();
     const coords = this.buffer.coordsAt(this.indexFromPos(pos));
-    const top = this.buffer.scroller.scrollTop - box.top;
+    const top = this.buffer.input.scrollTop - box.top;
     return {
       left: (coords?.left ?? box.left) - box.left,
       top: (coords?.top ?? box.top) + top,
@@ -566,31 +514,24 @@ export class VimHost {
     };
   }
   coordsChar(coords: { left: number; top: number }) {
-    const box = this.buffer.scroller.getBoundingClientRect();
+    const box = this.buffer.input.getBoundingClientRect();
     const offset = this.buffer.offsetAt(
       coords.left + box.left,
-      coords.top + box.top - this.buffer.scroller.scrollTop,
+      coords.top + box.top - this.buffer.input.scrollTop,
     );
     return this.posFromIndex(offset ?? 0);
   }
   getScrollInfo() {
-    const scroller = this.buffer.scroller;
-    return {
-      left: scroller.scrollLeft,
-      top: scroller.scrollTop,
-      height: scroller.scrollHeight,
-      width: scroller.scrollWidth,
-      clientHeight: scroller.clientHeight,
-      clientWidth: scroller.clientWidth,
-    };
+    const { scrollLeft: left, scrollTop: top, clientHeight } = this.buffer.input;
+    return { left, top, clientHeight };
   }
   scrollTo(x?: number | null, y?: number | null) {
-    if (x != null) this.buffer.scroller.scrollLeft = x;
-    if (y != null) this.buffer.scroller.scrollTop = y;
+    if (x != null) this.buffer.input.scrollLeft = x;
+    if (y != null) this.buffer.input.scrollTop = y;
   }
   scrollIntoView(pos?: VimPosition, margin = 0) {
     if (this.curOp) return;
-    const scroller = this.buffer.scroller;
+    const scroller = this.buffer.input;
     const coords = this.buffer.coordsAt(pos ? this.indexFromPos(pos) : this.buffer.selection.head);
     if (!coords) return;
     const box = scroller.getBoundingClientRect();
@@ -598,30 +539,28 @@ export class VimHost {
       scroller.scrollTop += coords.bottom + margin - box.bottom;
     else if (coords.top - margin < box.top) scroller.scrollTop -= box.top - (coords.top - margin);
   }
-  getMode() {
-    return { name: undefined };
-  }
-  setSize() {}
-  refresh() {}
   destroy() {
+    this.releaseLineHandles();
+    for (const mark of Object.values(this.marks)) mark.clear();
+    this.toggleOverwrite(false);
     this.removeOverlay();
   }
 
   operation<T>(fn: () => T): T {
     this.curOp ??= { $d: 0 };
     this.curOp.$d = (this.curOp.$d ?? 0) + 1;
-    if (this.curOp.$d === 1) this.buffer.beginOperation?.();
     let failed = false;
     try {
       return fn();
     } catch (error) {
       failed = true;
+      this.$lineHandleChanges = undefined;
       throw error;
     } finally {
       if (this.curOp) {
         this.curOp.$d -= 1;
         if (!this.curOp.$d) {
-          this.buffer.endOperation?.(failed);
+          this.buffer.flush(failed);
           this.onBeforeEndOperation();
         }
       }
@@ -639,11 +578,6 @@ export class VimHost {
       this.curOp = null;
     }
     if (scroll) this.scrollIntoView();
-  }
-  moveH(increment: number, unit: string) {
-    if (unit !== "char") return;
-    const cursor = this.getCursor();
-    this.setCursor(cursor.line, cursor.ch + increment);
   }
   setOption(name: string, value: unknown) {
     if (name === "keyMap") this.state.keyMap = value;
@@ -679,12 +613,6 @@ export class VimHost {
   isInMultiSelectMode() {
     return false;
   }
-  virtualSelectionMode() {
-    return false;
-  }
-  forEachSelection(command: () => void) {
-    command();
-  }
 
   openDialog(
     template: Element,
@@ -699,6 +627,7 @@ export class VimHost {
 
   static isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
   static Pos = Pos;
+  static splitsSurrogatePair = splitsSurrogatePair;
   static StringStream = StringStream;
   static commands = {} as typeof commands;
   // Insert mode keys the engine replays for `.` and macros; typed ones stay native.
@@ -723,11 +652,6 @@ export class VimHost {
   static isWordChar(character: string) {
     return WORD_CHARACTER.test(character);
   }
-  static addClass() {}
-  static rmClass() {}
-  static e_preventDefault(event: Event) {
-    event.preventDefault();
-  }
   static e_stop(event: Event) {
     event?.stopPropagation?.();
     event?.preventDefault?.();
@@ -745,23 +669,40 @@ export class VimHost {
   static findEnclosingTag() {
     return undefined;
   }
-  static encodeClipboard(text: string) {
-    return clipboardCodec.encode(text);
-  }
   static writeClipboard(text: string) {
-    void navigator.clipboard?.writeText(clipboardCodec.encode(text)).catch(() => {});
+    void navigator.clipboard?.writeText(expandComposerVimAtoms(text)).catch(() => {});
   }
   static readClipboard(): Promise<string> {
     return (navigator.clipboard?.readText() ?? Promise.resolve("")).then(
-      (text) => clipboardCodec.decode(text),
+      // External text must never be interpreted as a chip from another draft.
+      (text) => text.replace(COMPOSER_VIM_ATOM, "\ufffd"),
       () => "",
     );
   }
-  static takeRichRegister(text: string) {
-    return richRegisterCodec.take(text);
+  // The shared engine writes registers immediately after reading a range or selection.
+  static pendingRichCapture: { key: string; entry: RichRegisterEntry } | null = null;
+  static takeRegisterData(text: string) {
+    const capture = VimHost.pendingRichCapture;
+    VimHost.pendingRichCapture = null;
+    return capture?.key === registerKey(text) ? capture.entry : undefined;
   }
-  static mergeRichRegister(existing: unknown, incoming: unknown, linewise: boolean) {
-    return richRegisterCodec.merge(existing, incoming, linewise);
+  static mergeRegisterData(
+    register: VimRegister,
+    incoming: RichRegisterEntry | undefined,
+    incomingText: string,
+    linewise: boolean,
+  ) {
+    const existing = register.data;
+    if (!existing && !incoming) return undefined;
+    const left = existing?.markdown ?? registerKey(expandComposerVimAtoms(register.toString()));
+    const right = incoming?.markdown ?? registerKey(expandComposerVimAtoms(incomingText));
+    return {
+      markdown: [left, right].filter(Boolean).join(linewise || register.linewise ? "\n" : ""),
+      contextFragments: [
+        ...(existing?.contextFragments ?? []),
+        ...(incoming?.contextFragments ?? []),
+      ],
+    };
   }
 }
 
@@ -771,10 +712,7 @@ function codePointWidthAt(text: string, offset: number): number {
 }
 
 function previousCodePointWidth(text: string, offset: number): number {
-  if (offset < 2) return 1;
-  const low = text.charCodeAt(offset - 1);
-  const high = text.charCodeAt(offset - 2);
-  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? 2 : 1;
+  return splitsSurrogatePair(text, offset - 1) ? 2 : 1;
 }
 
 function moveCursor(host: VimHost, by: number) {
@@ -818,26 +756,15 @@ const commands = {
 };
 VimHost.commands = commands;
 
-export interface VimRichRegisterCodec {
-  take(text: string): unknown;
-  merge(existing: unknown, incoming: unknown, linewise: boolean): unknown;
-}
-let richRegisterCodec: VimRichRegisterCodec = {
-  take: () => undefined,
-  merge: () => undefined,
-};
-export function setVimRichRegisterCodec(codec: VimRichRegisterCodec) {
-  richRegisterCodec = codec;
+export interface RichRegisterEntry {
+  readonly markdown: string;
+  readonly contextFragments: ReadonlyArray<string>;
 }
 
-/** Turns register text into what other apps should paste, and back. */
-export interface VimClipboardCodec {
-  encode(text: string): string;
-  decode(text: string): string;
-}
-let clipboardCodec: VimClipboardCodec = { encode: (text) => text, decode: (text) => text };
-export function setVimClipboardCodec(codec: VimClipboardCodec) {
-  clipboardCodec = codec;
+export type VimRegister = Register & { data?: RichRegisterEntry };
+
+export function registerKey(text: string) {
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
 }
 
 interface DialogOptions {
@@ -864,7 +791,13 @@ function closeNotification(host: VimHost, next: (() => void) | undefined) {
 }
 
 function openNotification(host: VimHost, template: Node, options?: { duration?: number }) {
+  // Short transient confirmations (such as "1 lines yanked") shift the composer's height twice.
+  if (options?.duration !== undefined && options.duration > 0 && options.duration <= 2000) {
+    return () => {};
+  }
   const dialog = document.createElement("div");
+  const message = template instanceof Element ? template.querySelector(".cm-vim-message") : null;
+  if (message?.textContent) message.textContent = expandComposerVimAtoms(message.textContent);
   dialog.append(template);
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -906,7 +839,8 @@ function openDialog(
     closed = true;
     const isCurrent = host.state.dialog === dialog;
     if (isCurrent) showDialog(host, null);
-    if (restoreFocus && isCurrent) host.focus();
+    // The recording indicator has no input. Closing it on blur must not steal focus back.
+    if (restoreFocus && isCurrent && input) host.focus();
     options.onClose?.(dialog);
     signal(host, "vim-dialog-done");
   };
@@ -936,13 +870,15 @@ function openDialog(
       }
       if (event.key === "Escape") {
         event.preventDefault();
+        host.releaseLineHandles();
         close();
       }
     });
     if (options.closeOnBlur !== false) {
       input.addEventListener("blur", () => {
         queueMicrotask(() => {
-          if (document.activeElement !== input) {
+          if (input.ownerDocument.activeElement !== input) {
+            host.releaseLineHandles();
             close(undefined, false);
             signal(host, "vim-dialog-blur");
           }
@@ -954,21 +890,46 @@ function openDialog(
   return close;
 }
 
-export const Vim = initVim(VimHost as any);
-export type VimApi = typeof Vim;
+// The core patch exposes these lifecycle operations without simulating mappable keystrokes.
+export const Vim = initVim(VimHost as any) as ReturnType<typeof initVim> & {
+  clearInputState(host: VimHost): void;
+  enterInsertMode(host: VimHost): void;
+};
+
+// Counts in h, l, x and r refer to characters, not UTF-16 code units.
+Vim.defineMotion("moveByCharacters", (cm, { line, ch }, { forward, repeat }) => {
+  const text = cm.getLine(line);
+  if (forward) {
+    while (repeat-- > 0 && ch < text.length) ch += codePointWidthAt(text, ch);
+  } else {
+    while (repeat-- > 0 && ch > 0) ch -= previousCodePointWidth(text, ch);
+  }
+  return new Pos(line, ch);
+});
+
+const originalOptions = new Map<string, unknown>();
+
+export function applyVimrc(source: string) {
+  const { mappings, options } = parseVimrc(source);
+  Vim.mapclear();
+  for (const context of VIM_CONTEXTS) {
+    for (const [lhs, { rhs, noremap }] of mappings[context]) {
+      if (noremap) Vim.noremap(lhs, rhs, context);
+      else Vim.map(lhs, rhs, context);
+    }
+  }
+  for (const [name, value] of originalOptions) Vim.setOption(name, value);
+  originalOptions.clear();
+  for (const [name, value] of options) {
+    originalOptions.set(name, Vim.getOption(name));
+    Vim.setOption(name, value);
+  }
+  return mappings;
+}
 
 /** The engine's state for a host; changes identity after an exception in a command. */
 function vimState(host: VimHost) {
-  return (Vim as any).maybeInitVimState_(host) as {
-    insertMode: boolean;
-    visualMode: boolean;
-    visualLine: boolean;
-    visualBlock: boolean;
-    status: string;
-    searchState_?: { getOverlay(): unknown; setOverlay(value: unknown): void };
-    inputState: { keyBuffer: string[]; registerName?: string; operator?: string | null };
-    expectLiteralNext?: boolean;
-  };
+  return Vim.maybeInitVimState_(host as any);
 }
 
 export function readVimMode(host: VimHost): VimMode {
@@ -990,13 +951,13 @@ export function attachVimHost(host: VimHost) {
 }
 
 export function detachVimHost(host: VimHost) {
-  const globalState = (Vim as any).getVimGlobalState_?.();
-  if (globalState?.macroModeState?.isRecording) {
-    globalState.macroModeState.exitMacroRecordMode();
-  }
-  vimState(host);
   Vim.leaveVimMode(host as any);
   host.destroy();
+}
+
+export function stopVimRecording(host: VimHost) {
+  const macro = Vim.getVimGlobalState_().macroModeState;
+  if ("recordingHost" in macro && macro.recordingHost === host) macro.exitMacroRecordMode();
 }
 
 export function clearVimSearch(host: VimHost) {
@@ -1007,7 +968,7 @@ export function clearVimSearch(host: VimHost) {
 
 export function clearVimInputState(host: VimHost) {
   const vim = vimState(host);
-  (Vim as any).clearInputState(host);
+  Vim.clearInputState(host);
   vim.status = "";
 }
 
@@ -1016,37 +977,10 @@ export function hasPendingVimInsertKeys(host: VimHost): boolean {
   return vim.insertMode && vim.inputState.keyBuffer.length > 0;
 }
 
-export function resetVimDraftState(host: VimHost) {
-  const globalState = (Vim as any).getVimGlobalState_?.();
-  if (globalState?.macroModeState?.isRecording) {
-    globalState.macroModeState.exitMacroRecordMode();
-  }
-  const vim = vimState(host) as Record<string, any>;
-  if (vim.marks) {
-    for (const key of Object.keys(vim.marks)) {
-      vim.marks[key]?.clear?.();
-      delete vim.marks[key];
-    }
-  }
-  if (vim.lastSelection) {
-    vim.lastSelection.anchorMark?.clear?.();
-    vim.lastSelection.headMark?.clear?.();
-    vim.lastSelection = undefined;
-  }
-  if (vim.insertEnd) {
-    vim.insertEnd.clear?.();
-    vim.insertEnd = undefined;
-  }
-  for (const id in host.marks) host.marks[id]!.clear();
-  clearVimSearch(host);
-  clearVimInputState(host);
-}
-
 export function enterVimInsertMode(host: VimHost) {
   const vim = vimState(host);
   if (vim.visualMode) Vim.exitVisualMode(host as any);
-  (Vim as any).clearInputState(host);
-  vim.status = "";
+  clearVimInputState(host);
   if (vim.insertMode) {
     if (host.state.overwrite) {
       host.toggleOverwrite(false);
@@ -1055,34 +989,57 @@ export function enterVimInsertMode(host: VimHost) {
     }
     return;
   }
-  (Vim as any).enterInsertMode(host);
+  Vim.enterInsertMode(host);
 }
 
 export function enterVimNormalMode(host: VimHost) {
   const vim = vimState(host);
   if (vim.visualMode) Vim.exitVisualMode(host as any);
   if (vim.insertMode) Vim.exitInsertMode(host as any);
-  (Vim as any).clearInputState(host);
-  vim.status = "";
+  clearVimInputState(host);
+}
+
+export type VimKeyEvent = Pick<
+  KeyboardEvent,
+  "key" | "code" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey"
+> & {
+  getModifierState?: (key: string) => boolean;
+};
+
+/** AltGraph types a character; off macOS it can arrive as Ctrl+Alt. */
+export function isAltGraphEvent(event: VimKeyEvent): boolean {
+  return Boolean(
+    event.getModifierState?.("AltGraph") ||
+    (!VimHost.isMac && event.ctrlKey && event.altKey && !event.metaKey && event.key.length === 1),
+  );
 }
 
 /** The engine's name for a key event, such as `<C-j>`, or undefined for a lone modifier. */
-export function vimKeyName(
-  host: VimHost,
-  event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey">,
-): string | undefined {
-  return Vim.vimKeyFromEvent(event as KeyboardEvent, vimState(host) as any);
+export function vimKeyName(host: VimHost, event: VimKeyEvent): string | undefined {
+  const vim = vimState(host);
+  // Let an explicit langmap apply, but never infer an insert mapping from a physical key.
+  const { key, code, shiftKey, ctrlKey, altKey, metaKey } = event;
+  const modifiers = isAltGraphEvent(event) && key.length === 1 ? {} : { ctrlKey, altKey, metaKey };
+  return Vim.vimKeyFromEvent(
+    { key, code: vim.insertMode ? "" : code, shiftKey, ...modifiers } as KeyboardEvent,
+    vim,
+  );
 }
 
 /** Runs a key through the engine. Returns whether the engine used it. */
 export function handleVimKey(
   host: VimHost,
-  event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey">,
+  event: VimKeyEvent,
+  key = vimKeyName(host, event),
 ): boolean {
   let vim = vimState(host);
-  const key = Vim.vimKeyFromEvent(event as KeyboardEvent, vim as any);
   if (!key) return false;
-  if (key === "<Esc>" && !vim.insertMode && !vim.visualMode && vim.searchState_) {
+  if (
+    (key === "<Esc>" || key === "<C-[>") &&
+    !vim.insertMode &&
+    !vim.visualMode &&
+    vim.searchState_
+  ) {
     clearVimSearch(host);
   }
   if (!vim.insertMode) vim.status = (vim.status || "") + key;

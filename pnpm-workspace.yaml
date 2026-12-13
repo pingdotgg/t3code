@@ -348,6 +348,8 @@ patchedDependencies:
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
+  # Vim core assumes plain text registers and a single live editor. The composer keeps rich
+  # content on registers and resets pending commands and clipboard reads across drafts.
   "@replit/codemirror-vim-core@0.1.0": patches/@replit__codemirror-vim-core@0.1.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is

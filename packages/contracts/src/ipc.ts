@@ -1160,6 +1160,8 @@ export interface DesktopBridge {
    */
   allowThreadPopout: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
+  /** Let the focused composer handle these Ctrl keys before the native menu does. */
+  setVimKeysActive: (keys: ReadonlyArray<string>, threadPopoutName?: string) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

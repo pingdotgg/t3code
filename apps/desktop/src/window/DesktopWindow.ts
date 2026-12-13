@@ -905,6 +905,16 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    const syncMenuShortcuts = (contents: Electron.WebContents, input: Electron.Input) => {
+      const mac = environment.platform === "darwin";
+      const plainModifier = (mac ? input.meta : input.control) && !input.alt && !input.shift;
+      const key = input.key.toLowerCase();
+      contents.setIgnoreMenuShortcuts(
+        plainModifier &&
+          ((contents === window.webContents && key === "w") ||
+            (!mac && isVimMenuKeyClaimed(contents.id, key))),
+      );
+    };
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
@@ -933,7 +943,11 @@ export const make = Effect.gen(function* () {
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      const popoutContentsId = popout.webContents.id;
+      popout.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        if (!popout.isDestroyed()) syncMenuShortcuts(popout.webContents, input);
+      });
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
@@ -942,6 +956,7 @@ export const make = Effect.gen(function* () {
         }
       });
       popout.once("closed", () => {
+        setVimClaimedKeys(popoutContentsId, []);
         threadPopouts.delete(frameName);
         if (threadPopouts.size === 0 && !window.isDestroyed()) {
           holdBackgroundThrottlingOff(window.webContents, "thread-popouts", false);
@@ -992,18 +1007,7 @@ export const make = Effect.gen(function* () {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut. A composer in
-      // vim mode also takes the Ctrl keys it shares with the menu off macOS.
-      const plainModifier =
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-        !input.alt &&
-        !input.shift;
-      const key = input.key.toLowerCase();
-      window.webContents.setIgnoreMenuShortcuts(
-        plainModifier &&
-          (key === "w" ||
-            (environment.platform !== "darwin" && isVimMenuKeyClaimed(window.webContents.id, key))),
-      );
+      syncMenuShortcuts(window.webContents, input);
       // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
       const modifier = environment.platform === "darwin" ? input.meta : input.control;

@@ -956,13 +956,11 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "vim-mode",
     title: msg("Vim mode"),
     to: "/settings/chat",
-    searchTerms: [msg("vim neovim modal keybindings normal insert visual hjkl vimrc")],
-  },
-  {
-    id: "vimrc",
-    title: msg("Vim mappings"),
-    to: "/settings/chat",
-    searchTerms: [msg("vimrc map nnoremap inoremap leader set vim keys")],
+    searchTerms: [
+      msg("vim neovim modal keybindings normal insert visual hjkl vimrc"),
+      msg("Vim mappings"),
+      msg("vimrc map nnoremap inoremap leader set vim keys"),
+    ],
   },
   {
     id: "send-shortcut",

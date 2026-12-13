@@ -1,9 +1,8 @@
 diff --git a/vim.js b/vim.js
-index 3cafa6b..4ff68cb 100644
+index 3cafa6bcf0..f5749c2061 100644
 --- a/vim.js
 +++ b/vim.js
-@@ -57,18 +57,34 @@ export function initVim(CM) {
-  */
+@@ -58,16 +58,12 @@ export function initVim(CM) {
    var Pos = CM.Pos;
  
 -  /** @arg {CodeMirror} cm @arg {Pos} curStart @arg {Pos} curEnd */
@@ -15,76 +14,63 @@ index 3cafa6b..4ff68cb 100644
 -      var charCode = text.charCodeAt(curStart.ch);
 -      if (0xD800 <= charCode && charCode <= 0xD8FF) {
 -        curEnd.ch += 1;
-+  function isHighSurrogatePair(text, ch) {
-+    if (ch < 0 || ch + 1 >= text.length) return false;
-+    var hi = text.charCodeAt(ch);
-+    var lo = text.charCodeAt(ch + 1);
-+    return 0xD800 <= hi && hi <= 0xDBFF && 0xDC00 <= lo && lo <= 0xDFFF;
-+  }
-+
-+  function isLowSurrogatePair(text, ch) {
-+    if (ch <= 0 || ch >= text.length) return false;
-+    var hi = text.charCodeAt(ch - 1);
-+    var lo = text.charCodeAt(ch);
-+    return 0xD800 <= hi && hi <= 0xDBFF && 0xDC00 <= lo && lo <= 0xDFFF;
-+  }
-+
+-      }
 +  /** @arg {CodeMirror} cm @arg {Pos} curStart @arg {Pos} curEnd @arg {boolean} [exclusive] */
 +  function updateSelectionForSurrogateCharacters(cm, curStart, curEnd, exclusive) {
-+    var startLine = cm.getLine(curStart.line);
-+    if (isLowSurrogatePair(startLine, curStart.ch)) {
++    if (CM.splitsSurrogatePair(cm.getLine(curStart.line), curStart.ch)) {
 +      curStart = offsetCursor(curStart, 0, -1);
 +    }
-+    var endLine = curEnd.line === curStart.line ? startLine : cm.getLine(curEnd.line);
-+    if (exclusive) {
-+      if (isLowSurrogatePair(endLine, curEnd.ch)) {
-+        curEnd = offsetCursor(curEnd, 0, 1);
-       }
-+    } else if (isHighSurrogatePair(endLine, curEnd.ch)) {
++    if (CM.splitsSurrogatePair(cm.getLine(curEnd.line), curEnd.ch + (exclusive ? 0 : 1))) {
 +      curEnd = offsetCursor(curEnd, 0, 1);
      }
 -
      return {start: curStart, end: curEnd};
    }
-   /** @type {import("./types").vimKeyMap} */
-@@ -331,9 +347,26 @@ export function initVim(CM) {
+@@ -330,6 +326,10 @@ export function initVim(CM) {
+   /** @arg {CodeMirror} cm */
    function leaveVimMode(cm) {
++    var macro = vimGlobalState.macroModeState;
++    if (macro.recordingHost === cm) macro.exitMacroRecordMode();
      cm.setOption('disableInput', false);
      cm.off('cursorActivity', onCursorActivity);
 +    cm.off('change', onChange);
 +    CM.off(cm.getInputField(), 'keydown', onKeyEventTargetKeyDown);
-+    if (cm.state.vim) {
-+      if (cm.state.vim.insertEnd) {
-+        cm.state.vim.insertEnd.clear();
-+        cm.state.vim.insertEnd = undefined;
-+      }
-+      if (cm.state.vim.lastSelection) {
-+        cm.state.vim.lastSelection.anchorMark?.clear();
-+        cm.state.vim.lastSelection.headMark?.clear();
-+        cm.state.vim.lastSelection = undefined;
-+      }
-+    }
      // @ts-ignore
      CM.off(cm.getInputField(), 'paste', getOnPasteFn(cm));
-     cm.state.vim = null;
-+    if (lastInsertModeKeyTimer) {
-+      window.clearTimeout(lastInsertModeKeyTimer);
-+      lastInsertModeKeyTimer = undefined;
-+    }
-     if (highlightTimeout) clearTimeout(highlightTimeout);
-   }
- 
-@@ -960,7 +993,7 @@ export function initVim(CM) {
-           if (match.expectLiteralNext) vim.expectLiteralNext = true;
+@@ -645,5 +645,5 @@ export function initVim(CM) {
+       // Copy construction
+       return {
+-        changes: c.changes,
++        changes: c.changes.slice(),
+         expectCursorActivityForChange: c.expectCursorActivityForChange
+       };
+@@ -669,4 +669,6 @@ export function initVim(CM) {
+     exitMacroRecordMode() {
+       var macroModeState = vimGlobalState.macroModeState;
++      // A blur can end recording before Escape commits the last insert.
++      if (macroModeState.recordingHost?.state.vim?.insertMode) logInsertModeChange(macroModeState);
+       if (macroModeState.onRecordingDone) {
+         macroModeState.onRecordingDone(); // close dialog
+@@ -674,4 +676,5 @@ export function initVim(CM) {
+       macroModeState.onRecordingDone = undefined;
+       macroModeState.isRecording = false;
++      macroModeState.recordingHost = undefined;
+     }
+     /**
+@@ -689,4 +692,5 @@ export function initVim(CM) {
+         }
+         this.isRecording = true;
++        this.recordingHost = cm;
+       }
+     }
+@@ -961,5 +965,5 @@ export function initVim(CM) {
            if (lastInsertModeKeyTimer) { window.clearTimeout(lastInsertModeKeyTimer); }
            lastInsertModeKeyTimer = keysAreChars && window.setTimeout(
 -            function() { if (vim.insertMode && vim.inputState.keyBuffer.length) { clearInputState(cm); } },
 +            function() { if (cm.state.vim === vim && vim.insertMode && vim.inputState.keyBuffer.length) { clearInputState(cm); } },
              getOption('insertModeEscKeysTimeout'));
            if (keysAreChars) {
-             var selections = cm.listSelections();
-@@ -986,8 +1019,10 @@ export function initVim(CM) {
-           var selections = cm.listSelections();
+@@ -987,6 +991,8 @@ export function initVim(CM) {
            for (var i = 0; i < selections.length; i++) {
              var here = selections[i].head;
 -            cm.replaceRange(changeQueue.removed[i] || "", 
@@ -95,268 +81,159 @@ index 3cafa6b..4ff68cb 100644
 +            }
            }
            vimGlobalState.macroModeState.lastInsertModeChanges.changes.pop();
-         }
-@@ -1012,7 +1047,21 @@ export function initVim(CM) {
+@@ -1012,5 +1018,27 @@ export function initVim(CM) {
            mainKey = vim.inputState.operatorShortcut;
          }
++        var input = vim.inputState;
++        if (input.prefixTimer) window.clearTimeout(input.prefixTimer);
          var match = commandDispatcher.matchCommand(mainKey, defaultKeymap, vim.inputState, context);
--        if (match.type == 'none') { clearInputState(cm); return false; }
-+        if (match.type == 'none') {
-+          if (
-+            vim.inputState.heldKeyCount &&
-+            !noremap &&
-+            vim.inputState.keyBuffer.length > vim.inputState.heldKeyCount
-+          ) {
-+            var buffered = vim.inputState.keyBuffer.slice();
-+            var heldCount = vim.inputState.heldKeyCount;
-+            vim.inputState.keyBuffer.length = 0;
-+            vim.inputState.heldKeyCount = 0;
-+            return { type: 'replayPrefix', keys: buffered, heldCount: heldCount };
++        if (input.heldKeyCount && !noremap) {
++          // Replay only the shadowed built-in without mappings, then process the remaining keys.
++          function replayPrefix() {
++            var held = input.keyBuffer.splice(0, input.heldKeyCount).join('');
++            var rest = input.keyBuffer.splice(0).join('');
++            input.heldKeyCount = 0;
++            doKeyToKey(cm, held, {noremap: true});
++            if (rest) doKeyToKey(cm, rest, {noremap: false});
 +          }
-+          clearInputState(cm);
-+          return false;
++          if (match.type == 'none') {
++            replayPrefix();
++            return true;
++          }
++          if (match.type == 'partial') input.prefixTimer = window.setTimeout(function() {
++            if (cm.state.vim !== vim || vim.inputState !== input || vim.insertMode) return;
++            vim.status = '';
++            replayPrefix();
++            CM.signal(cm, 'vim-command-done');
++          }, 1000);
 +        }
+         if (match.type == 'none') { clearInputState(cm); return false; }
          else if (match.type == 'partial') {
-           if (match.expectLiteralNext) vim.expectLiteralNext = true;
-           return true;
-@@ -1021,6 +1070,7 @@ export function initVim(CM) {
-         vim.expectLiteralNext = false;
+@@ -1022,4 +1050,5 @@ export function initVim(CM) {
  
          vim.inputState.keyBuffer.length = 0;
 +        vim.inputState.heldKeyCount = 0;
          keysMatcher = /^(\d*)(.*)$/.exec(keys);
          if (keysMatcher && keysMatcher[1] && keysMatcher[1] != '0') {
-           vim.inputState.pushRepeatDigit(keysMatcher[1]);
-@@ -1047,7 +1097,17 @@ export function initVim(CM) {
-             try {
-               if (typeof command != 'object') return;
-               
--              if (command.type == 'keyToKey') {
-+              if (command.type == 'replayPrefix') {
-+                var prevNoremap = noremap;
-+                try {
-+                  for (var ri = 0; ri < command.keys.length; ri++) {
-+                    noremap = ri < command.heldCount ? true : prevNoremap;
-+                    vimApi.handleKey(cm, command.keys[ri], origin);
-+                  }
-+                } finally {
-+                  noremap = prevNoremap;
-+                }
-+              } else if (command.type == 'keyToKey') {
-                 doKeyToKey(cm, command.toKeys, command);
-               } else {
-                 commandDispatcher.processCommand(cm, vim, command);
-@@ -1081,7 +1141,12 @@ export function initVim(CM) {
-     defineRegister: defineRegister,
+@@ -1082,5 +1111,7 @@ export function initVim(CM) {
  
      exitVisualMode: exitVisualMode,
 -    exitInsertMode: exitInsertMode
 +    exitInsertMode: exitInsertMode,
-+    enterInsertMode: function(cm) {
-+      var vim = maybeInitVimState(cm);
-+      if (!vim.insertMode) actions.enterInsertMode(cm, {}, vim);
-+    },
++    enterInsertMode: function(cm) { actions.enterInsertMode(cm, {}, maybeInitVimState(cm)); },
 +    clearInputState: clearInputState
    };
  
-   var keyToKeyStack = [];
-@@ -1376,8 +1441,8 @@ export function initVim(CM) {
-    * inserted at the cursor position.)
-    */
-   class Register {
--    /** @arg {string} [text] @arg {boolean} [linewise] @arg {boolean } [blockwise] */
--    constructor(text, linewise, blockwise) {
-+    /** @arg {string} [text] @arg {boolean} [linewise] @arg {boolean } [blockwise] @arg {any} [rich] */
-+    constructor(text, linewise, blockwise, rich) {
-       this.clear();
-       this.keyBuffer = [text || ''];
-       /** @type {InsertModeChanges[]} */
-@@ -1386,23 +1451,28 @@ export function initVim(CM) {
-       this.searchQueries = [];
+@@ -1393,4 +1424,5 @@ export function initVim(CM) {
        this.linewise = !!linewise;
        this.blockwise = !!blockwise;
-+      this.rich = rich;
++      this.data = undefined;
      }
--    /** @arg {string} [text] @arg {boolean} [linewise] @arg {boolean } [blockwise] */
--    setText(text, linewise, blockwise) {
-+    /** @arg {string} [text] @arg {boolean} [linewise] @arg {boolean } [blockwise] @arg {any} [rich] */
-+    setText(text, linewise, blockwise, rich) {
-       this.keyBuffer = [text || ''];
-       this.linewise = !!linewise;
-       this.blockwise = !!blockwise;
-+      this.rich = rich;
-     }
--    /** @arg {string} text @arg {boolean} [linewise] */
--    pushText(text, linewise) {
-+    /** @arg {string} text @arg {boolean} [linewise] @arg {any} [rich] */
-+    pushText(text, linewise, rich) {
-       // if this register has ever been set to linewise, use linewise.
-+      var addNewline = false;
-       if (linewise) {
-         if (!this.linewise) {
-           this.keyBuffer.push('\n');
-+          addNewline = true;
-         }
-         this.linewise = true;
-       }
-       this.keyBuffer.push(text);
-+      this.rich = CM.mergeRichRegister ? CM.mergeRichRegister(this.rich, rich, addNewline || this.linewise) : undefined;
-     }
-     /** @arg {InsertModeChanges} changes */
-     pushInsertModeChanges(changes) {
-@@ -1417,6 +1487,7 @@ export function initVim(CM) {
-       this.insertModeChanges = [];
+     /** @arg {string} text @arg {boolean} [linewise] */
+@@ -1418,4 +1450,5 @@ export function initVim(CM) {
        this.searchQueries = [];
        this.linewise = false;
-+      this.rich = undefined;
++      this.data = undefined;
      }
      toString() {
-       return this.keyBuffer.join('');
-@@ -1472,6 +1543,7 @@ export function initVim(CM) {
-     pushText(registerName, operator, text, linewise, blockwise) {
+@@ -1473,4 +1506,5 @@ export function initVim(CM) {
        // The black hole register, "_, means delete/yank to nowhere.
        if (registerName === '_') return;
-+      var rich = CM.takeRichRegister ? CM.takeRichRegister(text) : undefined;
++      var data = CM.takeRegisterData(text);
        if (linewise && text.charAt(text.length - 1) !== '\n') {
          text += '\n';
-       }
-@@ -1485,39 +1557,40 @@ export function initVim(CM) {
-         switch (operator) {
-           case 'yank':
+@@ -1487,4 +1521,5 @@ export function initVim(CM) {
              // The 0 register contains the text from the most recent yank.
--            this.registers['0'] = new Register(text, linewise, blockwise);
-+            this.registers['0'] = new Register(text, linewise, blockwise, rich);
+             this.registers['0'] = new Register(text, linewise, blockwise);
++            this.registers['0'].data = data;
              break;
            case 'delete':
-           case 'change':
-             if (text.indexOf('\n') == -1) {
+@@ -1493,4 +1528,5 @@ export function initVim(CM) {
                // Delete less than 1 line. Update the small delete register.
--              this.registers['-'] = new Register(text, linewise);
-+              this.registers['-'] = new Register(text, linewise, false, rich);
+               this.registers['-'] = new Register(text, linewise);
++              this.registers['-'].data = data;
              } else {
                // Shift down the contents of the numbered registers and put the
-               // deleted text into register 1.
+@@ -1498,4 +1534,5 @@ export function initVim(CM) {
                this.shiftNumericRegisters_();
--              this.registers['1'] = new Register(text, linewise);
-+              this.registers['1'] = new Register(text, linewise, false, rich);
+               this.registers['1'] = new Register(text, linewise);
++              this.registers['1'].data = data;
              }
              break;
-         }
+@@ -1503,4 +1540,5 @@ export function initVim(CM) {
          // Make sure the unnamed register is set to what just happened
--        this.unnamedRegister.setText(text, linewise, blockwise);
-+        this.unnamedRegister.setText(text, linewise, blockwise, rich);
+         this.unnamedRegister.setText(text, linewise, blockwise);
++        this.unnamedRegister.data = data;
          return;
        }
- 
-       // If we've gotten to this point, we've actually specified a register
+@@ -1509,4 +1547,5 @@ export function initVim(CM) {
        var append = isUpperCase(registerName);
        if (append) {
--        register.pushText(text, linewise);
-+        register.pushText(text, linewise, rich);
++        data = CM.mergeRegisterData(register, data, text, linewise);
+         register.pushText(text, linewise);
        } else {
--        register.setText(text, linewise, blockwise);
-+        register.setText(text, linewise, blockwise, rich);
+@@ -1514,9 +1553,10 @@ export function initVim(CM) {
        }
        if (registerName === '+') {
 -        navigator.clipboard.writeText(text);
-+        if (CM.writeClipboard) CM.writeClipboard(text);
-+        else navigator.clipboard.writeText(text);
++        CM.writeClipboard(text);
        }
        // The unnamed register always has the same value as the last used
        // register.
--      this.unnamedRegister.setText(register.toString(), linewise);
-+      this.unnamedRegister.setText(register.toString(), linewise, false, register.rich);
+       this.unnamedRegister.setText(register.toString(), linewise);
++      this.unnamedRegister.data = register.data = data;
      }
      /**
-      * Gets the register named @name.  If one of @name doesn't already exist,
-@@ -1599,6 +1672,12 @@ export function initVim(CM) {
-     matchCommand: function(keys, keyMap, inputState, context) {
+@@ -1600,4 +1640,11 @@ export function initVim(CM) {
        var matches = commandMatches(keys, keyMap, context, inputState);
        var bestMatch = matches.full[0];
-+      // A user mapping that these keys begin waits for its other keys, as in vim, rather than
-+      // losing to a default binding of the keys so far.
-+      if (context != 'insert' && matches.userPartial && !matches.userFull) {
-+        if (bestMatch) inputState.heldKeyCount = inputState.keyBuffer.length;
++      // Wait for a longer user mapping before running a built-in such as Space or d.
++      var userEnd = keyMap.length - defaultKeymapLength;
++      if (context != 'insert' && userEnd > 0 && bestMatch && matches.partial.length &&
++          keyMap.indexOf(matches.partial[0]) < userEnd && keyMap.indexOf(bestMatch) >= userEnd) {
++        inputState.heldKeyCount = inputState.keyBuffer.length;
 +        bestMatch = undefined;
 +      }
        if (!bestMatch) {
          if (matches.partial.length) {
-           return {
-@@ -2173,7 +2252,7 @@ export function initVim(CM) {
-           }
+@@ -2174,5 +2221,5 @@ export function initVim(CM) {
            mode = 'char';
            var exclusive = !motionArgs.inclusive || linewise;
 -          var newPositions = updateSelectionForSurrogateCharacters(cm, curStart, curEnd);
 +          var newPositions = updateSelectionForSurrogateCharacters(cm, curStart, curEnd, exclusive);
            cmSel = makeCmSelection(cm, {
              anchor: newPositions.start,
-             head: newPositions.end
-@@ -2390,11 +2469,20 @@ export function initVim(CM) {
-       }
-       return best;
-     },
--    moveByCharacters: function(_cm, head, motionArgs) {
--      var cur = head;
-+    moveByCharacters: function(cm, head, motionArgs) {
-+      var text = cm.getLine(head.line);
-+      var ch = head.ch;
-       var repeat = motionArgs.repeat;
--      var ch = motionArgs.forward ? cur.ch + repeat : cur.ch - repeat;
--      return new Pos(cur.line, ch);
-+      if (motionArgs.forward) {
-+        for (var i = 0; i < repeat && ch < text.length; i++) {
-+          ch += isHighSurrogatePair(text, ch) ? 2 : 1;
-+        }
-+      } else {
-+        for (var i = 0; i < repeat && ch > 0; i++) {
-+          ch -= isLowSurrogatePair(text, ch - 1) ? 2 : 1;
-+        }
-+      }
-+      return new Pos(head.line, ch);
-     },
-     moveByLines: function(cm, head, motionArgs, vim) {
-       var cur = head;
-@@ -2761,6 +2849,7 @@ export function initVim(CM) {
-       if (!vim.visualBlock) {
+@@ -2762,4 +2809,5 @@ export function initVim(CM) {
          var anchor = ranges[0].anchor,
              head = ranges[0].head;
-+        var yankAnchor = anchor;
++        text = cm.getRange(anchor, head);
          if (args.linewise &&
              head.line != cm.firstLine() &&
-             anchor.line == cm.lastLine() &&
-@@ -2772,7 +2861,7 @@ export function initVim(CM) {
-             anchor = new Pos(anchor.line - 1, lineLength(cm, anchor.line - 1));
+@@ -2773,5 +2821,4 @@ export function initVim(CM) {
            }
          }
 -        text = cm.getRange(anchor, head);
-+        text = cm.getRange(yankAnchor, head);
          cm.replaceRange('', anchor, head);
          finalHead = anchor;
-         if (args.linewise) {
-@@ -3060,11 +3149,10 @@ export function initVim(CM) {
-       } else if (insertAt == 'bol') {
+@@ -3061,9 +3108,7 @@ export function initVim(CM) {
          head = new Pos(head.line, 0);
        } else if (insertAt == 'charAfter') {
 -        var newPosition = updateSelectionForSurrogateCharacters(cm, head, offsetCursor(head, 0, 1));
-+        var newPosition = updateSelectionForSurrogateCharacters(cm, head, offsetCursor(head, 0, 1), true);
-         head = newPosition.end;
+-        head = newPosition.end;
++        head = motions.moveByCharacters(cm, head, {forward: true, repeat: 1});
        } else if (insertAt == 'firstNonBlank') {
 -        var newPosition = updateSelectionForSurrogateCharacters(cm, head, motions.moveToFirstNonWhiteSpaceCharacter(cm, head));
 -        head = newPosition.end;
 +        head = motions.moveToFirstNonWhiteSpaceCharacter(cm, head);
        } else if (insertAt == 'startOfSelectedArea') {
          if (!vim.visualMode)
-             return;
-@@ -3126,6 +3214,7 @@ export function initVim(CM) {
-       selectForInsert(cm, head, height);
+@@ -3127,4 +3172,5 @@ export function initVim(CM) {
      },
      toggleVisualMode: function(cm, actionArgs, vim) {
 +      if (actionArgs.blockwise && cm.getOption('allowVisualBlock') === false) return;
        var repeat = actionArgs.repeat;
        var anchor = cm.getCursor();
-       var head;
-@@ -3161,12 +3250,12 @@ export function initVim(CM) {
-     },
+@@ -3162,10 +3208,10 @@ export function initVim(CM) {
      reselectLastSelection: function(cm, _actionArgs, vim) {
        var lastSelection = vim.lastSelection;
 +      var anchor = lastSelection ? lastSelection.anchorMark.find() : null;
@@ -369,78 +246,21 @@ index 3cafa6b..4ff68cb 100644
 -        var head = lastSelection.headMark.find();
          if (!anchor || !head) {
            // If the marks have been destroyed due to edits, do nothing.
-           return;
-@@ -3251,8 +3340,24 @@ export function initVim(CM) {
-       var register = vimGlobalState.registerController.getRegister(
-           actionArgs.registerName);
-       if (actionArgs.registerName === '+') {
--        navigator.clipboard.readText().then((value) => {
--          this.continuePaste(cm, actionArgs, vim, value, register);
-+        var pasteToken = cm.beginAsyncPaste ? cm.beginAsyncPaste() : null;
-+        (CM.readClipboard ? CM.readClipboard() : navigator.clipboard.readText()).then((value) => {
-+          if (cm.canFinishAsyncPaste && !cm.canFinishAsyncPaste(pasteToken)) return;
-+          cm.operation(() => {
-+            if (cm.curOp) cm.curOp.isVimOp = true;
-+            try {
-+              var regForPaste = register;
-+              var regText = register.toString();
-+              var encoded = CM.encodeClipboard ? CM.encodeClipboard(regText) : regText;
-+              if (value !== regText && value !== encoded) {
-+                regForPaste = new Register(value, false, false);
-+              }
-+              this.continuePaste(cm, actionArgs, vim, value, regForPaste);
-+            } finally {
-+              cm.pasting = null;
-+            }
-+          });
-+          if (cm.finishAsyncPaste) cm.finishAsyncPaste();
-         })
+@@ -3323,5 +3369,5 @@ export function initVim(CM) {
+         }
        } else {
-         var text = register.toString();
-@@ -3264,6 +3369,8 @@ export function initVim(CM) {
-       if (!text) {
-         return;
+-        cur.ch += actionArgs.after ? 1 : 0;
++        if (actionArgs.after) cur = motions.moveByCharacters(cm, cur, {forward: true, repeat: 1});
        }
-+      // Tells the editor which register text the next replacements insert.
-+      var registerText = text;
-       if (actionArgs.matchIndent) {
-         var tabSize = cm.getOption("tabSize");
-         // length that considers tabs and tabSize
-@@ -3300,6 +3407,7 @@ export function initVim(CM) {
-       }
-       var linewise = actionArgs.linewise == undefined ? register.linewise : actionArgs.linewise;
-       var blockwise = register.blockwise;
-+      cm.pasting = { text: registerText, register: actionArgs.registerName, linewise: !!linewise, after: !!actionArgs.after, repeat: actionArgs.repeat || 1, rich: register.rich };
-       var textLines = blockwise ? text.split('\n') : undefined;
-       if (textLines) {
-         if (linewise) {
-@@ -3333,6 +3441,7 @@ export function initVim(CM) {
-         var selectionStart = selectedArea[0];
-         var selectionEnd = selectedArea[1];
-         var selectedText = cm.getSelection();
-+        var selectedRich = CM.takeRichRegister ? CM.takeRichRegister(selectedText) : undefined;
-         var selections = cm.listSelections();
-         var emptyStrings = new Array(selections.length).join('1').split('1');
-         // save the curEnd marker before it get cleared due to cm.replaceRange.
-@@ -3340,7 +3449,7 @@ export function initVim(CM) {
-           lastSelectionCurEnd = vim.lastSelection.headMark.find();
+       var curPosFinal;
+@@ -3341,5 +3387,5 @@ export function initVim(CM) {
          }
          // push the previously selected text to unnamed register
 -        vimGlobalState.registerController.unnamedRegister.setText(selectedText);
-+        vimGlobalState.registerController.unnamedRegister.setText(selectedText, false, false, selectedRich);
++        vimGlobalState.registerController.pushText('"', 'delete', selectedText, vim.visualLine);
          if (blockwise) {
            // first delete the selected text
-           cm.replaceSelections(emptyStrings);
-@@ -3398,6 +3507,7 @@ export function initVim(CM) {
-           }
-         }
-       }
-+      cm.pasting = null;
-       if (vim.visualMode) {
-         exitVisualMode(cm, false);
-       }
-@@ -3451,15 +3561,10 @@ export function initVim(CM) {
-         curStart = cm.getCursor('start');
+@@ -3452,13 +3498,8 @@ export function initVim(CM) {
          curEnd = cm.getCursor('end');
        } else {
 -        var line = cm.getLine(curStart.line);
@@ -456,46 +276,31 @@ index 3cafa6b..4ff68cb 100644
 +      var newPositions = updateSelectionForSurrogateCharacters(cm, curStart, curEnd, true);
        curStart = newPositions.start;
        curEnd = newPositions.end;
-       if (replaceWith=='\n') {
-@@ -3576,8 +3681,7 @@ export function initVim(CM) {
-     var maxCh = text.length - 1 + Number(!!includeLineBreak);
+@@ -3489,5 +3530,5 @@ export function initVim(CM) {
+           exitVisualMode(cm, false);
+         } else {
+-          cm.setCursor(offsetCursor(curEnd, 0, -1));
++          cm.setCursor(offsetCursor(curStart, 0, replaceWithStr.length - 1));
+         }
+       }
+@@ -3577,6 +3618,5 @@ export function initVim(CM) {
      var ch = Math.min(Math.max(0, cur.ch), maxCh);
      // prevent cursor from entering surrogate pair
 -    var charCode = text.charCodeAt(ch);
 -    if (0xDC00 <= charCode && charCode <= 0xDFFF) {
-+    if (isLowSurrogatePair(text, ch)) {
++    if (CM.splitsSurrogatePair(text, ch)) {
        var direction = 1;
        if (oldCur && oldCur.line == line && oldCur.ch > ch) {
-         direction = -1;
-@@ -3623,18 +3727,23 @@ export function initVim(CM) {
-     var match, partial = [], full = [];
+@@ -3624,5 +3664,7 @@ export function initVim(CM) {
      // if currently expanded key comes from a noremap, searcg only in default keys
      var startIndex = noremap ? keyMap.length - defaultKeymapLength : 0;
-+    // User mappings sit ahead of the defaults.
-+    var userEnd = keyMap.length - defaultKeymapLength;
-+    var userPartial = false, userFull = false;
-     for (var i = startIndex; i < keyMap.length; i++) {
+-    for (var i = startIndex; i < keyMap.length; i++) {
++    // A held built-in (e.g. i) can only be extended by a user mapping, not i<register>.
++    var endIndex = inputState.heldKeyCount && !noremap ? keyMap.length - defaultKeymapLength : keyMap.length;
++    for (var i = startIndex; i < endIndex; i++) {
        var command = keyMap[i];
        if (context == 'insert' && command.context != 'insert' ||
-           (command.context && command.context != context) ||
-           inputState.operator && command.type == 'action' ||
-           !(match = commandMatch(keys, command.keys))) { continue; }
--      if (match == 'partial') { partial.push(command); }
--      if (match == 'full') { full.push(command); }
-+      if (match == 'partial') { partial.push(command); if (i < userEnd) userPartial = true; }
-+      if (match == 'full') { full.push(command); if (i < userEnd) userFull = true; }
-     }
-     return {
-       partial: partial,
--      full: full
-+      full: full,
-+      userPartial: userPartial,
-+      userFull: userFull
-     };
-   }
-   /** @arg {string} pressed  @arg {string} mapped  @return {'full'|'partial'|false}*/
-@@ -3829,6 +3938,10 @@ export function initVim(CM) {
-       head = cm.posFromIndex(cm.indexFromPos(anchor) + vim.lastPastedText.length);
+@@ -3830,4 +3872,8 @@ export function initVim(CM) {
        vim.lastPastedText = undefined;
      }
 +    if (vim.lastSelection) {
@@ -504,9 +309,7 @@ index 3cafa6b..4ff68cb 100644
 +    }
      vim.lastSelection = {'anchorMark': cm.setBookmark(anchor),
                            'headMark': cm.setBookmark(head),
-                           'anchor': copyCursor(anchor),
-@@ -5895,7 +6008,8 @@ export function initVim(CM) {
-       } else {
+@@ -5896,5 +5942,6 @@ export function initVim(CM) {
          // Key to Ex or key to key mapping
          var keys = lhs;
 -        for (var i = 0; i < defaultKeymap.length; i++) {
@@ -514,4 +317,3 @@ index 3cafa6b..4ff68cb 100644
 +        for (var i = 0; i < userEnd; i++) {
            if (keys == defaultKeymap[i].keys
                && defaultKeymap[i].context === ctx) {
-             defaultKeymap.splice(i, 1);
