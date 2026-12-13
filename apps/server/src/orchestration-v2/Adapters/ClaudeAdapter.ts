@@ -94,6 +94,7 @@ import {
   type SDKPermissionDeniedMessage,
   type SDKRateLimitInfo,
   type SDKResultMessage,
+  type SDKTaskNotificationMessage,
   type SDKUserMessage,
   type SessionCronSummary,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -5261,6 +5262,8 @@ const CLAUDE_AGENT_ID_TRAILER =
   /(?:^|\n)agentId: ([\w-]+) \(use SendMessage with to: '\1'[^\n]*\)\s*$/;
 
 function claudeSubagentResultText(output: ClaudeNativeToolOutput): string {
+  const handback = decodeClaudeAgentResultHandback(claudeNativeToolOutputValue(output));
+  if (Option.isSome(handback)) return claudeHandbackReportText(handback.value.handbackReport);
   const unwrapped = claudeSubagentRawResultText(output)
     .replace(CLAUDE_TOOLS_USED_NOTE, "")
     .replace(CLAUDE_USAGE_TRAILER, "")
@@ -5360,14 +5363,11 @@ function claudeSettledSubagentToolUseIds(messages: ReadonlyArray<SDKMessage>): R
 function claudeWakeBufferDetail(messages: ReadonlyArray<SDKMessage>): string | null {
   return (
     messages
-      .flatMap((entry) =>
-        entry.type === "system" &&
-        entry.subtype === "task_notification" &&
-        typeof entry.summary === "string" &&
-        entry.summary.length > 0
-          ? [entry.summary]
-          : [],
-      )
+      .flatMap((entry) => {
+        if (entry.type !== "system" || entry.subtype !== "task_notification") return [];
+        const text = claudeTaskNotificationText(entry);
+        return text === undefined || text.length === 0 ? [] : [text];
+      })
       .at(-1) ?? null
   );
 }
@@ -7057,12 +7057,39 @@ const CLAUDE_BOOKKEEPING_TOOL_NAMES = new Set([
   "SendUserMessage",
   `mcp__t3-code__${SEND_TO_USER_TOOL_NAME}`,
 ]);
+
+// When a subagent hands back through SubagentHandback, Claude Code's summary and Agent result only
+// point at the report; the report itself is in `handback_report` / `handbackReport`, shown with
+// its warning above it.
+const ClaudeHandbackReport = Schema.Struct({
+  text: Schema.NonEmptyString,
+  warning: Schema.optional(Schema.String),
+});
+const decodeClaudeNotificationHandback = Schema.decodeUnknownOption(
+  Schema.Struct({ handback_report: ClaudeHandbackReport }),
+);
+const decodeClaudeAgentResultHandback = Schema.decodeUnknownOption(
+  Schema.Struct({ handbackReport: ClaudeHandbackReport }),
+);
+
+function claudeHandbackReportText(report: typeof ClaudeHandbackReport.Type): string {
+  return report.warning === undefined ? report.text : `${report.warning}\n\n${report.text}`;
+}
+
+function claudeTaskNotificationText(message: SDKTaskNotificationMessage): string | undefined {
+  return Option.match(decodeClaudeNotificationHandback(message), {
+    onNone: () => message.summary,
+    onSome: ({ handback_report }) => claudeHandbackReportText(handback_report),
+  });
+}
+
 // A forked skill's or stopped agent's notification summary only repeats its title.
 function claudeNotificationResult(
-  summary: string | undefined,
+  message: SDKTaskNotificationMessage,
   title: string | null | undefined,
 ): string | undefined {
-  return summary === title ? undefined : summary;
+  const text = claudeTaskNotificationText(message);
+  return text === title ? undefined : text;
 }
 
 // A background fork's Skill result only acknowledges the launch; its notification settles it.
@@ -12694,7 +12721,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? {}
                 : {
                     workflowFrame: completion,
-                    result: claudeNotificationResult(completion.summary, subagent.task.title),
+                    result: claudeNotificationResult(completion, subagent.task.title),
                   }),
               processExited: true,
               onlyIfRunningInRun: subagent.task.runId,
@@ -12973,10 +13000,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return;
           }
+          const notificationText = isNotification ? claudeTaskNotificationText(message) : undefined;
           const notificationSummary =
-            isNotification && typeof message.summary === "string" && message.summary.length > 0
-              ? message.summary
-              : null;
+            notificationText !== undefined && notificationText.length > 0 ? notificationText : null;
           if (isPendingTaskNotification) {
             yield* recordWakeReport(
               wakeInput.nativeThreadId,
@@ -13871,7 +13897,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ...(message.tool_use_id === undefined ? {} : { toolUseId: message.tool_use_id }),
                   workflowFrame: message,
                   nativeOutcome: message,
-                  result: claudeNotificationResult(message.summary, registered.task.title),
+                  result: claudeNotificationResult(message, registered.task.title),
                   status: claudeTaskOutcome(message.status),
                   onlyIfRunningInRun: registered.task.runId,
                 });
@@ -15123,7 +15149,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
               const result = forkedSkillToolUseIdsByTaskId.delete(message.task_id)
                 ? (registered?.lastAssistantText ?? undefined)
-                : claudeNotificationResult(message.summary, registered?.task.title);
+                : claudeNotificationResult(message, registered?.task.title);
               yield* updateClaudeSubagentNode({
                 context,
                 taskId: message.task_id,
