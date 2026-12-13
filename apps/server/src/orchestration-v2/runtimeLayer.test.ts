@@ -5131,6 +5131,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "workflow-step",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5278,6 +5279,35 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
+      if (scenario === "workflow-step") {
+        const current = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("recovery:lineage:workflow-step"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...current, lineage: { ...current.lineage, workflowStep: true } },
+            },
+          ],
+        });
+        yield* orchestrator.autoArmLimitRecovery(automaticArm);
+        assert.isTrue(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery == null,
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("recovery:explicit:workflow-step"),
+          threadId,
+          limitRecovery: automaticArm.limitRecovery,
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.requestedBy,
+          "explicit",
+        );
+        return;
+      }
       yield* orchestrator.autoArmLimitRecovery(automaticArm);
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
