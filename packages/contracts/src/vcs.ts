@@ -274,7 +274,22 @@ export class VcsCheckpointStorageError extends Schema.TaggedError<VcsCheckpointS
   }
 }
 
+export class VcsCheckpointSizeLimitError extends Schema.TaggedError<VcsCheckpointSizeLimitError>()(
+  "VcsCheckpointSizeLimitError",
+  {
+    operation: Schema.String,
+    cwd: Schema.String,
+    limit: Schema.Number,
+    observed: Schema.Number,
+  },
+) {
+  override get message(): string {
+    return `Skipped checkpoint capture: it would add ${this.observed} bytes of new data, over the limit of ${this.limit} bytes. Add large build or cache directories to .gitignore or .git/info/exclude.`;
+  }
+}
+
 export const VcsError = Schema.Union([
+  VcsCheckpointSizeLimitError,
   VcsCheckpointStorageError,
   VcsProcessSpawnError,
   VcsProcessExitError,
