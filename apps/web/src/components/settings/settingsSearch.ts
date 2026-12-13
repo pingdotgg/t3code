@@ -457,6 +457,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["file reference preview peek click shift open panel"],
   },
   {
+    id: "fork-thread-motion",
+    title: msg("Thread animations"),
+    to: "/settings/fork",
+    searchTerms: ["sidebar hover stagger motion chat thread switching"],
+  },
+  {
+    id: "fork-thread-duration",
+    title: msg("Thread animation duration"),
+    to: "/settings/fork",
+    searchTerms: ["animation speed override timer appearance panel timing"],
+  },
+  {
     id: "fork-type-to-cite",
     title: msg("Type to cite"),
     to: "/settings/fork",

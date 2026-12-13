@@ -1,0 +1,34 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-thread-motion] [data-thread-item] {
+    & [data-sidebar-row] {
+      transition-property: background-color, opacity;
+      transition-duration: min(150ms, var(--thread-motion-duration));
+    }
+    & [data-thread-title],
+    & [data-thread-status-icon] {
+      transition-property: translate, scale, opacity;
+      transition-duration: min(180ms, var(--thread-motion-duration));
+      transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    &:is(:hover, :has([data-sidebar-row]:focus-visible)) {
+      & [data-thread-title] {
+        translate: 2px 0;
+      }
+      & [data-thread-status-icon] {
+        scale: 1.25;
+      }
+    }
+    & [data-sidebar-row][aria-current]:not([aria-current="false"]) {
+      animation: thread-select var(--thread-motion-duration) cubic-bezier(0.22, 0.96, 0.32, 1.12);
+    }
+  }
+}
+
+@keyframes thread-select {
+  from {
+    scale: 0.97;
+  }
+  to {
+    scale: 1;
+  }
+}

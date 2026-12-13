@@ -1,3 +1,5 @@
+import { useThreadMotion } from "../lib/forkThreadMotion";
+import "../lib/forkThreadMotion.css";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -468,7 +470,9 @@ export function AppSidebarLayout({
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;
+  const { effective: threadDuration } = useThreadMotion();
   const sidebarProviderStyle = {
+    "--thread-motion-duration": `${threadDuration}ms`,
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
@@ -477,6 +481,7 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
+        data-thread-motion={threadDuration > 0 ? "" : undefined}
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         displayModes

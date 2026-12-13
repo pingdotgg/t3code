@@ -59,6 +59,12 @@
     ["providers"],
     ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
+  "59d4e2c2515ffd4f": "Animations des fils",
+  "48ff2c2149229270": "Dans Chat, activez les animations des fils et réglez leur durée indépendamment du réglage Apparence.",
+  "8b778f9ac61acc9b": "Durée des animations des fils",
+  "a38f9bc388f72e7d": "Anime les fils au survol dans la barre latérale et affiche les messages un à un à l’ouverture. Désactivé par défaut.",
+  "28843aa7487cf92b": "Suit le réglage Apparence. Déplacez le curseur pour régler la durée des fils. Zéro désactive les animations.",
+  "e5250fd67bb516ef": "Durée personnalisée. Réinitialisez pour suivre le réglage Apparence.",
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
   "6df173423afc9e8e": "Avant l’expiration du cache (bêta)",

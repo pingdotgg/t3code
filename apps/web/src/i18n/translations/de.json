@@ -59,6 +59,12 @@
     ["providers"],
     " arbeitet. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
   ],
+  "59d4e2c2515ffd4f": "Thread-Animationen",
+  "48ff2c2149229270": "Aktiviere unter „Chat“ die Thread-Animationen und passe ihre Dauer unabhängig von „Darstellung“ an.",
+  "8b778f9ac61acc9b": "Dauer der Thread-Animationen",
+  "a38f9bc388f72e7d": "Animiere Threads beim Überfahren in der Seitenleiste und blende Nachrichten beim Öffnen nacheinander ein. Standardmäßig aus.",
+  "28843aa7487cf92b": "Folgt „Darstellung“. Mit dem Regler legst du eine eigene Dauer für Threads fest. Null deaktiviert die Animationen.",
+  "e5250fd67bb516ef": "Eigene Dauer. Zum Übernehmen der Einstellung unter „Darstellung“ zurücksetzen.",
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
   "6df173423afc9e8e": "Bevor der Cache abläuft (Beta)",

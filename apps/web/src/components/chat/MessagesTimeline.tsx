@@ -1,3 +1,4 @@
+import { useThreadEntrance } from "../../lib/forkThreadMotion";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -875,6 +876,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [timelineViewportElement, setTimelineViewportElement] = useState<HTMLDivElement | null>(
     null,
   );
+  useThreadEntrance(timelineViewportElement, listIdentityKey, !restoringThreadPosition);
   const {
     target: readyCitationRequest,
     positioning: citationPositioning,

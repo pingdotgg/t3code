@@ -46,6 +46,12 @@
     ["providers"],
     ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
+  "59d4e2c2515ffd4f": "Thread animations",
+  "48ff2c2149229270": "In Chat, enable thread animations and adjust their duration independently of Appearance.",
+  "8b778f9ac61acc9b": "Thread animation duration",
+  "a38f9bc388f72e7d": "Animate sidebar hovers and reveal messages in sequence when opening a thread. Off by default.",
+  "28843aa7487cf92b": "Follows Appearance. Move the slider to override it for threads. Zero disables motion.",
+  "e5250fd67bb516ef": "Custom timing. Reset to follow Appearance.",
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",

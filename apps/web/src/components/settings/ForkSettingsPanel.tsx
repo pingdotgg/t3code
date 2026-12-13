@@ -10,6 +10,7 @@ import {
   useForkReleaseStatus,
   type ForkUpdateAction,
 } from "../../lib/forkRelease";
+import { ThreadMotionSettings } from "./ThreadMotionSettings";
 import { PeekFilesByDefaultSetting } from "./PeekFilesByDefaultSetting";
 import { useTypeToCite } from "../../lib/forkTypeToCite";
 import { ensureLocalApi } from "../../localApi";
@@ -32,6 +33,12 @@ import { YosiGroupImportSetting } from "./YosiGroupImportSetting";
 const FORK_REPOSITORY_URL = "https://github.com/Dylan-Grinboju/t3code";
 
 const FORK_FEATURES = [
+  {
+    title: msg("Thread animations"),
+    description: msg(
+      "In Chat, enable thread animations and adjust their duration independently of Appearance.",
+    ),
+  },
   {
     title: msg("Panel animations"),
     description: msg(
@@ -358,6 +365,7 @@ export function ForkSettingsPanel() {
         <PanelTabSettings />
       </SettingsSection>
       <SettingsSection id="fork-chat" title={gt`Chat`}>
+        <ThreadMotionSettings />
         <TypeToCiteSetting />
         <PeekFilesByDefaultSetting />
       </SettingsSection>
