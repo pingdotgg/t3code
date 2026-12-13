@@ -109,3 +109,14 @@ it("preserves custom threadContextMenuLayout in the mobile backup and rejects in
     decodeMobileTransferPreferences({ threadContextMenuLayout: { quick: [123] } }),
   ).toThrow();
 });
+
+it("preserves notificationsOnlyWhenNeeded in the mobile backup and omits it from shared client settings", () => {
+  const preferences = { notificationsOnlyWhenNeeded: true };
+  expect(decodeMobileTransferPreferences(exportMobileTransferPreferences(preferences))).toEqual(
+    preferences,
+  );
+  expect(() => decodeMobileTransferPreferences({ notificationsOnlyWhenNeeded: "true" })).toThrow();
+  expect(mobileClientSettingsForExport(preferences)).not.toHaveProperty(
+    "notificationsOnlyWhenNeeded",
+  );
+});
