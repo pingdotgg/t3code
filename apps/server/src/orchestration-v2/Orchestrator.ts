@@ -180,7 +180,12 @@ import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { EventSinkV2, LaunchDraftChangedError, isLaunchDraftChangedError } from "./EventSink.ts";
+import {
+  EventSinkV2,
+  type LaunchDraft,
+  LaunchDraftChangedError,
+  isLaunchDraftChangedError,
+} from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -6696,6 +6701,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
+    return thread;
   });
 
   const dispatchProviderSessionDetach = Effect.fn("orchestrationV2.dispatch.providerSessionDetach")(
@@ -17991,6 +17997,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
       readonly effects: ReadonlyArray<PendingOrchestrationEffectV2>;
+      readonly expectedDraft?: LaunchDraft;
       readonly cancelUnsettledEffects?: {
         readonly threadIds?: ReadonlyArray<ThreadId>;
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -18008,6 +18015,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
     const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+    let expectedDraft: LaunchDraft | undefined;
     let cancelUnsettledEffects:
       | {
           readonly threadIds?: ReadonlyArray<ThreadId>;
@@ -18289,7 +18297,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const thread = yield* refuseNativeSubagentMessage(command);
           yield* refuseMovedThread(command, thread.handoff);
         }
-        yield* dispatchThreadMutation(command, events, effects);
+        const original = yield* dispatchThreadMutation(command, events, effects);
+        if (command.expectedEmpty === true) expectedDraft = original;
         if (continuation !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
@@ -18318,6 +18327,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
+        if (command.requireEmptyThreadInProject !== undefined) {
+          expectedDraft = {
+            projectId: command.requireEmptyThreadInProject,
+            worktreePath: thread.worktreePath,
+            branch: thread.branch,
+          };
+        }
         const guestSend =
           command.guestMessageId === undefined
             ? undefined
@@ -18626,6 +18642,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return {
       events: yield* Ref.get(events),
       effects: yield* Ref.get(effects),
+      ...(expectedDraft === undefined ? {} : { expectedDraft }),
       ...(cancelUnsettledEffects === undefined ? {} : { cancelUnsettledEffects }),
       ...(updateDelegatedCompletionOnlyRunId === undefined
         ? {}
@@ -18914,9 +18931,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         launchResult: launchResultFor(command, plan.events),
-        ...(command.type === "message.dispatch" && command.requireEmptyThreadInProject !== undefined
-          ? { requireEmptyThreadInProject: command.requireEmptyThreadInProject }
-          : {}),
+        ...(plan.expectedDraft === undefined ? {} : { expectedDraft: plan.expectedDraft }),
         acceptedAt,
         events:
           cancelledTask === undefined

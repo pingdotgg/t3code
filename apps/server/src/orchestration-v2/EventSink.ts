@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -46,12 +47,14 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
+export type LaunchDraft = Pick<OrchestrationV2AppThread, "projectId" | "worktreePath" | "branch">;
+
 export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
   "LaunchDraftChangedError",
   { threadId: ThreadId, reason: Schema.Literals(["invalid-draft", "preparing"]) },
 ) {
   override get message(): string {
-    if (this.reason === "preparing") return "This thread is still preparing its worktree.";
+    if (this.reason === "preparing") return "Retry the prompt after workspace setup finishes.";
     return "The first prompt requires an empty active thread in the target project.";
   }
 }
@@ -238,7 +241,7 @@ export interface EventSinkV2Shape {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
-    readonly requireEmptyThreadInProject?: ProjectId;
+    readonly expectedDraft?: LaunchDraft;
     readonly launchResult?: CommandReceiptStore.CommandReceiptV2["launchResult"];
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -1107,21 +1110,19 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
-          // Existing commands replay above. Serialize first prompts and draft claims
-          // with other servers' setup, including the gap before an owner takes it.
-          if (
-            input.requireEmptyThreadInProject !== undefined ||
-            (input.commandType === "thread.metadata.update" && input.launchResult !== undefined)
-          ) {
+          // Existing commands replay above. Another server may still be setting up
+          // this draft, or have finished and changed the checkout since planning.
+          if (input.expectedDraft !== undefined) {
             const [draft] = yield* sql<{ readonly preparing: number }>`
-              SELECT EXISTS (
-                SELECT 1 FROM orchestration_command_receipts
-                WHERE aggregate_kind = 'thread' AND aggregate_id = ${input.threadId}
-                  AND json_type(NULLIF(launch_result, ''), '$.setupOwner') IS NOT NULL
-              ) AS preparing
+              SELECT json_extract(payload_json, '$.worktreePath') IS NOT ${input.expectedDraft.worktreePath}
+                OR json_extract(payload_json, '$.branch') IS NOT ${input.expectedDraft.branch}
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_command_receipts
+                  WHERE aggregate_kind = 'thread' AND aggregate_id = ${input.threadId}
+                    AND json_type(NULLIF(launch_result, ''), '$.setupOwner') IS NOT NULL
+                ) AS preparing
               FROM orchestration_v2_projection_threads
-              WHERE thread_id = ${input.threadId}
-                ${input.requireEmptyThreadInProject === undefined ? sql`` : sql`AND project_id = ${input.requireEmptyThreadInProject}`}
+              WHERE thread_id = ${input.threadId} AND project_id = ${input.expectedDraft.projectId}
                 AND archived_at IS NULL AND deleted_at IS NULL
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${input.threadId}
