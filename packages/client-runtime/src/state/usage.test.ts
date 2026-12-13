@@ -10,8 +10,12 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import type {
+  EnvironmentConnectionPhase,
+  EnvironmentPresentation,
+} from "../connection/presentation.ts";
+import type { EnvironmentPresentationWithProviders } from "./presentation.ts";
+import { refreshUsage, refreshUsageLimits, selectEnvironmentsForUsageLimits } from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -154,5 +158,23 @@ describe("limits refresh cooldown", () => {
     expect(await joined).toBe("new limits");
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
+  });
+});
+
+describe("usage limits environments", () => {
+  const host = (phase: EnvironmentConnectionPhase) =>
+    ({ connection: { phase } }) as unknown as EnvironmentPresentationWithProviders;
+  const live = EnvironmentId.make("live");
+  const offline = EnvironmentId.make("offline");
+
+  it("pools only connected environments and falls back to saved readings when none are", () => {
+    const presentations = new Map([
+      [live, host("connected")],
+      [offline, host("offline")],
+    ]);
+    expect([...selectEnvironmentsForUsageLimits(presentations).keys()]).toEqual([live]);
+    expect([...selectEnvironmentsForUsageLimits(presentations, new Set([offline])).keys()]).toEqual(
+      [offline],
+    );
   });
 });

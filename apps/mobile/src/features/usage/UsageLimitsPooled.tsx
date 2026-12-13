@@ -731,7 +731,10 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const now = useNowMinuteMs();
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
-  const selected = selectEnvironmentsForUsageLimits(presentations, selectedIds);
+  const selected =
+    selectedIds === null
+      ? presentations
+      : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)
