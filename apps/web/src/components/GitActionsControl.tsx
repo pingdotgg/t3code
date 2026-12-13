@@ -1477,7 +1477,7 @@ function CheckoutGitActionsControl({
     }
     const target = joinDiffFilePath(workingTreeRoot, filePath);
     void (async () => {
-      const result = await openInPreferredEditor(target);
+      const result = await openInPreferredEditor(target, { exactPath: true });
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
         return;
       }
@@ -2028,6 +2028,7 @@ function CheckoutGitActionsControl({
                 <T>Commit message (optional)</T>
               </p>
               <Textarea
+                dir="auto"
                 value={dialogCommitMessage}
                 onChange={(event) => setDialogCommitMessage(event.target.value)}
                 placeholder={gt`Leave empty to auto-generate`}

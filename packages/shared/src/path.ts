@@ -65,6 +65,15 @@ export function normalizeProjectPathForComparison(value: string): string {
   return normalized;
 }
 
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
+export function isSameOrInsideProjectPath(root: string, target: string): boolean {
+  const rootKey = normalizeProjectPathForComparison(root);
+  const targetKey = normalizeProjectPathForComparison(target);
+  if (targetKey === rootKey) return true;
+  const separator = isWindowsAbsolutePath(rootKey) ? "\\" : "/";
+  return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
+}
+
 export function normalizeFileMetadataPath(value: string): string {
   const trimmed = value.trim();
   return isWindowsDrivePath(trimmed) || isUncPath(trimmed)

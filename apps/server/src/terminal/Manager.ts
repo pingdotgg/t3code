@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto digest is effectful; a sync hash keeps historyPath a plain function.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps historyPath a plain function.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- an aborted executable probe must not wait for the child to exit a stalled mount.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- an aborted executable probe must not wait for the child to exit a stalled mount.
 import * as NodeChildProcess from "node:child_process";
 
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
@@ -1992,6 +1992,10 @@ function createTerminalSpawnEnv(
     }
   }
   spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;
+  // launchd starts the background service with no locale; shells in the C locale mismeasure non-ASCII prompts.
+  if (platform === "darwin" && !spawnEnv.LC_ALL && !spawnEnv.LC_CTYPE && !spawnEnv.LANG) {
+    spawnEnv.LC_CTYPE = "en_US.UTF-8";
+  }
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
   }
@@ -2006,7 +2010,10 @@ function createTerminalSpawnEnv(
   if (!fishFeatures?.includes("query-term")) {
     spawnEnv[fishFeaturesKey] = fishFeatures ? `${fishFeatures},no-query-term` : "no-query-term";
   }
-  return stripAppImageRuntimeEnv(spawnEnv);
+  // node-pty writes every key it gets, so the keys the AppImage cleanup blanks are left out.
+  return Object.fromEntries(
+    Object.entries(stripAppImageRuntimeEnv(spawnEnv)).filter(([, value]) => value !== undefined),
+  );
 }
 
 interface LaunchEnvironmentUnset {
@@ -2843,6 +2850,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
   const closedHistories = new WeakSet<BoundedTerminalHistory>();
+  const liveHistories = new WeakMap<BoundedTerminalHistory, Deferred.Deferred<void>>();
+  const finishOutput = (history: BoundedTerminalHistory) => {
+    const stopped = liveHistories.get(history);
+    if (!stopped) return;
+    liveHistories.delete(history);
+    Deferred.doneUnsafe(stopped, Effect.void);
+  };
   // Flushes run outside the worker's dispatcher; writes stay one at a time, as when it ran them
   // all. Distinct terminal ids can also share a file on case-insensitive filesystems.
   const historyWrites = yield* Semaphore.make(1);
@@ -2864,8 +2878,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (closedHistories.has(request.history)) {
         return;
       }
-      if (!request.immediate) {
-        yield* Effect.sleep(DEFAULT_PERSIST_DEBOUNCE_MS);
+      // Waiting for more output after the PTY stops holds evicted histories in
+      // the queue and stalls close or reopen for the full debounce interval.
+      const stopped = liveHistories.get(request.history);
+      if (!request.immediate && stopped) {
+        yield* Deferred.await(stopped).pipe(Effect.timeoutOption(DEFAULT_PERSIST_DEBOUNCE_MS));
       }
       if (closedHistories.has(request.history)) {
         return;
@@ -3249,6 +3266,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cleanupProcessHandles(session);
         session.process = null;
         releasePaste(process);
+        finishOutput(session.history);
         session.pid = null;
         session.hasRunningSubprocess = false;
         session.pendingSubprocessCheckInputCount = null;
@@ -3325,6 +3343,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       cleanupProcessHandles(session);
       session.process = null;
       releasePaste(process);
+      finishOutput(session.history);
       session.pid = null;
       session.hasRunningSubprocess = false;
       session.pendingSubprocessCheckInputCount = null;
@@ -3567,6 +3586,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             session.shell = spawnResult.shell;
             session.pid = processPid;
             session.status = "running";
+            liveHistories.set(session.history, Deferred.makeUnsafe<void>());
             // A fresh shell counts as busy until post-startup subprocess polls settle.
             session.pendingSubprocessCheckInputCount = session.inputCount;
             session.pendingSubprocessCheckSnapshots = 0;
@@ -3664,7 +3684,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   ) {
     const key = toSessionKey(threadId, terminalId);
     const session = yield* getSession(threadId, terminalId);
-    const closedEventSequence = Option.isSome(session) ? session.value.eventSequence + 1 : 0;
 
     if (Option.isSome(session)) {
       yield* stopProcess(session.value);
@@ -3674,7 +3693,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     yield* flushPersist(threadId, terminalId);
 
-    const removed = yield* modifyManagerState((state) => {
+    // Stamped at removal: output drained while the process stopped has taken earlier sequences.
+    const closedEventSequence = yield* modifyManagerState((state) => {
       closedSessionKeys.add(key);
       const current = state.sessions.get(key);
       if (current !== undefined) {
@@ -3684,20 +3704,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         closedHistories.add(session.value.history);
       }
       if (current === undefined) {
-        return [false, state] as const;
+        return [Option.none<number>(), state] as const;
       }
+      const eventStamp = advanceEventSequence(current);
       const sessions = new Map(state.sessions);
       sessions.delete(key);
       enqueueMetadataChange({ type: "removed", threadId, terminalId });
-      return [true, { ...state, sessions }] as const;
+      return [Option.some(eventStamp.sequence), { ...state, sessions }] as const;
     });
 
-    if (removed) {
+    if (Option.isSome(closedEventSequence)) {
       yield* publishEvent({
         type: "closed",
         threadId,
         terminalId,
-        sequence: closedEventSequence,
+        sequence: closedEventSequence.value,
       });
     }
 

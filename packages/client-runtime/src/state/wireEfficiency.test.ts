@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes optional benchmark reports and JSON artifacts in Node.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes optional benchmark reports and JSON artifacts in Node.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -222,7 +222,7 @@ function formatClientWireReportMarkdown(result: ClientWireEfficiencyResult): str
 
 function emitClientWireReport(result: ClientWireEfficiencyResult): void {
   const markdown = formatClientWireReportMarkdown(result);
-  // @effect-diagnostics-next-line globalConsole:off - Benchmark output prints directly to test stdout.
+  // oxlint-disable-next-line effecttsgo/global-console -- Benchmark output prints directly to test stdout.
   console.log(markdown);
 
   const reportPath = process.env[CLIENT_WIRE_REPORT_PATH_ENV];
