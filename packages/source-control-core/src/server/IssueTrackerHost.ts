@@ -48,6 +48,7 @@ export function asIssueTrackerAccount(
     return credential === undefined ? bound : credential(bound);
   };
   const {
+    getIssueSummaries,
     snapshotIssueRead,
     getIssueLink,
     create,
@@ -65,6 +66,7 @@ export function asIssueTrackerAccount(
     capabilities: api.capabilities,
     getViewer: (input) => as(api.getViewer(input)),
     listIssues: (input) => as(api.listIssues(input)),
+    getIssueSummaries: getIssueSummaries && ((input) => as(getIssueSummaries(input))),
     getIssue: (input) => as(api.getIssue(input)),
     snapshotIssueRead:
       snapshotIssueRead &&

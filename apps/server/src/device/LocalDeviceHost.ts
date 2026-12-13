@@ -146,10 +146,17 @@ const androidSdk = Effect.gen(function* () {
     path.join(home, "Library", "Android", "sdk"),
     path.join(home, "Android", "Sdk"),
   ];
+  // A stale ANDROID_HOME can name a partial SDK while a usable one sits elsewhere: prefer a
+  // complete SDK, then one with adb (enough for connected phones), then emulator alone.
+  let adbOnly: { root: string; adb: boolean; emulator: boolean } | undefined;
+  let emulatorOnly: typeof adbOnly;
   for (const root of candidates) {
     const sdk = yield* inspect(root);
-    if (sdk.adb || sdk.emulator) return sdk;
+    if (sdk.adb && sdk.emulator) return sdk;
+    if (sdk.adb) adbOnly ??= sdk;
+    else if (sdk.emulator) emulatorOnly ??= sdk;
   }
+  if (adbOnly) return adbOnly;
   // PATH entries can be slow to stat (network shares), so only consult them after the standard locations miss.
   const searchPath = environment.PATH ?? "";
   for (const directory of searchPath.split(":")) {
@@ -160,6 +167,7 @@ const androidSdk = Effect.gen(function* () {
     const sdk = yield* inspect(path.dirname(path.dirname(resolved)));
     if (sdk.adb || sdk.emulator) return sdk;
   }
+  if (emulatorOnly) return emulatorOnly;
   // No real SDK anywhere: report what the configured root is missing.
   if (explicit[0]) return yield* inspect(explicit[0]);
   return { root: null, adb: false, emulator: false };

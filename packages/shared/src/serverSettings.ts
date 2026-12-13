@@ -14,6 +14,8 @@ import {
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  type McpServerName,
+  type McpServerProjectOverride,
   type SettingsModelSelection as ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
@@ -601,6 +603,28 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
+export function setProjectMcpServer(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  name: McpServerName,
+  server: McpServerProjectOverride | null,
+): ServerSettings {
+  const entry = settings.projectSettingsOverrides[projectId];
+  if (server === null && !Object.hasOwn(entry?.mcpServers ?? {}, name)) return settings;
+  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
+  return {
+    ...settings,
+    projectSettingsOverrides: {
+      ...settings.projectSettingsOverrides,
+      [projectId]: {
+        ...entry,
+        mcpServers: server === null ? others : { ...others, [name]: server },
+      },
+    },
+  };
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -630,6 +654,8 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    removeProjectMcpServer,
+    setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -727,6 +753,7 @@ export function applyServerSettingsPatch(
   }
   const { promptSuggestionPreference: previousPreference, ...currentWithoutPreference } = current;
   const next = deepMerge(currentWithoutPreference, patchForMerge);
+  const disabled = next.disabledAgentMcpServers;
   const delegationProfiles = new Map(
     current.delegationProfiles.map((profile) => [profile.id, profile]),
   );
@@ -757,6 +784,13 @@ export function applyServerSettingsPatch(
   const nextWithReplacementsBase = {
     ...next,
     ...(nextPreference === undefined ? {} : { promptSuggestionPreference: nextPreference }),
+    disabledAgentMcpServers:
+      !setAgentMcpServerOff ||
+      disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off
+        ? disabled
+        : setAgentMcpServerOff.off
+          ? [...disabled, setAgentMcpServerOff.name]
+          : disabled.filter((name) => name !== setAgentMcpServerOff.name),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined
@@ -942,7 +976,7 @@ export function applyServerSettingsPatch(
   const resolvedBackgroundActivity = resolveBackgroundActivitySettings(
     normalizedBackgroundActivity,
   );
-  const nextWithReplacements = {
+  const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
@@ -955,6 +989,14 @@ export function applyServerSettingsPatch(
     ),
     delegationProfiles: [...delegationProfiles.values()],
   };
+  const nextWithReplacements = removeProjectMcpServer
+    ? setProjectMcpServer(
+        updated,
+        removeProjectMcpServer.projectId,
+        removeProjectMcpServer.name,
+        null,
+      )
+    : updated;
   if (!selectionPatch) {
     return nextWithReplacements;
   }

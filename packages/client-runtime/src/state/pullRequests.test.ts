@@ -1312,6 +1312,47 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
   }),
 );
 
+it.effect("shows a detail read's merge verdict in loaded list rows of the same branches", () =>
+  Effect.gen(function* () {
+    let detail: PullRequestListEntry = {
+      ...actionListEntry,
+      mergeability: "conflicting",
+      observedAt: 300,
+    };
+    const client = actionReplyClient({
+      [WS_METHODS.pullRequestsDetail]: () => Effect.sync(() => detail),
+      [WS_METHODS.pullRequestsList]: () =>
+        Effect.succeed({
+          entries: [{ ...actionListEntry, observedAt: 100 }],
+          viewers: {},
+          providers: [],
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        }),
+    });
+    const { atoms, registry } = yield* makeTestRuntime(client, undefined, false);
+    const list = atoms.list({ environmentId: TARGET.environmentId, input: { state: "open" } });
+    const detailAtom = atoms.detail({
+      environmentId: TARGET.environmentId,
+      input: actionReference,
+    });
+    registry.mount(list);
+    registry.mount(detailAtom);
+    yield* Effect.promise(() => executeAtomQuery(registry, list));
+    const mergeability = () =>
+      Option.getOrThrow(AsyncResult.value(registry.get(list))).entries[0]?.mergeability;
+
+    yield* Effect.promise(() => executeAtomQuery(registry, detailAtom));
+    expect(mergeability()).toBe("conflicting");
+
+    // A retargeted pull request's verdict is not this row's.
+    detail = { ...detail, baseBranch: "release", mergeability: "mergeable", observedAt: 400 };
+    yield* Effect.promise(() => executeAtomQuery(registry, detailAtom, { refresh: true }));
+    expect(mergeability()).toBe("conflicting");
+  }),
+);
+
 it.effect("keeps an action's reply when a refresh started before the action answers late", () =>
   Effect.gen(function* () {
     let state: "open" | "merged" = "open";
@@ -2169,7 +2210,9 @@ it.effect.each([
       const read = () =>
         Effect.sync(() => {
           reads++;
-          return before;
+          return action === "disable-auto-merge"
+            ? { ...before, mergeQueue: { position: 1, state: "queued" }, autoMergeMethod: "squash" }
+            : before;
         });
       const client = actionReplyClient({
         [WS_METHODS.pullRequestsDetail]: read,
@@ -2219,6 +2262,11 @@ it.effect.each([
         ...shown,
         updatedAt: "2026-10-27T10:00:00Z",
       });
+      if (action === "disable-auto-merge") {
+        const summary = Option.getOrThrow(AsyncResult.value(registry.get(readers[2]!)));
+        expect(summary).not.toHaveProperty("mergeQueue");
+        expect(summary).not.toHaveProperty("autoMergeMethod");
+      }
       // Only a reopen re-reads, for the branch data and permissions its reply lacks.
       expect(reads).toBe(action === "reopen" ? 1 : 0);
     }),

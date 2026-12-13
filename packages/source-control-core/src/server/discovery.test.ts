@@ -78,7 +78,12 @@ const refine = (
     process,
     cwd: "/repo",
     context,
-  }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path }));
+  }).pipe(
+    Effect.provideService(SpawnExecutableResolution, (command) =>
+      Promise.resolve(`${path}/${command}`),
+    ),
+    Effect.provideService(HostProcess.Environment, { PATH: path }),
+  );
 
 describe("refineUnknownRemoteProvider", () => {
   it.effect("probes a loopback remote so a locally forwarded GitLab is identified", () =>

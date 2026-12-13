@@ -24,6 +24,8 @@ const DISPOSABLE_IGNORED_DIRECTORY_PATTERN =
 const DISPOSABLE_IGNORED_FILE_PATTERN =
   /(^|\/)(?:[^/]+\.tsbuildinfo|\.DS_Store|\.eslintcache|\.oxlintcache|\.stylelintcache)$/;
 
+export type Gitlink = { readonly repository: string; readonly file: string };
+
 export const makeWorktreeFileInspection = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -68,6 +70,7 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
   // Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
   const hiddenTrackedChange = Effect.fn("StorageCleanup.hiddenTrackedChange")(function* (
     cwd: string,
+    gitlinks?: Gitlink[],
   ) {
     const inspect = (args: string[], stdin?: string) =>
       git.execute({
@@ -87,7 +90,7 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
     const hiddenTag = sparse.stdout.trim() === "true" ? /^[a-z]$/ : /^(?:S|[a-z])$/;
     const flagged: Array<{ readonly mode: string; readonly id: string; readonly file: string }> =
       [];
-    let overflow = false;
+    let overflow: string | null = null;
     yield* git.execute({
       operation: "StorageCleanup.hiddenTrackedChanges",
       cwd,
@@ -99,14 +102,26 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
         onStdoutLine: (line) =>
           Effect.sync(() => {
             const match = /^(\S) (\d+) ([0-9a-f]+) \d\t(.*)$/s.exec(line);
-            if (match === null || !hiddenTag.test(match[1]!) || match[2] === "160000") return;
+            if (match === null) return;
+            if (match[2] === "160000") {
+              if (!gitlinks) return;
+              const file = match[4]!;
+              if (gitlinks.length >= 10_000) overflow = "submodule inspection exceeded the limit";
+              else
+                gitlinks.push({
+                  repository: cwd,
+                  file: file.startsWith('"') ? unquoteGitPatchPath(file) : file,
+                });
+              return;
+            }
+            if (!hiddenTag.test(match[1]!)) return;
             if (flagged.length < 10_000)
               flagged.push({ mode: match[2]!, id: match[3]!, file: match[4]! });
-            else overflow = true;
+            else overflow = "hidden tracked files exceed the inspection limit";
           }),
       },
     });
-    if (overflow) return "hidden tracked files exceed the inspection limit";
+    if (overflow !== null) return overflow;
     const reason = (file: string) => `has uncommitted changes hidden from git status (${file})`;
     // Quoted names (control characters, quotes, backslashes) and names that are not valid UTF-8
     // decode to text that is not the path on disk.
@@ -163,6 +178,8 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
     rules: Pick<WorktreeCleanupRules, "worktreeKeepWhen">,
     /** Paths of checkouts inspected on their own; a gitlink there may differ only on disk. */
     nestedCheckouts: ReadonlySet<string> = new Set(),
+    /** Reuse the streamed index listing when submodule inspection follows. */
+    gitlinks?: Gitlink[],
   ) {
     const status = yield* git.execute({
       operation: "StorageCleanup.localChanges",
@@ -190,7 +207,10 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
-    const hidden = yield* hiddenTrackedChange(cwd);
+    const hidden = yield* hiddenTrackedChange(
+      cwd,
+      rules.worktreeKeepWhen === "tracked-changes" ? undefined : gitlinks,
+    );
     if (hidden !== null) return hidden;
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
     const file = yield* Effect.scoped(

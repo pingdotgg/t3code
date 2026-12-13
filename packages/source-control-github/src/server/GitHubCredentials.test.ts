@@ -4,10 +4,16 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import { DEFAULT_SERVER_SETTINGS, SecretProviderId, SecretProviderKind } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderId,
+  SecretProviderKind,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -34,9 +40,10 @@ function harness(
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
+  tokenTimesOut = false,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
-  const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
+  const answer: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
     Effect.sync(() => {
       calls.push(input.args);
       if (input.args[0] === "config") {
@@ -86,6 +93,19 @@ function harness(
         stderrTruncated: false,
       };
     });
+  const run: typeof answer = (input) =>
+    tokenTimesOut && input.args[0] === "auth"
+      ? Effect.sync(() => calls.push(input.args)).pipe(
+          Effect.andThen(
+            new VcsProcessTimeoutError({
+              operation: input.operation,
+              command: "gh",
+              cwd: "/",
+              timeoutMs: 10_000,
+            }),
+          ),
+        )
+      : answer(input);
   const layer = GitHubCredentials.layer.pipe(
     Layer.provideMerge(
       TestSourceControlHost.layer({
@@ -195,6 +215,23 @@ describe("GitHubCredentials", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("remembers a gh that timed out, so the next readers do not each wait on it", () => {
+    const { layer, calls } = harness({}, [], {}, "personal", true);
+    const tokenRuns = () => calls.filter((args) => args[0] === "auth").length;
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      for (let i = 0; i < 3; i++) {
+        const error = yield* Effect.flip(credentials.get("github.com"));
+        expect(error._tag).toBe("GitHubCliTimeoutError");
+      }
+      expect(tokenRuns()).toBe(1);
+
+      yield* TestClock.adjust("10 seconds");
+      yield* Effect.flip(credentials.get("github.com"));
+      expect(tokenRuns()).toBe(2);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("uses a token saved in Settings before GH_TOKEN and gh", () => {
     vi.stubEnv("GH_TOKEN", "env-token");

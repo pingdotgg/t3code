@@ -41,8 +41,8 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
 import {
+  withTurnStartLease,
   withTurnStartReservation,
-  withWorkspaceLease,
   withWorkspaceLeases,
 } from "../workspace/workspaceLease.ts";
 import {
@@ -3614,7 +3614,7 @@ export const layer: Layer.Layer<
                 path.resolve(cwd),
                 thread.worktreePath === null
                   ? startSettled
-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
+                  : withTurnStartLease(path.resolve(thread.worktreePath), startSettled),
               );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;

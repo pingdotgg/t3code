@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
 import {
   EnvironmentId,
@@ -16,6 +17,7 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { vi } from "vite-plus/test";
@@ -78,6 +80,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 });
 import { environmentProjects } from "./projects";
 import {
+  withObservedMergeability,
   newestPullRequestObservation,
   observedPullRequestSummary,
   observePullRequestChecks,
@@ -521,6 +524,77 @@ describe("pull request list answers across a reload", () => {
       projectLookup.mockRestore();
     }
   });
+
+  it.effect("held rows follow newer conflict verdicts for the same PR and branches", () =>
+    Effect.gen(function* () {
+      const row = { ...listEntry(42), mergeability: "unknown" as const, observedAt: 10 };
+      const read = (entry: PullRequestListEntry) =>
+        withObservedMergeability((atom) => registry.get(atom), local, entry);
+      const detail = answerHandlers.handlers!.detail!;
+      const target = { environmentId: local, input: row };
+      yield* detail(
+        target,
+        { ...openMergeRequest, ...row, observedAt: 20, mergeability: "conflicting" },
+        registry,
+      );
+      const conflicting = read(row);
+      expect(conflicting.mergeability).toBe("conflicting");
+      expect(read({ ...row, host: "other.example.com" }).mergeability).toBe("unknown");
+      expect(read({ ...row, baseBranch: "release" }).mergeability).toBe("unknown");
+      expect(read({ ...row, observedAt: 30 }).mergeability).toBe("unknown");
+      yield* detail(
+        target,
+        { ...openMergeRequest, ...row, observedAt: 40, mergeability: "mergeable" },
+        registry,
+      );
+      expect(read(conflicting).mergeability).toBe("mergeable");
+    }),
+  );
+
+  it.effect("uses arrival order for an Azure checkout row without server timestamps", () =>
+    Effect.gen(function* () {
+      const provider = SourceControlProviderKind.make("azure-devops");
+      const repository = "contoso/payments/_git/checkout";
+      const row = { ...listEntry(43), provider, host: "dev.azure.com", repository: "checkout" };
+      const projectLookup = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(
+        Atom.make({
+          ...project,
+          environmentId: local,
+          repositoryIdentity: {
+            provider,
+            canonicalKey: row.host + "/" + repository,
+            displayName: repository,
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://dev.azure.com/" + repository,
+            },
+          },
+        }),
+      );
+      const originalGet = sourceControlClients.get;
+      const clientLookup = vi.spyOn(sourceControlClients, "get").mockImplementation((kind) => ({
+        ...originalGet(kind),
+        ...(kind === provider ? { repositorySelector: () => "checkout" } : {}),
+      }));
+      try {
+        const handlers = answerHandlers.handlers!;
+        yield* handlers.list!({ environmentId: local, input }, answer([row], row.host), registry);
+        yield* TestClock.adjust("1 millis");
+        yield* handlers.detail!(
+          { environmentId: local, input: { ...row, repository } },
+          { ...openMergeRequest, ...row, repository, mergeability: "conflicting" },
+          registry,
+        );
+        expect(
+          withObservedMergeability((atom) => registry.get(atom), local, row).mergeability,
+        ).toBe("conflicting");
+      } finally {
+        clientLookup.mockRestore();
+        projectLookup.mockRestore();
+      }
+    }),
+  );
 
   it.effect("shares live observations between GitLab checkout and hosted references", () =>
     Effect.gen(function* () {

@@ -1361,7 +1361,7 @@ const make = Effect.gen(function* () {
                     });
                   if (options?.keepWhen === "tracked-changes")
                     yield* cleanUntrackedCheckout(resource.identity.checkoutRoot);
-                  yield* removeLinkedWorktree({
+                  const removeTree = removeLinkedWorktree({
                     stopWorktreeIndexRefresh: git.stopWorktreeIndexRefresh,
                     operation: "ManagedWorktrees.remove",
                     cwd: resource.identity.commonDir,
@@ -1379,6 +1379,16 @@ const make = Effect.gen(function* () {
                     Effect.provideService(FileSystem.FileSystem, fs),
                     Effect.provideService(Path.Path, path),
                     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  );
+                  yield* removeTree.pipe(
+                    Effect.catchIf(
+                      (firstError) => firstError.message.includes("failed to delete"),
+                      (firstError) =>
+                        Effect.tryPromise({
+                          try: () => makeTreeWritable(NodeFSP, resource.identity.checkoutRoot),
+                          catch: () => firstError,
+                        }).pipe(Effect.andThen(removeTree)),
+                    ),
                   );
                   if (checkedContext.registrationsComplete) {
                     const parent = path.dirname(resource.identity.checkoutRoot);

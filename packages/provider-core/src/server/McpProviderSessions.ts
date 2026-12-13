@@ -1,6 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type {
+  McpStartupFailure,
+  ProviderApprovalPushHooks,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { routineSpan } from "@t3tools/shared/routineSpan";
@@ -10,6 +15,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Option from "effect/Option";
+import type * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
 import { randomUuidV4 } from "./randomUuid.ts";
@@ -70,9 +78,22 @@ export const hashToolInput = (input: unknown): string => {
   return hashText(stableStringify(normalized));
 };
 
+type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
+
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
   {
+    readonly startupFailures: Effect.Effect<ReadonlyArray<StartupFailure>>;
+    readonly startupFailureChanges: Stream.Stream<ReadonlyArray<StartupFailure>>;
+    readonly reportStartup: (
+      threadId: ThreadId,
+      instanceId: ProviderInstanceId,
+      name: string,
+      failure: Pick<McpStartupFailure, "canDisable" | "signIn"> | null,
+    ) => Effect.Effect<void>;
+    readonly clearStartupFailures: (
+      matches: (failure: StartupFailure) => boolean,
+    ) => Effect.Effect<void>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
@@ -265,6 +286,7 @@ interface ThreadStoreState {
 }
 
 const make = Effect.gen(function* () {
+  const failures = yield* SubscriptionRef.make<ReadonlyArray<StartupFailure>>([]);
   const store = yield* Ref.make<ThreadStoreState>({
     sessions: new Map(),
     htmlRenders: new Map(),
@@ -291,6 +313,46 @@ const make = Effect.gen(function* () {
       return [taken, { ...current, approvalRequests }];
     });
   return McpProviderSessions.of({
+    startupFailures: SubscriptionRef.get(failures),
+    startupFailureChanges: SubscriptionRef.changes(failures),
+    reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
+      function* (threadId, instanceId, name, status) {
+        if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
+        const session = (yield* Ref.get(store)).sessions.get(threadId);
+        const supplied = session?.tools?.servers.some((server) => server.name === name);
+        const definedBy = !supplied
+          ? "agent"
+          : session?.mcpProject?.servers.has(name)
+            ? "project"
+            : "settings";
+        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        yield* SubscriptionRef.updateSome(failures, (current) => {
+          const index = current.findIndex(
+            (entry) =>
+              entry.instanceId === instanceId &&
+              entry.name === name &&
+              entry.definedBy === definedBy &&
+              entry.projectId === projectId,
+          );
+          if (status === null)
+            return index < 0 ? Option.none() : Option.some(current.toSpliced(index, 1));
+          const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
+          if (index < 0) return Option.some([...current, failure]);
+          const previous = current[index]!;
+          return previous.canDisable === failure.canDisable &&
+            previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
+            ? Option.none()
+            : Option.some(current.with(index, failure));
+        });
+      },
+    ),
+    clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
+      return SubscriptionRef.updateSome(failures, (current) =>
+        current.some(matches)
+          ? Option.some(current.filter((entry) => !matches(entry)))
+          : Option.none(),
+      );
+    }),
     set: Effect.fn("McpProviderSessions.set")(function (config) {
       return Ref.update(store, (current) => {
         const replaced =

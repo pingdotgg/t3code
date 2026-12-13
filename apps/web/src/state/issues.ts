@@ -35,20 +35,35 @@ const linkedIssueRef = ({ projectId, tracker, host, scope, key, url }: ThreadIss
   url,
 });
 
+function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) {
+  return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
+    if (!enabled) return null;
+    const capabilities = configs.get(environmentId)?.environment.capabilities;
+    if (capabilities?.issues !== true) return null;
+    return capabilities.gitLabIssueSummaries === true ? "summary" : "detail";
+  });
+}
+
+function linkedIssueQuery(
+  environmentId: EnvironmentId,
+  link: ThreadIssueLink,
+  mode: "summary" | "detail",
+  mountScope?: string,
+) {
+  const target = { environmentId, input: linkedIssueRef(link) };
+  return mode === "summary" && link.tracker === "gitlab"
+    ? issueEnvironment.summary(target, mountScope)
+    : issueEnvironment.detail(target, mountScope);
+}
+
 export function useLinkedIssueDetail(
   environmentId: EnvironmentId,
   link: ThreadIssueLink | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
-  const issuesSupported = useAtomValue(
-    environmentPresentations.serverConfigsAtom,
-    (configs) =>
-      link !== undefined && configs.get(environmentId)?.environment.capabilities.issues === true,
-  );
+  const mode = useLinkedIssueReadMode(environmentId, link !== undefined);
   return useEnvironmentQuery(
-    link && issuesSupported
-      ? issueEnvironment.detail({ environmentId, input: linkedIssueRef(link) }, mountScope)
-      : null,
+    link && mode ? linkedIssueQuery(environmentId, link, mode, mountScope) : null,
   ).data;
 }
 
@@ -64,15 +79,13 @@ export function useSidebarLinkedIssueState(
     capabilities?.issues === true
       ? links?.filter((link) => canOpenLinkedIssue(link, capabilities))
       : undefined;
+  const mode = capabilities?.gitLabIssueSummaries === true ? "summary" : "detail";
   const aggregate = internal?.length
     ? Atom.make((get): IssueState | null => {
         const states = internal.map(
           (link) =>
-            selectEnvironmentQueryData(
-              get(
-                issueEnvironment.detail({ environmentId, input: linkedIssueRef(link) }, "sidebar"),
-              ),
-            )?.state,
+            selectEnvironmentQueryData(get(linkedIssueQuery(environmentId, link, mode, "sidebar")))
+              ?.state,
         );
         const open = states.find((state) => state?.category === "open");
         if (open !== undefined) return open;
