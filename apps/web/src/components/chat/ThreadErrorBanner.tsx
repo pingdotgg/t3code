@@ -32,6 +32,10 @@ export function copyAdminRequest() {
   );
 }
 
+export function getWorkspaceLimitMessage(gt: ReturnType<typeof useGT>) {
+  return gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`;
+}
+
 export function getThreadErrorBannerMessage(error: string): string {
   let payload: unknown;
   try {
@@ -133,11 +137,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               <p className="font-medium">
                 <T>ChatGPT usage limit reached</T>
               </p>
-              {workspaceLimit ? (
-                <p>
-                  {gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`}
-                </p>
-              ) : null}
+              {workspaceLimit ? <p>{getWorkspaceLimitMessage(gt)}</p> : null}
             </div>
           ) : (
             <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />

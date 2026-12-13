@@ -28,6 +28,7 @@ import {
   dismissThreadErrorBannerForSession,
   getThreadErrorBannerMessage,
   getThreadErrorBannerVariant,
+  getWorkspaceLimitMessage,
   ThreadErrorBanner,
 } from "./ThreadErrorBanner";
 
@@ -143,16 +144,15 @@ function ChatWarningsControl(props: {
     : variants.includes("warning")
       ? "warning"
       : "notice";
-  const chatGptLimit =
-    threadErrorCode === CHATGPT_USAGE_LIMIT_CODE ||
-    threadErrorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const reasons = [
     providerStatus ? getProviderStatusReason(providerStatus, messages) : null,
-    threadError
-      ? chatGptLimit
-        ? gt`ChatGPT usage limit reached`
-        : getThreadErrorBannerMessage(threadError)
-      : null,
+    !threadError
+      ? null
+      : threadErrorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE
+        ? getWorkspaceLimitMessage(gt)
+        : threadErrorCode === CHATGPT_USAGE_LIMIT_CODE
+          ? gt`ChatGPT usage limit reached`
+          : getThreadErrorBannerMessage(threadError),
   ].filter((reason) => reason !== null);
   const label =
     severity === "error"
@@ -193,9 +193,9 @@ function ChatWarningsControl(props: {
                 />
               }
               label={
-                <div className="flex max-w-80 flex-col gap-1">
+                <div className="flex max-h-[50dvh] flex-col gap-1 overflow-y-auto">
                   {reasons.map((reason) => (
-                    <p key={reason} className="line-clamp-3 whitespace-pre-wrap">
+                    <p key={reason} className="whitespace-pre-wrap">
                       {reason}
                     </p>
                   ))}
