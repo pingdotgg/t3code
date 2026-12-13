@@ -1900,9 +1900,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const inFolderVariant = variant !== "card" && variant !== "slim";
   // Folder and outline rows sit under a heading and draw the title themselves: the title's line
   // keeps its other items, and every other line joins one line under it.
-  // An outline row ends the line under its title with its pull request and provider icon.
+  // A card laid out on one line keeps its outline rows on one line too: everything stays on the
+  // title's line, and no empty line is held under it.
+  const outlineOneLine =
+    variant === "outline" &&
+    (["top", "middle", "bottom"] as const).every(
+      (line) => line === titleLine || props.layout[line].length === 0,
+    );
+  // Otherwise an outline row ends the line under its title with its pull request and provider icon.
   const endsOutline = (token: SidebarRowToken) =>
-    variant === "outline" && (token.id === "pullRequest" || token.id === "agents");
+    variant === "outline" &&
+    !outlineOneLine &&
+    (token.id === "pullRequest" || token.id === "agents");
   const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
     tokens.filter(
       // Folder rows show the time in their own slot.
@@ -1934,8 +1943,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           },
           titleLine: "middle",
           // The merged line keeps whenever any of the card's lines is kept. Outline rows always keep
-          // it, so the provider icon stays under the title.
-          keepLines: props.layout.keepLines.length > 0 || variant === "outline" ? ["bottom"] : [],
+          // it, so the provider icon stays under the title, unless the card is laid out on one line.
+          keepLines:
+            props.layout.keepLines.length > 0 || (variant === "outline" && !outlineOneLine)
+              ? ["bottom"]
+              : [],
           hasContent: (token) => nodeFor(token) !== null,
         }
       : {
