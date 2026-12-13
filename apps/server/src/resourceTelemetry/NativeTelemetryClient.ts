@@ -196,6 +196,9 @@ export class NativeTelemetryClient extends Context.Service<
       snapshot: HostPowerSnapshot,
     ) => Effect.Effect<void, NativeTelemetryClientError>;
     readonly sampleNow: Effect.Effect<NativeTelemetrySnapshot, NativeTelemetryClientError>;
+    readonly processFootprints?: (
+      roots: ReadonlyArray<number>,
+    ) => Effect.Effect<ReadonlyArray<ResourceMonitorProcessTableEntry>, NativeTelemetryClientError>;
     readonly processIdentities?: Effect.Effect<
       ReadonlyArray<ResourceMonitorProcessTableEntry>,
       NativeTelemetryClientError
@@ -1021,7 +1024,10 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     );
   });
 
-  const processTable = Effect.fnUntraced(function* (identities: boolean) {
+  const processTable = Effect.fnUntraced(function* (
+    identities: boolean,
+    footprintRoots?: ReadonlyArray<number>,
+  ) {
     const current = yield* Ref.get(state);
     if (!canCommandNativeTelemetrySidecar(current.status, Option.isSome(current.handle))) {
       return yield* new NativeTelemetryUnavailable({
@@ -1055,6 +1061,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       version: RESOURCE_MONITOR_PROTOCOL_VERSION,
       type: "processTable",
       ...(identities ? { identities } : {}),
+      ...(footprintRoots ? { footprintRoots } : {}),
       requestId,
     });
     return yield* requestProcessTable(write, deferred, timeout).pipe(
@@ -1138,6 +1145,9 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     sampleNow,
     processTable: processTable(false),
     processIdentities: processTable(true),
+    processFootprints: Effect.fn("NativeTelemetryClient.processFootprints")(
+      (roots: ReadonlyArray<number>) => processTable(true, roots),
+    ),
     memoryPressureLevel,
     retry: Ref.get(state).pipe(
       Effect.flatMap((current) =>

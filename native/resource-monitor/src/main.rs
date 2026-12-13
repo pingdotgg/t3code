@@ -74,6 +74,9 @@ enum Command {
         #[cfg(target_os = "macos")]
         #[serde(default)]
         identities: bool,
+        #[cfg(target_os = "macos")]
+        #[serde(default)]
+        footprint_roots: Option<Vec<u32>>,
         version: u32,
         request_id: String,
     },
@@ -214,10 +217,13 @@ mod mac_process_identities {
         ppid: i32,
         pgid: i32,
         start_time_micros: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        footprint_bytes: Option<u64>,
         name: String,
     }
 
     unsafe extern "C" {
+        fn t3_physical_footprint(pid: i32) -> u64;
         fn t3_process_identities(
             context: *mut c_void,
             visit: extern "C" fn(*mut c_void, i32, i32, i32, i64, *const c_char),
@@ -239,23 +245,43 @@ mod mac_process_identities {
             ppid,
             pgid,
             start_time_micros,
+            footprint_bytes: None,
             name: unsafe { CStr::from_ptr(name) }
                 .to_string_lossy()
                 .into_owned(),
         });
     }
 
-    pub fn read() -> Vec<Identity> {
+    pub fn read(footprint_roots: Option<Vec<u32>>) -> Vec<Identity> {
         let mut rows = Vec::<Identity>::new();
         if unsafe { t3_process_identities((&raw mut rows).cast(), visit) } != 0 {
             rows.clear();
+        }
+        if let Some(roots) = footprint_roots {
+            let identities = rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.pid as u32,
+                        row.ppid as u32,
+                        row.start_time_micros as u64,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let tracked = super::select_tracked_pids(&identities, &roots.into_iter().collect());
+            rows.retain(|row| tracked.contains(&(row.pid as u32)));
+            for row in &mut rows {
+                // SAFETY: the kernel validates the PID and the C helper owns the output buffer.
+                let bytes = unsafe { t3_physical_footprint(row.pid) };
+                row.footprint_bytes = (bytes > 0).then_some(bytes);
+            }
         }
         rows
     }
     #[test]
     fn reports_the_same_process_group_and_start_second_as_ps() {
         use std::process::{Command, id};
-        let row = read()
+        let row = read(None)
             .into_iter()
             .find(|row| row.pid == id() as i32)
             .unwrap();
@@ -1332,6 +1358,7 @@ fn main() -> io::Result<()> {
                     #[cfg(target_os = "macos")]
                     Command::ProcessTable {
                         identities: true,
+                        footprint_roots,
                         request_id,
                         ..
                     } => {
@@ -1341,7 +1368,7 @@ fn main() -> io::Result<()> {
                                 version: PROTOCOL_VERSION,
                                 event_type: "processTable",
                                 request_id: &request_id,
-                                processes: mac_process_identities::read(),
+                                processes: mac_process_identities::read(footprint_roots),
                             },
                         )?;
                     }

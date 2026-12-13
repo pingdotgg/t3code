@@ -9,7 +9,12 @@ import type {
   HostPressureSevereSince,
   HostResourcesSnapshot,
 } from "@t3tools/contracts";
-import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  HOST_PRESSURE_KINDS,
+  hostPressureRanking,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
@@ -30,6 +35,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Config from "../config.ts";
+import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
 export class HostResources extends Context.Service<
@@ -620,6 +626,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const scope = yield* Scope.Scope;
   const levels = yield* Ref.make(CALM);
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
+  const macWarningSince = yield* Ref.make<number | undefined>(undefined);
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
@@ -1069,16 +1076,25 @@ const make = Effect.fn("makeHostResources")(function* () {
       previousCpu === null || now - previousCpu.at > CPU_SAMPLE_MAX_AGE_MS
         ? null
         : (now - previousCpu.at) * 1000;
-    // The more pressured resource names the culprits; `hostPressureRanking` mirrors this.
-    const rankBy =
-      next.memory === "none" && next.cpu === "none"
-        ? null
-        : RANK[next.cpu] > RANK[next.memory]
-          ? "cpu"
-          : "memory";
+    const macMemory = platform === "darwin" && next.memory !== "none";
+    const warningSince = yield* Ref.updateAndGet(macWarningSince, (start) =>
+      !macMemory
+        ? undefined
+        : unwatched || (previous.memory !== "severe" && next.memory === "severe")
+          ? now
+          : (start ?? now),
+    );
+    const roots = agentScope.processes?.roots;
+    const macAgents =
+      macMemory && roots?.size && nativeTelemetry.processFootprints
+        ? yield* nativeTelemetry.processFootprints([...roots.keys()]).pipe(
+            Effect.map((rows) => macAgentUsage(roots, rows)),
+            Effect.orElseSucceed(() => []),
+          )
+        : [];
     const agentUsage =
-      rankBy === null || agents === undefined
-        ? []
+      agents === undefined || (next.memory === "none" && next.cpu === "none")
+        ? macAgents
         : yield* Effect.forEach(agents.scopes, (scope) =>
             readFile(`/sys/fs/cgroup${scope.path}/memory.current`).pipe(
               Effect.map((text): HostPressureAgent => {
@@ -1100,11 +1116,25 @@ const make = Effect.fn("makeHostResources")(function* () {
               }),
             ),
           );
-    return {
+    const pressure = {
       ...next,
+      ...(warningSince === undefined
+        ? {}
+        : {
+            macOSMemory: {
+              since: warningSince,
+              agentBytes:
+                macAgents.length === 0
+                  ? null
+                  : roundCoarsely(macAgents.reduce((sum, agent) => sum + agent.memoryBytes, 0)),
+            },
+          }),
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
-      heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
       severeSince: since,
+    };
+    return {
+      ...pressure,
+      heaviestAgents: heaviestAgents(agentUsage, hostPressureRanking(pressure)),
     } satisfies HostPressure;
   });
 

@@ -8,7 +8,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-import { emptyTelemetryCounters, mergeProcesses, type MergeProcessesResult } from "./Model.ts";
+import {
+  emptyTelemetryCounters,
+  macAgentUsage,
+  mergeProcesses,
+  type MergeProcessesResult,
+} from "./Model.ts";
 
 const SERVER_PID = 100;
 const BASE_TIME_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-06-17T12:00:00.000Z"));
@@ -111,6 +116,33 @@ function merge(input: {
 }
 
 describe("resource telemetry process model", () => {
+  it("charges tools to their agent without double counting a shared server or a reused PID", () => {
+    const roots = new Map([
+      [2, { agent: "claude", threadId: "thread", registeredAt: 1000 }],
+      [3, { agent: "codex", registeredAt: 1000 }],
+      [4, { agent: "pi", threadId: "stale", registeredAt: 1000 }],
+    ]);
+    const row = (pid: number, ppid: number, startTimeMs = 1000) => ({
+      pid,
+      ppid,
+      startTimeMicros: startTimeMs * 1000,
+      name: "node",
+      footprintBytes: 100,
+    });
+    expect(
+      macAgentUsage(roots, [
+        row(1, 0),
+        row(5, 2),
+        { ...row(2, 1), footprintBytes: 75 },
+        row(3, 2),
+        row(4, 1, 2000),
+      ]),
+    ).toEqual([
+      { agent: "claude", threadId: "thread", memoryBytes: 175, cpuCores: null },
+      { agent: "codex", threadId: null, memoryBytes: 100, cpuCores: null },
+    ]);
+  });
+
   it("builds complete descendant depths and isolates monitor overhead", () => {
     const result = merge({
       sidecarPid: 900,
