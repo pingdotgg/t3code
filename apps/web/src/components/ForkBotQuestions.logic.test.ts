@@ -4,21 +4,30 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   buildForkBotCards,
   buildForkBotDepartments,
-  createForkBotAnswerBatcher,
+  createForkBotSubmissionBuffer,
   filterByForkBotDepartment,
   FORK_BOT_DISMISS_TEXT,
+  FORK_BOT_UNDO_WINDOW_MS,
   forkBotAskQuestion,
   type ForkBotDepartmentBot,
+  forkBotDraftKey,
   forkBotItemAnswer,
   forkBotItemDismiss,
   forkBotItemKey,
+  type ForkBotPendingUndoEntry,
   forkBotPickerDismissAnswers,
+  hasEditableTextFocus,
   holdForkBotCardOrder,
+  isForkBotUndoShortcut,
+  markForkBotDraftsSubmitted,
   markForkBotItemSending,
   markForkBotQuestionAnswered,
   pickerNamesItem,
   recommendedFirst,
   resolveForkBotDepartment,
+  restoreForkBotDrafts,
+  restoreForkBotItem,
+  restoreForkBotQuestion,
   settleForkBotItem,
   settleForkBotQuestion,
   useForkBotQuestionsSession,
@@ -299,21 +308,28 @@ describe("answering a logged ask", () => {
 
   it("sends answers to one bot inside the window as one message, and each bot its own", async () => {
     vi.useFakeTimers();
-    const queue = createForkBotAnswerBatcher(1_000);
+    const buffer = createForkBotSubmissionBuffer(1_000);
     const sent: string[] = [];
     const settled: Array<string | null> = [];
     const send = (text: string) => {
       sent.push(text);
       return Promise.resolve(text.includes("FAIL") ? "offline" : null);
     };
-    const answer = (text: string) => ({
-      text,
-      settle: (error: string | null) => settled.push(error),
-    });
-    queue("env\nt-ads", answer("ADS-1: A"), send);
+    const enqueue = (threadKey: string, label: string, text: string) =>
+      buffer.enqueueBatched({
+        kind: "answer",
+        label,
+        threadKey,
+        text,
+        send,
+        settle: (error) => settled.push(error),
+        restore: () => {},
+      });
+
+    enqueue("env\nt-ads", "ADS-1", "ADS-1: A");
     await vi.advanceTimersByTimeAsync(900);
-    queue("env\nt-ads", answer("ADS-2: B"), send);
-    queue("env\nt-cfo", answer("CFO-1: FAIL"), send);
+    enqueue("env\nt-ads", "ADS-2", "ADS-2: B");
+    enqueue("env\nt-cfo", "CFO-1", "CFO-1: FAIL");
     expect(sent).toEqual([]);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(sent).toEqual(["ADS-1: A\nADS-2: B", "CFO-1: FAIL"]);
@@ -419,9 +435,9 @@ describe("dismissing a question", () => {
     });
   });
 
-  it("batches dismisses with answers in the 4s window, hides while sending, skips followUp, and restores on failure", async () => {
+  it("batches dismisses with answers in the undo window, hides while sending, skips followUp, and restores on failure", async () => {
     vi.useFakeTimers();
-    const queue = createForkBotAnswerBatcher(4_000);
+    const buffer = createForkBotSubmissionBuffer(FORK_BOT_UNDO_WINDOW_MS);
     const first = item("ads", "t-ads", "ADS-1");
     const second = item("ads", "t-ads", "ADS-2");
     const failed = item("cfo", "t-cfo", "CFO-1");
@@ -438,32 +454,35 @@ describe("dismissing a question", () => {
       true,
     );
 
-    queue(
-      "env\nt-ads",
-      {
-        text: forkBotItemDismiss(first.item.id),
-        settle: (error) => settleForkBotItem(first, error, { followUp: false }),
-      },
+    buffer.enqueueBatched({
+      kind: "dismiss",
+      label: first.item.id,
+      threadKey: "env\nt-ads",
+      text: forkBotItemDismiss(first.item.id),
       send,
-    );
+      settle: (error) => settleForkBotItem(first, error, { followUp: false }),
+      restore: () => restoreForkBotItem(first),
+    });
     await vi.advanceTimersByTimeAsync(2_000);
-    queue(
-      "env\nt-ads",
-      {
-        text: forkBotItemAnswer(second.item.id, "A"),
-        settle: (error) => settleForkBotItem(second, error, { followUp: false }),
-      },
+    buffer.enqueueBatched({
+      kind: "answer",
+      label: second.item.id,
+      threadKey: "env\nt-ads",
+      text: forkBotItemAnswer(second.item.id, "A"),
       send,
-    );
-    queue(
-      "env\nt-cfo",
-      {
-        text: forkBotItemDismiss(failed.item.id),
-        settle: (error) => settleForkBotItem(failed, error, { followUp: false }),
-      },
+      settle: (error) => settleForkBotItem(second, error, { followUp: false }),
+      restore: () => restoreForkBotItem(second),
+    });
+    buffer.enqueueBatched({
+      kind: "dismiss",
+      label: failed.item.id,
+      threadKey: "env\nt-cfo",
+      text: forkBotItemDismiss(failed.item.id),
       send,
-    );
-    await vi.advanceTimersByTimeAsync(4_000);
+      settle: (error) => settleForkBotItem(failed, error, { followUp: false }),
+      restore: () => restoreForkBotItem(failed),
+    });
+    await vi.advanceTimersByTimeAsync(FORK_BOT_UNDO_WINDOW_MS);
 
     expect(sent).toEqual([
       `ADS-1: ${FORK_BOT_DISMISS_TEXT}\nADS-2: A`,
@@ -490,5 +509,332 @@ describe("dismissing a question", () => {
     const state = useForkBotQuestionsSession.getState();
     expect(state.answeredRequests.has("env\nr-dismiss")).toBe(true);
     expect(state.answeredBots.size).toBe(0);
+  });
+});
+
+describe("submission buffer and undo", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    useForkBotQuestionsSession.setState(useForkBotQuestionsSession.getInitialState());
+  });
+
+  it("holds logged asks and standalone cards for the 6s window before dispatching", async () => {
+    vi.useFakeTimers();
+    expect(FORK_BOT_UNDO_WINDOW_MS).toBe(6_000);
+    const buffer = createForkBotSubmissionBuffer(FORK_BOT_UNDO_WINDOW_MS);
+    const dispatched: string[] = [];
+
+    buffer.enqueueBatched({
+      kind: "answer",
+      label: "ADS-1",
+      threadKey: "env\nt-ads",
+      text: "ADS-1: A",
+      send: (text) => {
+        dispatched.push(`batch:${text}`);
+        return Promise.resolve(null);
+      },
+      settle: () => {},
+      restore: () => {},
+    });
+    buffer.enqueueStandalone({
+      kind: "dismiss",
+      label: "Picker",
+      dispatch: () => {
+        dispatched.push("standalone:picker");
+      },
+      restore: () => {},
+    });
+
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(dispatched).toEqual([]);
+    expect(buffer.getPending()).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(dispatched).toEqual(["batch:ADS-1: A", "standalone:picker"]);
+    expect(buffer.getPending()).toEqual([]);
+  });
+
+  it("undoes mixed cards in LIFO order and restores session state cleanly without errors", async () => {
+    vi.useFakeTimers();
+    const buffer = createForkBotSubmissionBuffer(FORK_BOT_UNDO_WINDOW_MS);
+    const logged = item("ads", "t-ads", "ADS-1");
+    const livePicker = {
+      environmentId: "env",
+      botId: "cfo",
+      requestId: "req-1",
+      questions: [{ header: "Budget" }],
+    };
+    const draftEntry = draft("t-email", "turn-1", "2026-12-05T02:00:00Z");
+    const draftCardKey = forkBotDraftKey(draftEntry);
+    const dispatched: string[] = [];
+    const snapshots: Array<readonly ForkBotPendingUndoEntry[]> = [];
+    const unsubscribe = buffer.subscribe((pending) => snapshots.push(pending));
+
+    markForkBotItemSending(logged);
+    buffer.enqueueBatched({
+      kind: "answer",
+      label: logged.item.id,
+      threadKey: "env\nt-ads",
+      text: "ADS-1: A",
+      send: (text) => {
+        dispatched.push(text);
+        return Promise.resolve(null);
+      },
+      settle: (error) => settleForkBotItem(logged, error),
+      restore: () => restoreForkBotItem(logged),
+    });
+
+    markForkBotQuestionAnswered(livePicker);
+    buffer.enqueueStandalone({
+      kind: "dismiss",
+      label: "Budget",
+      dispatch: () => {
+        dispatched.push("picker-dismiss");
+      },
+      restore: () => restoreForkBotQuestion(livePicker),
+    });
+
+    markForkBotDraftsSubmitted([draftEntry], draftCardKey);
+    buffer.enqueueStandalone({
+      kind: "answer",
+      label: "Alex",
+      dispatch: () => {
+        dispatched.push("draft-send");
+      },
+      restore: () => restoreForkBotDrafts([draftEntry], draftCardKey),
+    });
+
+    expect(buffer.getPending().map((entry) => `${entry.kind}:${entry.label}`)).toEqual([
+      "answer:ADS-1",
+      "dismiss:Budget",
+      "answer:Alex",
+    ]);
+
+    expect(buffer.undoLatest()).toBe(true);
+    expect(useForkBotQuestionsSession.getState().answeredDrafts.has(draftCardKey)).toBe(false);
+    expect(useForkBotQuestionsSession.getState().errors.size).toBe(0);
+
+    expect(buffer.undoLatest()).toBe(true);
+    expect(useForkBotQuestionsSession.getState().answeredRequests.has("env\nreq-1")).toBe(false);
+    expect(useForkBotQuestionsSession.getState().errors.size).toBe(0);
+
+    expect(buffer.undoLatest()).toBe(true);
+    expect(useForkBotQuestionsSession.getState().sendingItems.has(forkBotItemKey(logged))).toBe(
+      false,
+    );
+    expect(useForkBotQuestionsSession.getState().answeredItems.has(forkBotItemKey(logged))).toBe(
+      false,
+    );
+    expect(useForkBotQuestionsSession.getState().errors.size).toBe(0);
+
+    expect(buffer.undoLatest()).toBe(false);
+    await vi.advanceTimersByTimeAsync(FORK_BOT_UNDO_WINDOW_MS * 2);
+    expect(dispatched).toEqual([]);
+    expect(snapshots.at(-1)).toEqual([]);
+    unsubscribe();
+  });
+
+  it("handles partial and complete undo of a shared thread batch", async () => {
+    vi.useFakeTimers();
+    const buffer = createForkBotSubmissionBuffer(FORK_BOT_UNDO_WINDOW_MS);
+    const sent: string[] = [];
+    const restored: string[] = [];
+    const send = (text: string) => {
+      sent.push(text);
+      return Promise.resolve(null);
+    };
+
+    const firstId = buffer.enqueueBatched({
+      kind: "answer",
+      label: "ADS-1",
+      threadKey: "env\nt-ads",
+      text: "ADS-1: A",
+      send,
+      settle: () => {},
+      restore: () => restored.push("ADS-1"),
+    });
+    const secondId = buffer.enqueueBatched({
+      kind: "answer",
+      label: "ADS-2",
+      threadKey: "env\nt-ads",
+      text: "ADS-2: B",
+      send,
+      settle: () => {},
+      restore: () => restored.push("ADS-2"),
+    });
+
+    expect(buffer.undo(secondId)).toBe(true);
+    expect(restored).toEqual(["ADS-2"]);
+    await vi.advanceTimersByTimeAsync(FORK_BOT_UNDO_WINDOW_MS);
+    expect(sent).toEqual(["ADS-1: A"]);
+    expect(buffer.undo(firstId)).toBe(false);
+
+    // Undoing every item in a batch clears its timer so nothing sends.
+    const thirdId = buffer.enqueueBatched({
+      kind: "answer",
+      label: "ADS-3",
+      threadKey: "env\nt-ads",
+      text: "ADS-3: C",
+      send,
+      settle: () => {},
+      restore: () => restored.push("ADS-3"),
+    });
+    const fourthId = buffer.enqueueBatched({
+      kind: "dismiss",
+      label: "ADS-4",
+      threadKey: "env\nt-ads",
+      text: forkBotItemDismiss("ADS-4"),
+      send,
+      settle: () => {},
+      restore: () => restored.push("ADS-4"),
+    });
+    expect(buffer.undo(fourthId)).toBe(true);
+    expect(buffer.undo(thirdId)).toBe(true);
+    await vi.advanceTimersByTimeAsync(FORK_BOT_UNDO_WINDOW_MS);
+    expect(sent).toEqual(["ADS-1: A"]);
+    expect(restored).toEqual(["ADS-2", "ADS-4", "ADS-3"]);
+  });
+
+  it("returns false and does not restore when undoing an already-dispatched entry", async () => {
+    vi.useFakeTimers();
+    const buffer = createForkBotSubmissionBuffer(1_000);
+    const restore = vi.fn();
+    const dispatch = vi.fn();
+
+    const id = buffer.enqueueStandalone({
+      kind: "answer",
+      label: "Pick",
+      dispatch,
+      restore,
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(buffer.undo(id)).toBe(false);
+    expect(buffer.undoLatest()).toBe(false);
+    expect(restore).not.toHaveBeenCalled();
+  });
+
+  it("flushAll dispatches all pending work immediately and prevents double-dispatch", async () => {
+    vi.useFakeTimers();
+    const buffer = createForkBotSubmissionBuffer(FORK_BOT_UNDO_WINDOW_MS);
+    const sent: string[] = [];
+    const settled: Array<string | null> = [];
+    const standaloneDispatch = vi.fn();
+    const listener = vi.fn();
+    buffer.subscribe(listener);
+
+    buffer.enqueueBatched({
+      kind: "answer",
+      label: "ADS-1",
+      threadKey: "env\nt-ads",
+      text: "ADS-1: A",
+      send: (text) => {
+        sent.push(text);
+        return Promise.resolve(null);
+      },
+      settle: (error) => settled.push(error),
+      restore: () => {},
+    });
+    buffer.enqueueStandalone({
+      kind: "answer",
+      label: "Pick",
+      dispatch: standaloneDispatch,
+      restore: () => {},
+    });
+
+    buffer.flushAll();
+    await Promise.resolve();
+    expect(buffer.getPending()).toEqual([]);
+    expect(listener).toHaveBeenLastCalledWith([]);
+    expect(sent).toEqual(["ADS-1: A"]);
+    expect(settled).toEqual([null]);
+    expect(standaloneDispatch).toHaveBeenCalledTimes(1);
+
+    // Repeating flushAll or advancing past the original window must not dispatch again.
+    buffer.flushAll();
+    await vi.advanceTimersByTimeAsync(FORK_BOT_UNDO_WINDOW_MS * 2);
+    expect(sent).toEqual(["ADS-1: A"]);
+    expect(standaloneDispatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("undo keyboard guards", () => {
+  const keyEvent = (overrides: Partial<Parameters<typeof isForkBotUndoShortcut>[0]> = {}) => ({
+    key: "z",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    defaultPrevented: false,
+    isComposing: false,
+    repeat: false,
+    ...overrides,
+  });
+
+  it("matches Cmd+Z on macOS and Ctrl+Z elsewhere, rejecting modified or synthetic repeats", () => {
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true }), true)).toBe(true);
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, key: "Z" }), true)).toBe(true);
+    expect(isForkBotUndoShortcut(keyEvent({ ctrlKey: true }), true)).toBe(false);
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, ctrlKey: true }), true)).toBe(false);
+
+    expect(isForkBotUndoShortcut(keyEvent({ ctrlKey: true }), false)).toBe(true);
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true }), false)).toBe(false);
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, ctrlKey: true }), false)).toBe(false);
+
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, shiftKey: true }), true)).toBe(false);
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, altKey: true }), true)).toBe(false);
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, repeat: true }), true)).toBe(false);
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, isComposing: true }), true)).toBe(false);
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, defaultPrevented: true }), true)).toBe(
+      false,
+    );
+    expect(isForkBotUndoShortcut(keyEvent({ metaKey: true, key: "x" }), true)).toBe(false);
+  });
+
+  it("yields to editable fields only when they hold text", () => {
+    expect(hasEditableTextFocus(null)).toBe(false);
+    expect(hasEditableTextFocus({ tagName: "BODY" })).toBe(false);
+    expect(hasEditableTextFocus({ tagName: "BUTTON", textContent: "Submit" })).toBe(false);
+
+    expect(hasEditableTextFocus({ tagName: "TEXTAREA", value: "" })).toBe(false);
+    expect(hasEditableTextFocus({ tagName: "TEXTAREA", value: "draft" })).toBe(true);
+    expect(hasEditableTextFocus({ tagName: "TEXTAREA", value: "draft", readOnly: true })).toBe(
+      false,
+    );
+    expect(hasEditableTextFocus({ tagName: "TEXTAREA", value: "draft", disabled: true })).toBe(
+      false,
+    );
+
+    expect(hasEditableTextFocus({ tagName: "INPUT", type: "text", value: "" })).toBe(false);
+    expect(hasEditableTextFocus({ tagName: "INPUT", type: "text", value: "abc" })).toBe(true);
+    expect(hasEditableTextFocus({ tagName: "INPUT", type: "search", value: "abc" })).toBe(true);
+    expect(
+      hasEditableTextFocus({ tagName: "INPUT", type: "text", value: "abc", readOnly: true }),
+    ).toBe(false);
+    expect(
+      hasEditableTextFocus({ tagName: "INPUT", type: "text", value: "abc", disabled: true }),
+    ).toBe(false);
+    expect(hasEditableTextFocus({ tagName: "INPUT", type: "checkbox", value: "on" })).toBe(false);
+    expect(hasEditableTextFocus({ tagName: "INPUT", type: "radio", value: "on" })).toBe(false);
+    expect(hasEditableTextFocus({ tagName: "INPUT", type: "button", value: "Go" })).toBe(false);
+    expect(hasEditableTextFocus({ tagName: "INPUT", type: "submit", value: "Go" })).toBe(false);
+
+    expect(
+      hasEditableTextFocus({ tagName: "DIV", isContentEditable: true, textContent: "   " }),
+    ).toBe(false);
+    expect(
+      hasEditableTextFocus({ tagName: "DIV", isContentEditable: true, textContent: "hello" }),
+    ).toBe(true);
+    expect(
+      hasEditableTextFocus({
+        tagName: "SPAN",
+        isContentEditable: true,
+        textContent: "",
+        parentElement: { tagName: "DIV", isContentEditable: true, textContent: "outer text" },
+      }),
+    ).toBe(true);
+    expect(
+      hasEditableTextFocus({ tagName: "DIV", contentEditable: "false", textContent: "hello" }),
+    ).toBe(false);
   });
 });

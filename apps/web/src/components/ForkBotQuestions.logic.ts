@@ -362,37 +362,333 @@ export function filterByForkBotDepartment<T extends Pick<CardSource, "environmen
   return entries.filter((entry) => resolveForkBotDepartment(entry, bots).id === selectedId);
 }
 
-interface BatchedAnswer {
+export const FORK_BOT_UNDO_WINDOW_MS = 6_000;
+
+export type ForkBotSubmissionKind = "answer" | "dismiss";
+
+export interface ForkBotPendingUndoEntry {
+  readonly id: string;
+  readonly kind: ForkBotSubmissionKind;
+  readonly label: string;
+}
+
+export interface ForkBotBatchedSubmission {
+  readonly kind: ForkBotSubmissionKind;
+  readonly label: string;
+  readonly threadKey: string;
   readonly text: string;
+  readonly send: (text: string) => Promise<string | null>;
   /** Called once the batch went out, with the error when it did not. */
   readonly settle: (error: string | null) => void;
+  /** Called when the user undoes this entry before it dispatches. */
+  readonly restore: () => void;
+}
+
+export interface ForkBotStandaloneSubmission {
+  readonly kind: ForkBotSubmissionKind;
+  readonly label: string;
+  readonly dispatch: () => void | Promise<void>;
+  /** Called when the user undoes this entry before it dispatches. */
+  readonly restore: () => void;
+}
+
+interface PendingBatchedEntry extends ForkBotPendingUndoEntry {
+  readonly mode: "batched";
+  readonly threadKey: string;
+  readonly text: string;
+  readonly settle: (error: string | null) => void;
+  readonly restore: () => void;
+}
+
+interface PendingStandaloneEntry extends ForkBotPendingUndoEntry {
+  readonly mode: "standalone";
+  readonly dispatch: () => void | Promise<void>;
+  readonly restore: () => void;
+  readonly timer: ReturnType<typeof setTimeout>;
+}
+
+type PendingBufferEntry = PendingBatchedEntry | PendingStandaloneEntry;
+
+interface PendingBatch {
+  readonly entries: PendingBatchedEntry[];
+  send: (text: string) => Promise<string | null>;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 /**
- * Answers to one bot thread that arrive within `windowMs` of each other leave as one message, one
- * answer per line, so the bot wakes once for all of them.
+ * Holds bot question submissions for `windowMs` in a shared LIFO undo stack. Batched entries for
+ * one bot thread coalesce into a single newline-joined message; standalone entries dispatch on
+ * their own timer.
  */
-export function createForkBotAnswerBatcher(windowMs: number) {
-  const batches = new Map<
-    string,
-    { readonly answers: readonly BatchedAnswer[]; readonly timer: ReturnType<typeof setTimeout> }
-  >();
-  return (
-    threadKey: string,
-    answer: BatchedAnswer,
-    send: (text: string) => Promise<string | null>,
-  ) => {
-    const batch = batches.get(threadKey);
-    if (batch) clearTimeout(batch.timer);
-    const answers = [...(batch?.answers ?? []), answer];
-    const timer = setTimeout(() => {
-      batches.delete(threadKey);
-      void send(answers.map((queued) => queued.text).join("\n")).then((error) => {
-        for (const queued of answers) queued.settle(error);
-      });
-    }, windowMs);
-    batches.set(threadKey, { answers, timer });
+export function createForkBotSubmissionBuffer(windowMs: number) {
+  let nextId = 0;
+  const stack: PendingBufferEntry[] = [];
+  const batches = new Map<string, PendingBatch>();
+  const standalones = new Map<string, PendingStandaloneEntry>();
+  const listeners = new Set<(pending: readonly ForkBotPendingUndoEntry[]) => void>();
+
+  const getPending = (): readonly ForkBotPendingUndoEntry[] =>
+    stack.map(({ id, kind, label }) => ({ id, kind, label }));
+
+  const notify = () => {
+    const snapshot = getPending();
+    for (const listener of listeners) listener(snapshot);
   };
+
+  const removeFromStack = (id: string) => {
+    const index = stack.findIndex((entry) => entry.id === id);
+    if (index !== -1) stack.splice(index, 1);
+  };
+
+  const dispatchBatch = (threadKey: string) => {
+    const batch = batches.get(threadKey);
+    if (batch === undefined) return;
+    clearTimeout(batch.timer);
+    batches.delete(threadKey);
+    const items = [...batch.entries];
+    batch.entries.length = 0;
+    const removedIds = new Set(items.map((item) => item.id));
+    for (let index = stack.length - 1; index >= 0; index -= 1) {
+      if (removedIds.has(stack[index]!.id)) stack.splice(index, 1);
+    }
+    notify();
+    if (items.length === 0) return;
+    void batch.send(items.map((item) => item.text).join("\n")).then((error) => {
+      for (const item of items) item.settle(error);
+    });
+  };
+
+  const enqueueBatched = (submission: ForkBotBatchedSubmission): string => {
+    const id = String(++nextId);
+    const entry: PendingBatchedEntry = {
+      id,
+      mode: "batched",
+      kind: submission.kind,
+      label: submission.label,
+      threadKey: submission.threadKey,
+      text: submission.text,
+      settle: submission.settle,
+      restore: submission.restore,
+    };
+    stack.push(entry);
+
+    const existing = batches.get(submission.threadKey);
+    if (existing !== undefined) {
+      clearTimeout(existing.timer);
+      existing.entries.push(entry);
+      existing.send = submission.send;
+      existing.timer = setTimeout(() => dispatchBatch(submission.threadKey), windowMs);
+    } else {
+      const timer = setTimeout(() => dispatchBatch(submission.threadKey), windowMs);
+      batches.set(submission.threadKey, {
+        entries: [entry],
+        send: submission.send,
+        timer,
+      });
+    }
+
+    notify();
+    return id;
+  };
+
+  const enqueueStandalone = (submission: ForkBotStandaloneSubmission): string => {
+    const id = String(++nextId);
+    const timer = setTimeout(() => {
+      const pending = standalones.get(id);
+      if (pending === undefined) return;
+      standalones.delete(id);
+      removeFromStack(id);
+      notify();
+      void pending.dispatch();
+    }, windowMs);
+
+    const entry: PendingStandaloneEntry = {
+      id,
+      mode: "standalone",
+      kind: submission.kind,
+      label: submission.label,
+      dispatch: submission.dispatch,
+      restore: submission.restore,
+      timer,
+    };
+    stack.push(entry);
+    standalones.set(id, entry);
+    notify();
+    return id;
+  };
+
+  const undo = (id: string): boolean => {
+    const stackIndex = stack.findIndex((entry) => entry.id === id);
+    if (stackIndex === -1) return false;
+    const [entry] = stack.splice(stackIndex, 1);
+    if (entry === undefined) return false;
+
+    if (entry.mode === "standalone") {
+      clearTimeout(entry.timer);
+      standalones.delete(id);
+    } else {
+      const batch = batches.get(entry.threadKey);
+      if (batch !== undefined) {
+        const batchIndex = batch.entries.findIndex((queued) => queued.id === id);
+        if (batchIndex !== -1) batch.entries.splice(batchIndex, 1);
+        if (batch.entries.length === 0) {
+          clearTimeout(batch.timer);
+          batches.delete(entry.threadKey);
+        }
+      }
+    }
+
+    entry.restore();
+    notify();
+    return true;
+  };
+
+  const undoLatest = (): boolean => {
+    const latest = stack.at(-1);
+    return latest === undefined ? false : undo(latest.id);
+  };
+
+  const flushAll = () => {
+    if (stack.length === 0 && batches.size === 0 && standalones.size === 0) return;
+
+    const pendingBatches = [...batches.values()].map((batch) => {
+      clearTimeout(batch.timer);
+      return { entries: [...batch.entries], send: batch.send };
+    });
+    const pendingStandalones = [...standalones.values()].map((entry) => {
+      clearTimeout(entry.timer);
+      return entry;
+    });
+
+    batches.clear();
+    standalones.clear();
+    stack.length = 0;
+    notify();
+
+    for (const batch of pendingBatches) {
+      if (batch.entries.length === 0) continue;
+      void batch.send(batch.entries.map((item) => item.text).join("\n")).then((error) => {
+        for (const item of batch.entries) item.settle(error);
+      });
+    }
+    for (const entry of pendingStandalones) {
+      void entry.dispatch();
+    }
+  };
+
+  const subscribe = (listener: (pending: readonly ForkBotPendingUndoEntry[]) => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+
+  return {
+    enqueueBatched,
+    enqueueStandalone,
+    undo,
+    undoLatest,
+    flushAll,
+    getPending,
+    subscribe,
+  };
+}
+
+export interface ForkBotUndoKeyEvent {
+  readonly key: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly defaultPrevented?: boolean;
+  readonly isComposing?: boolean;
+  readonly repeat?: boolean;
+}
+
+export function isForkBotUndoShortcut(event: ForkBotUndoKeyEvent, isMac: boolean): boolean {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return false;
+  }
+  const modifierMatches = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return modifierMatches && event.key.toLowerCase() === "z";
+}
+
+export interface ForkBotFocusTarget {
+  readonly tagName?: string;
+  readonly type?: string;
+  readonly value?: string;
+  readonly readOnly?: boolean;
+  readonly disabled?: boolean;
+  readonly isContentEditable?: boolean;
+  readonly contentEditable?: string;
+  readonly textContent?: string | null;
+  readonly closest?: (selector: string) => ForkBotFocusTarget | null;
+  readonly parentElement?: ForkBotFocusTarget | null;
+}
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+function isContentEditableTarget(element: ForkBotFocusTarget): boolean {
+  if (element.isContentEditable === true) return true;
+  if (element.isContentEditable === false) return false;
+  if (typeof element.contentEditable !== "string") return false;
+  const mode = element.contentEditable.toLowerCase();
+  return mode === "true" || mode === "" || mode === "plaintext-only";
+}
+
+export function hasEditableTextFocus(target: EventTarget | ForkBotFocusTarget | null): boolean {
+  if (target === null || typeof target !== "object") return false;
+  const element = target as ForkBotFocusTarget;
+  const tag = typeof element.tagName === "string" ? element.tagName.toUpperCase() : "";
+
+  if (tag === "TEXTAREA") {
+    if (element.readOnly === true || element.disabled === true) return false;
+    return typeof element.value === "string" && element.value.length > 0;
+  }
+
+  if (tag === "INPUT") {
+    if (element.readOnly === true || element.disabled === true) return false;
+    const inputType = typeof element.type === "string" ? element.type.toLowerCase() : "text";
+    if (NON_TEXT_INPUT_TYPES.has(inputType)) return false;
+    return typeof element.value === "string" && element.value.length > 0;
+  }
+
+  if (isContentEditableTarget(element)) {
+    let editableRoot = element;
+    while (
+      editableRoot.parentElement !== null &&
+      editableRoot.parentElement !== undefined &&
+      isContentEditableTarget(editableRoot.parentElement)
+    ) {
+      editableRoot = editableRoot.parentElement;
+    }
+    if (editableRoot === element && typeof element.closest === "function") {
+      const closest = element.closest("[contenteditable]");
+      if (closest !== null && isContentEditableTarget(closest)) {
+        editableRoot = closest;
+      }
+    }
+    return (editableRoot.textContent ?? "").trim().length > 0;
+  }
+
+  return false;
 }
 
 interface AnsweredBot {
@@ -452,6 +748,18 @@ export function markForkBotQuestionAnswered(question: PickerAnswer) {
   }));
 }
 
+/** Returns a pending picker to the page when the user undoes its submission. */
+export function restoreForkBotQuestion(question: {
+  readonly environmentId: string;
+  readonly requestId: string;
+}) {
+  const requestKey = forkBotRequestKey(question);
+  useForkBotQuestionsSession.setState((state) => ({
+    answeredRequests: withoutMember(state.answeredRequests, requestKey),
+    errors: withoutKey(state.errors, requestKey),
+  }));
+}
+
 interface SettleOptions {
   readonly followUp?: boolean;
 }
@@ -483,6 +791,15 @@ export function markForkBotItemSending(entry: ForkBotLoggedItem) {
   const itemKey = forkBotItemKey(entry);
   useForkBotQuestionsSession.setState((state) => ({
     sendingItems: new Set(state.sendingItems).add(itemKey),
+    errors: withoutKey(state.errors, itemKey),
+  }));
+}
+
+/** Returns a pending logged ask to the page when the user undoes its submission. */
+export function restoreForkBotItem(entry: ForkBotLoggedItem) {
+  const itemKey = forkBotItemKey(entry);
+  useForkBotQuestionsSession.setState((state) => ({
+    sendingItems: withoutMember(state.sendingItems, itemKey),
     errors: withoutKey(state.errors, itemKey),
   }));
 }
@@ -572,5 +889,14 @@ export function returnForkBotDrafts(
   useForkBotQuestionsSession.setState((state) => ({
     answeredDrafts: new Set([...state.answeredDrafts].filter((draft) => !returned.has(draft))),
     errors: new Map(state.errors).set(cardKey, error),
+  }));
+}
+
+/** Returns pending drafts to the page when the user undoes their submission. */
+export function restoreForkBotDrafts(drafts: readonly DraftSource[], cardKey: string) {
+  const restored = new Set(drafts.map(forkBotDraftKey));
+  useForkBotQuestionsSession.setState((state) => ({
+    answeredDrafts: new Set([...state.answeredDrafts].filter((draft) => !restored.has(draft))),
+    errors: withoutKey(state.errors, cardKey),
   }));
 }

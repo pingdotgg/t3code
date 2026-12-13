@@ -27,7 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { timedSnoozePresets } from "@t3tools/client-runtime/state/thread-settled";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
   ArrowUpRightIcon,
@@ -35,8 +35,9 @@ import {
   ClockIcon,
   CornerDownRightIcon,
   PaperclipIcon,
+  Undo2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -51,7 +52,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { cn, newMessageId } from "../lib/utils";
+import { cn, isMacPlatform, newMessageId } from "../lib/utils";
 import ChatMarkdown from "./ChatMarkdown";
 import { COMMA_DRAFT_ICON, commaDraftFailureMessage } from "./chat/CommaDraftCard";
 import { OptionRadio } from "./chat/ComposerPendingUserInputPanel";
@@ -59,8 +60,9 @@ import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import {
   buildForkBotCards,
   buildForkBotDepartments,
-  createForkBotAnswerBatcher,
+  createForkBotSubmissionBuffer,
   filterByForkBotDepartment,
+  FORK_BOT_UNDO_WINDOW_MS,
   type ForkBotCard,
   forkBotAskQuestion,
   type ForkBotDraftChoice,
@@ -69,14 +71,21 @@ import {
   forkBotItemAnswer,
   forkBotItemDismiss,
   forkBotItemKey,
+  type ForkBotPendingUndoEntry,
   forkBotPickerDismissAnswers,
   forkBotRequestKey,
+  type ForkBotSubmissionKind,
+  hasEditableTextFocus,
   holdForkBotCardOrder,
+  isForkBotUndoShortcut,
   markForkBotDraftsSubmitted,
   markForkBotItemSending,
   markForkBotQuestionAnswered,
   recommendedFirst,
   resolveForkBotDepartment,
+  restoreForkBotDrafts,
+  restoreForkBotItem,
+  restoreForkBotQuestion,
   returnForkBotDrafts,
   setForkBotDraftChoice,
   settleForkBotItem,
@@ -95,6 +104,7 @@ import { ScrollArea } from "./ui/scroll-area";
 import { SidebarInset } from "./ui/sidebar";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
+import { toastManager } from "./ui/toast";
 import { WorkspacePageContainer } from "./WorkspacePageContainer";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
@@ -110,9 +120,40 @@ type ItemCard = Extract<Card, { readonly kind: "item" }>;
 type PickerCard = Extract<Card, { readonly kind: "picker" }>;
 type QueueEntry = ForkBotQueueEntry & { readonly environmentId: EnvironmentId };
 
-/** How long the view holds an answer to a logged ask, so answers to one bot go as one message. */
-const ANSWER_BATCH_WINDOW_MS = 4_000;
-const queueItemAnswer = createForkBotAnswerBatcher(ANSWER_BATCH_WINDOW_MS);
+const submissionBuffer = createForkBotSubmissionBuffer(FORK_BOT_UNDO_WINDOW_MS);
+
+function buildUndoToastOptions(queued: readonly ForkBotPendingUndoEntry[], onClose: () => void) {
+  const latest = queued.at(-1)!;
+  const title =
+    latest.kind === "dismiss"
+      ? latest.label
+        ? m(msg`Dismissed ${{ label: latest.label }}`)
+        : m(msg("Question dismissed"))
+      : latest.label
+        ? m(msg`Answered ${{ label: latest.label }}`)
+        : m(msg("Answer queued"));
+  const shortcut = isMacPlatform(navigator.platform) ? "⌘Z" : "Ctrl+Z";
+  const description =
+    queued.length === 1
+      ? m(msg`${{ shortcut }} to undo`)
+      : m(msg`${{ count: queued.length }} queued · ${{ shortcut }} to undo`);
+  return {
+    title,
+    description,
+    timeout: 0,
+    onClose,
+    data: {
+      leadingIcon: <Undo2Icon aria-hidden className="size-4 text-muted-foreground" />,
+      actionVariant: "outline" as const,
+    },
+    actionProps: {
+      children: m(msg("Undo")),
+      onClick: () => {
+        submissionBuffer.undoLatest();
+      },
+    },
+  };
+}
 
 const cardKey = (card: Card) =>
   card.kind === "picker"
@@ -168,6 +209,69 @@ export function ForkBotQuestionsPage() {
       scopeThreadRef(cards[0]!.environmentId, ThreadId.make(cards[0]!.threadId)),
     ),
   );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs imperative undo toast and window keydown/pagehide listeners with submissionBuffer while mounted
+  useEffect(() => {
+    let toastId: ReturnType<typeof toastManager.add> | null = null;
+    const syncToast = (queued: readonly ForkBotPendingUndoEntry[]) => {
+      if (queued.length === 0) {
+        if (toastId !== null) {
+          toastManager.close(toastId);
+          toastId = null;
+        }
+        return;
+      }
+      if (toastId === null) {
+        let createdId: ReturnType<typeof toastManager.add> | null = null;
+        createdId = toastManager.add(
+          buildUndoToastOptions(queued, () => {
+            if (toastId === createdId) toastId = null;
+          }),
+        );
+        toastId = createdId;
+      } else {
+        const currentId = toastId;
+        toastManager.update(
+          currentId,
+          buildUndoToastOptions(queued, () => {
+            if (toastId === currentId) toastId = null;
+          }),
+        );
+      }
+    };
+
+    const unsubscribe = submissionBuffer.subscribe(syncToast);
+    syncToast(submissionBuffer.getPending());
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (submissionBuffer.getPending().length === 0) return;
+      if (!isForkBotUndoShortcut(event, isMacPlatform(navigator.platform))) return;
+      const focusTarget =
+        event.target === null || event.target === window || event.target === document
+          ? document.activeElement
+          : event.target;
+      if (hasEditableTextFocus(focusTarget)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      submissionBuffer.undoLatest();
+    };
+    const onPageHide = () => {
+      submissionBuffer.flushAll();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pagehide", onPageHide);
+      unsubscribe();
+      submissionBuffer.flushAll();
+      if (toastId !== null) {
+        toastManager.close(toastId);
+        toastId = null;
+      }
+    };
+  }, []);
   return (
     <SidebarInset className="relative h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -308,6 +412,7 @@ function BotGroupHeader(props: { readonly card: Card }) {
 function ForkBotQuestionCard(props: { readonly card: Card }) {
   const { card } = props;
   const gt = useGT();
+  const bot = useForkBot(card.environmentId, card.botId);
   const threadRef = scopeThreadRef(card.environmentId, ThreadId.make(card.threadId));
   const thread = useThreadShell(threadRef);
   const questions =
@@ -399,95 +504,131 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
     return null;
   };
 
-  /** Hides the card, settles its drafts one by one, then answers its picker if they all went. */
-  const submitWithDrafts = async (target: Exclude<Card, ItemCard>) => {
+  /** Hides the card, holds it for the undo window, then settles its drafts and picker. */
+  const submitWithDrafts = (target: Exclude<Card, ItemCard>) => {
     if (!ready) return;
+    if (target.kind === "picker" && answers === null) return;
     const key = cardKey(target);
+    const snappedChoices = [...choices];
+    const snappedAnswers = answers;
+    const label =
+      target.kind === "picker"
+        ? target.questions[0]?.header || bot?.name || target.botId
+        : target.recipientName || bot?.name || target.botId;
+
     if (target.kind === "picker") markForkBotQuestionAnswered(target);
-    markForkBotDraftsSubmitted(target.drafts, key);
-    for (const [index, draft] of target.drafts.entries()) {
-      const failure = await settleDraft(draft, choices[index]!);
-      if (failure !== null) {
-        returnForkBotDrafts(target.drafts.slice(index), key, failure);
-        if (target.kind === "picker") settleForkBotQuestion(target, failure);
-        refreshForkBotQuestions(target.environmentId);
-        return;
-      }
-    }
-    if (target.kind === "picker") await submitPicker(target);
-  };
+    if (target.drafts.length > 0) markForkBotDraftsSubmitted(target.drafts, key);
 
-  const submitPickerAnswers = async (
-    picker: PickerCard,
-    pickerAnswers: NonNullable<typeof answers>,
-    options?: { readonly followUp?: boolean },
-  ) => {
-    markForkBotQuestionAnswered(picker);
-    const result = await respond({
-      environmentId: picker.environmentId,
-      input: { threadId: picker.threadId, requestId: picker.requestId, answers: pickerAnswers },
+    submissionBuffer.enqueueStandalone({
+      kind: "answer",
+      label,
+      restore: () => {
+        if (target.kind === "picker") restoreForkBotQuestion(target);
+        if (target.drafts.length > 0) restoreForkBotDrafts(target.drafts, key);
+      },
+      dispatch: async () => {
+        for (const [index, draft] of target.drafts.entries()) {
+          const failure = await settleDraft(draft, snappedChoices[index]!);
+          if (failure !== null) {
+            returnForkBotDrafts(target.drafts.slice(index), key, failure);
+            if (target.kind === "picker") settleForkBotQuestion(target, failure);
+            refreshForkBotQuestions(target.environmentId);
+            return;
+          }
+        }
+        if (target.kind === "picker" && snappedAnswers !== null) {
+          const result = await respond({
+            environmentId: target.environmentId,
+            input: {
+              threadId: target.threadId,
+              requestId: target.requestId,
+              answers: snappedAnswers,
+            },
+          });
+          settleForkBotQuestion(
+            target,
+            result._tag === "Success" || isAtomCommandInterrupted(result)
+              ? null
+              : failureMessage(result),
+          );
+        }
+      },
     });
-    settleForkBotQuestion(
-      picker,
-      result._tag === "Success" || isAtomCommandInterrupted(result) ? null : failureMessage(result),
-      options,
-    );
   };
 
-  const submitPicker = async (picker: PickerCard) => {
-    if (answers === null) return;
-    await submitPickerAnswers(picker, answers);
-  };
-
-  const dismissPicker = async (picker: PickerCard) => {
-    await submitPickerAnswers(picker, forkBotPickerDismissAnswers(picker.questions), {
-      followUp: false,
+  const dismissPicker = (picker: PickerCard) => {
+    const label = picker.questions[0]?.header || bot?.name || picker.botId;
+    markForkBotQuestionAnswered(picker);
+    submissionBuffer.enqueueStandalone({
+      kind: "dismiss",
+      label,
+      restore: () => restoreForkBotQuestion(picker),
+      dispatch: async () => {
+        const result = await respond({
+          environmentId: picker.environmentId,
+          input: {
+            threadId: picker.threadId,
+            requestId: picker.requestId,
+            answers: forkBotPickerDismissAnswers(picker.questions),
+          },
+        });
+        settleForkBotQuestion(
+          picker,
+          result._tag === "Success" || isAtomCommandInterrupted(result)
+            ? null
+            : failureMessage(result),
+          { followUp: false },
+        );
+      },
     });
   };
 
   const sendItemAnswer = (
     item: ItemCard,
     text: string,
+    kind: ForkBotSubmissionKind,
     options?: { readonly followUp?: boolean },
   ) => {
     if (thread === null) return;
+    const targetThread = thread;
     markForkBotItemSending(item);
-    queueItemAnswer(
-      `${item.environmentId}\n${item.threadId}`,
-      {
-        text,
-        settle: (error) => settleForkBotItem(item, error, options),
-      },
-      async (batchedText) => {
+    submissionBuffer.enqueueBatched({
+      kind,
+      label: item.item.id,
+      threadKey: `${item.environmentId}\n${item.threadId}`,
+      text,
+      send: async (batchedText) => {
         const result = await startTurn({
           environmentId: item.environmentId,
           input: {
-            threadId: thread.id,
+            threadId: targetThread.id,
             message: {
               messageId: newMessageId(),
               role: "user",
               text: batchedText,
               attachments: [],
             },
-            runtimeMode: thread.runtimeMode,
-            interactionMode: thread.interactionMode,
+            runtimeMode: targetThread.runtimeMode,
+            interactionMode: targetThread.interactionMode,
             dispatchMode: "auto",
           },
         });
         if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
         return failureMessage(result);
       },
-    );
+      settle: (error) => settleForkBotItem(item, error, options),
+      restore: () => restoreForkBotItem(item),
+    });
   };
 
   const submitItem = (item: ItemCard) => {
     const answer = answers?.[item.item.id];
     if (!ready || answer === undefined) return;
-    sendItemAnswer(item, forkBotItemAnswer(item.item.id, answer));
+    sendItemAnswer(item, forkBotItemAnswer(item.item.id, answer), "answer");
   };
 
   const dismissItem = (item: ItemCard) => {
-    sendItemAnswer(item, forkBotItemDismiss(item.item.id), { followUp: false });
+    sendItemAnswer(item, forkBotItemDismiss(item.item.id), "dismiss", { followUp: false });
   };
 
   return (
@@ -573,7 +714,7 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
             disabled={!dismissable}
             onClick={() => {
               if (card.kind === "item") dismissItem(card);
-              else if (card.kind === "picker") void dismissPicker(card);
+              else if (card.kind === "picker") dismissPicker(card);
             }}
           >
             <T context="verb, drop a bot question without answering">Dismiss</T>
@@ -586,7 +727,7 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
           disabled={!answerable || !ready}
           onClick={() => {
             if (card.kind === "item") submitItem(card);
-            else void submitWithDrafts(card);
+            else submitWithDrafts(card);
           }}
         >
           {questions.length === 0
