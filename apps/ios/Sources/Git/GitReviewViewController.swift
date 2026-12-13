@@ -84,8 +84,8 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         guard let workspace else { refresh(); return }
         if allRows.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
         subscription?.cancel()
-        subscription = workspace.observeWorkingTree(in: cwd) { [weak self] staged, _ in
-            self?.hasStagedChanges = staged
+        subscription = workspace.observeWorkingTree(in: cwd) { [weak self] tree in
+            self?.hasStagedChanges = tree?.staged == true
             self?.needsRefresh = true
             self?.refreshIfNeeded()
         }
@@ -473,9 +473,11 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 extension WorkspaceFiles {
     // Start the preview after the snapshot so a commit cannot slip between reading and subscribing.
     // Reconnect sends another snapshot, even if the line counts are unchanged.
-    @MainActor func observeWorkingTree(in directory: String, refresh: @escaping @MainActor (Bool, String?) -> Void) -> Task<Void, Never> {
+    typealias WorkingTree = (staged: Bool, branch: String?)
+
+    @MainActor func observeWorkingTree(in directory: String, refresh: @escaping @MainActor (WorkingTree?) -> Void) -> Task<Void, Never> {
         Task { [rpc] in
-            if await rpc.connectedSocketID == nil, !Task.isCancelled { refresh(false, nil) }
+            if await rpc.connectedSocketID == nil, !Task.isCancelled { refresh(nil) }
             do {
                 let input: JSON = ["cwd": .string(directory), "includeRemote": false, "omitWorkingTreeFiles": true]
                 let updates = try await rpc.stream("subscribeVcsStatus", input)
@@ -488,10 +490,11 @@ extension WorkspaceFiles {
                     let state: JSON = [local["isRepo"], local["refName"], local["workingTree"]]
                     guard snapshot || previous != state else { continue }
                     previous = state
-                    refresh(local["workingTree"]["stagedDigest"].string != nil, local["refName"].string)
+                    // A detached checkout has a live snapshot without a branch name.
+                    refresh(local["isRepo"] == true ? (local["workingTree"]["stagedDigest"].string != nil, local["refName"].string) : nil)
                 }
             } catch { /* A rejected subscription and a clean close both stop live updates. */ }
-            if !Task.isCancelled { refresh(false, nil) }
+            if !Task.isCancelled { refresh(nil) }
         }
     }
 }

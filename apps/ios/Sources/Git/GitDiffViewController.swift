@@ -70,13 +70,13 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     var workingPath: String?
     var isWorkingTree: Bool { liveSource?.staged == false }
     var openStaged: (() -> Void)?
-    private var hasStagedChanges = false
-    private(set) var liveBranch: String?
+    private var hasStagedChanges: Bool { liveTree?.staged == true }
+    private var liveTree: WorkspaceFiles.WorkingTree?
+    var liveBranch: String? { liveTree?.branch }
     private var subscription: Task<Void, Never>?
     private var fileWatch: Task<Void, Never>?
     private var connection: Task<Void, Never>?
-    private var fileReady = false
-    private var receivedTree = false
+    private var fileWatchStopped = false
     private(set) var notLive = false
     private var needsRefresh = false
     private let load: @Sendable (Options) async throws -> [GitPatch]
@@ -87,8 +87,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private weak var activeText: GitTextReader?
 
     private var changedBranch: Bool {
-        guard let liveBranch, let bookmark else { return false }
-        return !bookmark.branch.utf8.elementsEqual(liveBranch.utf8)
+        guard let liveTree, let bookmark else { return false }
+        return liveTree.branch?.utf8.elementsEqual(bookmark.branch.utf8) != true
     }
 
     func setBookmark(_ location: GitDiffBookmark) {
@@ -216,15 +216,13 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         guard let liveSource, subscription == nil else { return }
         guard let workspace else { fetch(); return }
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
-        liveBranch = nil
-        receivedTree = false
+        liveTree = nil
         connection = Task { [weak self, rpc = workspace.rpc] in
             for await status in await rpc.statusUpdates(connect: false) {
                 guard !Task.isCancelled else { return }
                 if status != .connected {
-                    self?.liveBranch = nil
-                    self?.receivedTree = false
-                    self?.fileReady = false
+                    self?.liveTree = nil
+                    self?.fileWatchStopped = self?.fileWatch != nil
                     self?.updateLiveStatus()
                 }
             }
@@ -235,29 +233,27 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 do {
                     for try await _ in try await rpc.stream("subscribeProjectFile", input) {
                         guard !Task.isCancelled, let self else { return }
-                        fileReady = true
+                        fileWatchStopped = false
                         // If Git arrived first, a same-size edit could predate this first file event.
-                        if receivedTree { changed() }
+                        if liveTree != nil { changed() }
                     }
                 } catch { /* Keep the Git subscription and allow a manual retry. */ }
                 guard !Task.isCancelled, let self else { return }
-                fileReady = false
+                fileWatchStopped = true
                 updateLiveStatus()
             }
         }
-        subscription = workspace.observeWorkingTree(in: liveSource.directory) { [weak self] staged, branch in
+        subscription = workspace.observeWorkingTree(in: liveSource.directory) { [weak self] tree in
             guard let self else { return }
-            receivedTree = true
-            liveBranch = branch
-            hasStagedChanges = staged
-            if branch == nil { updateLiveStatus() }
+            liveTree = tree
+            if tree == nil { updateLiveStatus() }
             changed()
         }
     }
 
     private func updateLiveStatus() {
-        guard let liveSource, workspace != nil else { return }
-        let stopped = liveBranch == nil || (!liveSource.staged && !fileReady)
+        guard liveSource != nil, workspace != nil else { return }
+        let stopped = liveTree == nil || fileWatchStopped
         guard notLive != stopped else { return }
         notLive = stopped
         navigationItem.title = stopped ? String(localized: "Not live") + " · " + (title ?? "") : title
@@ -341,6 +337,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         }
         task?.cancel()
         task = Task { [weak self, load, filter] in
+            guard !Task.isCancelled else { return }
+            // Git and the file watch can both report before the request starts.
+            self?.needsRefresh = false
             defer { if !Task.isCancelled { self?.refreshIfNeeded() } }
             do {
                 // The nonisolated loader parses patches away from the main actor.
