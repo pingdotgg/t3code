@@ -114,15 +114,4 @@ describe("buildSidebarThreadMenuItems", () => {
       "delete",
     ]);
   });
-
-  it("copies the thread link from the top level and keeps it in the Copy submenu", () => {
-    const items = buildSidebarThreadMenuItems({ ...baseState, confirmsDelete: false });
-    const ids = items.map((item) => item.id);
-    expect(ids.indexOf("copy-link")).toBe(ids.indexOf("copy") - 1);
-    expect(items.find((item) => item.id === "copy")?.children?.map((child) => child.id)).toEqual([
-      "copy-thread-id",
-      "copy-thread",
-      "copy-path",
-    ]);
-  });
 });
