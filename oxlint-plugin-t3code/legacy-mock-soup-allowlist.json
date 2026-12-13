@@ -565,7 +565,6 @@
   "packages/provider-cursor/src/server/CursorSdkCatalog.test.ts",
   "packages/provider-cursor/src/server/driver.test.ts",
   "packages/provider-cursor/src/server/textGeneration.test.ts",
-  "packages/provider-muse/src/server/adapter.test.ts",
   "packages/provider-muse/src/server/driver.test.ts",
   "packages/provider-muse/src/server/sdk.test.ts",
   "packages/provider-muse/src/server/usage.test.ts",
