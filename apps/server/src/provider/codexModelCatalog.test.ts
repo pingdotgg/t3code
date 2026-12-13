@@ -119,4 +119,25 @@ describe("applyCodexModelCatalog", () => {
       ["gpt-6.3-astra", "gpt-6-luna"],
     );
   });
+
+  it("keeps a custom model when its family needs a newer Codex", () => {
+    const held = applyCodexModelCatalog(
+      draft("0.174.0", [
+        model({ slug: "gpt-6.3-astra", name: "GPT-6.3 Astra" }),
+        model({ slug: "gpt-6.3-astra", name: "Custom Astra", isCustom: true }),
+        model({ slug: "gpt-6-luna", name: "GPT-6 Luna" }),
+      ]),
+      astraCatalog,
+    );
+    assert.deepStrictEqual(held.updateRequiredModels, [
+      { slug: "gpt-6.3-astra", name: "GPT-6.3 Astra", minVersion: "0.177.3" },
+    ]);
+    assert.deepStrictEqual(
+      held.models.map((item) => ({ slug: item.slug, isCustom: item.isCustom })),
+      [
+        { slug: "gpt-6.3-astra", isCustom: true },
+        { slug: "gpt-6-luna", isCustom: false },
+      ],
+    );
+  });
 });

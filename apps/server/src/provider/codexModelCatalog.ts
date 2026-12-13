@@ -53,7 +53,7 @@ export function applyCodexModelCatalog(
         : {
             ...draft,
             models: draft.models.filter(
-              (model) => !blockedFamilies.has(codexModelFamily(model.slug)),
+              (model) => model.isCustom || !blockedFamilies.has(codexModelFamily(model.slug)),
             ),
           },
       catalog,
