@@ -104,7 +104,7 @@ function getClientSettingsSnapshot(): ClientSettings {
   return clientSettingsSnapshot;
 }
 
-function replaceClientSettingsSnapshot(settings: ClientSettings): void {
+function replaceClientSettingsSnapshot(settings: ClientSettings): boolean {
   // Another tab's full snapshot or a queued patch can predate the last math edit.
   const { mathRenderingEnabled, mathRenderingUpdatedAt } = clientSettingsSnapshot;
   const newerMath = incomingMathRenderingPatch(
@@ -115,6 +115,7 @@ function replaceClientSettingsSnapshot(settings: ClientSettings): void {
   );
   clientSettingsSnapshot = newerMath ? { ...settings, ...newerMath } : settings;
   emitClientSettingsChange();
+  return newerMath !== null;
 }
 
 function setClientSettingsHydrationStatus(nextStatus: ClientSettingsHydrationStatus): void {
@@ -202,7 +203,11 @@ function refreshClientSettingsFromOtherTab(): void {
   void enqueueClientSettingsPersistence(async () => {
     const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
     if (persistedSettings) {
-      replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      const retainedNewerMath = replaceClientSettingsSnapshot({
+        ...DEFAULT_CLIENT_SETTINGS,
+        ...persistedSettings,
+      });
+      if (retainedNewerMath) await defaultClientSettingsPersistence(getClientSettingsSnapshot());
     }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} refresh failed`, {

@@ -149,21 +149,30 @@ describe("persistClientSettingsPatch", () => {
       await ensureClientSettingsHydrated();
       const newerMath = { mathRenderingEnabled: true, mathRenderingUpdatedAt: 200 };
       await persistClientSettingsPatch(newerMath);
-      const otherTabSettings = {
+      let stored: ClientSettings = {
         ...DEFAULT_CLIENT_SETTINGS,
-        timestampFormat: "12-hour" as const,
+        timestampFormat: "12-hour",
         mathRenderingUpdatedAt: 100,
       };
-      persistenceMocks.getClientSettings.mockResolvedValue(otherTabSettings);
-      window.dispatchEvent(
-        Object.assign(new Event("storage"), { key: "t3code:client-settings:v1" }),
-      );
+      const reconciled = { ...stored, ...newerMath };
+      persistenceMocks.getClientSettings.mockImplementation(async () => stored);
+      persistenceMocks.setClientSettings.mockClear().mockImplementation(async (settings) => {
+        stored = settings;
+      });
+      const notify = () =>
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: "t3code:client-settings:v1" }),
+        );
+      notify();
+      notify();
 
       await persistClientSettingsPatch({ wordWrap: false });
 
+      // Repair storage before the next user edit, but don't echo a matching snapshot.
+      expect(persistenceMocks.setClientSettings).toHaveBeenCalledTimes(2);
+      expect(persistenceMocks.setClientSettings).toHaveBeenNthCalledWith(1, reconciled);
       expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
-        ...otherTabSettings,
-        ...newerMath,
+        ...reconciled,
         wordWrap: false,
       });
     } finally {
