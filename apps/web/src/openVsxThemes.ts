@@ -605,7 +605,7 @@ async function loadThemeObject(
   if (ancestors.has(path)) throw new Error(m(msg("Theme includes contain a cycle.")));
   const cached = cache.get(path);
   if (cached) return cached;
-  const isTextMate = !/\.jsonc?$/i.test(path);
+  const isTextMate = /\.tmTheme$/i.test(path);
   if (!isTextMate) budget.files += 1;
   if (budget.files > MAX_RESOLVED_THEME_FILES) {
     throw new Error(m(msg("That extension references too many theme files.")));
