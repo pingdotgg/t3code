@@ -45,7 +45,10 @@ export function SettingsLabsRouteScreen() {
   const boringSidebarEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
 
-  if (AsyncResult.isSuccess(preferences) && preferences.value.labsWarningAccepted !== true) {
+  // Preference load errors resolve to empty preferences, so this only waits out the first read.
+  if (!AsyncResult.isSuccess(preferences))
+    return <SettingsScreen title={gt`Labs`}>{null}</SettingsScreen>;
+  if (preferences.value.labsWarningAccepted !== true) {
     return (
       <SettingsScreen title={gt`Labs`}>
         <ScrollView

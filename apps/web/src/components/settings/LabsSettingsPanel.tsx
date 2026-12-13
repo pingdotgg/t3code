@@ -22,6 +22,7 @@ import {
 } from "~/hooks/useSettings";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -65,8 +66,14 @@ export function LabsSettingsPanel() {
 /** Shown once per device so nobody turns on a Labs feature without knowing it is unfinished. */
 function LabsWarning({ targetHash }: { readonly targetHash: string }) {
   const navigate = useNavigate();
+  const gt = useGT();
   const accept = async () => {
-    await persistClientSettingsUpdate((current) => ({ ...current, labsWarningAccepted: true }));
+    try {
+      await persistClientSettingsUpdate((current) => ({ ...current, labsWarningAccepted: true }));
+    } catch {
+      toastManager.add({ type: "error", title: gt`Couldn't save. Try again.` });
+      return;
+    }
     if (targetHash !== "") void navigate({ to: ".", hash: targetHash, replace: true });
   };
   return (
