@@ -1610,31 +1610,22 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
 
 // Backslashes before a `*` are doubled too, or `\\*` would leave the `*` unescaped.
 // The lookbehind starts each match at a run's first backslash, keeping long runs linear.
-// Words keeps an escape's backslash in a drive path's word, so that word stays as written.
+// Words shows an escape's backslash in raw HTML, a link and a drive path's word, so those stay as written.
 const escapeEmphasis = (text: string) =>
-  text.replace(/(?<![\p{L}\p{N}])[a-z]:[\\/]\S*|(?<!\\)(\\*)([*_])/giu, (path, slashes, mark) =>
-    mark ? `${slashes}${slashes}\\${mark}` : path,
+  text.replace(
+    /<(?:[a-z][a-z\d-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?|\/[a-z][a-z\d-]*\s*|!---?|!--.*?--|\?.*?\?|![a-z][^>]*|!\[CDATA\[.*?\]\])>|(?<![\p{L}\p{N}])(?:(?:https?|ftp):\/\/|www\.|[a-z]:[\\/])[^\s<]*|(?<!\\)(\\*)([*_])/giu,
+    (kept, slashes, mark) => (mark ? `${slashes}${slashes}\\${mark}` : kept),
   );
 
-/** Resolved text for a Markdown preview: `*` and `_` stay literal, formulas and links stay as written. */
+/** Resolved text for a Markdown preview: `*` and `_` stay literal, formulas stay math. */
 export function escapeAsterisksOutsideMath(text: string): string {
   if (!/[*_]/.test(text)) return text;
-  const kept: Array<{ start: number; end: number }> = [];
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      const at = child.position;
-      if (at && (child.tagName === "svg" || child.tagName === "a"))
-        kept.push({ start: at.start.offset!, end: at.end.offset! });
-      else visit(child);
-    }
-  };
-  if (/[$\\<@]|:\/\/|www\./i.test(text)) {
-    visit(parse(text, { math: true, texDelimiters: true, autolinkBoundaries: true }));
-  }
+  // A line that opens an HTML block is raw HTML throughout.
+  if (text.startsWith("<") && markdownTree(text, { escapeHtml: true }).children[0]?.type === "text")
+    return text;
   let escaped = "";
   let from = 0;
-  for (const { start, end } of kept) {
+  for (const { start, end } of markdownMathRanges(text)) {
     escaped += escapeEmphasis(text.slice(from, start)) + text.slice(start, end);
     from = end;
   }

@@ -8,6 +8,7 @@ import {
   type WordsHastOptions,
 } from "./wordsHast";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { thoughtPreviewMarkdown } from "../components/chat/TimelineWorkEntryRow.logic";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -340,10 +341,7 @@ describe("wordsHast", () => {
   });
 
   it("keeps escaped asterisks and underscores literal in a preview without touching formulas", () => {
-    const options = {
-      math: true,
-      extensions: { preview: { fallback: "Thinking", maxLength: 120 } },
-    };
+    const options = { math: true, extensions: thoughtPreviewMarkdown("Thought", "text") };
     const plain = "Compare **/foo/**, build\\** and 2**3 * 4.";
     expect(wordsHtml(plain, options)).not.toBe(plain);
     expect(wordsHtml(escapeAsterisksOutsideMath(plain), options)).toBe(plain);
@@ -355,8 +353,16 @@ describe("wordsHast", () => {
     );
     const dunders = "Read __init__.py, __tests__/a.ts and https://x.dev/a*b/__y__ for __proto__.";
     expect(wordsHtml(dunders, options)).not.toBe(dunders);
-    for (const text of [dunders, "Edit C:\\Users\\my_name\\_build and C:/a_b/*.ts now."]) {
-      expect(wordsHtml(escapeAsterisksOutsideMath(text), options)).toBe(text);
+    for (const text of [
+      dunders,
+      "Edit C:\\Users\\my_name\\_build and C:/a_b/*.ts now.",
+      "Allow https://x.dev/api/* and __https://x.dev/a_b__ now.",
+      'Set <div data-testid="live_thought"> and <!-- fix_me --> now.',
+      "<div>__init__.py</div> renders.",
+    ]) {
+      expect(wordsHtml(escapeAsterisksOutsideMath(text), options)).toBe(
+        text.replaceAll("<", "&#x3C;"),
+      );
     }
   });
 
