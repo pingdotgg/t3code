@@ -49,7 +49,15 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { type Gitlink, hiddenTrackedChange, manualRemovalBlocker } from "../vcs/worktreeRemoval.ts";
+import { containsRepository } from "../vcs/worktreeEntries.ts";
+import {
+  type Gitlink,
+  hasEditorBackup,
+  hiddenTrackedChange,
+  manualRemovalBlocker,
+  REVIEW_STATUS_CONFIG,
+  reviewEnvironment,
+} from "../vcs/worktreeRemoval.ts";
 import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
@@ -59,7 +67,7 @@ import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
-import { withWorkspaceLease } from "./workspaceLease.ts";
+import { withCheckpointRestoreReservation, withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
 // to leave Git's server-wide process slots to running threads.
@@ -234,7 +242,7 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
     /**
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
-     * or project folder. Refuses while a registered project's folder lies inside what would go.
+     * or project folder. Refuses if another thread or project still uses it.
      */
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput & { readonly projectCommands: ProjectCommandsNow },
@@ -352,7 +360,7 @@ const layoutRefusedDetail = (refusal: string) =>
  */
 export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadIds")(function* (
   bindings: ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
-  worktreePath: string,
+  worktreePath: string | ReadonlyArray<string>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   // Touching a network path from Windows signs in to its host, so those stay as written.
@@ -360,7 +368,8 @@ export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadId
     isNetworkPath(target)
       ? Effect.succeed(target)
       : fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
-  const worktreeRealPath = yield* realPath(worktreePath);
+  const roots =
+    typeof worktreePath === "string" ? [worktreePath, yield* realPath(worktreePath)] : worktreePath;
   const storedPaths = [...new Set(bindings.map((binding) => binding.worktreePath))];
   const realPaths = new Map(
     yield* Effect.forEach(storedPaths, (storedPath) =>
@@ -368,13 +377,15 @@ export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadId
     ),
   );
   return bindings
-    .filter(
-      (binding) =>
-        isSameOrInsideProjectPath(worktreePath, binding.worktreePath) ||
-        isSameOrInsideProjectPath(
-          worktreeRealPath,
-          realPaths.get(binding.worktreePath) ?? binding.worktreePath,
-        ),
+    .filter((binding) =>
+      roots.some(
+        (root) =>
+          isSameOrInsideProjectPath(root, binding.worktreePath) ||
+          isSameOrInsideProjectPath(
+            root,
+            realPaths.get(binding.worktreePath) ?? binding.worktreePath,
+          ),
+      ),
     )
     .map((binding) => binding.threadId);
 });
@@ -1003,7 +1014,12 @@ const make = Effect.gen(function* () {
     checkout: TaskFolderCheckout,
     force: boolean,
     deleteBranch: string | undefined,
-    options?: { allowUntracked: boolean } | { removedCheckouts: ReadonlyArray<string> },
+    options?:
+      | { allowUntracked: boolean }
+      | {
+          removedCheckouts: ReadonlyArray<string>;
+          stillUnused?: Effect.Effect<boolean> | undefined;
+        },
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
@@ -1022,62 +1038,96 @@ const make = Effect.gen(function* () {
   // record is still there: a later removal has nothing of the project's to tear down either.
   const neverLaidOut = new Set<string>();
 
-  // An approved teardown can delete the whole folder before Git checks a single checkout.
-  const checkTeardown = Effect.fn("TaskFolders.checkTeardown")(
-    function* (root: string, checkouts: ReadonlyArray<TaskFolderCheckout>) {
+  // Inspect the whole task before deleting its first checkout or running a project teardown.
+  const checkTaskFolder = Effect.fn("TaskFolders.checkTaskFolder")(
+    function* (root: string, checkouts: ReadonlyArray<TaskFolderCheckout>, outsideOnly = false) {
+      const keep = (target: string, reason: string) =>
+        new TaskFolderError({ operation: "remove", detail: `Kept ${target}. ${reason}` });
       const registered = new Set(checkouts.map((checkout) => checkout.worktreePath));
-      // Status misses ignored repositories. Inspect directories without listing every ignored
-      // file in Git output, including folders beside the registered checkouts.
-      const pending = [{ directory: root, insideCheckout: registered.has(root) }];
+      // Automatic cleanup inspects the registered checkouts separately. A layout command
+      // can also delete an editor backup beside them, in the plain wrapper.
+      const pending: Array<{ directory: string; insideCheckout: boolean }> = [];
+      if (!registered.has(root) && (yield* fileSystem.exists(root)))
+        pending.push({ directory: root, insideCheckout: false });
+      if (!outsideOnly) {
+        for (const checkout of checkouts) {
+          const cwd = checkout.worktreePath;
+          if (!(yield* fileSystem.exists(cwd))) {
+            registered.delete(cwd);
+            continue;
+          }
+          const adminDir = yield* linkedGitDir(checkout);
+          if (!adminDir) return yield* keep(cwd, "Could not verify this checkout.");
+          const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (command) =>
+            gitDriver.execute({ ...command, env: reviewEnvironment(adminDir, cwd) });
+          const status = yield* execute({
+            operation: "TaskFolders.checkTaskFolder",
+            cwd,
+            args: [
+              ...REVIEW_STATUS_CONFIG,
+              "status",
+              "--porcelain",
+              "--untracked-files=normal",
+              "--ignore-submodules=none",
+            ],
+          });
+          if (status.stdout !== "" || status.stderr !== "")
+            return yield* keep(
+              cwd,
+              "Review local changes with git status before removing the task folder.",
+            );
+          const gitlinks: Gitlink[] = [];
+          const hidden = yield* hiddenTrackedChange(cwd, execute, gitlinks);
+          if (hidden !== null) return yield* keep(cwd, `The checkout ${hidden}.`);
+          const blocker = yield* manualRemovalBlocker(adminDir, gitlinks, execute, registered);
+          if (blocker !== null) return yield* keep(cwd, blocker);
+          // A layout can put the checkout behind a symlink. Start its walk at the verified path.
+          pending.push({ directory: cwd, insideCheckout: true });
+        }
+      }
       while (pending.length > 0) {
         const { directory, insideCheckout } = pending.pop()!;
         const entries = yield* fileSystem.readDirectoryEntries(directory);
-        if (!registered.has(directory)) {
-          const has = (name: string) => entries.some((entry) => entry.name.toLowerCase() === name);
-          if (has(".git") || (has("head") && has("objects") && has("refs"))) return null;
-        }
+        // A read-only dependency can stop a move after its clean siblings are gone.
+        if (insideCheckout && checkouts.length > 1 && entries.length > 0)
+          yield* fileSystem.access(directory, { writable: true });
+        if (yield* hasEditorBackup(fileSystem, path, directory, entries))
+          return yield* keep(directory, "Check the editor backup for unsaved work.");
+        if (
+          !outsideOnly &&
+          !registered.has(directory) &&
+          containsRepository(entries, (entry) => entry.type === "File")
+        )
+          return yield* keep(directory, "The folder contains a nested Git repository.");
         for (const entry of entries) {
-          if (entry.type === "Unknown") return null;
+          if (entry.type === "Unknown")
+            return yield* keep(directory, "Could not inspect every file.");
           if (entry.type === "Directory") {
             const child = path.join(directory, entry.name);
-            pending.push({
-              directory: child,
-              insideCheckout: insideCheckout || registered.has(child),
-            });
-          } else if (!insideCheckout && entry.type !== "SymbolicLink") return null;
+            if (!registered.has(child)) pending.push({ directory: child, insideCheckout });
+          } else if (!outsideOnly && !insideCheckout && entry.type !== "SymbolicLink")
+            return yield* keep(
+              directory,
+              "The folder contains files outside the registered checkouts.",
+            );
         }
-      }
-      for (const checkout of checkouts) {
-        const cwd = checkout.worktreePath;
-        if (!(yield* fileSystem.exists(cwd))) {
-          registered.delete(cwd);
-          continue;
-        }
-        const adminDir = yield* linkedGitDir(checkout);
-        if (!adminDir) return null;
-        const status = yield* gitDriver.execute({
-          operation: "TaskFolders.checkTeardown",
-          cwd,
-          args: ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"],
-        });
-        if (status.stdout !== "" || status.stderr !== "") return null;
-        const gitlinks: Gitlink[] = [];
-        if ((yield* hiddenTrackedChange(cwd, gitDriver.execute, gitlinks)) !== null) return null;
-        if (
-          (yield* manualRemovalBlocker(adminDir, gitlinks, gitDriver.execute, registered)) !== null
-        )
-          return null;
       }
       return registered;
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
-    Effect.orElseSucceed(() => null),
+    Effect.mapError((cause) =>
+      cause._tag === "TaskFolderError"
+        ? cause
+        : fail("remove", "Could not check the task folder")(cause),
+    ),
   );
 
   const removeLocked = Effect.fn("TaskFolders.remove")(function* (
     taskFolder: TaskFolder,
-    input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root">,
+    input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root"> & {
+      readonly checkUnused?: Effect.Effect<void, TaskFolderError>;
+    },
     /** Repositories whose `deleteBranch` is not this folder's to delete. */
     keepBranchIn: ReadonlySet<string> = new Set(),
     /** False when the folder's layout command never started: nothing to tear down. */
@@ -1095,34 +1145,45 @@ const make = Effect.gen(function* () {
     const layout = laidOut
       ? yield* layoutCommand(taskFolder, "remove", input.projectCommands)
       : null;
+    const checkouts = [
+      ...taskFolder.repositories,
+      ...(taskFolder.projectIsWorktree
+        ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
+        : []),
+    ];
+    if (input.checkUnused && (layout === null || "refusal" in layout))
+      yield* checkTaskFolder(taskFolder.root, checkouts);
     if (layout !== null && "refusal" in layout) {
       yield* Effect.logInfo("The project's worktree layout remove command was left out", {
         root: taskFolder.root,
         reason: layout.refusal,
       });
     } else if (layout !== null) {
-      const checkouts = [
-        ...taskFolder.repositories,
-        ...(taskFolder.projectIsWorktree
-          ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
-          : []),
-      ];
       const prepareTeardown = Effect.gen(function* () {
         if (!input.force && !input.inspect) {
-          const present = yield* checkTeardown(taskFolder.root, checkouts);
+          const check = checkTaskFolder(taskFolder.root, checkouts);
+          const present = yield* input.checkUnused
+            ? check
+            : check.pipe(Effect.orElseSucceed(() => null));
           if (!present) return null;
+          if (input.checkUnused) yield* input.checkUnused;
           return () => {
             beforeTeardown = present;
           };
         }
+        if (
+          input.inspect &&
+          !(yield* checkTaskFolder(taskFolder.root, checkouts, true).pipe(Effect.isSuccess))
+        )
+          return null;
         for (const checkout of checkouts) {
           if (!(yield* exists(checkout.worktreePath))) continue;
           if ((yield* inspect(checkout, "teardown")).keep !== null) return null;
         }
         return () => {};
       });
-      if (yield* prepareTeardown) {
-        yield* runLayoutCommand(
+      if (input.checkUnused || (yield* prepareTeardown)) {
+        const teardown = runLayoutCommand(
           "remove",
           layout.command,
           taskFolder,
@@ -1132,7 +1193,9 @@ const make = Effect.gen(function* () {
           // The wait for a turn can be long: a checkout that gained work during it is looked at
           // again, and the command stays unrun when one is now kept.
           prepareTeardown,
-        ).pipe(Effect.ignoreCause({ log: true }));
+        );
+        if (input.checkUnused) yield* teardown;
+        else yield* teardown.pipe(Effect.ignoreCause({ log: true }));
       }
     }
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
@@ -1157,16 +1220,23 @@ const make = Effect.gen(function* () {
         checkout,
         force,
         keepBranchIn.has(checkout.repositoryPath) ? undefined : input.deleteBranch,
-        input.inspect ? { allowUntracked: allowUntracked === true } : { removedCheckouts: removed },
+        input.inspect
+          ? { allowUntracked: allowUntracked === true }
+          : {
+              removedCheckouts: removed,
+              stillUnused: input.checkUnused && Effect.isSuccess(input.checkUnused),
+            },
       ).pipe(
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),
-        Effect.catch((cause) =>
-          Effect.sync(() => {
+        Effect.catch((cause) => {
+          if (input.checkUnused)
+            return Effect.fail(fail("remove", `Could not remove ${checkout.worktreePath}`)(cause));
+          return Effect.sync(() => {
             kept.push({ path: checkout.worktreePath, reason: failureDetail(cause) });
             return false;
-          }),
-        ),
+          });
+        }),
       );
     });
     const holders = [
@@ -1869,9 +1939,9 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => [value]),
         );
 
-  const worktreeThreadIds: TaskFolders["Service"]["worktreeThreadIds"] = Effect.fn(
-    "TaskFolders.worktreeThreadIds",
-  )(function* (worktreePath) {
+  const worktreeThreadIds = Effect.fn("TaskFolders.worktreeThreadIds")(function* (
+    worktreePath: string | ReadonlyArray<string>,
+  ) {
     const bindings = yield* projections
       .getThreadWorktreePaths({ includeArchived: true })
       .pipe(Effect.mapError(fail("read", "Could not list the threads' worktrees")));
@@ -1880,13 +1950,11 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const removeWorktree: TaskFolders["Service"]["removeWorktree"] = Effect.fn(
-    "TaskFolders.removeWorktree",
-  )(function* (input) {
-    const target = path.resolve(input.cwd, input.path);
-    const found = yield* store.findContaining(target);
-    const taskFolder =
-      found !== null && (target === found.root || target === found.projectPath) ? found : null;
+  const removeUnused = Effect.fnUntraced(function* (
+    input: Parameters<TaskFolders["Service"]["removeWorktree"]>[0],
+    target: string,
+    taskFolder: TaskFolder | null,
+  ) {
     // A project added through a symbolic link into the worktree only matches once resolved.
     const removedPaths = (yield* Effect.forEach(
       taskFolder === null
@@ -1909,8 +1977,17 @@ const make = Effect.gen(function* () {
         });
       }
     }
+    const checkUnused = Effect.gen(function* () {
+      if ((yield* worktreeThreadIds(removedPaths)).length > 0)
+        return yield* new TaskFolderError({
+          operation: "remove",
+          detail: "Another thread still uses this worktree.",
+        });
+    });
+    yield* checkUnused;
     if (taskFolder === null) {
       return yield* git.removeWorktree({
+        stillUnused: Effect.isSuccess(checkUnused),
         cwd: input.cwd,
         path: input.path,
         discardChanges: input.discardChanges,
@@ -1918,6 +1995,7 @@ const make = Effect.gen(function* () {
     }
     // One confirmation cannot cover other repositories or files beside their checkouts.
     const { kept } = yield* removeLocked(taskFolder, {
+      checkUnused,
       force: false,
       forget: true,
       projectCommands: input.projectCommands,
@@ -1928,6 +2006,26 @@ const make = Effect.gen(function* () {
         detail: `Kept ${kept.map((entry) => `${entry.path} (${entry.reason})`).join(", ")}.`,
       });
     }
+  });
+
+  const removeWorktree: TaskFolders["Service"]["removeWorktree"] = Effect.fn(
+    "TaskFolders.removeWorktree",
+  )(function* (input) {
+    const target = path.resolve(input.cwd, input.path);
+    const found = yield* store.findContaining(target);
+    const taskFolder =
+      found !== null && (target === found.root || target === found.projectPath) ? found : null;
+    // Reserve overlapping paths before the exact workspace lease, in the same order as restore.
+    // Automatic cleanup already holds the lease and calls removeLocked directly.
+    return yield* withCheckpointRestoreReservation(
+      fileSystem,
+      path,
+      taskFolder?.root ?? target,
+      withWorkspaceLease(
+        path.resolve(taskFolder?.projectPath ?? target),
+        removeUnused(input, target, taskFolder),
+      ),
+    );
   });
 
   const renameBranch: TaskFolders["Service"]["renameBranch"] = Effect.fn(

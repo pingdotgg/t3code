@@ -4,6 +4,7 @@ import {
   ProjectId,
   type ProjectTrackedFolder,
   type TaskFolderError,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -151,6 +152,17 @@ export const layerTaskFoldersWithGit = (
             ),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadWorktreePaths: (options) =>
+            Effect.sync(() =>
+              options?.includeArchived && state.thread?.worktreePath
+                ? [
+                    {
+                      threadId: ThreadId.make("thread:other"),
+                      worktreePath: state.thread.worktreePath,
+                    },
+                  ]
+                : [],
+            ),
           getThreadShell: () =>
             Effect.succeed(
               state.thread === null

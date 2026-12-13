@@ -74,6 +74,7 @@ import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { writeTextToClipboard } from "./useCopyToClipboard";
 
 const isGitCommandError = Schema.is(GitCommandError);
 
@@ -789,13 +790,31 @@ export function useThreadActions() {
     ) {
       return deleteResult;
     }
+    // The deleted thread no longer provides a way to find or copy this path.
+    const recovery = {
+      timeout: 0,
+      actionProps: {
+        children: m(msg("Copy path")),
+        onClick: () => {
+          void writeTextToClipboard(orphanedWorktreePath).catch(() =>
+            toastManager.add({
+              type: "error",
+              title: m(msg("Failed to copy path")),
+              description: orphanedWorktreePath,
+              timeout: 0,
+              data: { fullDescription: true },
+            }),
+          );
+        },
+      },
+    };
     const keepWorktree = () => {
       toastManager.add(
         stackedThreadToast({
           type: "info",
           title: m(msg("Worktree kept")),
           description: orphanedWorktreePath,
-          timeout: 10_000,
+          ...recovery,
         }),
       );
       return deleteResult;
@@ -831,7 +850,7 @@ export function useThreadActions() {
       });
     };
     let removeResult = await requestRemoval();
-    if (removeResult === null) return deleteResult;
+    if (removeResult === null) return keepWorktree();
     if (removeResult._tag === "Failure") {
       const error = squashAtomCommandFailure(removeResult);
       if (isGitCommandError(error) && error.worktreeChanges) {
@@ -854,7 +873,7 @@ export function useThreadActions() {
         );
         if (confirmation._tag === "Failure" || !confirmation.value) return keepWorktree();
         removeResult = await requestRemoval(digest);
-        if (removeResult === null) return deleteResult;
+        if (removeResult === null) return keepWorktree();
       }
     }
     const refreshResult =
@@ -875,7 +894,7 @@ export function useThreadActions() {
       const error = squashAtomCommandFailure(cleanupFailure);
       const message =
         removalFailed && isGitCommandError(error)
-          ? error.detail
+          ? error.detail.replace(/^fatal: /, "")
           : (thrownErrorMessage(error, m) ?? m(msg("An error occurred.")));
       console.error("Worktree cleanup failed after thread deletion", {
         threadId: threadRef.threadId,
@@ -889,12 +908,12 @@ export function useThreadActions() {
           title: removalFailed
             ? m(msg("Failed to delete worktree"))
             : m(msg("Worktree deleted, but Git status refresh failed")),
-          data: { fullDescription: removalFailed && isGitCommandError(error) },
-          description: removalFailed
-            ? m(
-                msg`Could not remove ${{ path: displayWorktreePath ?? orphanedWorktreePath }}. ${{ message }}`,
-              )
-            : message,
+          ...(removalFailed ? recovery : {}),
+          data: { fullDescription: removalFailed, hideCopyButton: removalFailed },
+          description:
+            removalFailed && !message.includes(orphanedWorktreePath)
+              ? m(msg`Could not remove ${{ path: orphanedWorktreePath }}. ${{ message }}`)
+              : message,
         }),
       );
       // Cleanup has its own toast; reporting its failure would falsely imply deletion failed.

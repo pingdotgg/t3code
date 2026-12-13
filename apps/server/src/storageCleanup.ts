@@ -68,6 +68,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   type Gitlink,
+  hasEditorBackup,
   hiddenTrackedChange,
   isLinkedWorktree,
   removeLinkedWorktree,
@@ -522,6 +523,12 @@ const make = Effect.gen(function* () {
         );
         for (const result of inspected) {
           if (result === null) return incomplete;
+          if (
+            inspectRepositories &&
+            result.names.length > 0 &&
+            (yield* hasEditorBackup(fs, path, result.target, result.names))
+          )
+            return { bytes: null, reason: `contains an editor backup (${result.target})` };
           if (inspectRepositories && isNestedRepository(result.target, result.names)) {
             const names = yield* Effect.filter(result.names, (name) =>
               name.toLowerCase() === ".git"

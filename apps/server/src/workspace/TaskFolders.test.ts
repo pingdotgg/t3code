@@ -555,7 +555,7 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
   ),
 );
 
-it.live("keeps a worktree while another project's folder lies inside it", () =>
+it.live("keeps a worktree while another project or an archived thread uses it", () =>
   withState((state) =>
     Effect.gen(function* () {
       const { fileSystem, path, tmp, run, repository } = yield* fixture;
@@ -590,6 +590,9 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       assert.isTrue(yield* fileSystem.exists(taskFolder.root));
 
       state.otherProjectRoots = [];
+      state.thread = { worktreePath: link, branch: "plain" };
+      assert.include((yield* remove(plain).pipe(Effect.flip)).message, "Another thread");
+      state.thread = null;
       yield* remove(plain);
       yield* remove(taskFolder.projectPath);
       assert.isFalse(yield* fileSystem.exists(plain));

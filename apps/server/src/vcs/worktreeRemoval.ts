@@ -13,6 +13,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { EDITOR_IGNORE_RULE, editorSaveContents } from "./worktreeEntries.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
@@ -111,10 +112,30 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
   if (exitCode === 2) return "nested";
   if (exitCode === 3) return "changed";
   if (exitCode === 4) return { aside: stderr };
+  if (exitCode === 5) return { backup: stderr };
   return exitCode === 0
     ? undefined
     : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
 }, Effect.scoped);
+
+export const hasEditorBackup = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  directory: string,
+  entries: ReadonlyArray<string | { readonly name: string }>,
+) => {
+  const contents = editorSaveContents(path.basename(directory), entries);
+  if (contents !== "marker") return Effect.succeed(contents === "backup");
+  return Effect.gen(function* () {
+    const marker = path.join(directory, ".gitignore");
+    const stat = yield* fs.lstat(marker);
+    return (
+      stat.type !== "File" ||
+      Number(stat.size) !== EDITOR_IGNORE_RULE.length ||
+      (yield* fs.readFileString(marker)) !== EDITOR_IGNORE_RULE
+    );
+  });
+};
 
 const errorCode = (error: PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
@@ -235,6 +256,19 @@ export const WORKTREE_OPERATIONS = [
   "BISECT_LOG",
 ];
 
+export const REVIEW_STATUS_CONFIG = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.untrackedCache=false",
+];
+
+export const reviewEnvironment = (adminDir: string, cwd: string) => ({
+  GIT_DIR: adminDir,
+  GIT_WORK_TREE: cwd,
+  GIT_OPTIONAL_LOCKS: "0",
+});
+
 // Git status misses paused operations and files placed inside an uninitialized submodule.
 export const manualRemovalBlocker = Effect.fn("WorktreeRemoval.manualRemovalBlocker")(function* (
   adminDir: string,
@@ -277,6 +311,22 @@ export const manualRemovalBlocker = Effect.fn("WorktreeRemoval.manualRemovalBloc
         return paused;
     }
   }
+  // A clean detached checkout can hold the last reference to a local commit.
+  const head = yield* execute({
+    operation: "WorktreeRemoval.head",
+    cwd: adminDir,
+    args: ["symbolic-ref", "--quiet", "HEAD"],
+    allowNonZeroExit: true,
+  });
+  if (head.exitCode === 1) {
+    const unique = yield* execute({
+      operation: "WorktreeRemoval.detachedHead",
+      cwd: adminDir,
+      args: ["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--tags"],
+    });
+    if (unique.stdout.trim() !== "")
+      return "A detached commit is not on a branch or tag. Create a branch here before removing the worktree.";
+  } else if (head.exitCode !== 0) return "Could not check which commit this worktree holds.";
   for (const { repository, file } of gitlinks) {
     if (file.includes("\uFFFD")) return "Could not inspect the submodule path.";
     const target = path.resolve(repository, file);
@@ -313,6 +363,9 @@ const removalDigest = Effect.fn("WorktreeRemoval.removalDigest")(
       if (info === null) {
         if (!record.slice(0, 2).includes("D")) return null;
         hash.update("absent");
+      } else if (info.type === "Directory" && record.slice(0, 2).includes("D")) {
+        // A directory can replace a tracked file. Its files have their own status records.
+        hash.update("directory");
       } else if (info.type === "SymbolicLink") {
         const target = yield* fs.readLink(file);
         if (target.includes("\uFFFD")) return null;
@@ -357,6 +410,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly review?: {
     readonly confirmed: string | undefined;
     readonly removedCheckouts?: ReadonlyArray<string> | undefined;
+    readonly stillUnused?: Effect.Effect<boolean> | undefined;
   };
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
@@ -515,7 +569,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   const inspect = Effect.fnUntraced(function* (cwd: string) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
     const boundEnv = input.review
-      ? { GIT_DIR: adminDir, GIT_WORK_TREE: cwd, GIT_OPTIONAL_LOCKS: "0" }
+      ? reviewEnvironment(adminDir, cwd)
       : { GIT_DIR: gitFile, GIT_WORK_TREE: worktreePath };
     const submodules = refuse("working trees containing submodules cannot be moved or removed");
     // An unreadable path counts as present, so a doubt refuses.
@@ -533,7 +587,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
             Effect.fail(refuse("could not fully inspect the worktree", cause)),
         }),
       );
-      if (hidden !== null) return yield* refuse(`the worktree ${hidden}`);
+      if (hidden !== null) return yield* refuse(`The worktree ${hidden}.`);
     }
     const gitlinks: Gitlink[] = [];
     for (const entry of entries) {
@@ -543,7 +597,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       gitlinks.push({ repository: cwd, file: submodule });
     }
     if (input.review) {
-      const blocker = yield* manualRemovalBlocker(adminDir, gitlinks, input.execute).pipe(
+      const blocker = yield* manualRemovalBlocker(adminDir, gitlinks, (command) =>
+        input.execute({ ...command, env: boundEnv }),
+      ).pipe(
         Effect.catchTags({ PlatformError: (cause) => Effect.fail(refuse(incomplete, cause)) }),
       );
       if (blocker !== null) return yield* refuse(blocker);
@@ -552,7 +608,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       operation: input.operation,
       cwd,
       args: [
-        ...(input.review ? ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"] : []),
+        ...(input.review ? REVIEW_STATUS_CONFIG : []),
         "status",
         "--porcelain",
         ...(input.review ? ["-z", "--no-renames"] : []),
@@ -596,7 +652,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       // A directory that Git would not descend into is itself a repository.
       const paths = records.map((entry) => entry.slice(3));
       if (paths.some((file) => file.endsWith("/")))
-        return yield* refuse("the worktree contains a nested Git repository");
+        return yield* refuse("The worktree contains a nested Git repository.");
       const digest = yield* removalDigest(worktreePath, cwd, index, records);
       if (digest === null) return yield* refuse(incomplete);
       if (input.review.confirmed !== digest) {
@@ -619,7 +675,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   const folderFailure = yield* removeFolder(
     worktreePath,
     !input.force && input.review !== undefined
-      ? (aside) => inspect(aside).pipe(Effect.isSuccess)
+      ? (aside) =>
+          inspect(aside).pipe(
+            Effect.andThen(input.review?.stillUnused ?? Effect.succeed(true)),
+            Effect.orElseSucceed(() => false),
+          )
       : undefined,
   ).pipe(
     Effect.uninterruptible,
@@ -627,13 +687,17 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
+  if (typeof folderFailure === "object" && folderFailure.backup)
+    return yield* refuse(
+      `Check the editor backup in ${path.relative(worktreePath, folderFailure.backup) || "."} for unsaved work before removing this worktree.\n${worktreePath}`,
+    );
   if (typeof folderFailure === "object")
     return yield* refuse(
       `Could not restore all files. Check both folders before removing either one.\n${worktreePath}\n${folderFailure.aside}`,
     );
   if (folderFailure === "changed") return yield* refuse(changed);
   if (folderFailure === "nested")
-    return yield* refuse("the worktree contains a nested Git repository");
+    return yield* refuse("The worktree contains a nested Git repository.");
   if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly

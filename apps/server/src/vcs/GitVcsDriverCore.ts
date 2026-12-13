@@ -9879,7 +9879,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(input.allowUntracked !== undefined
         ? { allowUntracked: input.allowUntracked }
         : {
-            review: { confirmed: input.discardChanges, removedCheckouts: input.removedCheckouts },
+            review: {
+              confirmed: input.discardChanges,
+              removedCheckouts: input.removedCheckouts,
+              stillUnused: input.stillUnused,
+            },
           }),
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {

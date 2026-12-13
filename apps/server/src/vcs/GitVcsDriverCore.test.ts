@@ -8157,7 +8157,34 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(NodeFS.readFileSync(NodePath.join(path, file), "utf8"), contents);
           discardChanges = stale.worktreeChanges!.digest;
         }
+        // Git cannot see a competing edit left by the editor after the warning.
+        const save = "src/.t3-save-A3lLw1";
+        yield* writeTextFile(path, `${save}/.gitignore`, "*\n");
+        yield* writeTextFile(path, `${save}/draft.previous`, "only copy");
+        const blocked = yield* driver
+          .removeWorktree({ cwd, path, discardChanges })
+          .pipe(Effect.flip);
+        assert.include(blocked.detail, "editor backup");
+        const backup = NodePath.join(path, save, "draft.previous");
+        assert.equal(NodeFS.readFileSync(backup, "utf8"), "only copy");
+        NodeFS.unlinkSync(backup);
         yield* driver.removeWorktree({ cwd, path, discardChanges });
+        assert.isFalse(NodeFS.existsSync(path));
+      }),
+    );
+
+    it.effect("keeps a detached worktree until a branch holds its commit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const path = yield* makeTmpDir("git-worktree-");
+        yield* git(cwd, ["worktree", "add", "--detach", path]);
+        yield* git(path, ["commit", "--allow-empty", "-m", "local change"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const error = yield* driver.removeWorktree({ cwd, path }).pipe(Effect.flip);
+        assert.include(error.detail, "Create a branch");
+        yield* git(path, ["branch", "saved"]);
+        yield* driver.removeWorktree({ cwd, path });
         assert.isFalse(NodeFS.existsSync(path));
       }),
     );

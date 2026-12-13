@@ -23,8 +23,8 @@ export async function runCliCommand() {
     if (result === "nested") process.exitCode = 2;
     if (result === "changed") process.exitCode = 3;
     if (typeof result === "object") {
-      process.stderr.write(result.aside);
-      process.exitCode = 4;
+      process.stderr.write(result.backup ?? result.aside);
+      process.exitCode = result.backup ? 5 : 4;
     }
   } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
