@@ -2385,7 +2385,9 @@ const make = Effect.gen(function* () {
           WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
         )
     `.pipe(NodeSqliteClient.readOnly);
-    const targets = new Map<string, Set<string>>();
+    const targets = new Map<string, { prefixes: Set<string>; threadIds: Set<string> }>();
+    // A thread's checkpoint rows name its refs, so they go only once no repository kept them.
+    const unfinishedThreads = new Set<string>();
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
       // another T3 home can own refs in the same Git repository.
@@ -2402,13 +2404,20 @@ const make = Effect.gen(function* () {
       for (const cwd of [row.cwd, row.worktreePath, row.workspaceRoot]) {
         if (cwd === null || isWslSharePath(cwd)) continue;
         const key = path.resolve(cwd);
-        const owned = targets.get(key) ?? new Set<string>();
-        for (const prefix of prefixes) owned.add(prefix);
+        const owned = targets.get(key) ?? {
+          prefixes: new Set<string>(),
+          threadIds: new Set<string>(),
+        };
+        for (const prefix of prefixes) owned.prefixes.add(prefix);
+        owned.threadIds.add(row.threadId);
         targets.set(key, owned);
       }
     }
-    const repositories = new Map<string, { cwd: string; prefixes: Set<string> }>();
-    for (const [cwd, prefixes] of targets) {
+    const repositories = new Map<
+      string,
+      { cwd: string; prefixes: Set<string>; threadIds: Set<string> }
+    >();
+    for (const [cwd, { prefixes, threadIds }] of targets) {
       yield* Effect.gen(function* () {
         if (!(yield* fs.exists(cwd))) return;
         const result = yield* git.execute({
@@ -2419,16 +2428,24 @@ const make = Effect.gen(function* () {
         });
         if (result.exitCode !== 0) return;
         const commonDir = yield* fs.realPath(result.stdout.trim());
-        const repository = repositories.get(commonDir) ?? { cwd, prefixes: new Set<string>() };
+        const repository = repositories.get(commonDir) ?? {
+          cwd,
+          prefixes: new Set<string>(),
+          threadIds: new Set<string>(),
+        };
         for (const prefix of prefixes) repository.prefixes.add(prefix);
+        for (const threadId of threadIds) repository.threadIds.add(threadId);
         repositories.set(commonDir, repository);
       }).pipe(
         Effect.catch((cause) =>
-          Effect.logWarning("checkpoint repository inspection failed", { cause }),
+          Effect.gen(function* () {
+            for (const threadId of threadIds) unfinishedThreads.add(threadId);
+            yield* Effect.logWarning("checkpoint repository inspection failed", { cause });
+          }),
         ),
       );
     }
-    for (const [commonDir, { cwd, prefixes }] of repositories) {
+    for (const [commonDir, { cwd, prefixes, threadIds }] of repositories) {
       yield* Effect.gen(function* () {
         yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, prefixes);
         // Small sets of deleted scopes need not enumerate active threads' refs.
@@ -2461,8 +2478,25 @@ const make = Effect.gen(function* () {
         });
         yield* Effect.logInfo("storage cleanup removed checkpoint refs", { refCount: refs.length });
       }).pipe(
-        Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            for (const threadId of threadIds) unfinishedThreads.add(threadId);
+            yield* Effect.logWarning("checkpoint ref cleanup failed", { cause });
+          }),
+        ),
       );
+    }
+    for (const threadId of new Set(rows.map((row) => row.threadId))) {
+      if (unfinishedThreads.has(threadId)) continue;
+      // A re-import can restore the thread between the read above and these statements.
+      const stillDeleted = sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
+      )`;
+      yield* sql`DELETE FROM orchestration_v2_projection_checkpoints
+        WHERE thread_id = ${threadId} AND ${stillDeleted}`;
+      yield* sql`DELETE FROM orchestration_v2_projection_checkpoint_scopes
+        WHERE thread_id = ${threadId} AND ${stillDeleted}`;
     }
   });
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
