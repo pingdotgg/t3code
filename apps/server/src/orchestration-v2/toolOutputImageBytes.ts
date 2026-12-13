@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
@@ -102,11 +103,101 @@ function strip(
   return next ?? record;
 }
 
+// Shorter encodings stay: the terminal shows them whole and they cost little.
+const MIN_COMMAND_IMAGE_BASE64_LENGTH = 4096;
+// Twelve bytes, the longest signature imageMimeTypeFromBytes reads.
+const IMAGE_SIGNATURE_BASE64_LENGTH = 16;
+
+function base64RunEnd(text: string, start: number): number {
+  let end = start;
+  while (end < text.length) {
+    const code = text.charCodeAt(end);
+    const isBase64 =
+      (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) ||
+      (code >= 0x2f && code <= 0x39) ||
+      code === 0x2b;
+    if (!isBase64) break;
+    end += 1;
+  }
+  return end;
+}
+
+function lineBreakEnd(text: string, index: number): number {
+  if (text.charCodeAt(index) === 0x0a) return index + 1;
+  return text.charCodeAt(index) === 0x0d && text.charCodeAt(index + 1) === 0x0a ? index + 2 : index;
+}
+
+function imageSignatureMimeType(text: string, start: number): string | null {
+  // PNG, JPEG, GIF and WebP encodings start with i, /, R and U.
+  const first = text.charCodeAt(start);
+  if (first !== 0x69 && first !== 0x2f && first !== 0x52 && first !== 0x55) return null;
+  return imageMimeTypeFromBytes(
+    Buffer.from(text.slice(start, start + IMAGE_SIGNATURE_BASE64_LENGTH), "base64"),
+  );
+}
+
+/** Replaces each base64 image a command printed (`base64 image.webp`), wrapped or not, with a
+ * one-line note. Every other character of the output is kept, in order. One pass over the text. */
+function stripCommandOutputImageBase64(output: string): string {
+  if (output.length < MIN_COMMAND_IMAGE_BASE64_LENGTH) return output;
+  let stripped = "";
+  let copiedTo = 0;
+  let index = 0;
+  while (index < output.length) {
+    const lineEnd = base64RunEnd(output, index);
+    if (lineEnd === index) {
+      index += 1;
+      continue;
+    }
+    const lineLength = lineEnd - index;
+    const mimeType =
+      lineLength < IMAGE_SIGNATURE_BASE64_LENGTH ? null : imageSignatureMimeType(output, index);
+    if (mimeType === null) {
+      index = lineEnd;
+      continue;
+    }
+    let end = lineEnd;
+    let encodedLength = lineLength;
+    // A line this long is a whole unwrapped encoding; the next line is other output.
+    while (lineLength < MIN_COMMAND_IMAGE_BASE64_LENGTH) {
+      const next = lineBreakEnd(output, end);
+      const nextEnd = base64RunEnd(output, next);
+      const nextLength = nextEnd - next;
+      // base64 wraps to equal lines; only the last may be shorter, and it completes a quantum.
+      if (next === end || nextLength === 0 || nextLength > lineLength) break;
+      if (nextLength < lineLength) {
+        let padded = nextEnd;
+        while (padded < nextEnd + 2 && output.charCodeAt(padded) === 0x3d) padded += 1;
+        if ((encodedLength + padded - next) % 4 !== 0) break;
+      }
+      end = nextEnd;
+      encodedLength += nextLength;
+      if (nextLength < lineLength) break;
+    }
+    if (encodedLength >= MIN_COMMAND_IMAGE_BASE64_LENGTH) {
+      const padding = end + 2;
+      while (end < padding && output.charCodeAt(end) === 0x3d) end += 1;
+      const sizeBytes = Math.floor((encodedLength * 3) / 4);
+      stripped += `${output.slice(copiedTo, index)}[${mimeType} base64 omitted, ${sizeBytes} bytes]`;
+      copiedTo = end;
+    }
+    index = end;
+  }
+  return copiedTo === 0 ? output : stripped + output.slice(copiedTo);
+}
+
 /** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.
- * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools. */
+ * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools.
+ * No client renders an image a command printed as base64, so command output keeps none. */
 export function stripUnservedToolOutputImageBytes(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2TurnItem {
+  if (item.type === "command_execution") {
+    if (item.output === undefined) return item;
+    const output = stripCommandOutputImageBase64(item.output);
+    return output === item.output ? item : { ...item, output };
+  }
   if (item.type !== "dynamic_tool" || typeof item.output !== "object" || item.output === null) {
     return item;
   }

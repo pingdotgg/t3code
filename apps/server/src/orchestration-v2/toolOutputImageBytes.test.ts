@@ -170,4 +170,54 @@ describe("stripUnservedToolOutputImageBytes", () => {
     expect(output.startsWith("UklGR")).toBe(false);
     expect(output.length).toBeLessThanOrEqual(TERMINAL_OUTPUT_TAIL_CHARS);
   });
+
+  describe("command output", () => {
+    const command = (output: string): OrchestrationV2TurnItem => ({
+      ...itemBase,
+      type: "command_execution",
+      input: "run",
+      output,
+      exitCode: 0,
+    });
+    const storedOutput = (output: string) => {
+      const stored = stripUnservedToolOutputImageBytes(command(output));
+      return stored.type === "command_execution" ? stored.output : undefined;
+    };
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(30_000, 7),
+    ]);
+    const note = `[image/png base64 omitted, ${png.length} bytes]`;
+
+    it("keeps every character around an image, however long the output is", () => {
+      const before = `${"a".repeat(150_000)}\nhttps://github.com/acme/app/pull/7\n`;
+      const after = `\nIMPORTANT ${"中".repeat(50_000)}`;
+
+      expect(storedOutput(`${before}${png.toString("base64")}${after}`)).toBe(
+        `${before}${note}${after}`,
+      );
+    });
+
+    it("omits an image that base64 wrapped across lines", () => {
+      const wrapped = png.toString("base64").replace(/.{76}/g, "$&\r\n");
+
+      expect(storedOutput(`$ base64 a.png\n${wrapped}\ndone\n`)).toBe(
+        `$ base64 a.png\n${note}\ndone\n`,
+      );
+    });
+
+    it("omits an image inside a data URL and keeps the JSON around it", () => {
+      const json = (body: string) => `{"url":"data:image/png;base64,${body}","ok":true}`;
+
+      expect(storedOutput(json(png.toString("base64")))).toBe(json(note));
+    });
+
+    it("returns the same item for long base64 that is not an image, and for a small image", () => {
+      const text = command(`${Buffer.alloc(300_000, 65).toString("base64")}\n`);
+      const icon = command(png.subarray(0, 2_000).toString("base64"));
+
+      expect(stripUnservedToolOutputImageBytes(text)).toBe(text);
+      expect(stripUnservedToolOutputImageBytes(icon)).toBe(icon);
+    });
+  });
 });
