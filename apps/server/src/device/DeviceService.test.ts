@@ -136,6 +136,7 @@ it.effect.each<{ emulatorTooling: boolean | string; adbFails: boolean }>([
       // Without emulator tooling, the failed avdmanager probe is noise; the host's reason replaces it.
       if (emulatorTooling !== true) {
         expect(listed.detail).toBe(emulatorTooling || undefined);
+        expect(listed.androidDiscoveryIncomplete).toBe(emulatorTooling !== false);
       }
     }),
 );

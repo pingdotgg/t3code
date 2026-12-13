@@ -254,8 +254,9 @@ export const makeDeviceHubOperations = (options: {
         const head = errorHead(error.error ?? "");
         return boundDiagnostics(head ? `${error.message} ${head}` : error.message);
       }) ?? [];
+    // AVDs exist but are withheld, so the list is incomplete rather than empty.
+    let androidDiscoveryIncomplete = avdsUnbootable;
     if (avdsUnbootable) details.push(avdTooling);
-    let androidDiscoveryIncomplete = false;
     if (androidAvailable) {
       if (avdmanagerFailed) {
         const adbDevices = yield* listAdbDevices;
