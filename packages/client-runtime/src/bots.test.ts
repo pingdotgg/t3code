@@ -227,6 +227,51 @@ describe("client-runtime bots helpers", () => {
     expect(absent.ok && "tools" in absent.record).toBe(false);
   });
 
+  it("keeps a bot's machine pin, runsOn and pushFrom on Edit, and adds none to a bot without them", () => {
+    const saved = {
+      name: "ship",
+      project: "/repos/web",
+      agent: { instanceId: "claudeAgent", model: "claude-sonnet-4-5", ceiling: true as const },
+      instructions: "Original instructions.",
+      base: "main",
+      deliver: "pr" as const,
+      budget: { taskUsd: 1, dayUsd: 5 },
+      listen: true,
+    };
+    const claude = { driver: "claudeAgent", instanceId: ProviderInstanceId.make("claudeAgent") };
+    const edited = (
+      record: typeof saved & {
+        readonly machine?: string;
+        readonly runsOn?: "macos" | "linux";
+        readonly pushFrom?: string;
+      },
+    ) =>
+      botDraftToRecordInput(
+        { ...draftFromBotRecord(record), instructions: "Updated instructions." },
+        "/repos/web",
+        claude,
+      );
+
+    const pinned = edited({
+      ...saved,
+      machine: "environment-ultra",
+      runsOn: "linux",
+      pushFrom: "environment-ultra",
+    });
+    expect(pinned.ok && pinned.record).toMatchObject({
+      instructions: "Updated instructions.",
+      machine: "environment-ultra",
+      runsOn: "linux",
+      pushFrom: "environment-ultra",
+    });
+    const here = edited({ ...saved, machine: "here", runsOn: "macos" });
+    expect(here.ok && [here.record.machine, here.record.runsOn]).toEqual(["here", "macos"]);
+    const auto = edited(saved);
+    expect(
+      auto.ok && ["machine", "runsOn", "pushFrom"].filter((field) => field in auto.record),
+    ).toEqual([]);
+  });
+
   it("tells a save refused because the bot changed since it was opened from any other failure", () => {
     expect(
       isStaleBotSave({ _tag: "BotsRequestError", message: "@docs changed", stale: true }),

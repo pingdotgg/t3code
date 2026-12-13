@@ -118,6 +118,8 @@ export interface BotFormDraft {
     | undefined;
   /** The record's tools, kept as they were: the form doesn't edit them, and an empty list means no servers. */
   readonly tools?: BotRecord["tools"];
+  /** Where the record's runs go (BOTS.md, "Placement"), kept as they were: the form doesn't edit them yet. */
+  readonly placement?: Pick<BotRecord, "machine" | "runsOn" | "pushFrom">;
 }
 
 export function emptyBotDraft(initial: {
@@ -157,6 +159,11 @@ export function draftFromBotRecord(record: BotRecord): BotFormDraft {
       ...(record.agent.options !== undefined ? { options: record.agent.options } : {}),
     },
     ...(record.tools !== undefined ? { tools: record.tools } : {}),
+    placement: {
+      ...(record.machine !== undefined ? { machine: record.machine } : {}),
+      ...(record.runsOn !== undefined ? { runsOn: record.runsOn } : {}),
+      ...(record.pushFrom !== undefined ? { pushFrom: record.pushFrom } : {}),
+    },
   };
 }
 
@@ -257,6 +264,7 @@ export function botDraftToRecordInput(
       budget: { taskUsd, dayUsd },
       listen: draft.listen,
       ...(draft.tools !== undefined ? { tools: draft.tools } : {}),
+      ...draft.placement,
     },
   };
 }
