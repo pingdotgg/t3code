@@ -31,7 +31,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
-import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+import { updateUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -421,9 +421,7 @@ export function UsageRow({
           opensUsage ? (
             <Link
               to="/usage"
-              onClick={() =>
-                saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" })
-              }
+              onClick={() => updateUsagePagePreferences({ metric: "limits" })}
               {...rowProps}
             />
           ) : (
