@@ -1078,6 +1078,14 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
           Effect.provideService(HostProcess.HomeDirectory, home),
         );
         assert.deepInclude(fromHome.settings, { skillOverrides: { lint: "off" } });
+
+        // A quoted path keeps its surrounding whitespace, as Claude Code opens it
+        yield* fileSystem.writeFileString(
+          NodePath.join(cwd, " spaced.json "),
+          '{"skillOverrides":{"spaced":"off"}}',
+        );
+        const spaced = yield* openWith(`--settings " spaced.json "`);
+        assert.deepInclude(spaced.settings, { skillOverrides: { spaced: "off" } });
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
