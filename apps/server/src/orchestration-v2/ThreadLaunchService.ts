@@ -41,7 +41,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -394,7 +393,10 @@ const make = Effect.gen(function* () {
   // Containers can reuse the same PID on every restart. All services in
   // this process share one time origin, even if they open separate connections.
   const setupOwner = { pid: process.pid, startedAt: performance.timeOrigin };
-  const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
+  const ownerIsLive = (owner: typeof setupOwner) =>
+    owner.pid === setupOwner.pid
+      ? Effect.succeed(owner.startedAt === setupOwner.startedAt)
+      : processOwnerIsLive(processRunner, owner);
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
 
   const mapError =
@@ -1517,26 +1519,11 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const reservePreparation = (commandId: CommandId) =>
-    Ref.modify(scheduledLaunches, (scheduled) => {
-      if (scheduled.has(commandId)) return [false, scheduled] as const;
-      const next = new Set(scheduled);
-      next.add(commandId);
-      return [true, next] as const;
-    });
-
-  const releasePreparation = (commandId: CommandId) =>
-    Ref.update(scheduledLaunches, (scheduled) => {
-      const next = new Set(scheduled);
-      next.delete(commandId);
-      return next;
-    });
-
   const schedulePreparation = Effect.fn("ThreadLaunchService.schedulePreparation")(function* (
     input: PreparationInput,
     threadId: ThreadId,
     runId: RunId | null,
-    reservation: CommandId = input.commandId,
+    releaseClaim: Effect.Effect<void>,
   ) {
     // Hold before forking, so a message sent once the launch returns sees the pending worktree.
     const holdsWorkspace =
@@ -1589,7 +1576,7 @@ const make = Effect.gen(function* () {
         ),
       ),
       Effect.ignoreCause,
-      Effect.ensuring(Effect.andThen(releaseWorkspace, releasePreparation(reservation))),
+      Effect.ensuring(Effect.andThen(releaseClaim, releaseWorkspace)),
       Effect.forkIn(preparationScope),
     );
   });
@@ -1866,94 +1853,34 @@ const make = Effect.gen(function* () {
         }
       }
 
-      // An empty launch has no run to serialize setup. Only the process that
-      // claims its receipt may bind a checkout and release the first prompt.
-      const resumeSetup =
+      if (runId !== null) {
+        yield* scheduleRunPreparation(
+          { commandId: input.commandId, threadId, runId },
+          workspaceStrategy,
+        ).pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+      } else if (
         setup !== undefined &&
-        claimed.replayed &&
-        (setup.setupOwner === null ||
-          (setup.setupOwner.pid === setupOwner.pid
-            ? setup.setupOwner.startedAt !== setupOwner.startedAt
-            : !(yield* processOwnerIsLive(processRunner, setup.setupOwner)))) &&
-        (workspaceStrategy.type !== "root" || committedThread.worktreePath !== null);
-      // Empty root launches already committed their binding. A later background
-      // write could undo a different launch's worktree on this draft.
-      const shouldSchedule =
-        runId !== null || (setup !== undefined && (!claimed.replayed || resumeSetup));
-      if (shouldSchedule && (yield* reservePreparation(input.commandId))) {
-        let ownsSetup = false;
+        (workspaceStrategy.type !== "root" || committedThread.worktreePath !== null) &&
+        (setup.setupOwner === null || !(yield* ownerIsLive(setup.setupOwner))) &&
+        (yield* receipts
+          .changeWorkspaceSetup(input.commandId, setup.setupOwner, setupOwner)
+          .pipe(Effect.mapError(mapError(input, "update-thread", threadId))))
+      ) {
+        // Only the owner may resume an empty checkout. Even the original caller
+        // can acquire it after another server bound the path and failed setup.
         yield* Effect.gen(function* () {
-          if (setup !== undefined) {
-            ownsSetup = yield* receipts
-              .changeWorkspaceSetup(input.commandId, setup.setupOwner, setupOwner)
-              .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
-            if (!ownsSetup) return yield* releasePreparation(input.commandId);
-          }
-          const current =
-            runId === null
-              ? null
-              : yield* threads
-                  .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
-                  .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
-          if (
-            current !== null &&
-            !current.runs.some((run) => run.id === runId && run.status === "preparing")
-          ) {
-            return yield* releasePreparation(input.commandId);
-          }
-          const boundWorktreePath = current?.thread.worktreePath ?? null;
-          const acceptedRun = current?.runs.find((run) => run.id === runId);
-          // A draft claim can replay while the prompt is new. Only fall back to a
-          // bound checkout for a replayed run without a recorded workspace.
-          const preparationStrategy: ThreadLaunchWorkspaceStrategy =
-            acceptedRun?.workspacePreparation ??
-            (accepted.replayed && workspaceStrategy.type === "root" && boundWorktreePath !== null
-              ? {
-                  type: "existing_worktree",
-                  worktreePath: boundWorktreePath,
-                  branch: workspaceStrategy.branch,
-                }
-              : workspaceStrategy);
-          // The thread's link decides, as it does when preparation is retried: a request
-          // that reuses a thread names none.
-          const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
-          // The accepted run's message says who asked, as it does when preparation is
-          // retried: a request that repeats the launch may name someone else.
-          const acceptedMessages =
-            acceptedRun === undefined
-              ? null
-              : (yield* threads
-                  .getThreadRecords(threadId, ["messages"], {
-                    messageIds: [acceptedRun.userMessageId],
-                  })
-                  .pipe(Effect.mapError(mapError(input, "update-thread", threadId)))).messages;
-          const askedBy =
-            current === null || acceptedRun === undefined || acceptedMessages === null
-              ? input.createdBy === "agent"
-                ? { askedByAgent: { threadId: input.initialMessage?.senderThreadId } }
-                : {}
-              : askedByAgent(
-                  current.thread,
-                  acceptedMessages.find((message) => message.id === acceptedRun.userMessageId),
-                );
-          // The earlier attempt's workspace commands are already recorded, so a resumed
-          // setup needs its own ids to bind the new worktree.
-          const commandId = resumeSetup
+          const bound = yield* threads
+            .getThreadShell(threadId)
+            .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+          const commandId = claimed.replayed
             ? CommandId.make(`${input.commandId}:resume:${yield* randomUuidV4}`)
             : input.commandId;
-          // Even the original caller can acquire setup after another writer bound
-          // a checkout and failed its script. Read the binding after claiming setup.
-          const bound = ownsSetup
-            ? yield* threads
-                .getThreadShell(threadId)
-                .pipe(Effect.mapError(mapError(input, "update-thread", threadId)))
-            : null;
           yield* schedulePreparation(
             {
-              ...preparation,
               commandId,
-              ...(ownsSetup ? { emptyLaunchId: input.commandId } : {}),
-              ...askedBy,
+              projectId: input.projectId,
+              emptyLaunchId: input.commandId,
+              ...(input.createdBy === "agent" ? { askedByAgent: { threadId: undefined } } : {}),
               ...(bound?.worktreePath != null
                 ? {
                     workspaceStrategy: {
@@ -1968,23 +1895,16 @@ const make = Effect.gen(function* () {
                           : bound.branch,
                     },
                   }
-                : { workspaceStrategy: preparationStrategy }),
+                : { workspaceStrategy }),
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
             },
             threadId,
-            runId,
-            input.commandId,
+            null,
+            Effect.void,
           );
-        }).pipe(
-          Effect.onError(() =>
-            Effect.andThen(
-              ownsSetup ? clearFailedSetup(input.commandId) : Effect.void,
-              releasePreparation(input.commandId),
-            ),
-          ),
-        );
+        }).pipe(Effect.onError(() => clearFailedSetup(input.commandId)));
       }
       const projection = yield* threads
         .getThreadProjection(threadId)
@@ -2006,28 +1926,12 @@ const make = Effect.gen(function* () {
   const prepareRun: ThreadLaunchService["Service"]["prepareRun"] = Effect.fn(
     "ThreadLaunchService.prepareRun",
   )(function* (input) {
-    const scheduled = yield* Effect.gen(function* () {
-      const { thread, runs } = yield* threads.getThreadRecords(input.threadId, ["runs"], {
-        runIds: [input.runId],
-      });
-      const run = runs.find((candidate) => candidate.id === input.runId);
-      const workspacePreparation = run?.workspacePreparation;
-      if (run?.status !== "preparing" || workspacePreparation === undefined) return;
-      if (!(yield* reservePreparation(input.commandId))) return;
-      yield* scheduleRunPreparation(input, thread, run, workspacePreparation).pipe(
-        Effect.onError(() => releasePreparation(input.commandId)),
-      );
-    }).pipe(Effect.exit);
-    if (Exit.isFailure(scheduled)) {
-      yield* failPreparedRun(
-        input,
-        input.threadId,
-        input.runId,
-        Cause.squash(scheduled.cause),
-        false,
-      );
-    }
-  });
+    yield* scheduleRunPreparation(input).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not reserve run preparation", { runId: input.runId, cause }),
+      ),
+    );
+  }, Effect.uninterruptible);
 
   const retryPreparation: ThreadLaunchService["Service"]["retryPreparation"] = Effect.fn(
     "ThreadLaunchService.retryPreparation",
@@ -2042,8 +1946,20 @@ const make = Effect.gen(function* () {
         ),
       );
     // The interrupted preparation can still be removing its checkout.
-    if (runs[0]?.status === "interrupted")
+    if (runs[0]?.status === "interrupted") {
       yield* Effect.raceFirst(setupTracker.awaitWorkspaceRelease(input.threadId), retry.awaitStop);
+      yield* Effect.gen(function* () {
+        const previous = yield* eventSink.getRunSetup(input.runId);
+        if (previous?.owner && !(yield* ownerIsLive(previous.owner))) {
+          yield* eventSink.changeRunSetup(input.runId, previous, { ...previous, owner: null });
+        }
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new Orchestrator.OrchestratorProjectionError({ threadId: input.threadId, cause }),
+        ),
+      );
+    }
     return yield* Effect.gen(function* () {
       const dispatched = yield* threads
         .dispatch({
@@ -2060,48 +1976,77 @@ const make = Effect.gen(function* () {
 
   const scheduleRunPreparation = Effect.fn("ThreadLaunchService.scheduleRunPreparation")(function* (
     input: ThreadLaunchPreparationInput,
-    thread: OrchestrationV2ThreadProjection["thread"],
-    run: OrchestrationV2ThreadProjection["runs"][number],
-    workspacePreparation: ThreadLaunchWorkspaceStrategy,
+    fallback?: ThreadLaunchWorkspaceStrategy,
   ) {
-    const { messages } = yield* threads.getThreadRecords(input.threadId, ["messages"], {
-      messageIds: [run.userMessageId],
-    });
-    const message = messages.find((candidate) => candidate.id === run.userMessageId);
-    const reuse =
-      workspacePreparation.type === "worktree" &&
-      thread.worktreePath !== null &&
-      thread.branch !== null
-        ? {
-            strategy: {
-              type: "existing_worktree" as const,
-              worktreePath: thread.worktreePath,
-              branch: thread.branch,
-            },
-            reusedWorktree: { baseRef: workspacePreparation.baseRef },
-          }
-        : null;
-    return yield* schedulePreparation(
-      {
-        commandId: input.commandId,
-        projectId: thread.projectId,
-        workspaceStrategy: reuse?.strategy ?? workspacePreparation,
-        ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
-        ...askedByAgent(thread, message),
-        ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
-        ...(message === undefined
-          ? {}
-          : {
-              initialMessage: {
-                text: message.text,
-                attachments: message.attachments,
-                ...(message.context ? { context: message.context } : {}),
-                ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
+    const { threadId, runId } = input;
+    const current = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+    if (current.runs.find((run) => run.id === runId)?.status !== "preparing") return;
+    const previous = yield* eventSink.getRunSetup(runId);
+    if (previous?.owner && (yield* ownerIsLive(previous.owner))) return;
+    // A manual retry starts a new generation of workspace, progress and release
+    // commands. Even a delayed original launch must use that generation's ids.
+    const claim = {
+      commandId: previous?.commandId ?? input.commandId,
+      previousPath: previous === null ? current.thread.worktreePath : previous.previousPath,
+      owner: setupOwner,
+    };
+    if (!(yield* eventSink.changeRunSetup(runId, previous, claim))) return;
+    const release = eventSink
+      .changeRunSetup(runId, claim, { ...claim, owner: null })
+      .pipe(Effect.asVoid, Effect.ignoreCause({ log: true }));
+    yield* Effect.gen(function* () {
+      const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runIds: [runId],
+      });
+      const run = runs.find((candidate) => candidate.id === runId);
+      const workspacePreparation = run?.workspacePreparation ?? fallback;
+      if (run?.status !== "preparing" || workspacePreparation === undefined) return yield* release;
+      const { messages } = yield* threads.getThreadRecords(input.threadId, ["messages"], {
+        messageIds: [run.userMessageId],
+      });
+      const message = messages.find((candidate) => candidate.id === run.userMessageId);
+      const reuse =
+        workspacePreparation.type === "worktree" &&
+        thread.worktreePath !== null &&
+        thread.worktreePath !== claim.previousPath
+          ? {
+              strategy: {
+                type: "existing_worktree" as const,
+                worktreePath: thread.worktreePath,
+                branch: thread.branch ?? undefined,
               },
-            }),
-      },
-      input.threadId,
-      run.id,
+              reusedWorktree: { baseRef: workspacePreparation.baseRef },
+            }
+          : null;
+      return yield* schedulePreparation(
+        {
+          commandId: claim.commandId,
+          projectId: thread.projectId,
+          workspaceStrategy: reuse?.strategy ?? workspacePreparation,
+          ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
+          ...askedByAgent(thread, message),
+          ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
+          ...(message === undefined
+            ? {}
+            : {
+                initialMessage: {
+                  text: message.text,
+                  attachments: message.attachments,
+                  ...(message.context ? { context: message.context } : {}),
+                  ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
+                },
+              }),
+        },
+        input.threadId,
+        run.id,
+        release,
+      );
+    }).pipe(
+      Effect.onError((cause) =>
+        failPreparedRun(claim, threadId, runId, Cause.squash(cause), false).pipe(
+          Effect.ensuring(release),
+        ),
+      ),
     );
   });
 

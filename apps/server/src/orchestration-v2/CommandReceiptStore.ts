@@ -40,7 +40,9 @@ export type CommandReceiptStoreV2Error = typeof CommandReceiptStoreV2Error.Type;
 export const CommandReceiptV2Status = Schema.Literals(["accepted", "rejected"]);
 export type CommandReceiptV2Status = typeof CommandReceiptV2Status.Type;
 
-const SetupOwner = Schema.NullOr(Schema.Struct({ pid: Schema.Int, startedAt: Schema.Number }));
+export const SetupOwner = Schema.NullOr(
+  Schema.Struct({ pid: Schema.Int, startedAt: Schema.Number }),
+);
 
 // A draft claim still needs a separate message. An empty launch accepts one
 // only after any blocking workspace setup has finished.

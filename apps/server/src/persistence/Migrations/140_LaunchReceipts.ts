@@ -6,6 +6,9 @@ export default Effect.gen(function* () {
   // Old rows and old INSERTs get ''. New writers bind a result or NULL explicitly.
   yield* sql`ALTER TABLE orchestration_command_receipts ADD COLUMN launch_result TEXT DEFAULT ''`;
 
+  // The same run can be prepared by its launch or by a separate retry command.
+  yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN workspace_setup TEXT`;
+
   // Older servers can miss the startup version check. After pruning they retry a
   // launch under one of these second keys. Abort their reservation before any work commits.
   // A command id may contain NUL. SQLite GLOB stops there, so compare the caller's suffix as bytes.

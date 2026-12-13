@@ -18852,7 +18852,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
           // Another process can win between the receipt lookup and planning the same launch.
-          if (receipt.status === "accepted" && isLaunch(command)) {
+          if (
+            receipt.status === "accepted" &&
+            (isLaunch(command) || command.type === "prepared-run.retry")
+          ) {
             return yield* replayCommandReceipt(command, receipt);
           }
           // Intake can release claimed files on a confirmed rejection. A dispatch error
@@ -18931,6 +18934,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         launchResult: launchResultFor(command, plan.events),
+        ...(command.type === "prepared-run.retry" ||
+        command.type === "prepared-run.release" ||
+        command.type === "prepared-run.fail"
+          ? { preparedRunId: command.runId }
+          : {}),
         ...(plan.expectedDraft === undefined ? {} : { expectedDraft: plan.expectedDraft }),
         acceptedAt,
         events:

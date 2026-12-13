@@ -47,6 +47,14 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
+const RunSetup = Schema.Struct({
+  commandId: CommandId,
+  previousPath: Schema.NullOr(Schema.String),
+  owner: CommandReceiptStore.SetupOwner,
+});
+export type RunSetup = typeof RunSetup.Type;
+const decodeRunSetup = Schema.decodeUnknownEffect(Schema.fromJsonString(RunSetup));
+
 export type LaunchDraft = Pick<OrchestrationV2AppThread, "projectId" | "worktreePath" | "branch">;
 
 export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
@@ -237,7 +245,14 @@ export interface EventSinkV2Shape {
     },
     EventSinkV2Error
   >;
+  readonly getRunSetup: (runId: RunId) => Effect.Effect<RunSetup | null, EventSinkV2Error>;
+  readonly changeRunSetup: (
+    runId: RunId,
+    expected: RunSetup | null,
+    next: RunSetup,
+  ) => Effect.Effect<boolean, EventSinkV2Error>;
   readonly commitCommand: (input: {
+    readonly preparedRunId?: RunId;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -1110,6 +1125,33 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          // A retry reuses the run. Commit its new command id before a replay can
+          // start preparation, and do not race cleanup of an interrupted checkout.
+          if (input.preparedRunId !== undefined) {
+            const changed =
+              input.commandType === "prepared-run.retry"
+                ? yield* sql`
+                  UPDATE orchestration_v2_projection_runs
+                  SET workspace_setup = json_object('commandId', ${input.commandId},
+                    'previousPath', json_extract(workspace_setup, '$.previousPath'), 'owner', NULL)
+                  WHERE run_id = ${input.preparedRunId}
+                    AND (status = 'failed' OR (status = 'interrupted'
+                      AND json_extract(workspace_setup, '$.owner') IS NULL))
+                  RETURNING run_id
+                `
+                : yield* sql`
+                  UPDATE orchestration_v2_projection_runs
+                  SET workspace_setup = CASE WHEN ${input.commandType} = 'prepared-run.fail'
+                    THEN json_set(workspace_setup, '$.owner', NULL) END
+                  WHERE run_id = ${input.preparedRunId} AND status = 'preparing'
+                  RETURNING run_id
+                `;
+            if (changed.length === 0)
+              return yield* Effect.fail(
+                "Workspace preparation changed. Retry after cleanup finishes.",
+              );
+          }
+
           // Existing commands replay above. Another server may still be setting up
           // this draft, or have finished and changed the checkout since planning.
           if (input.expectedDraft !== undefined) {
@@ -1548,6 +1590,29 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
+      getRunSetup: (runId) =>
+        sql<{ readonly workspace_setup: string | null }>`
+          SELECT workspace_setup FROM orchestration_v2_projection_runs WHERE run_id = ${runId}
+        `.pipe(
+          Effect.flatMap(([row]) =>
+            row?.workspace_setup == null
+              ? Effect.succeed(null)
+              : decodeRunSetup(row.workspace_setup),
+          ),
+          Effect.mapError((cause) => new EventSinkStreamError({ cause })),
+        ),
+      changeRunSetup: (runId, expected, next) =>
+        sql`
+          UPDATE orchestration_v2_projection_runs
+          SET workspace_setup = ${JSON.stringify(next)}
+          WHERE run_id = ${runId}
+            AND workspace_setup IS ${expected === null ? null : JSON.stringify(expected)}
+            AND (status = 'preparing' OR ${next.owner === null ? 1 : 0})
+          RETURNING run_id
+        `.pipe(
+          Effect.map((rows) => rows.length === 1),
+          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
+        ),
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
