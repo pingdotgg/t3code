@@ -5,6 +5,7 @@ import {
   GuestMessageId,
   GuestShareId,
   IsoDateTime,
+  RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -140,6 +141,25 @@ export const GuestSubmitRequest = Schema.Struct({
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 
+/** A full-access guest's answer to one of the agent's approvals or questions. */
+export const GuestRespondRequest = Schema.Struct({
+  shareId: GuestShareId,
+  requestId: RuntimeRequestId,
+  /** For an approval. Guests can approve once or decline; lasting rules stay the owner's. */
+  decision: Schema.optional(Schema.Literals(["accept", "decline"])),
+  /** For a question: each answered question's id to its text or chosen options. */
+  answers: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Union([
+        Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
+        Schema.Array(Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH))),
+      ]),
+    ),
+  ),
+});
+export type GuestRespondRequest = typeof GuestRespondRequest.Type;
+
 /** A full-access guest's Stop: names the share the page shows, as a message does. */
 export const GuestStopRequest = Schema.Struct({ shareId: GuestShareId });
 export type GuestStopRequest = typeof GuestStopRequest.Type;
@@ -176,3 +196,5 @@ export const GUEST_ATTACHMENT_ROUTE = `${GUEST_ROUTE_PREFIX}/attachment`;
 export const GUEST_MEDIA_ROUTE = `${GUEST_ROUTE_PREFIX}/media`;
 /** Stops the shared thread's turn for a full-access guest: POST `?share=<share id>`. */
 export const GUEST_STOP_ROUTE = `${GUEST_ROUTE_PREFIX}/stop`;
+/** Answers an approval or question for a full-access guest: POST `?share=<share id>`. */
+export const GUEST_RESPOND_ROUTE = `${GUEST_ROUTE_PREFIX}/respond`;
