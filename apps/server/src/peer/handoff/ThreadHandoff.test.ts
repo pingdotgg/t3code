@@ -12,6 +12,7 @@ import {
   OrchestratorMcpFailure,
   OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
+  type PullRequestCheck,
   type Project,
   type TaskFolder,
   ProjectId,
@@ -49,6 +50,7 @@ import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import { evaluatePullRequestWatch } from "../../orchestration-v2/pullRequestWatch.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -1020,7 +1022,7 @@ it.live("a move waits for its subagent's result to wake the agent here, then goe
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a thread's pull requests move with it, and its agent watches again what it watched", () =>
+it.live("a thread's pull requests move with it, and their watches carry on there", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -1051,25 +1053,72 @@ it.live("a thread's pull requests move with it, and its agent watches again what
         until: "merged",
         link: { url: pullRequest(8).url, source: "agent" },
       });
+      const watchOf = (projection: OrchestrationV2ThreadProjection) =>
+        projection.thread.pullRequests?.find((link) => link.number === 8)?.watch;
+      const started = watchOf(yield* a.orchestrator.getThreadProjection(threadId));
+      if (started === undefined) return yield* Effect.die("the watch did not start");
+      // Its watch here already told the agent that lint failed.
+      const { awaitingBaseline: _baseline, ...read } = started;
+      const told = { ...read, headSha: "aaaaaaaaaa", failedChecks: ["lint"], checksPending: true };
+      yield* a.orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make("command:watch-sync:8"),
+        ...pullRequest(8),
+        startedAt: started.startedAt,
+        watch: told,
+      });
 
       yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
 
-      const there = yield* idle(b.orchestrator, moved.threadId);
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
       expect(
         (there.thread.pullRequests ?? []).map(({ number, source }) => ({ number, source })),
       ).toEqual([
         { number: 7, source: "created" },
         { number: 8, source: "agent" },
       ]);
-      // Watches stay behind, so the agent there is asked to start them again.
-      const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
-      expect(first?.text).toContain("call watch_pull_request for each of them again");
-      expect(first?.text).toContain(`${pullRequest(8).url} (until: "merged")`);
-      expect(first?.text).not.toContain(pullRequest(7).url);
-      const here = yield* a.orchestrator.getThreadProjection(threadId);
-      expect(here.thread.pullRequests?.find((link) => link.number === 8)?.watch).toBeUndefined();
+      const carried = watchOf(there);
+      expect(carried).toEqual(told);
+      expect(watchOf(yield* a.orchestrator.getThreadProjection(threadId))).toBeUndefined();
+      // The watch moved, so its idle thread is not started there to watch again.
+      expect(there.runs).toEqual([]);
+
+      // The failure it reported stays quiet there; a check that failed during the move wakes once.
+      if (carried === undefined) return;
+      const check = (name: string, status: PullRequestCheck["status"]): PullRequestCheck => ({
+        name,
+        status,
+        description: null,
+        url: `https://ci.example/${name}`,
+      });
+      const detail = (checks: ReadonlyArray<PullRequestCheck>) => ({
+        capabilities: {
+          diff: true,
+          comment: true,
+          actions: [],
+          mergeMethods: [],
+          search: false,
+          review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+          reviewers: { request: false, listCandidates: false },
+          checksAlwaysReport: true,
+        },
+        headSha: "aaaaaaaaaa",
+        checks,
+        mergeability: "mergeable" as const,
+        viewer: "agent-user",
+        author: { login: "agent-user", name: null, avatarUrl: null },
+      });
+      const unchanged = detail([check("lint", "failure"), check("test", "pending")]);
+      expect(evaluatePullRequestWatch(carried, unchanged, [], 0).changes).toEqual([]);
+      const failedDuringMove = detail([check("lint", "failure"), check("test", "failure")]);
+      const first = evaluatePullRequestWatch(carried, failedDuringMove, [], 0);
+      expect(first.changes).toContainEqual({
+        kind: "checks-failed",
+        failed: [check("test", "failure")],
+      });
+      expect(evaluatePullRequestWatch(first.next, failedDuringMove, [], 0).changes).toEqual([]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

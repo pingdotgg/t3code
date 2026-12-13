@@ -33,6 +33,7 @@ import {
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
+  ThreadPullRequestWatch,
 } from "./threadPullRequest.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
@@ -854,6 +855,15 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
         source: ThreadPullRequestLinkSource,
         repositoryWebUrl: Schema.optional(TrimmedNonEmptyString),
       }),
+    ).check(Schema.isMaxLength(200)),
+  ),
+  /**
+   * The watches of those pull requests there, which carry on here from where they were. Its own
+   * argument, not a field of `pullRequests`, so a machine that cannot restore them refuses it.
+   */
+  pullRequestWatches: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ ...ThreadPullRequestKey.fields, watch: ThreadPullRequestWatch }),
     ).check(Schema.isMaxLength(200)),
   ),
 });
