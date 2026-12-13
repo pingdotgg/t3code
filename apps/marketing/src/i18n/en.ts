@@ -55,19 +55,20 @@ export const en = {
     commitPush: "Commit & push",
     gitTitle: "One button to commit, push, and make a PR.",
     gitBody:
-      "Every agent thread writes to its own branch. When it's good, one button opens the PR on GitHub with a generated title, body and changelog. No terminal dance required.",
+      "Work on your current branch or give a thread its own worktree. Review the diff and open a GitHub PR without leaving the thread.",
     gitPoints: [
       "Auto-generated PR titles & bodies",
       "Inline diff review before you push",
       "Draft PRs, stack PRs, amend PRs",
       "Works with your existing GitHub auth",
     ],
-    openTitle: "If you don't like something, fork it.",
-    openPoints: [
-      { lead: "Change the UI.", rest: "Restyle every surface to match your taste." },
-      { lead: "Add an agent.", rest: "Wire in your own tools, models, and flows." },
-      { lead: "Ship your own build.", rest: "Self-host it or distribute it as your own." },
-    ],
+    openTitle: "Make it yours. Fork optional.",
+    appearancePath: "Settings → Appearance",
+    themeBody:
+      "On web and desktop, pick separate themes for light and dark mode. Import a VS Code theme or create your own with custom CSS.",
+    themeAlt: "Light and dark theme previews in T3 Code",
+    forkTitle: "Want to change how it works?",
+    forkBody: "Fork T3 Code to build your own diff viewer or write a provider adapter.",
     stars: "{stars} stars",
     forkOnGithub: "Fork on GitHub",
     browseSource: "Browse source",

@@ -55,19 +55,20 @@ export const ko: Messages = {
     commitPush: "커밋 & 푸시",
     gitTitle: "버튼 하나로 커밋, 푸시, PR까지.",
     gitBody:
-      "에이전트 스레드마다 별도 브랜치에서 작업합니다. 결과가 마음에 들면 버튼 하나로 GitHub에 PR이 열리고, 제목과 본문, 변경 로그까지 자동으로 생성됩니다. 터미널에서 씨름할 필요가 없습니다.",
+      "현재 브랜치에서 작업하거나 스레드 전용 워크트리를 만드세요. 스레드 안에서 diff를 검토하고 GitHub에 PR을 열 수 있습니다.",
     gitPoints: [
       "PR 제목과 본문 자동 생성",
       "푸시 전에 인라인 diff 리뷰",
       "드래프트 PR, 스택 PR, PR 수정",
       "기존 GitHub 인증 그대로 사용",
     ],
-    openTitle: "마음에 안 들면 포크하세요.",
-    openPoints: [
-      { lead: "UI를 바꾸세요.", rest: "모든 화면을 취향대로 꾸밀 수 있습니다." },
-      { lead: "에이전트를 추가하세요.", rest: "나만의 도구, 모델, 워크플로를 연결하세요." },
-      { lead: "나만의 빌드를 만드세요.", rest: "직접 호스팅하거나 내 이름으로 배포하세요." },
-    ],
+    openTitle: "포크 없이도 내 취향대로.",
+    appearancePath: "설정 → 모양",
+    themeBody:
+      "웹과 데스크톱에서 라이트 모드와 다크 모드에 각각 다른 테마를 지정하세요. VS Code 테마를 가져오거나 사용자 지정 CSS로 나만의 테마를 만들 수 있습니다.",
+    themeAlt: "T3 Code의 라이트 테마와 다크 테마 미리보기",
+    forkTitle: "기능도 바꾸고 싶으세요?",
+    forkBody: "T3 Code를 포크해서 나만의 diff 뷰어를 만들거나 제공업체용 어댑터를 작성하세요.",
     stars: "스타 {stars}",
     forkOnGithub: "GitHub에서 포크",
     browseSource: "소스 보기",

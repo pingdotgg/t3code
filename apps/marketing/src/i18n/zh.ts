@@ -54,19 +54,20 @@ export const zh: Messages = {
     commitPush: "提交并推送",
     gitTitle: "一键提交、推送并创建 PR。",
     gitBody:
-      "每个智能体线程都写入自己的分支。满意之后，一键在 GitHub 上创建 PR，标题、描述和更新日志都会自动生成。不用在终端里来回折腾。",
+      "可以在当前分支上工作，也可以为线程新建独立的工作树。直接在线程里查看 diff 并在 GitHub 上创建 PR。",
     gitPoints: [
       "自动生成 PR 标题和描述",
       "推送前就地审查 diff",
       "草稿 PR、堆叠 PR、修改 PR",
       "沿用你现有的 GitHub 授权",
     ],
-    openTitle: "哪里不喜欢，就 fork 它。",
-    openPoints: [
-      { lead: "改 UI。", rest: "按你的喜好重新设计每个界面。" },
-      { lead: "加智能体。", rest: "接入你自己的工具、模型和工作流。" },
-      { lead: "发布你自己的版本。", rest: "自行托管，或以你自己的名义分发。" },
-    ],
+    openTitle: "不用 fork，也能随心定制。",
+    appearancePath: "设置 → 外观",
+    themeBody:
+      "在网页版和桌面版中，你可以为浅色和深色模式分别选择主题，还能导入 VS Code 主题，或用自定义 CSS 创建自己的主题。",
+    themeAlt: "T3 Code 的浅色和深色主题预览",
+    forkTitle: "还想改改功能？",
+    forkBody: "Fork T3 Code，自己写一个 diff 查看器或服务商适配器。",
     stars: "{stars} 星标",
     forkOnGithub: "在 GitHub 上 fork",
     browseSource: "浏览源码",

@@ -56,22 +56,21 @@ export const fr: Messages = {
     commitPush: "Commit et push",
     gitTitle: "Un bouton pour commiter, pousser et ouvrir une PR.",
     gitBody:
-      "Chaque fil d'agent écrit dans sa propre branche. Quand c'est bon, un bouton ouvre la PR sur GitHub avec un titre, une description et un changelog générés. Plus besoin de jongler dans le terminal.",
+      "Travaillez sur la branche actuelle ou créez un worktree dédié au fil. Vérifiez le diff et ouvrez une PR sur GitHub sans quitter le fil.",
     gitPoints: [
       "Titres et descriptions de PR générés automatiquement",
       "Revue du diff intégrée avant de pousser",
       "PR en brouillon, empilées ou amendées",
       "Fonctionne avec votre authentification GitHub actuelle",
     ],
-    openTitle: "Si quelque chose ne vous plaît pas, forkez-le.",
-    openPoints: [
-      { lead: "Changez l'interface.", rest: "Personnalisez chaque écran à votre goût." },
-      { lead: "Ajoutez un agent.", rest: "Branchez vos propres outils, modèles et workflows." },
-      {
-        lead: "Publiez votre propre version.",
-        rest: "Hébergez-la vous-même ou distribuez-la sous votre nom.",
-      },
-    ],
+    openTitle: "À votre goût, avec ou sans fork.",
+    appearancePath: "Paramètres → Apparence",
+    themeBody:
+      "Sur le Web et dans l'appli de bureau, choisissez un thème pour le mode clair et un autre pour le mode sombre. Importez un thème VS Code ou créez le vôtre avec du CSS personnalisé.",
+    themeAlt: "Aperçu des thèmes clairs et sombres dans T3 Code",
+    forkTitle: "Envie de changer le fonctionnement de T3 Code ?",
+    forkBody:
+      "Créez un fork de T3 Code pour développer votre propre vue des diffs ou écrire un adaptateur pour un fournisseur.",
     stars: "{stars} étoiles",
     forkOnGithub: "Forker sur GitHub",
     browseSource: "Parcourir le code",

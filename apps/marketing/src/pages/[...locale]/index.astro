@@ -1,6 +1,7 @@
 ---
 import { getImage } from "astro:assets";
 import desktopScreenshot from "../../assets/app-desktop.webp";
+import themeScreenshot from "../../assets/themes.webp";
 import Layout from "../../layouts/Layout.astro";
 import {
   ANDROID_PLAY_STORE_URL,
@@ -343,35 +344,28 @@ const mobileEndorsementRows = [
       </div>
 
       <div class="open-grid">
-        <div class="tile open-term">
-          <div class="open-term-head">
-            <span></span><span></span><span></span>
-            <span class="open-term-title">~/code</span>
-          </div>
-          <div class="open-term-body">
-            <div><span class="prompt">$</span> gh repo fork pingdotgg/t3code --clone</div>
-            <div class="dim">✓ Cloned t3code into ./t3code</div>
-            <div><span class="prompt">$</span> cd t3code &amp;&amp; vp install</div>
-            <div class="dim">✓ 1 284 packages installed in 4.2s</div>
-            <div><span class="prompt">$</span> vp run dev</div>
-            <div class="dim">▲ T3 Code dev server → <span class="accent">http://localhost:4001</span></div>
-            <div class="cursor"><span class="prompt">$</span><span class="caret"></span></div>
-          </div>
+        <div class="tile open-themes">
+          <img
+            src={themeScreenshot.src}
+            alt={t.themeAlt}
+            width={themeScreenshot.width}
+            height={themeScreenshot.height}
+            loading="lazy"
+            decoding="async"
+          />
         </div>
 
         <div class="tile open-pitch">
-          <div class="open-pitch-copy">
-            <ul class="open-pitch-list">
-              {t.openPoints.map((point) => (
-                <li>
-                  <span class="open-pitch-mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
-                  <span><strong>{point.lead}</strong> {point.rest}</span>
-                </li>
-              ))}
-            </ul>
+          <div>
+            <h3>{t.appearancePath}</h3>
+            <p>{t.themeBody}</p>
           </div>
 
           <div class="open-pitch-footer">
+            <div>
+              <h3>{t.forkTitle}</h3>
+              <p>{t.forkBody}</p>
+            </div>
             <div class="open-pitch-meta">
               <span>{messagesFor(locale).layout.mitLicensed}</span>
               <span aria-hidden="true">·</span>
@@ -481,9 +475,8 @@ const mobileEndorsementRows = [
   const hero = document.querySelector<HTMLElement>(".hero");
   const field = document.querySelector<HTMLElement>(".hero-float");
   const tracks = Array.from(document.querySelectorAll<HTMLElement>(".endorsement-track"));
-  const caret = document.querySelector<HTMLElement>(".caret");
-  if (hero && field && caret) {
-    startHomeMotion({ hero, field, tracks, caret });
+  if (hero && field) {
+    startHomeMotion({ hero, field, tracks });
   }
 </script>
 
@@ -715,6 +708,7 @@ const mobileEndorsementRows = [
   }
 
   @media (max-width: 1180px) {
+    .open-pitch { padding: 24px; }
     .hf-claude, .hf-codex { --s: 80px; }
     .hf-grok, .hf-muse { --s: 68px; --y: 420px; }
   }
@@ -1071,92 +1065,46 @@ const mobileEndorsementRows = [
     gap: 20px;
   }
 
-  .open-term { padding: 0; overflow: hidden; }
-  .open-term-head {
-    display: flex; align-items: center; gap: 6px;
-    padding: 10px 14px; border-bottom: 1px solid var(--border);
-  }
-  .open-term-head span {
-    width: 10px; height: 10px; border-radius: 999px;
-    background: #262626; display: block;
-  }
-  .open-term-title {
-    margin-left: 10px;
-    font-family: var(--font-mono); font-size: 11px;
-    color: var(--fg-dim); flex: 1; text-align: center;
-    background: transparent !important;
-    width: auto !important; height: auto !important;
-    border-radius: 0 !important;
+  .open-themes {
+    display: grid;
+    place-items: center;
+    background: var(--bg);
   }
 
-  .open-term-body {
-    padding: 20px 22px;
-    font-family: var(--font-mono); font-size: 13px;
-    line-height: 1.7; color: var(--fg);
-  }
-  .open-term-body > div {
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .open-term-body .prompt { color: var(--accent); margin-right: 8px; }
-  .open-term-body .dim { color: var(--fg-dim); }
-  .open-term-body .accent { color: var(--accent); }
-  .open-term-body .cursor { display: flex; align-items: center; }
-  .caret {
-    display: inline-block;
-    width: 7px; height: 14px;
-    background: var(--fg);
-    margin-left: 4px;
-    animation: blink 1s steps(2) infinite;
-    animation-play-state: var(--home-motion-state, paused);
-  }
-
-  @keyframes blink {
-    50% { opacity: 0; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .caret { animation: none; }
+  .open-themes img {
+    display: block;
+    width: 100%;
+    height: auto;
   }
 
   .open-pitch {
-    padding: 32px;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 32px;
+    padding: 32px;
+    gap: 24px;
   }
 
-  .open-pitch-list {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+  .open-pitch h3 {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    margin-bottom: 6px;
   }
 
-  .open-pitch-list li {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
+  .open-pitch p {
+    color: var(--fg-muted);
     font-size: 15px;
     line-height: 1.5;
-    color: var(--fg-muted);
-  }
-
-  .open-pitch-list strong {
-    color: var(--fg);
-    font-weight: 600;
-  }
-
-  .open-pitch-mark {
-    flex: none;
-    margin-top: 5px;
-    color: var(--ok);
+    text-wrap: pretty;
   }
 
   .open-pitch-footer {
     display: flex;
     flex-direction: column;
     gap: 18px;
+    border-top: 1px solid var(--border);
+    padding-top: 24px;
   }
 
   .open-pitch-meta {
@@ -1236,7 +1184,7 @@ const mobileEndorsementRows = [
     .harness:last-child:nth-child(odd) { grid-column: 1 / -1; border-right: 0; }
     .harness:last-child, .harness:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
     .git-inner { grid-template-columns: 1fr; gap: 40px; }
-    .open-grid { grid-template-columns: 1fr; }
+    .open-grid { grid-template-columns: 1fr; max-width: 640px; margin: 0 auto; }
   }
 
   @media (max-width: 820px) {
@@ -1271,10 +1219,9 @@ const mobileEndorsementRows = [
     .endorsement-card p {
       font-size: 13px;
     }
-    .open-term-body {
-      padding: 16px;
-      font-size: 11px;
-    }
+    .open-head { margin-bottom: 28px; }
+    .open-pitch { padding: 20px; gap: 20px; }
+    .open-pitch-footer { padding-top: 20px; }
   }
 
   @media (max-width: 360px) {

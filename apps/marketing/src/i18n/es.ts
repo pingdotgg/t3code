@@ -56,19 +56,21 @@ export const es: Messages = {
     commitPush: "Commit y push",
     gitTitle: "Un botón para hacer commit, push y abrir un PR.",
     gitBody:
-      "Cada hilo de agente escribe en su propia rama. Cuando está listo, un botón abre el PR en GitHub con título, descripción y changelog generados. Sin malabares en la terminal.",
+      "Trabaja en tu rama actual o dale al hilo su propio worktree. Revisa el diff y abre un PR en GitHub sin salir del hilo.",
     gitPoints: [
       "Títulos y descripciones de PR generados automáticamente",
       "Revisa el diff en la app antes de hacer push",
       "Crea PRs en borrador, apílalos o modifícalos",
       "Funciona con tu autenticación de GitHub actual",
     ],
-    openTitle: "Si algo no te gusta, haz un fork.",
-    openPoints: [
-      { lead: "Cambia la interfaz.", rest: "Rediseña cada pantalla a tu gusto." },
-      { lead: "Añade un agente.", rest: "Integra tus propias herramientas, modelos y flujos." },
-      { lead: "Publica tu propia versión.", rest: "Alójala tú mismo o distribúyela como tuya." },
-    ],
+    openTitle: "A tu gusto, con o sin fork.",
+    appearancePath: "Ajustes → Apariencia",
+    themeBody:
+      "En la web y en la app de escritorio, elige un tema para el modo claro y otro para el oscuro. Importa un tema de VS Code o crea el tuyo con CSS personalizado.",
+    themeAlt: "Vista previa de temas claros y oscuros en T3 Code",
+    forkTitle: "¿Quieres cambiar cómo funciona?",
+    forkBody:
+      "Haz un fork de T3 Code para crear tu propio visor de diffs o escribir un adaptador para un proveedor.",
     stars: "{stars} estrellas",
     forkOnGithub: "Hacer fork en GitHub",
     browseSource: "Ver el código",

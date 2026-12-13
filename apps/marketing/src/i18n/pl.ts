@@ -56,22 +56,21 @@ export const pl: Messages = {
     commitPush: "Commit i push",
     gitTitle: "Jeden przycisk: commit, push i PR.",
     gitBody:
-      "Każdy wątek agenta pisze na własnej gałęzi. Gdy wszystko wygląda dobrze, jeden przycisk otwiera PR na GitHubie z wygenerowanym tytułem, opisem i listą zmian. Bez tańczenia w terminalu.",
+      "Pracuj na bieżącej gałęzi albo utwórz osobne drzewo robocze dla wątku. Przejrzyj diff i otwórz PR na GitHubie bez wychodzenia z wątku.",
     gitPoints: [
       "Automatycznie generowane tytuły i opisy PR",
       "Przegląd diffa przed pushem",
       "Draft PR, stack PR, amend PR",
       "Działa z Twoim istniejącym logowaniem do GitHuba",
     ],
-    openTitle: "Nie podoba Ci się coś? Sforkuj to.",
-    openPoints: [
-      { lead: "Zmień interfejs.", rest: "Przystosuj każdy ekran do własnego gustu." },
-      { lead: "Dodaj agenta.", rest: "Podłącz własne narzędzia, modele i przepływy." },
-      {
-        lead: "Wydaj własną wersję.",
-        rest: "Hostuj samodzielnie albo dystrybuuj jako swój produkt.",
-      },
-    ],
+    openTitle: "Po swojemu, nawet bez forka.",
+    appearancePath: "Ustawienia → Wygląd",
+    themeBody:
+      "W przeglądarce i aplikacji desktopowej możesz wybrać osobne motywy dla trybu jasnego i ciemnego. Zaimportuj motyw z VS Code albo stwórz własny za pomocą CSS.",
+    themeAlt: "Podgląd jasnych i ciemnych motywów w T3 Code",
+    forkTitle: "Chcesz zmienić działanie aplikacji?",
+    forkBody:
+      "Zrób fork T3 Code, żeby stworzyć własny widok zmian lub napisać adapter dla dostawcy.",
     stars: "{stars} gwiazdek",
     forkOnGithub: "Forkuj na GitHubie",
     browseSource: "Przeglądaj kod źródłowy",
