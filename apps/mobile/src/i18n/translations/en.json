@@ -9063,6 +9063,8 @@
     ["environment"],
     "'s providers but can't change their settings."
   ],
+  "3897facc2df38f37": "Could not save provider order.",
+  "490a34b6a8102ccd": "Swipe left for actions. Long-press and drag to reorder.",
   "caa7d94f4b91f896": "Could not update provider sign-in.",
   "2b2a670d42a82cb0": "Turned off",
   "2c5ad3233c3687d6": "Signed in",
@@ -10851,40 +10853,13 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
   "25c7d7571a5d3ccf": "Don't allow",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "used"
-  ],
-  "15e5138588b1ae1d": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "left"
-  ],
+  "0f31682a17c49180": [["used"], "% used"],
   "b00acc791a8e0a29": "Ahead of pace",
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "b6ce3d3b43671157": "Account",
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
+  "94cdb67e3a37baf6": "Show account details",
   "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], "% used"],
   "97ae0f5d60afd341": [
     "Segment ",
@@ -10909,7 +10884,6 @@
     ["timeLeft"],
     "% of the window left"
   ],
-  "94cdb67e3a37baf6": "Show account details",
   "9bf9b364249a5911": [
     "Segment ",
     ["index"],
@@ -11060,6 +11034,26 @@
   "64b1023f84cd0e93": "Past 30 days",
   "39c50a06a75ce971": "90d",
   "1517292c613e1db1": "Past 90 days",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " session"],
+        "other": [["formatted"], " sessions"]
+      }
+    ]
+  ],
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
   "987fe73f83ddde4a": [["error"], " Showing saved totals."],
   "8307e928c5f662f2": "Disconnected · showing saved usage",
   "9fbfd08266c021d7": "Waiting for connection…",
@@ -11077,32 +11071,9 @@
   "68fe54fc4a6d82fb": "Hourly processed tokens",
   "49d64133cd934a93": "Daily cost",
   "0c581a229e4b9f18": "Daily processed tokens",
-  "5adf08393a398d50": "* if billed at full API rate",
-  "f76787a89714a83e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Across ", ["sessions"], " session"],
-        "other": ["Across ", ["sessions"], " sessions"]
-      }
-    ]
-  ],
-  "a9f93d88f46da966": [
-    ["share"],
-    " of cost · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "537e46319d96bb6d": [["share"], " of tokens · ", ["cost"]],
+  "d818fe0e2e529c56": "API estimate",
+  "b8edb943bfbbf168": [["share"], " of cost"],
+  "c7450e8d6a3fcc4a": [["share"], " of tokens"],
   "9a72bddd0bfab649": "Totals",
   "1970dd579f8318a4": "Processed tokens",
   "09babaefe414c995": [["tokens"], " per active hour"],
@@ -11127,21 +11098,21 @@
   "d86785f65e61d31d": ["incl. ", ["tokens"], " reasoning"],
   "1b5bc8f1067541c6": "Unpriced",
   "ed0cb4855d8883bf": "of records, excluded from cost",
+  "5012753505e77a68": "Input",
+  "28b61d66af6934a2": "Cache read",
+  "8a51da6d48b38844": "Cache write",
+  "06a7fffc198abffc": "Other",
+  "d1d1a52cef61e4ec": "Standard",
+  "713e62905a105d79": "Fast",
+  "b451c62a2d45932a": "Ultrafast",
+  "e08a6f51e72ab50f": "Cost",
+  "79eeb28b12199fd3": "By type",
+  "3c3cbf29e6cffcaa": "By speed",
   "482bf515e244b65c": [["cost"], " premium"],
-  "4dc585042a46a498": [
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "9584a87454bdace3": [["tokenAmount"], " · ", ["share"], " of tokens"],
-  "079c134cac3a6dde": [["tokenAmount"], " · ", ["share"], " of cost"],
+  "6c9aa89730dc32f3": "By model",
+  "2f3938b87c64406c": "Unpriced",
+  "c40dd083ef2241c1": "Show fewer",
+  "0bbd6d5274c50a2d": ["Show all ", ["count"], " models"],
   "6ae2efb2b48d3ff6": [
     "Counted once across environments sharing a transcript directory:",
     " ",
@@ -11593,7 +11564,6 @@
   "dc702d4d869058ac": ["Could not add ", ["name"]],
   "649cf2b56d20bc6c": "Repositories appear here once this thread changes them.",
   "712008dc3d24f18f": "This thread has no repository worktrees yet.",
-  "c40dd083ef2241c1": "Show fewer",
   "97979066245a093e": ["Show ", ["count"], " more"],
   "969c326dfa29e816": "Other repositories…",
   "81b1680c7d256484": ["Adding a worktree of ", ["name"], "…"],

@@ -13926,6 +13926,8 @@
   "b43d4173a5e01eb9": "Primary device",
   "d1e5de2eda5d830b": "Local device",
   "e7b9b5e4a3ea91e6": "Remote device",
+  "9a694268188e40ca": "sortable provider",
+  "9a1ec08550155982": ["Reorder ", ["provider"]],
   "1f6bf8c7cb64883d": "Loading provider settings",
   "1751d18a38fa7550": "Could not connect to this device",
   "f5e6fabea1e206a2": "Provider settings are unavailable",
@@ -13948,6 +13950,7 @@
     ["environment"],
     "'s providers but can't change their settings."
   ],
+  "d59ba61b0c2d28ef": "Long-press and drag to reorder providers.",
   "8bd77566bf8f48bb": "Reset provider health check interval to default",
   "8c1ea46356f640a8": "Decrease provider health check interval",
   "a36126c542953a4f": "Provider health check interval in seconds",
