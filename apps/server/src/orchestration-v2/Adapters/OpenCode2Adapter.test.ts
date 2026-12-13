@@ -1546,6 +1546,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 execOk(),
                 execOk(CHILD),
                 subagentReport("msg_report", "CHILD_OK"),
+                modelSel(CHILD, "barrier"),
               ]
             : [
                 ...launchedAndRunning,
@@ -1577,6 +1578,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               Again: { status: "completed", result: "CHILD_OK" },
             },
           );
+          // Every roster the report publishes is recorded before the child's next event.
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/barrier",
+          );
+          const ptId = thread.currentProviderThread().id;
+          const rosters = harness
+            .eventsOf("provider_thread.updated")
+            .filter((e) => e.providerThread.id === ptId)
+            .map((e) => (e.providerThread.pendingBackgroundTasks ?? []).map((t) => t.taskId));
+          for (const taskIds of rosters) assert.deepEqual(taskIds, [...new Set(taskIds)]);
+          assert.sameMembers(rosters.at(-1) ?? [], ["call-background", "call-again"]);
           return;
         }
         const all = harness.events();

@@ -1972,11 +1972,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
       const sessions = sessionsOf(state);
+      const running = runningCalls(state)
+        .filter((call) => call.background)
+        .map(subagentTask);
+      // A report holds all the calls it settles before they settle one by one.
       const roster = [
-        ...runningCalls(state)
-          .filter((call) => call.background)
-          .map(subagentTask),
-        ...awaitingWake(state),
+        ...running,
+        ...awaitingWake(state).filter(
+          (task) => !running.some((each) => each.taskId === task.taskId),
+        ),
       ];
       for (const [taskId, shell] of shells) {
         if (shell.running && sessions.includes(shell.state)) {
