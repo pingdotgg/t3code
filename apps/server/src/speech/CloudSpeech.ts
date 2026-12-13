@@ -852,7 +852,8 @@ export const layer = Layer.effect(
         if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const keytermLimit =
-          provider === "openrouter"
+          provider === "openrouter" &&
+          ((options.speechHints?.length ?? 0) > 0 || options.speechCustomWords.length > 0)
             ? (yield* keytermLimits.pipe(
                 Effect.orElseSucceed(() => new Map<string, number>()),
               )).get(model!)
