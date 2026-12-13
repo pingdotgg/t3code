@@ -2358,7 +2358,10 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
         </span>
         <Chevron className="size-3.5 shrink-0" />
         {error ? null : (
-          <span id={reasonId} className="ms-1.5 truncate text-xs text-muted-foreground">
+          <span
+            id={reasonId}
+            className="ms-1.5 min-w-0 wrap-anywhere text-xs text-muted-foreground"
+          >
             <T>Cut off by a steer</T>
           </span>
         )}
