@@ -1,3 +1,5 @@
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -196,40 +198,104 @@ export function isThreadInProjectMembers(
   return memberKeys.has(`${thread.environmentId}:${thread.projectId}`);
 }
 
+type CoordinatorProviders = ReadonlyMap<
+  string,
+  ReadonlyMap<string, Pick<ProviderInstanceEntry, "instanceId" | "displayName" | "enabled">>
+>;
+
+function isCoordinatorRoot(
+  thread: EnvironmentThreadShell,
+  binding: StoredCoordinatorBinding | null | undefined,
+  providers: CoordinatorProviders,
+) {
+  if (
+    thread.deletedAt !== null ||
+    thread.archivedAt !== null ||
+    thread.lineage.parentThreadId !== null ||
+    thread.delegatedFrom != null
+  )
+    return false;
+  const entry = providers.get(thread.environmentId)?.get(thread.modelSelection.instanceId);
+  return (
+    (binding?.environmentId === thread.environmentId && binding.threadId === thread.id) ||
+    isCoordinatorThreadTitle(thread.title) ||
+    (entry !== undefined && isCoordinatorProviderEntry(entry))
+  );
+}
+
 export function resolveProjectCoordinatorThread(input: {
   readonly projectThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly storedBinding: StoredCoordinatorBinding | null | undefined;
-  readonly providerEntriesByEnvironment: ReadonlyMap<
-    string,
-    ReadonlyMap<string, ProviderInstanceEntry>
-  >;
+  readonly providerEntriesByEnvironment: CoordinatorProviders;
 }): EnvironmentThreadShell | null {
-  const live = input.projectThreads.filter(
-    (thread) =>
-      thread.deletedAt === null &&
-      thread.archivedAt === null &&
-      thread.lineage.parentThreadId === null,
-  );
-  if (input.storedBinding) {
-    const matched = live.find(
-      (thread) =>
-        thread.environmentId === input.storedBinding!.environmentId &&
-        thread.id === input.storedBinding!.threadId,
-    );
-    if (matched) return matched;
+  const { storedBinding, providerEntriesByEnvironment } = input;
+  let latest: EnvironmentThreadShell | null = null;
+  for (const thread of input.projectThreads) {
+    if (!isCoordinatorRoot(thread, storedBinding, providerEntriesByEnvironment)) continue;
+    if (
+      thread.environmentId === storedBinding?.environmentId &&
+      thread.id === storedBinding.threadId
+    )
+      return thread;
+    if (!latest || thread.updatedAt > latest.updatedAt) latest = thread;
   }
+  return latest;
+}
 
-  const candidates = live
-    .filter((thread) => {
-      if (isCoordinatorThreadTitle(thread.title)) return true;
-      const entry = input.providerEntriesByEnvironment
-        .get(thread.environmentId)
-        ?.get(thread.modelSelection.instanceId);
-      return entry !== undefined && isCoordinatorProviderEntry(entry);
-    })
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+interface SidebarCoordinator {
+  latest: EnvironmentThreadShell | null;
+  attention: "attention" | "failed" | null;
+}
 
-  return candidates[0] ?? null;
+export function sidebarCoordinators(
+  groups: readonly Pick<
+    SidebarProjectSnapshot,
+    "projectKey" | "memberProjectRefs" | "archived" | "isScratch"
+  >[],
+  threads: readonly EnvironmentThreadShell[],
+  bindings: Readonly<Record<string, StoredCoordinatorBinding>>,
+  providers: CoordinatorProviders,
+) {
+  const enabledEnvironments = new Set<string>();
+  for (const [id, entries] of providers) {
+    if ([...entries.values()].some((entry) => entry.enabled && isCoordinatorProviderEntry(entry))) {
+      enabledEnvironments.add(id);
+    }
+  }
+  const keys = new Map<string, string>();
+  const byProject = new Map<string, SidebarCoordinator>();
+  for (const group of groups) {
+    if (group.archived || group.isScratch) continue;
+    for (const ref of group.memberProjectRefs) {
+      keys.set(`${ref.environmentId}:${ref.projectId}`, group.projectKey);
+    }
+    const primary = group.memberProjectRefs[0];
+    if (bindings[group.projectKey] || (primary && enabledEnvironments.has(primary.environmentId))) {
+      byProject.set(group.projectKey, { latest: null, attention: null });
+    }
+  }
+  const hidden: EnvironmentThreadShell[] = [];
+  const listed = threads.filter((thread) => {
+    const key = keys.get(`${thread.environmentId}:${thread.projectId}`);
+    if (!key || !isCoordinatorRoot(thread, bindings[key], providers)) return true;
+    hidden.push(thread);
+    const project = byProject.get(key) ?? { latest: null, attention: null };
+    if (!project.latest || thread.updatedAt > project.latest.updatedAt) project.latest = thread;
+    const status = resolveThreadListStatus(thread);
+    if (
+      status === "approval" ||
+      status === "input" ||
+      status === "request" ||
+      status === "limited"
+    ) {
+      project.attention = "attention";
+    } else if (status === "failed" && !project.attention) {
+      project.attention = "failed";
+    }
+    byProject.set(key, project);
+    return false;
+  });
+  return { byProject, hidden, listed: hidden.length ? listed : threads };
 }
 
 function resolveShellAttention(

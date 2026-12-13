@@ -1,9 +1,7 @@
+import { useCreateCoordinator, useCreatingCoordinator } from "./useCreateCoordinator";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
@@ -35,7 +33,7 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
-import { cn, newThreadId } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import {
   deriveProviderEntriesByEnvironment,
@@ -46,7 +44,6 @@ import {
   useQuietThreadProjection,
   useQuietThreadShells,
   useServerConfigs,
-  waitForThreadShell,
 } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
@@ -84,7 +81,6 @@ import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import {
-  buildCoordinatorThreadTitle,
   decodeProjectKeyParam,
   deriveProjectWorkerCards,
   groupWorkerCardsByColumn,
@@ -165,7 +161,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const boardWidthPx = useCoordinatorHubStore((state) => state.boardWidthPx);
 
   const [rightPaneMode, setRightPaneMode] = useState<CoordinatorRightPaneMode>({ kind: "board" });
-  const [creatingCoordinator, setCreatingCoordinator] = useState(false);
+  const creatingCoordinator = useCreatingCoordinator(projectGroup?.projectKey);
   const [stoppingCardId, setStoppingCardId] = useState<string | null>(null);
   const [setupChoice, setSetupChoice] = useState<{ projectKey: string; instanceId: string } | null>(
     null,
@@ -283,7 +279,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const visibleCards = effectiveBoardScope === "coordinator" ? dispatchedCards : allProjectCards;
   const visibleGroups = groupWorkerCardsByColumn(visibleCards);
 
-  const createThreadCommand = useAtomCommand(threadEnvironment.create, { reportFailure: false });
+  const createCoordinator = useCreateCoordinator();
   const interruptTurnCommand = useAtomCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
@@ -293,7 +289,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       (thread) =>
         thread.deletedAt === null &&
         thread.archivedAt === null &&
-        thread.lineage.parentThreadId === null,
+        thread.lineage.parentThreadId === null &&
+        thread.delegatedFrom == null,
     )
     .toSorted((left, right) => {
       const leftCoord = isCoordinatorThreadTitle(left.title) ? 0 : 1;
@@ -322,39 +319,13 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       return;
     }
 
-    setCreatingCoordinator(true);
-    const threadId = newThreadId();
-    const result = await createThreadCommand({
-      environmentId: primaryProject.environmentId,
-      input: {
-        threadId,
-        projectId: primaryProject.id,
-        title: buildCoordinatorThreadTitle(projectGroup.displayName),
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      },
-    });
-    if (result._tag === "Success") {
-      const nextRef = scopeThreadRef(primaryProject.environmentId, threadId);
-      useCoordinatorHubStore.getState().setProjectCoordinator(projectGroup.projectKey, nextRef);
+    if (await createCoordinator(projectGroup, modelSelection)) {
       if (explicitInstanceId === modelSelection.instanceId) {
         useCoordinatorHubStore.getState().setPreferredProviderInstanceId(modelSelection.instanceId);
       }
       setSetupChoice((current) => (current === setupChoice ? null : current));
-      await waitForThreadShell(nextRef, 4_000);
       setRightPaneMode({ kind: "board" });
-    } else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: gt`Could not start Coordinator thread`,
-        ...(error instanceof Error ? { description: error.message } : {}),
-      });
     }
-    setCreatingCoordinator(false);
   };
 
   const handleStopWorker = async (card: CoordinatorWorkerCardModel) => {

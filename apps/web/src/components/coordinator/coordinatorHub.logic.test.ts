@@ -20,6 +20,7 @@ import {
   isHardReadOnlyCoordinatorProvider,
   resolveCoordinatorProviderCandidate,
   resolveProjectCoordinatorThread,
+  sidebarCoordinators,
   stripCoordinatorTitlePrefix,
 } from "./coordinatorHub.logic";
 
@@ -83,6 +84,78 @@ function makeShell(
     ...rest,
   };
 }
+
+describe("sidebar coordinators", () => {
+  const group = {
+    projectKey: "demo",
+    archived: false,
+    memberProjectRefs: [{ environmentId: ENV, projectId: PROJ }],
+  };
+  it("keeps workers and ordinary rows, and surfaces older coordinator requests beside the latest lead", () => {
+    const old = makeShell({ id: "lead", title: "Custom", hasPendingApprovals: true });
+    const latest = makeShell({
+      id: "new",
+      title: "[Coordinator] Demo",
+      updatedAt: "2026-12-12T11:00:00.000Z",
+    });
+    const child = makeShell({
+      id: "child",
+      title: latest.title,
+      lineage: {
+        parentThreadId: old.id,
+        rootThreadId: old.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const ordinary = makeShell({ id: "normal" });
+    const result = sidebarCoordinators(
+      [group],
+      [old, child, ordinary, latest],
+      {
+        demo: { environmentId: ENV, threadId: old.id },
+      },
+      new Map(),
+    );
+    expect(result.listed).toEqual([child, ordinary]);
+    expect(result.hidden).toEqual([old, latest]);
+    expect(result.byProject.get("demo")).toEqual({ latest, attention: "attention" });
+  });
+  it("only enables an empty project with a binding or an enabled coordinator provider", () => {
+    const entry = {
+      instanceId: ProviderInstanceId.make("lead"),
+      displayName: "Coordinator",
+      enabled: true,
+    };
+    const providers = new Map([[ENV, new Map([[entry.instanceId, entry]])]]);
+    expect(sidebarCoordinators([group], [], {}, new Map()).byProject.size).toBe(0);
+    expect(
+      sidebarCoordinators([group], [], {}, providers).byProject.get("demo")?.latest,
+    ).toBeNull();
+    const lead = makeShell({
+      id: "lead",
+      modelSelection: { instanceId: entry.instanceId, model: "model" },
+      runtime: {
+        status: "failed",
+        activeRunId: null,
+        providerInstanceId: entry.instanceId,
+        providerName: null,
+        lastError: "Failed",
+        updatedAt: "2026-12-12T10:00:00.000Z",
+      },
+    });
+    expect(
+      sidebarCoordinators([group], [lead], {}, providers).byProject.get("demo")?.attention,
+    ).toBe("failed");
+    expect(
+      sidebarCoordinators(
+        [group],
+        [{ ...lead, hasPendingUserInput: true }],
+        {},
+        providers,
+      ).byProject.get("demo")?.attention,
+    ).toBe("attention");
+  });
+});
 
 describe("coordinator background work", () => {
   const tasks = [{ kind: "subagent", taskId: "child" }] as const;
