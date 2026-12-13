@@ -4,6 +4,7 @@ import {
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
+  ProviderRequestKind,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
@@ -476,7 +477,7 @@ export type ProjectionRuntimeRecoveryState = Pick<
   | "turnItems"
 >;
 
-export type ProjectionPendingUserInputs = Pick<
+export type ProjectionPendingNativeRequests = Pick<
   OrchestrationV2ThreadProjection,
   "runtimeRequests" | "nodes" | "turnItems"
 >;
@@ -929,10 +930,11 @@ export interface ProjectionStoreV2Shape {
   readonly getRuntimeRecoveryProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectionRuntimeRecoveryState, ProjectionStoreV2Error>;
-  readonly getPendingNativeUserInputs: (
+  readonly getPendingNativeRequests: (
     threadId: ThreadId,
     providerTurnId: ProviderTurnId,
-  ) => Effect.Effect<ProjectionPendingUserInputs, ProjectionStoreV2Error>;
+    retained: ReadonlyArray<RuntimeRequestId>,
+  ) => Effect.Effect<ProjectionPendingNativeRequests, ProjectionStoreV2Error>;
   readonly getPlan: (
     threadId: ThreadId,
     planId: PlanId,
@@ -3961,9 +3963,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       // Once enough rows are guaranteed to survive folding, only the segments reaching
       // that tail need to be read. Keep each such segment whole, including its start.
       const tailRows = Math.max(window.rowLimit, THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT);
-      // Short runs between prompts can fill a page even when conversation rows alone cannot.
-      // Inspect at most two windows for a closer start. A miss leaves the original bound intact.
-      const probeRows = canFold && boundary.run_count > 1 ? tailRows * 2 : 0;
       const tailWorkStart = sql<{
         readonly ordinal: number | null;
         readonly long_turn: number;
@@ -4043,16 +4042,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     FROM turn
                   )
                 ), nonfolding_tail AS (
-                  SELECT newest.ordinal FROM (
-                    SELECT ordinal, run_id FROM eligible
-                    WHERE ordinal >= ${boundary.ordinal}
-                    ORDER BY ordinal DESC
-                    LIMIT CASE WHEN (SELECT long_turn FROM turn) THEN 0 ELSE ${probeRows} END
-                  ) AS newest
-                  WHERE newest.run_id IS NULL
-                    OR ${shortRun(sql`newest.run_id`)}
-                    OR NOT ${runCanFold(sql`newest.run_id`)}
-                  ORDER BY newest.ordinal DESC LIMIT 1 OFFSET ${tailRows - 1}
+                  -- A large folded run can hide a page of short runs behind thousands of work
+                  -- items. Stop at the first full page or the bound we already have.
+                  SELECT ordinal FROM eligible
+                  WHERE ordinal >= COALESCE((SELECT ordinal FROM conversation_tail), ${boundary.ordinal})
+                    AND (run_id IS NULL
+                      OR ${shortRun(sql`eligible.run_id`)}
+                      OR NOT ${runCanFold(sql`eligible.run_id`)})
+                  ORDER BY ordinal DESC
+                  LIMIT CASE WHEN (SELECT long_turn FROM turn) THEN 0 ELSE ${canFold && boundary.run_count > 1 ? 1 : 0} END
+                  OFFSET ${tailRows - 1}
                 ), tail AS (
                   SELECT MAX(ordinal) AS ordinal FROM (
                     SELECT ordinal FROM conversation_tail
@@ -5952,6 +5951,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           return withLocalVisibleTurnItems(projection);
         }
 
+        // A spare visible row proves the initial page has older history. Its local
+        // cursor carries the item ID and ordinal, so no ancestor offset is needed.
+        const localRows = activeLocalTurnItems(projection);
+        const localUserTurns = localRows.filter((row) => isThreadHistoryUserTurn(row.item)).length;
+        if (
+          window?.userTurnLimit !== undefined &&
+          window.historyAnchor === undefined &&
+          seenThreadIds.size === 0 &&
+          localUserTurns > 0 &&
+          localRows.length > THREAD_HISTORY_PAGE_POLICY.maxTurnItems
+        ) {
+          return { ...projection, visibleTurnItems: localRows };
+        }
+
         const inheritedRunIds = yield* getForkSourceRunIds(threadId);
         let sourceWindow;
         if (window !== undefined) {
@@ -6040,8 +6053,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           };
         }
 
-        const localRows = activeLocalTurnItems(projection);
-        const localUserTurns = localRows.filter((row) => isThreadHistoryUserTurn(row.item)).length;
         // Filled local pages need only the inherited count for cursor positions.
         // Run-forked parents still need the recursive read to include their ancestry.
         if (
@@ -7368,41 +7379,56 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ? cause
         : new ProjectionStoreReadError({ threadId, cause });
 
-    const getPendingNativeUserInputs: ProjectionStoreV2Shape["getPendingNativeUserInputs"] = (
+    const getPendingNativeRequests: ProjectionStoreV2Shape["getPendingNativeRequests"] = (
       threadId,
       providerTurnId,
+      retained,
     ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
             const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_runtime_requests
-          WHERE thread_id = ${threadId} AND provider_turn_id = ${providerTurnId}
-            AND kind = 'user_input' AND status = 'pending'
-        `;
+              SELECT request.payload_json FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = ${threadId} AND request.provider_turn_id = ${providerTurnId}
+                AND request.status = 'pending'
+                AND ${sql.in("kind", ["user_input", ...ProviderRequestKind.literals])}
+                -- A nested approval points to the top-level child even if that child has
+                -- finished. Only the provider knows whether the descendant is still waiting.
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_nodes node
+                  JOIN orchestration_v2_projection_subagents child ON child.subagent_id = node.parent_node_id
+                  WHERE node.node_id = request.node_id AND node.thread_id = request.thread_id
+                    AND node.kind = 'approval_request' AND child.thread_id = request.thread_id
+                )
+            `;
+            const kept = new Set(retained);
             const runtimeRequests = (yield* decodeRows(
               decodeRuntimeRequestPayload,
               threadId,
-            )(rows)).filter((request) => request.responseCapability.type !== "message");
+            )(rows)).filter(
+              (request) => request.responseCapability.type !== "message" && !kept.has(request.id),
+            );
             if (runtimeRequests.length === 0) return { runtimeRequests, nodes: [], turnItems: [] };
+            const nodeIds = runtimeRequests.map((request) => request.nodeId);
             const nodeRows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_nodes
-          WHERE thread_id = ${threadId} AND ${sql.in(
-            "node_id",
-            runtimeRequests.map((request) => request.nodeId),
-          )}
-        `;
+              SELECT payload_json FROM orchestration_v2_projection_nodes
+              WHERE thread_id = ${threadId} AND ${sql.in("node_id", nodeIds)}
+                AND kind IN ('approval_request', 'user_input_request')
+            `;
             const itemRows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND provider_turn_id = ${providerTurnId}
-            AND type = 'user_input_request'
-        `;
+              SELECT payload_json FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${threadId} AND provider_turn_id = ${providerTurnId}
+                AND type IN ('approval_request', 'user_input_request')
+                AND status IN ('pending', 'running', 'waiting')
+            `;
             const requestIds = new Set(runtimeRequests.map((request) => request.id));
             return {
               runtimeRequests,
               nodes: yield* decodeRows(decodeNodePayload, threadId)(nodeRows),
               turnItems: (yield* decodeRows(decodeTurnItemPayload, threadId)(itemRows)).filter(
-                (item) => item.type === "user_input_request" && requestIds.has(item.requestId),
+                (item) =>
+                  (item.type === "user_input_request" || item.type === "approval_request") &&
+                  requestIds.has(item.requestId),
               ),
             };
           }),
@@ -8982,13 +9008,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     });
 
     /**
-     * Reads parts of a thread's own timeline without indexing all of it. Null when callers read
-     * the full index instead: the thread shows fork ancestry, so its rows come from other threads,
-     * or a full index of this snapshot is cached already.
+     * Reads parts of a thread's own timeline without indexing all of it. Null when a full index of
+     * this snapshot is cached, or the thread shows fork ancestry and `allowInherited` is off. A fork
+     * opened anyway counts positions from its own first row, so its caller falls back to the full
+     * index wherever an answer depends on inherited rows.
      */
     const openLocalTimeline = Effect.fn("ProjectionStore.openLocalTimeline")(function* (
       threadId: ThreadId,
       includePersistentOutput = false,
+      allowInherited = false,
     ) {
       // A read that only the full index can answer left it cached, and it answers faster than
       // a window. The key is the one `readSnapshotTimelineIndex` uses.
@@ -8999,14 +9027,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )
         return null;
       // Checked in SQL, so a fork loads no runs and no thread here before the full index does.
-      const ownRowsOnly = yield* sql`
-        SELECT 1 FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${threadId}
-          AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
-            AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1)`;
-      if (ownRowsOnly.length === 0) return null;
+      if (!allowInherited) {
+        const ownRowsOnly = yield* sql`
+          SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+            AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
+              AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1)`;
+        if (ownRowsOnly.length === 0) return null;
+      }
       const records = yield* getThreadRecords(threadId, []);
-      if (inheritedRunFork(records.thread) !== null) return null;
+      const inheritsHistory = inheritedRunFork(records.thread) !== null;
+      if (inheritsHistory && !allowInherited) return null;
       // Only these runs and attempts can hide rows, and their columns are all visibility reads.
       const [hidingRuns, superseded] = yield* Effect.all([
         sql<{ id: RunId; status: OrchestrationV2Run["status"] }>`
@@ -9109,6 +9140,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       });
       return {
         records,
+        inheritsHistory,
         isVisible,
         hidden,
         visibleBefore,
@@ -9218,6 +9250,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly workMode: "deferred" | "work" | undefined;
           readonly deferWorkMode: DeferredWorkMode;
           readonly inlineLimit: number;
+          readonly conversationOnly: boolean | undefined;
         },
         select: (
           indexed: ReadonlyArray<IndexedTimelineRow>,
@@ -9250,6 +9283,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }));
         });
         const isCursorRow = (row: TimelineIndexRow) => row.sourceItemId === cursor.si;
+        // A fork's inherited rows sit below its own. Without a local user turn below the window,
+        // whether an older turn exists depends on them. Only the conversation view reads it.
+        const localOlderUserTurn = Effect.fnUntraced(function* (ordinal: number) {
+          if (!local.inheritsHistory || input.conversationOnly !== true)
+            return olderUserTurn(local, ordinal);
+          return (yield* olderUserTurn(local, ordinal)) ? Effect.succeed(true) : null;
+        });
         // The ordinals come from the stop request index, so this does not walk the thread.
         const interruptRequests = local
           .read(
@@ -9296,11 +9336,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             );
             if (!indexed.some(isCursorRow)) return null;
             if (!indexed.some((row) => row.sourceItemId === throughEntryId)) return null;
+            const older = yield* localOlderUserTurn(rangeFrom);
+            if (older === null) return null;
             return {
               indexed,
               selection: yield* select(indexed),
               prefix: undefined as ThreadHistoryPrefix | undefined,
-              olderUserTurn: olderUserTurn(local, rangeFrom),
+              olderUserTurn: older,
               interruptRequests,
             };
           }
@@ -9361,11 +9403,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               anchorInChunk ? undefined : anchorRow,
             );
             if (reachedLower || selection.page.hasMoreHistory) {
+              const older = yield* localOlderUserTurn(first === undefined ? lower : first.ordinal);
+              if (older === null) return null;
               return {
                 indexed,
                 selection,
                 prefix: undefined as ThreadHistoryPrefix | undefined,
-                olderUserTurn: olderUserTurn(local, first === undefined ? lower : first.ordinal),
+                olderUserTurn: older,
                 interruptRequests,
               };
             }
@@ -9469,6 +9513,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const beforeEnd = indexed.slice(0, end);
           const hasWindowUserTurn = beforeEnd.some((row) => isThreadHistoryUserTurn(row.item));
           const prefixUserTurn = lower === null || hasWindowUserTurn ? false : yield* older;
+          // Below the window a fork's prefix also holds its inherited rows, which only the full
+          // index reads; a local user turn settles every prefix flag the page reads.
+          if (local.inheritsHistory && !hasWindowUserTurn && !prefixUserTurn) return null;
           const hasWindowHumanMessage =
             hasWindowUserTurn || beforeEnd.some((row) => isThreadHistoryHumanUserMessage(row.item));
           const prefixHumanMessage =
@@ -9486,6 +9533,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const selection = yield* select(indexed, prefix);
           // Without its row the cursor falls back to a position, which only the full index has.
           if (!selection.historyItems.some(isCursorRow)) return null;
+          // A page that reaches a fork's first own row continues into its inherited rows.
+          if (lower === null && local.inheritsHistory && !selection.page.hasMoreHistory)
+            return null;
           const oldest = selection.page.oldestScanned;
           if (
             lower === null ||
@@ -9546,7 +9596,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             // A jump to a target entry selects from the whole index.
             const local =
               (workMode === "work") === (throughEntryId !== undefined)
-                ? yield* openLocalTimeline(threadId, withWork)
+                ? yield* openLocalTimeline(threadId, withWork, true)
                 : null;
             const full =
               local === null ? yield* readSnapshotTimelineIndex(threadId, withWork) : null;
@@ -9721,7 +9771,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? null
                 : yield* selectHistoryPageInWindow(
                     local,
-                    { cursor, throughEntryId, workMode, deferWorkMode, inlineLimit },
+                    {
+                      cursor,
+                      throughEntryId,
+                      workMode,
+                      deferWorkMode,
+                      inlineLimit,
+                      conversationOnly,
+                    },
                     select,
                   );
             const whole = Effect.gen(function* () {
@@ -9940,7 +9997,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ? (rawSubagentSizes.get(subagentId) ?? 0)
                       : 0;
                   if (subagentId !== null) countedWireSubagentIds.add(subagentId);
-                  const bytes = projectedRowEncodedBytes(row) + messageBytes + subagentBytes;
+                  // Measure the zero-based page position the wire carries, not the canonical one
+                  // that inherited rows shift. Counting backwards spends the same digits.
+                  const rowBytes = projectedRowEncodedBytes({ ...row, position: loaded.length });
+                  const bytes = rowBytes + messageBytes + subagentBytes;
                   projectedBytes.set(row, bytes);
                   wireBytes += bytes;
                   // Keep the first excluded row so the selector knows to emit a continuation.
@@ -12318,7 +12378,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
-      getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),
+      getPendingNativeRequests: readOnReader(getPendingNativeRequests),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
       getRunProviderRecords: readOnReader(getRunProviderRecords),
