@@ -1,4 +1,5 @@
 import type { OrchestrationV2ThreadStreamItem } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -78,6 +79,7 @@ export function coalesceLiveUpdatedEvents(
 
 export const makeThreadLiveEventCoalescer = Effect.fn(
   "ThreadLiveEventCoalescer.makeThreadLiveEventCoalescer",
+  { attributes: routineSpan },
 )(function* <E = never>(options?: {
   readonly maxItems?: number;
   readonly maxSerializedBytes?: number;
