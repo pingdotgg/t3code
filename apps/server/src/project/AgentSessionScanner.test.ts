@@ -874,7 +874,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     );
 
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-      "keeps sessions from a whitespace-ending worktree out of its trimmed sibling",
+      "imports a whitespace-ending worktree apart from its trimmed sibling",
       () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
@@ -932,7 +932,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const input = { claudeHomePath, codexHomePath };
           const { candidates } = yield* runScan(input);
           expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
-            { path: repo, threadCount: 1 },
+            { path: repo, threadCount: 2 },
           ]);
           const outcomes = yield* runRecentThreadOutcomes({ ...input, workspaceRoot: repo });
           expect(
@@ -943,6 +943,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ),
           ).toEqual([
             { sessionId: "in-worktree", worktree: { path: worktree, branch: "feature" } },
+            {
+              sessionId: "in-spaced-worktree",
+              worktree: { path: `${worktree} `, branch: "feature-spaced" },
+            },
           ]);
         }),
     );

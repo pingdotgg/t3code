@@ -1296,11 +1296,6 @@ export const make = Effect.gen(function* () {
         if (Option.isNone(stats) || gitIdentity === undefined) {
           projects.set(resolved, null);
         } else if (gitIdentity._tag === "Worktree") {
-          // Thread worktree paths trim edge whitespace, so an import could only point at a sibling.
-          if (resolved !== resolved.trim()) {
-            projects.set(resolved, null);
-            continue;
-          }
           const { mainCheckout } = gitIdentity;
           const mainStats =
             mainCheckout === null ? Option.none() : yield* projectDirectoryStats(mainCheckout);
