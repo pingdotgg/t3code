@@ -3052,6 +3052,13 @@ code {
     display: none;
   }
 
+  [data-capy-settings-nav] > nav {
+    width: 100%;
+    min-height: 0;
+    flex: 1;
+    border: 0;
+  }
+
   [data-capy-shell] [data-app-sidebar] [data-sidebar="footer"] {
     border-top: 0.5px solid var(--capy-hairline);
     padding: 0.5rem;

@@ -6,7 +6,11 @@ import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
-import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
+import { createPortal } from "react-dom";
+import { ArrowLeftIcon } from "lucide-react";
+import { useCapySidebarSlot } from "../capy/sidebarSlot";
+import { SidebarInset } from "../components/ui/sidebar";
+import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
@@ -155,12 +159,29 @@ function SettingsContentLayout() {
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
 
+  const sidebarSlot = useCapySidebarSlot((state) => state.element);
+  const navigateToMainApp = useNavigateToMainApp();
+  const nav = (
+    <div className="flex min-h-0 flex-1 flex-col pt-3" data-capy-settings-nav="">
+      <button
+        type="button"
+        onClick={() => void navigateToMainApp()}
+        className="mx-2 flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm font-medium text-sidebar-foreground hover:bg-sidebar-row-hover"
+      >
+        <ArrowLeftIcon className="size-3.5 text-sidebar-muted-foreground" />
+        <T>Settings</T>
+      </button>
+      <SettingsSidebarNav pathname={navPathname} />
+    </div>
+  );
+
   return (
-    <AppRouteModal label={gt`Settings`}>
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      {sidebarSlot ? createPortal(nav, sidebarSlot) : null}
       <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={navPathname} />
+        {sidebarSlot ? null : <SettingsSidebarNav pathname={navPathname} />}
         <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+          <header className="flex h-11 shrink-0 items-center gap-3 border-b ps-4.5 pe-2">
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
               {pathname === "/settings/general" ? (
@@ -168,7 +189,6 @@ function SettingsContentLayout() {
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
               ) : null}
-              <AppRouteModalClose />
             </div>
           </header>
           <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
@@ -178,7 +198,7 @@ function SettingsContentLayout() {
           </div>
         </div>
       </div>
-    </AppRouteModal>
+    </SidebarInset>
   );
 }
 

@@ -1,4 +1,5 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-router";
+import { isCapySidebarPage } from "../capy/sidebarSlot";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -12,6 +13,16 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  // Capy shows Settings as a page in the main pane, not a modal over the thread.
+  const settingsPage = useLocation({ select: (location) => isCapySidebarPage(location.pathname) });
+  if (settingsPage) {
+    return (
+      <>
+        <Outlet />
+        <GlobalVoiceInputIndicator hidden />
+      </>
+    );
+  }
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
