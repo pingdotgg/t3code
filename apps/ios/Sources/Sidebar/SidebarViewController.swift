@@ -508,7 +508,7 @@ final class SidebarViewController: ThreadListViewController {
     private var displayedScope: String?
 
     private func updateTitle() {
-        guard !selecting else { return }
+        guard isViewLoaded, !selecting else { return }
         let scope = filter.archived ? String(localized: "Archived") :
             shell?.projects.first(where: { $0.id == filter.projectID })?.sidebarGroup(filter.projectMatch).name ??
             (filter.scope == .all ? environmentName : filter.scope.title)

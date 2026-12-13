@@ -1668,7 +1668,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
         title.addAttribute(.font, value: font, range: NSRange(location: 0, length: title.length))
         var config = UIButton.Configuration.plain()
-        config.attributedTitle = AttributedString(title)
+        config.attributedTitle = AttributedString(buttonTitle: title)
         config.titleLineBreakMode = .byTruncatingTail
         config.cornerStyle = .fixed
         config.background.cornerRadius = 0

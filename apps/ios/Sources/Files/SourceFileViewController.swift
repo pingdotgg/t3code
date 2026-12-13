@@ -747,34 +747,41 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         setFileMenu { [weak self] in self?.fileMenu([]) }
         if !keepingPosition { text.attributedText = nil }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
-        request = Task { [weak self, files, path, editKey, serverCopy] in
+        // Start the read during the navigation transition, even on the first layout.
+        request = Task.detached(priority: .userInitiated) { [weak self, files, path, editKey, serverCopy] in
             let recovery = await FileEdits.shared.contains(editKey)
             guard !Task.isCancelled else { return }
-            self?.hasRecovery = recovery && self?.serverCopy == false && !WorkspaceFiles.isAbsolute(path)
-            do {
-                let result = try await files.read(path, watching: !serverCopy)
-                guard let self, !Task.isCancelled else { return }
-                contentUnavailableConfiguration = nil
-                watchStopped = !serverCopy && result.watchVersion == nil
-                document = result
-                display()
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                var message = UIContentUnavailableConfiguration.empty()
-                readingStatus.text = nil
-                message.image = UIImage(systemName: "doc")
-                message.text = String(localized: "Couldn’t open as text")
-                message.secondaryText = error.localizedDescription
-                message.button.title = String(localized: "Open in File Viewer")
-                message.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.preview() }
-                message.secondaryButton.title = String(localized: "Try Again")
-                message.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in self?.read() }
-                contentUnavailableConfiguration = message
-                text.attributedText = nil
-                setFileAction(editButton)
-            }
-            self?.request = nil
+            let result: Result<WorkspaceDocument, Error>
+            do { result = .success(try await files.read(path, watching: !serverCopy)) }
+            catch { result = .failure(error) }
+            await self?.finishReading(result, recovery: recovery)
         }
+    }
+
+    private func finishReading(_ result: Result<WorkspaceDocument, Error>, recovery: Bool) {
+        guard !Task.isCancelled else { return }
+        hasRecovery = recovery && !serverCopy && !WorkspaceFiles.isAbsolute(path)
+        switch result {
+        case .success(let result):
+            contentUnavailableConfiguration = nil
+            watchStopped = !serverCopy && result.watchVersion == nil
+            document = result
+            display()
+        case .failure(let error):
+            var message = UIContentUnavailableConfiguration.empty()
+            readingStatus.text = nil
+            message.image = UIImage(systemName: "doc")
+            message.text = String(localized: "Couldn’t open as text")
+            message.secondaryText = error.localizedDescription
+            message.button.title = String(localized: "Open in File Viewer")
+            message.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.preview() }
+            message.secondaryButton.title = String(localized: "Try Again")
+            message.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in self?.read() }
+            contentUnavailableConfiguration = message
+            text.attributedText = nil
+            setFileAction(editButton)
+        }
+        request = nil
     }
 
     private var editButton: UIBarButtonItem? {

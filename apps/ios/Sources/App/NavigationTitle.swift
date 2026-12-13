@@ -40,6 +40,18 @@ extension UINavigationItem {
 }
 
 extension AttributedString {
+    // A general conversion looks up every loaded attribute scope at launch.
+    // Button titles use only these three UIKit attributes.
+    private struct ButtonAttributes: AttributeScope {
+        let attachment: AttributeScopes.UIKitAttributes.AttachmentAttribute
+        let font: AttributeScopes.UIKitAttributes.FontAttribute
+        let foregroundColor: AttributeScopes.UIKitAttributes.ForegroundColorAttribute
+    }
+
+    init(buttonTitle value: NSAttributedString) {
+        self = (try? AttributedString(value, including: ButtonAttributes.self)) ?? AttributedString(value)
+    }
+
     @MainActor mutating func emphasizeMachine(_ machine: String) {
         guard let range = range(of: machine) else { return }
         self[range].foregroundColor = UIColor.label

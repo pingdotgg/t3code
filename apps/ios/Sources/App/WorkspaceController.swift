@@ -1109,6 +1109,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let canRead = environment.permissions.contains("orchestration:read")
         shellError = canRead ? nil : String(localized: "No permission to read threads")
         catalogError = nil
+        // Let the host send the project list while UIKit lays out the saved chat.
+        let shell = canRead ? Task.detached(priority: .userInitiated) { [data, includePreview = launchPreview == nil] in
+            await data.shell(includePreview: includePreview)
+        } : nil
         tasks = [
             Task { [weak self, rpc] in
                 for await status in await rpc.statusUpdates() {
@@ -1132,12 +1136,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     case .closed: return
                     }
                     updateStatus()
+                    // The shell and the active thread can both arrive before this status.
+                    if pendingTool != nil, shellReady { restoreToolIfReady() }
                 }
             },
-            Task { [weak self, data, includePreview = launchPreview == nil] in
-                guard canRead else { return }
+            Task { [weak self] in
+                guard let shell else { return }
                 do {
-                    for try await value in await data.shell(includePreview: includePreview) {
+                    for try await value in await shell.value {
                         guard !Task.isCancelled, let self else { return }
                         if value.isCached && receivedShell { continue }
                         let statusChanged = snapshot.isCached != value.isCached || snapshot.synchronizedSocketID != value.synchronizedSocketID

@@ -94,6 +94,9 @@ actor EnvironmentAuth {
     private let read: @Sendable (String) throws -> Data?
     private let write: @Sendable (Data?, String) throws -> Void
     private let discard: @Sendable (String) async throws -> Void
+    // The device type stays the same across folds. Resolve it once so each
+    // WebSocket ticket needn't wait for the first window to finish layout.
+    private let isTablet = Task { @MainActor in UIDevice.current.userInterfaceIdiom == .pad }
     private var cached: [Session]?
     private var deviceKey: ProofKey?
     private var renewals: [SavedEnvironment: Task<Session, Error>] = [:]
@@ -547,7 +550,7 @@ actor EnvironmentAuth {
         let url = baseURL.appending(path: "oauth/token")
         let access = "urn:ietf:params:oauth:token-type:access_token"
         let bootstrap = "urn:t3:params:oauth:token-type:environment-bootstrap"
-        let tablet = await UIDevice.current.userInterfaceIdiom == .pad
+        let tablet = await isTablet.value
         let fields = [
             "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
             "requested_token_type": access,
@@ -776,7 +779,7 @@ actor EnvironmentAuth {
         let url = entry.environment.baseURL.appending(path: "ws")
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         parts?.scheme = url.scheme == "https" ? "wss" : "ws"
-        let tablet = await UIDevice.current.userInterfaceIdiom == .pad
+        let tablet = await isTablet.value
         parts?.queryItems = [
             .init(name: "wsTicket", value: result.ticket),
             .init(name: "orchestrationProtocol", value: "2"),

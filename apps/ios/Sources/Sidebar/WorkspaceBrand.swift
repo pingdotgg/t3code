@@ -16,7 +16,7 @@ import UIKit
     static func menu(scope: String, actions: @escaping () -> [UIMenuElement]) -> UIBarButtonItem {
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
-        config.attributedTitle = AttributedString(title(size: 21))
+        config.attributedTitle = AttributedString(buttonTitle: title(size: 21))
         let font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12), maximumPointSize: 15)
         config.attributedSubtitle = AttributedString(scope, attributes: AttributeContainer()
             .font(font).foregroundColor(UIColor.secondaryLabel))
