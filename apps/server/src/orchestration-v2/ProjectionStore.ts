@@ -6536,13 +6536,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT DISTINCT q.thread_id AS threadId,
           json_extract(error.payload_json, '$.failure.resetAt') AS resetAt,
           json_extract(t.payload_json, '$.snoozedUntil') AS snoozedUntil
-        FROM orchestration_v2_projection_runs q INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        FROM (${recoveryRuns}) AS q
         CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = q.thread_id
         CROSS JOIN orchestration_v2_projection_turn_items error
           ON error.thread_id = q.thread_id AND error.run_id = json_extract(q.payload_json, '$.queueHoldOwner.runId')
-        -- Match the partial recovery index so each sweep reads only the queue.
-        WHERE q.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-          AND q.status = 'queued' AND json_extract(q.payload_json, '$.queueHoldOwner.reason') = 'usage_limit'
+        WHERE q.status = 'queued' AND json_extract(q.payload_json, '$.queueHoldOwner.reason') = 'usage_limit'
           AND error.type = 'error' AND error.status = 'failed'
           AND json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
           AND t.archived_at IS NULL AND t.deleted_at IS NULL

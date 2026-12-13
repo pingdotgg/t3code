@@ -11663,13 +11663,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       });
     }
-    yield* emitEvent({
-      type: "run.updated",
-      threadId: child.id,
-      runId: run.id,
-      occurredAt: now,
-      payload: { ...run, delegatedTaskId: taskId },
-    });
+    // A nested result may name a run far older than the retry. Bind its held wake
+    // to the retry before promotion drops the hold. Scheduled and user work stay separate.
+    const taskRuns = [run];
+    const source = run.usageLimitContinuationOfRunId ?? run.manualContinuationOfRunId;
+    if (source !== undefined) {
+      const held = (yield* projectionStore.getHeldQueuedRuns(child.id)).filter(
+        (row) =>
+          row.queueHoldOwner?.reason === "usage_limit" && row.queueHoldOwner.runId === source,
+      );
+      if (held.length > 0) {
+        const { messages, runs } = yield* projectionStore.getThreadRecords(
+          child.id,
+          ["runs", "messages"],
+          {
+            runIds: [source],
+            messageIds: held.map((row) => row.userMessageId),
+            delegatedTaskMessagesOnly: true,
+          },
+        );
+        const wakes = new Set(messages.filter((m) => m.delegatedCompletion).map((m) => m.id));
+        for (const wake of held) {
+          if (!wakes.has(wake.userMessageId)) continue;
+          if (
+            wake.delegatedTaskId !== undefined &&
+            wake.delegatedTaskId !== runs[0]?.delegatedTaskId
+          )
+            continue;
+          // A manual continuation already released the queue in this batch.
+          const update = pending.findLast(
+            (event) => event.type === "run.updated" && event.payload.id === wake.id,
+          );
+          taskRuns.push(update?.type === "run.updated" ? update.payload : wake);
+        }
+      }
+    }
+    for (const taskRun of taskRuns) {
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: child.id,
+        runId: taskRun.id,
+        occurredAt: now,
+        payload: { ...taskRun, delegatedTaskId: taskId },
+      });
+    }
     yield* emitEvent({
       type: "node.updated",
       threadId: parentThreadId,
@@ -18213,6 +18250,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId: command.commandId,
             commandType: command.type,
             cause: "The thread is waiting for a restart continuation.",
+          });
+        }
+        // A different account can finish while the reset worker still owes this queue a turn.
+        if (
+          latest?.status === "completed" &&
+          runs.some(
+            (run) => run.status === "queued" && run.queueHoldOwner?.reason === "usage_limit",
+          )
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The queue is waiting for usage-limit recovery.",
           });
         }
         if (

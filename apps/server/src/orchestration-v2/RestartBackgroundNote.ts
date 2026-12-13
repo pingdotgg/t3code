@@ -415,9 +415,16 @@ export function delegatedTaskResultRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | undefined {
   const taskRuns = runs.toSorted((a, b) => b.ordinal - a.ordinal);
-  const awaited = taskRuns.filter(
-    (run) => !cancelledBeforeStart(run) && !(run.status === "queued" && run.queueHeld === true),
-  );
+  const awaited = taskRuns.filter((run) => {
+    if (cancelledBeforeStart(run)) return false;
+    if (run.status !== "queued" || !run.queueHeld) return true;
+    // The retry can finish before its checkpoint releases the held wake.
+    const owner = run.queueHoldOwner;
+    return (
+      owner?.reason === "usage_limit" &&
+      taskRuns.some((retry) => retry.usageLimitContinuationOfRunId === owner.runId)
+    );
+  });
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>
     ["preparing", "starting", "running", "waiting"].includes(run.status),

@@ -74,7 +74,10 @@ describe("Spec: Delegated Completion Delivery", () => {
       const parent = Thread.ref("parent");
       const child = Thread.ref("limited");
       const nested = Thread.ref("nested");
-      return story(
+      return Story.make({
+        name: "limited-delegate",
+        providers: { codex: { supportsResumeTurn: true } },
+      })(
         Story.runningTurn(parent, "delegate"),
         Story.when(Thread.delegate(parent, "review", { as: child })),
         Story.turnStarts(child, /review/),
@@ -91,6 +94,8 @@ describe("Spec: Delegated Completion Delivery", () => {
             resetInMs: 60_000,
           }),
         ),
+        Story.advance("1 second"),
+        Story.emit(Provider.assistantMessage(nested, "test report")),
         Story.emit(Provider.turnCompleted(nested)),
         Story.runs(child, ["failed", "queued:held", "queued:held"]),
         Story.turnStarts(parent, /Weekly usage limit reached/),
@@ -98,6 +103,21 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.status, "failed");
         }),
+        Story.when(Thread.continue(child)),
+        Story.call(Provider.resumeTurn, { threadId: child }),
+        Story.succeed(Provider.resumeTurn),
+        Story.emit(Provider.turnRunning(child)),
+        Story.emit(Provider.assistantMessage(child, "Waiting for the report")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(child, /scheduled/),
+        Story.emit(Provider.assistantMessage(child, "Scheduled work complete")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(child, /test report/),
+        Story.emit(Provider.assistantMessage(child, "All checks passed")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /All checks passed/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed", "completed"]),
       );
     },
   );

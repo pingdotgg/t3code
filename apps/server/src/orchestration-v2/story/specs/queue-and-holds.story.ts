@@ -84,7 +84,14 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.create(t1, { modelSelection: codexModel })),
         Story.when(Thread.send(t1, "limited")),
         Story.turnStarts(t1, "limited"),
-        Story.when(Thread.queue(t1, "queued-codex", { modelSelection: codexModel })),
+        Story.when(
+          Thread.queue(t1, "queued-codex", {
+            modelSelection: codexModel,
+            ...(release === "the reset passes"
+              ? { scheduledTaskId: ScheduledTaskId.make("scheduled") }
+              : {}),
+          }),
+        ),
         Story.emit(
           Provider.turnFailed(t1, {
             message: "Usage limit reached",
@@ -106,7 +113,13 @@ describe("Spec: Queue and Holds", () => {
         Story.runs(t1, ["failed", "queued:held", "completed"]),
 
         ...(release === "the reset passes"
-          ? [Story.advance("61 minutes"), Story.resumeQueuedRuns()]
+          ? [
+              Story.advance("3 minutes"),
+              Story.when(Thread.autoSettle(t1)),
+              Story.rejected("OrchestratorDispatchError", /usage-limit recovery/),
+              Story.advance("58 minutes"),
+              Story.resumeQueuedRuns(),
+            ]
           : [
               Story.when(Thread.resumeQueue(t1)),
               Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
