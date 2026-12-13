@@ -3448,12 +3448,14 @@ const make = Effect.gen(function* () {
             childRunEvent?.event.type === "run.created" &&
             childRunEvent.event.payload.workspacePreparation !== undefined
           ) {
-            yield* threadLaunch.prepareRun({
-              commandId,
-              workspaceSetup: result.workspaceSetup,
-              threadId: childThreadId,
-              runId: childRunEvent.event.payload.id,
-            });
+            yield* threadLaunch
+              .prepareRun({
+                commandId,
+                workspaceSetup: result.workspaceSetup,
+                threadId: childThreadId,
+                runId: childRunEvent.event.payload.id,
+              })
+              .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
           }
           return yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
