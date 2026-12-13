@@ -288,8 +288,10 @@ or `fact`) and the MCP servers it came from. Recording is on until the owner tur
   "Remembered N items (k secrets removed)." A recording that fails says why and never fails the task.
 - **What a task saw** through MCP servers is read from its thread (`apps/server/src/fork/botSeen.ts`): a tool call
   counts when its name is a server's as the agent writes it (Claude Code `mcp__<server>__<tool>`, Codex and ACP agents
-  `<server>.<tool>`), for the wall's servers or, unwalled, this server's; never T3's own tools or an agent's built-in
-  ones. Each becomes a `seen` item: the server and tool as a label, its arguments on one line (≤ 200 characters) and its
+  `<server>.<tool>`), for the wall's servers or, unwalled, the servers of the machine it ran on; never T3's own tools or
+  an agent's built-in ones. On a linked machine the calls are read through `t3_thread_read` (only its tool items'
+  `type`, `text` and paging) and an unwalled task's servers through `t3_mcp_servers_read` (only their names), within
+  30 seconds: both answer any linked caller already, so nothing new leaves the machine. Each becomes a `seen` item: the server and tool as a label, its arguments on one line (≤ 200 characters) and its
   result (≤ 2,000), the task's latest 20. Its sources are the task's reach, its wall or `*`, never the name it was
   matched by: over-cautious (a github-only call by a bot walled to gmail and github is recalled only by a wall holding
   both), never leaky.

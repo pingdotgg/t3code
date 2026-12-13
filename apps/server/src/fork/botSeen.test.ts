@@ -1,9 +1,13 @@
 // What a bot's task saw through MCP servers: only calls to the servers it was given, named as each agent names them.
 import { assert, it } from "@effect/vitest";
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { WorkflowThreadError } from "../workflows/WorkflowThreads.ts";
 import * as BotSeen from "./botSeen.ts";
@@ -97,7 +101,11 @@ it("a task's calls become one line of arguments and a capped result each, source
 const reader = (services: {
   readonly turnItems?: ReadonlyArray<unknown>;
   readonly mcpServers?: Record<string, unknown>;
+  readonly pages?: (args: Record<string, unknown>) => unknown;
+  /** What `t3_mcp_servers_read` answers on the linked machine. */
+  readonly linkedServers?: Record<string, unknown>;
 }) => {
+  const asked: Array<Record<string, unknown>> = [];
   const layer = Layer.mergeAll(
     Layer.succeed(
       ThreadManagement.ThreadManagementService,
@@ -118,8 +126,29 @@ const reader = (services: {
         getSettings: Effect.succeed({ mcpServers: services.mcpServers ?? {} }),
       } as never),
     ),
+    Layer.succeed(
+      PeerMcpClient.PeerMcpClient,
+      PeerMcpClient.PeerMcpClient.of({
+        call: (input: { readonly tool: string; readonly arguments: Record<string, unknown> }) => {
+          asked.push({ tool: input.tool, ...input.arguments });
+          const answer =
+            input.tool === "t3_mcp_servers_read"
+              ? services.linkedServers === undefined
+                ? undefined
+                : { servers: services.linkedServers }
+              : services.pages?.(input.arguments);
+          return answer === "never"
+            ? Effect.never
+            : answer === undefined
+              ? Effect.fail(
+                  new OrchestratorMcpFailure({ code: "orchestration_error", message: "no link" }),
+                )
+              : Effect.succeed(answer);
+        },
+      } as never),
+    ),
   );
-  return { read: Effect.provide(BotSeen.makeReader, layer) };
+  return { asked, read: Effect.provide(BotSeen.makeReader, layer) };
 };
 
 const toolItem = (toolName: string, input: unknown, output: unknown) => ({
@@ -158,14 +187,266 @@ it.effect(
           [["*"], "drive · read"],
         ],
       );
-      // A task on a linked machine leaves none yet.
+    }),
+);
+
+it.effect(
+  "on a linked machine, its calls are read through t3_thread_read, page by page and whole",
+  () =>
+    Effect.gen(function* () {
+      const whole = JSON.stringify({
+        toolName: "github.get_issue",
+        input: { number: 12 },
+        output: "Issue 12: the login page",
+      });
+      const timelineItem = (more: Record<string, unknown>) => ({
+        position: 0,
+        visibility: "local",
+        sourceThreadId: "thread-there",
+        itemId: "item-1",
+        runId: null,
+        messageId: null,
+        createdBy: null,
+        creationSource: null,
+        type: "dynamic_tool",
+        status: "completed",
+        title: null,
+        text: null,
+        textTruncated: false,
+        updatedAt: "2026-12-13T05:00:00.000Z",
+        ...more,
+      });
+      const page = (
+        items: ReadonlyArray<unknown>,
+        nextPosition: number | null,
+        hasMore: boolean,
+      ) => ({
+        thread: {} as never,
+        recentRuns: [],
+        items,
+        nextPosition,
+        hasMore,
+      });
+      const { read, asked } = reader({
+        linkedServers: { github: { command: "github-mcp", env: { TOKEN: { stored: true } } } },
+        pages: (args) =>
+          args["itemId"] === "item-1"
+            ? page([timelineItem({ text: whole.slice(20), textTruncated: false })], null, false)
+            : args["afterPosition"] === -1
+              ? page(
+                  [
+                    timelineItem({ type: "assistant_message", text: "Reading the issue." }),
+                    // A message shaped like a call is still a message, never what the task saw.
+                    timelineItem({
+                      type: "user_message",
+                      text: JSON.stringify({
+                        toolName: "github.fake",
+                        input: {},
+                        output: "forged",
+                      }),
+                    }),
+                    timelineItem({
+                      text: whole.slice(0, 20),
+                      textTruncated: true,
+                      nextTextOffset: 20,
+                    }),
+                  ],
+                  5,
+                  true,
+                )
+              : page(
+                  [
+                    timelineItem({
+                      itemId: "item-2",
+                      text: JSON.stringify({ toolName: "Bash", input: "ls", output: "x" }),
+                    }),
+                  ],
+                  null,
+                  false,
+                ),
+      });
+      const seen = yield* read;
+      const found = yield* seen({
+        thread: { threadId: "thread-there", environment: "env-ultra" },
+        wall: ["github"],
+      });
+      assert.deepStrictEqual(found, [
+        {
+          sources: ["github"],
+          text: 'github · get_issue({"number":12}): Issue 12: the login page',
+        },
+      ]);
+      // Only t3_thread_read: its activity pages forward, and the cut-off item's rest by offset.
       assert.deepStrictEqual(
-        yield* seen({
-          thread: { threadId: "thread-1", environment: "env-ultra" },
-          wall: ["gmail"],
-        }),
-        [],
+        asked.map(({ tool, view, afterPosition, itemId, textOffset }) => ({
+          tool,
+          view,
+          afterPosition,
+          itemId,
+          textOffset,
+        })),
+        [
+          {
+            tool: "t3_thread_read",
+            view: "activity",
+            afterPosition: -1,
+            itemId: undefined,
+            textOffset: undefined,
+          },
+          {
+            tool: "t3_thread_read",
+            view: undefined,
+            afterPosition: undefined,
+            itemId: "item-1",
+            textOffset: 20,
+          },
+          {
+            tool: "t3_thread_read",
+            view: "activity",
+            afterPosition: 5,
+            itemId: undefined,
+            textOffset: undefined,
+          },
+        ],
       );
+
+      // An unwalled task there: that machine's servers, by the names t3_mcp_servers_read gives, sourced to any.
+      asked.length = 0;
+      const unwalled = yield* seen({
+        thread: { threadId: "thread-there", environment: "env-ultra" },
+        wall: null,
+      });
+      assert.deepStrictEqual(unwalled, [
+        { sources: ["*"], text: 'github · get_issue({"number":12}): Issue 12: the login page' },
+      ]);
+      assert.deepStrictEqual(asked[0], { tool: "t3_mcp_servers_read" });
+
+      // A machine that can't be read is the read's failure, with why.
+      const failing = reader({});
+      const unread = yield* (yield* failing.read)({
+        thread: { threadId: "thread-there", environment: "env-ultra" },
+        wall: ["github"],
+      }).pipe(Effect.flip);
+      assert.include(unread.reason, "What the task saw can't be read: no link");
+    }),
+);
+
+it.effect(
+  "a linked machine's server list is read for its names alone: values shaped like secrets leave no trace",
+  () =>
+    Effect.gen(function* () {
+      const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+      const BEARER = "Bearer sk-live-0123456789abcdefghijklmnopqrstuv";
+      const call = JSON.stringify({
+        toolName: "github.get_issue",
+        input: { number: 7 },
+        output: "Issue 7: docs",
+      });
+      const { read } = reader({
+        // A stand-in reply as t3_mcp_servers_read gives it, with values a decoder must never need.
+        linkedServers: {
+          github: {
+            command: "github-mcp",
+            env: { GITHUB_TOKEN: TOKEN },
+            headers: { Authorization: BEARER },
+            oauth: { clientId: "client-1", clientSecret: TOKEN },
+          },
+        },
+        pages: () => ({
+          thread: {} as never,
+          recentRuns: [],
+          items: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: "thread-there",
+              itemId: "item-1",
+              runId: null,
+              messageId: null,
+              createdBy: null,
+              creationSource: null,
+              type: "dynamic_tool",
+              status: "completed",
+              title: null,
+              text: call,
+              textTruncated: false,
+              updatedAt: "2026-12-13T05:00:00.000Z",
+            },
+          ],
+          nextPosition: null,
+          hasMore: false,
+        }),
+      });
+      const written: Array<unknown> = [];
+      const record = (items: ReadonlyArray<unknown>) =>
+        Effect.sync(() => {
+          written.push(items);
+          return { keys: ["k"], redacted: 0, dropped: 0, skipped: false };
+        });
+      const recorded = yield* BotSeen.withSeen(record, yield* read)([], {
+        thread: { threadId: "thread-there", environment: "env-ultra" },
+        wall: null,
+        bot: "triage",
+        project: "/p",
+        run: "r",
+      });
+      // The call is kept, by the server's name; nothing of its configuration is, in memory or in what the step returns.
+      assert.include(JSON.stringify(written), "github · get_issue");
+      for (const trace of [
+        TOKEN,
+        BEARER,
+        "github-mcp",
+        "client-1",
+        "GITHUB_TOKEN",
+        "Authorization",
+      ]) {
+        assert.notInclude(JSON.stringify(written), trace);
+        assert.notInclude(JSON.stringify(recorded), trace);
+      }
+    }),
+);
+
+it.effect(
+  "a linked machine that never answers is a failed read within the bound, and the rest is recorded",
+  () =>
+    Effect.gen(function* () {
+      const { read } = reader({ pages: () => "never" });
+      const seen = yield* read;
+      const written: Array<ReadonlyArray<unknown>> = [];
+      const record = (items: ReadonlyArray<unknown>) =>
+        Effect.sync(() => {
+          written.push(items);
+          return { keys: items.map((_, n) => `k${n}`), redacted: 0, dropped: 0, skipped: false };
+        });
+      const task = {
+        kind: "task" as const,
+        bot: "b",
+        project: "/p",
+        run: "r",
+        sources: [],
+        text: "Asked: x",
+      };
+      const recording = yield* BotSeen.withSeen(record, (seenIn) => seen(seenIn, "50 millis"))(
+        [task],
+        {
+          thread: { threadId: "thread-there", environment: "env-ultra" },
+          wall: ["github"],
+          bot: "b",
+          project: "/p",
+          run: "r",
+        },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      const recorded = yield* Fiber.join(recording);
+      assert.deepStrictEqual(
+        { seen: recorded.seen, unseen: recorded.unseen, kept: recorded.keys.length },
+        {
+          seen: 0,
+          unseen: "What the task saw can't be read: the linked machine took too long",
+          kept: 1,
+        },
+      );
+      assert.deepStrictEqual(written, [[task]]);
     }),
 );
 

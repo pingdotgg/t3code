@@ -2,11 +2,19 @@
 // server it could reach, as `seen` items. A call counts only when its tool's name is such a server's as the agent writes
 // it (Claude `mcp__<server>__<tool>`, Codex and ACP `<server>.<tool>`), never T3's own. Its sources are the task's reach,
 // its wall or `ANY_SERVER`, never the parsed name: that is only the label in its text, so a misread name can't leak.
-import { ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  OrchestratorMcpThreadReadResult,
+  type OrchestratorMcpThreadTimelineItem,
+  ThreadId,
+} from "@t3tools/contracts";
 import { claudeMcpToolPrefix } from "@t3tools/shared/mcpApp";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { ANY_SERVER } from "../../../../fork/workflows/lib/bot.mjs";
 import type * as BotMemory from "./botMemory.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -18,6 +26,14 @@ const T3_SERVER = "t3-code";
 export const SEEN_PER_TASK = 20;
 const ARGS_CHARS = 200;
 const RESULT_CHARS = 2_000;
+// A linked machine's thread is read in pages: at most this many, each within its own call's limits.
+const LINKED_PAGES = 50;
+const LINKED_ITEM_CHARS = 20_000;
+const LINKED_READ = "30 seconds";
+// A read: the narrowest modes, which the machine holds the call to as well as the link's own access.
+const READ_LIMITS = { runtimeMode: "approval-required", interactionMode: "default" } as const;
+// Of what `t3_mcp_servers_read` answers, only its servers' names are read.
+const ServerNames = Schema.Struct({ servers: Schema.Record(Schema.String, Schema.Unknown) });
 
 export interface ToolCall {
   readonly toolName: string | null;
@@ -91,13 +107,26 @@ export interface SeenIn {
   readonly wall: ReadonlyArray<string> | null;
 }
 
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
 const unreadable = (why: string) =>
   new WorkflowThreadError({ reason: `What the task saw can't be read: ${why}` });
 
-/** Reads a task's tool calls from its thread's own items, here; a task on a linked machine leaves none yet. */
+/**
+ * Reads a task's tool calls: here from the thread's own items; on a linked machine through `t3_thread_read` (its
+ * "activity" view: the tool items' `type`, `text` as `{ toolName, input, output }` JSON, and paging) and, for an
+ * unwalled task, its servers' names through `t3_mcp_servers_read` (the record's keys alone). Nothing else is read.
+ */
 export const makeReader = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const peers = yield* PeerMcpClient.PeerMcpClient;
 
   const local = (threadId: string) =>
     threads
@@ -113,20 +142,112 @@ export const makeReader = Effect.gen(function* () {
         Effect.mapError((error) => unreadable(error.message)),
       );
 
-  return Effect.fn("botSeen.read")(function* (seenIn: SeenIn) {
+  const read = (environment: string, args: Record<string, unknown>) =>
+    peers
+      .call({
+        environmentId: environment as EnvironmentId,
+        tool: "t3_thread_read",
+        arguments: args,
+        limits: READ_LIMITS,
+        success: OrchestratorMcpThreadReadResult,
+      })
+      .pipe(Effect.mapError((error) => unreadable(error.message)));
+
+  /** A linked machine's MCP servers' names, as it gives them any linked caller. */
+  const linkedServers = (environment: string) =>
+    peers
+      .call({
+        environmentId: environment as EnvironmentId,
+        tool: "t3_mcp_servers_read",
+        arguments: {},
+        limits: READ_LIMITS,
+        success: ServerNames,
+      })
+      .pipe(
+        Effect.map(({ servers }) => Object.keys(servers)),
+        Effect.mapError((error) => unreadable(error.message)),
+      );
+
+  /** An item's whole text, its cut-off rest read by offset. */
+  const wholeText = Effect.fn("botSeen.wholeText")(function* (
+    environment: string,
+    threadId: string,
+    item: OrchestratorMcpThreadTimelineItem,
+  ) {
+    let text = item.text ?? "";
+    let offset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
+    while (offset !== null) {
+      const rest = yield* read(environment, {
+        threadId,
+        itemId: item.itemId,
+        textOffset: offset,
+        maxCharsPerItem: LINKED_ITEM_CHARS,
+        runLimit: 1,
+      });
+      const part = rest.items[0];
+      if (part === undefined) break;
+      text += part.text ?? "";
+      offset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
+    }
+    return text;
+  });
+
+  const linked = Effect.fn("botSeen.linked")(function* (environment: string, threadId: string) {
+    const calls: Array<ToolCall> = [];
+    let after = -1;
+    for (let page = 0; page < LINKED_PAGES; page += 1) {
+      const read_ = yield* read(environment, {
+        threadId,
+        view: "activity",
+        afterPosition: after,
+        limit: 100,
+        maxCharsPerItem: LINKED_ITEM_CHARS,
+      });
+      for (const item of read_.items) {
+        if (item.type !== "dynamic_tool") continue;
+        const parsed = parseJson(yield* wholeText(environment, threadId, item)) as {
+          readonly toolName?: unknown;
+          readonly input?: unknown;
+          readonly output?: unknown;
+        } | null;
+        if (parsed === null || typeof parsed !== "object") continue;
+        calls.push({
+          toolName: typeof parsed.toolName === "string" ? parsed.toolName : null,
+          input: parsed.input,
+          output: parsed.output,
+        });
+      }
+      if (!read_.hasMore || read_.nextPosition === null || read_.nextPosition <= after) break;
+      after = read_.nextPosition;
+    }
+    return calls;
+  });
+
+  /** `timeout` bounds a linked machine's whole read: one that doesn't answer in time is a failed read. */
+  return Effect.fn("botSeen.read")(function* (
+    seenIn: SeenIn,
+    timeout: Duration.Input = LINKED_READ,
+  ) {
     const { threadId, environment } = seenIn.thread;
-    const servers =
-      seenIn.wall ??
-      (environment === undefined
-        ? Object.keys(
-            (yield* settings.getSettings.pipe(Effect.mapError((e) => unreadable(e.message))))
-              .mcpServers,
-          )
-        : null);
-    if (servers === null) return [];
-    // A task on a linked machine keeps its calls there; reading them through the link comes next.
-    if (environment !== undefined) return [];
-    return seenOf(yield* local(threadId), servers, seenIn.wall ?? [ANY_SERVER]);
+    if (environment === undefined) {
+      const servers =
+        seenIn.wall ??
+        Object.keys(
+          (yield* settings.getSettings.pipe(Effect.mapError((e) => unreadable(e.message))))
+            .mcpServers,
+        );
+      return seenOf(yield* local(threadId), servers, seenIn.wall ?? [ANY_SERVER]);
+    }
+    return yield* Effect.gen(function* () {
+      // Unwalled there: the servers that machine gives its agents, by name.
+      const servers = seenIn.wall ?? (yield* linkedServers(environment));
+      return seenOf(yield* linked(environment, threadId), servers, seenIn.wall ?? [ANY_SERVER]);
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () => Effect.fail(unreadable("the linked machine took too long")),
+      }),
+    );
   });
 });
 
