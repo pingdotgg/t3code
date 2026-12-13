@@ -3101,6 +3101,7 @@ it.effect("keeps a live question's answer after the provider reports it resolved
             { label: "Green", description: "Green", value: "2" },
           ],
           multiSelect: false,
+          required: true,
         },
       ],
     };
@@ -3141,6 +3142,22 @@ it.effect("keeps a live question's answer after the provider reports it resolved
       occurredAt: now,
       payload: pendingItem,
     });
+    for (const [index, blank] of [{}, { colour: "" }].entries()) {
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`respond-live-answer-blank-${index}`),
+          threadId,
+          requestId,
+          answers: blank,
+          createdBy: "user",
+          creationSource: "web",
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "OrchestratorDispatchError");
+    }
+    assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "pending");
+
     const answers = { colour: "2" };
     yield* orchestrator.dispatch({
       type: "runtime-request.respond",

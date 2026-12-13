@@ -13023,7 +13023,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         for (const question of approvalTurnItem.questions) {
           const answer = answers?.[question.id];
-          if (!isMessageQuestionAnswer(answer)) continue;
+          if (!isMessageQuestionAnswer(answer)) {
+            // The agent's own schema may not mark the question required (agy omits it), so the
+            // provider would accept a blank answer as skipped.
+            if (
+              question.required === true &&
+              !command.attachmentsByQuestionId?.[question.id]?.length
+            ) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Answer each question before sending.",
+              });
+            }
+            continue;
+          }
           replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
         }
       }
