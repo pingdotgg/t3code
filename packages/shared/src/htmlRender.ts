@@ -15,6 +15,9 @@ export const HTML_RENDER_MAX_HEIGHT = 2000;
 // page that grows with its frame, since vh units are rejected at publish.
 export const HTML_RENDER_MAX_FIT_HEIGHT = 20_000;
 export const HTML_RENDER_MAX_TITLE_LENGTH = 200;
+// Limits on local images the server inlines into a page, apart from html's own length limit.
+export const HTML_RENDER_MAX_IMAGE_MIB = 10;
+export const HTML_RENDER_MAX_PAGE_MIB = 25;
 
 export interface HtmlRenderReference {
   readonly attachmentId: string;

@@ -4,6 +4,8 @@ import {
   HTML_RENDER_LAYOUT_GUIDE,
   HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_MAX_HEIGHT,
+  HTML_RENDER_MAX_IMAGE_MIB,
+  HTML_RENDER_MAX_PAGE_MIB,
   HTML_RENDER_MAX_TITLE_LENGTH,
   HTML_RENDER_MIN_HEIGHT,
   HTML_RENDER_THEME_GUIDE,
@@ -22,8 +24,7 @@ const HtmlPath = Schema.String.annotate({
   description: "Absolute path to a full HTML document, not a fragment.",
 });
 
-const PAGE_RULES =
-  "Self-contained: inline <style> and <script>. Local images as absolute paths are inlined. Remote URLs load as-is.";
+const PAGE_RULES = `Self-contained: inline <style> and <script>. Local images as absolute paths are inlined by T3 and don't count toward html's length; use the originals, up to ${HTML_RENDER_MAX_IMAGE_MIB} MiB each and ${HTML_RENDER_MAX_PAGE_MIB} MiB per page. Remote URLs load as-is.`;
 
 export const HtmlPreviewTool = Tool.make("html_preview", {
   description: `Check HTML before html_render. Returns PNG, contentHeight, and console output. ${PAGE_RULES} Theme and layout rules are in html_render.`,
