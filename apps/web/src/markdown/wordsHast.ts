@@ -526,6 +526,7 @@ const MATH_PROPERTIES = new Set([
   "stroke",
   "strokeWidth",
   "textAnchor",
+  "textLength",
 ]);
 const MATH_STYLE = /^(?:display|vertical-align|overflow|margin|white-space)$/;
 

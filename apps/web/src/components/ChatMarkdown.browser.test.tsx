@@ -1522,7 +1522,8 @@ describe("ChatMarkdown math monospace", () => {
     });
     const texts = [...svg.querySelectorAll<SVGTextElement>("text")];
     const mono = texts.find((text) => text.getAttribute("font-family") === "monospace")!;
-    const monoEnd = Number(mono.getAttribute("x")) + mono.getComputedTextLength();
+    // getBBox follows textLength; getComputedTextLength reports the font's own advance
+    const monoEnd = mono.getBBox().x + mono.getBBox().width;
     if (next) {
       const after = texts.find((text) => text.textContent === next)!;
       expect(Number(after.getAttribute("x"))).toBeGreaterThanOrEqual(monoEnd);
