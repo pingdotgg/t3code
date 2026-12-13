@@ -8,6 +8,7 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
+import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   resolveEnvironmentMachineKind,
@@ -1470,6 +1471,11 @@ export function ThreadSearchPullRequestNumber({
     m,
   );
   if (presentation === null) return null;
+  // An exact number search names the link it found; other searches keep the current number.
+  const searchedNumber = Number(/^#?(\d+)$/.exec(query.trim())?.[1]);
+  const number = threadSearchPullRequests(thread).some((link) => link.number === searchedNumber)
+    ? searchedNumber
+    : (pr?.number ?? stored?.number);
   const aggregate = badge !== null && (badge.kind === "stack" || badge.others > 0);
   const state = aggregate
     ? badge.state
@@ -1488,9 +1494,9 @@ export function ThreadSearchPullRequestNumber({
           : presentation.toneClassName,
       )}
     >
-      {pr?.number !== undefined || stored?.number !== undefined ? (
+      {number !== undefined ? (
         <>
-          <span className="font-mono">#{pr?.number ?? stored?.number}</span>
+          <span className="font-mono">#{number}</span>
           {presentation.more > 0 ? <span className="opacity-60">+{presentation.more}</span> : null}
         </>
       ) : (
