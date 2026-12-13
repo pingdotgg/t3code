@@ -138,4 +138,67 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       assert.equal(failure.detail, "OpenCode did not finish generating in time.");
     }),
   );
+
+  it.effect("names the reason when OpenCode's free usage limit fails the generation", () =>
+    Effect.gen(function* () {
+      const started = OPENCODE2_TITLE_GENERATION.findIndex(
+        (entry) => "label" in entry && entry.label === "session.execution.started",
+      );
+      const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+      const server = yield* OpenCode2AdapterV2Testkit.replayServer({
+        provider: "opencode",
+        protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+        version: "2.0.18",
+        scenario: "opencode2_title_generation_free_limit",
+        entries: [
+          ...OPENCODE2_TITLE_GENERATION.slice(0, started + 1),
+          {
+            type: "emit_inbound",
+            frame: {
+              type: "sdk.event",
+              event: {
+                id: "evt_0f137a9ce001qLIAQz6psEXDM4",
+                created: 1790753352142,
+                type: "session.execution.failed",
+                data: {
+                  sessionID: sessionId,
+                  error: {
+                    type: "provider.free-limit",
+                    message:
+                      "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+                    status: 429,
+                  },
+                },
+                durable: { aggregateID: sessionId, seq: 3, version: 1 },
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { type: "session.remove", input: { sessionID: sessionId } },
+          },
+          {
+            type: "emit_inbound",
+            frame: { type: "sdk.response", operation: "session.remove", data: null },
+          },
+          { type: "runtime_exit", status: "success" },
+        ],
+      });
+      const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
+        Effect.provideService(OpenCode2Server.OpenCode2Server, server),
+      );
+      const failure = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "fix the login redirect loop after oauth",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("opencode"),
+            model: "opencode/big-pickle",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.notEqual(failure.detail, "OpenCode could not generate the text.");
+      assert.match(failure.detail, /usage limit/i);
+    }),
+  );
 });

@@ -2,7 +2,10 @@ import type { Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
+import remarkMath from "remark-math";
+import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
+import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
+import { markdownMathRanges, mayContainMath } from "./markdownMath.ts";
 import {
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
@@ -10,7 +13,9 @@ import {
 } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+// Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCodexDirectives).freeze();
+const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
 const SENTENCE_END = /[.!?؟۔…:;。！？：；]["'”’)\]]*$/u;
@@ -410,16 +415,12 @@ export function readAloudSpeech(
   };
   const block = (node: Root | RootContent) => {
     if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
-    else if (node.type === "tableRow")
-      speak(
-        concat(
-          node.children
-            .map((cell) => trim(inline(cell)))
-            .filter((cell) => cell.text)
-            .flatMap((cell, index) => (index ? [added(", "), cell] : [cell])),
-        ),
-        node,
-      );
+    else if (node.type === "table")
+      for (const row of node.children) {
+        const cells = row.children.slice(0, node.align?.length || undefined);
+        const runs = cells.map((cell) => trim(inline(cell))).filter((cell) => cell.text);
+        speak(concat(runs.flatMap((cell, index) => (index ? [added(", "), cell] : [cell]))), row);
+      }
     else if (node.type === "math" || (speakMath && node.type === "code" && node.lang === "math"))
       speak(spread(formula(node.value, node), node), node);
     else if (node.type === "code") {
@@ -429,11 +430,11 @@ export function readAloudSpeech(
     } else if (node.type !== "html" && node.type !== "definition" && "children" in node)
       for (const child of node.children) block(child);
   };
-  block(
-    speakMath && mayContainMath(markdown)
-      ? parseMarkdownWithMath(markdown)
-      : parser.parse(markdown),
-  );
+  const used = speakMath && mayContainMath(markdown) ? mathParser : parser;
+  const tree = used.parse(markdown);
+  used.runSync(tree, { value: markdown });
+  remarkGithubAlerts()(tree);
+  block(tree);
   return { text, sources, blocks, formulas, named };
 }
 

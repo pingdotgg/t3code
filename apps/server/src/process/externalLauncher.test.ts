@@ -303,7 +303,13 @@ it.effect.skipIf(windowsHost)(
       );
 
       assert.deepEqual(
-        spawned.map((command) => ({ command: command.command, env: command.options.env })),
+        spawned.map((command) => ({
+          command: command.command,
+          // The spawner leaves keys set to undefined out of the child's environment.
+          env: Object.fromEntries(
+            Object.entries(command.options.env ?? {}).filter(([, value]) => value !== undefined),
+          ),
+        })),
         ["xdg-open", "code"].map((command) => ({
           command,
           env: { PATH: binDir, DISPLAY: ":0" },
@@ -1058,6 +1064,42 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
       [router, ["ide", ...open]],
     ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "resolves IntelliJ IDEA's idea.sh launcher on Linux PATH after Toolbox scripts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-sh-" });
+      const bin = path.join(home, "IntelliJ IDEA 2023.3/bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.writeFileString(path.join(bin, "idea.sh"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(bin, "idea.sh"), 0o755);
+      const env = { HOME: home, PATH: bin, DISPLAY: ":0" };
+      const idea = EDITORS.find((editor) => editor.id === "idea")!;
+      const resolve = () =>
+        resolveEditorCommand(idea, env).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (f) => fs.stat(f.startsWith(home) ? f : path.join(home, "missing")),
+          }),
+        );
+
+      assert.deepEqual(yield* resolve(), Option.some({ command: "idea.sh", baseArgs: [] }));
+
+      // A numbered Toolbox launcher keeps opening the Toolbox install, as before.
+      const toolbox = path.join(home, ".local/share/JetBrains/Toolbox/scripts");
+      yield* fs.makeDirectory(toolbox, { recursive: true });
+      yield* fs.writeFileString(path.join(toolbox, "idea2"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(toolbox, "idea2"), 0o755);
+      assert.deepEqual(
+        yield* resolve(),
+        Option.some({ command: path.join(toolbox, "idea2"), baseArgs: [] }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(

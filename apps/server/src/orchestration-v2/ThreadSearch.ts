@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadOpens,
   ThreadLinkedPullRequest,
+  ThreadIssueLink,
   ThreadPullRequestLink,
   type OrchestrationSearchThreadsInput,
   type OrchestrationSearchThreadsResult,
@@ -88,7 +89,7 @@ const SearchRequest = Schema.Struct({
       Schema.Struct({
         token: Schema.String,
         accentInsensitive: Schema.String,
-        accented: Schema.Boolean,
+        needsGlob: Schema.Boolean,
       }),
     ),
   ),
@@ -169,8 +170,8 @@ const accentedForms = Map.groupBy(
 const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
 const isLatinSubstringToken = (token: string) =>
   Array.from(token).every((char) => !NON_ASCII.test(char) || ACCENTED_LATIN.has(char));
-// Only an accented token, or text that may hold one of those letters (by UTF-8
-// lead byte), needs the GLOB: lower() already folds ASCII case.
+// For ASCII tokens, only text that may hold an accented letter (by UTF-8
+// lead byte) needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
   ...new Set(Array.from(ACCENTED_LATIN, (char) => Buffer.from(char).toString("hex", 0, 1))),
 ]
@@ -184,6 +185,9 @@ function accentInsensitiveGlob(token: string): string {
     if (/^[a-z]$/.test(letter)) {
       return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
+    if (char === "σ" || char === "ς") return "[σςΣ]";
+    const upper = char.toUpperCase();
+    if (upper !== char && upper.length === char.length) return `[${char}${upper}]`;
     return /[*?[]/.test(char) ? `[${char}]` : char;
   });
   return `*${pattern.join("")}*`;
@@ -219,7 +223,9 @@ function buildMessageSearch(
     substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
-      accented: Array.from(token).some((char) => ACCENTED_LATIN.has(char)),
+      needsGlob: Array.from(token).some(
+        (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
+      ),
     })),
     shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
   };
@@ -382,8 +388,7 @@ export const messageHitsQuery = (
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     )
     ${
@@ -455,24 +460,36 @@ export const messageHitsQuery = (
             )
           )
       )
-      AND NOT EXISTS (
-        -- The text read once, not once per check.
-        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-          json_each(${substrings}) AS substring
-        WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
-          AND NOT (
-            (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-            AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
-          )
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-          json_each(${shortSpellings}) AS token
-        WHERE NOT EXISTS (
-          SELECT 1 FROM json_each(token.value) AS spelling
-          WHERE instr(message.text, spelling.value) > 0
-        )
-      )
+      -- SQLite normalizes each message once per filter, even when json_each has no rows.
+      ${
+        substrings === "[]"
+          ? sql``
+          : sql`
+            AND NOT EXISTS (
+              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+                json_each(${substrings}) AS substring
+              WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
+                AND NOT (
+                  (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+                  AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
+                )
+            )
+          `
+      }
+      ${
+        shortSpellings === "[]"
+          ? sql``
+          : sql`
+            AND NOT EXISTS (
+              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+                json_each(${shortSpellings}) AS token
+              WHERE NOT EXISTS (
+                SELECT 1 FROM json_each(token.value) AS spelling
+                WHERE instr(message.text, spelling.value) > 0
+              )
+            )
+          `
+      }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
     ORDER BY ${match === null ? sql`messages.rowid` : sql`orchestration_v2_message_search.rowid`} DESC
@@ -542,6 +559,7 @@ const OlderSettledTitleRow = Schema.Struct({
   pullRequests: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadPullRequestLink))),
   linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   branchPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
+  issues: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadIssueLink))),
   opens: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
   createdBy: Schema.NullOr(Schema.String),
@@ -613,7 +631,7 @@ export const make = Effect.gen(function* () {
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectId} IS NULL OR threads.project_id = ${projectId})
+        ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
     `,
   });
 
@@ -631,6 +649,7 @@ export const make = Effect.gen(function* () {
         json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
         json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
         json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+        json_extract(threads.payload_json, '$.issues') AS issues,
         json_extract(threads.payload_json, '$.opens') AS opens,
         json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
         json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
@@ -643,8 +662,7 @@ export const make = Effect.gen(function* () {
         AND projects.deleted_at IS NULL
         AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
     `,
   });
 
@@ -858,6 +876,7 @@ export const make = Effect.gen(function* () {
           branch: row.thread.branch,
           projectTitle: row.projectTitle,
           pullRequests: threadSearchPullRequests(row.thread),
+          ...(row.thread.issues ? { issues: row.thread.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
             latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
@@ -932,6 +951,7 @@ export const make = Effect.gen(function* () {
             linkedPullRequest: row.linkedPullRequest,
             branchPullRequest: row.branchPullRequest,
           }),
+          ...(row.issues ? { issues: row.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
           opens,
