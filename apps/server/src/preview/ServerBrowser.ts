@@ -2329,11 +2329,20 @@ const make = Effect.gen(function* () {
       latest = report;
     }
     if (latest === undefined) return;
+    // With no client sending choices, the previous ones stand, and so do the profiles they
+    // name: a web client reports none of the desktop's profiles, which would drop them.
+    if (projectProfileIds === undefined && reportedProfiles) {
+      projectProfileIds = Object.fromEntries(reportedProfiles.projectProfileIds);
+      for (const profileId of reportedProfiles.projectProfileIds.values()) {
+        const kept = reportedProfiles.profiles.find((profile) => profile.id === profileId);
+        if (kept && !isBuiltInBrowserProfileId(kept.id) && !byId.has(kept.id))
+          byId.set(kept.id, kept);
+      }
+    }
     reportedProfiles = resolveReportedProfiles({
       profiles: [...byId.values()],
       defaultProfileId: latest.defaultProfileId,
-      projectProfileIds:
-        projectProfileIds ?? Object.fromEntries(reportedProfiles?.projectProfileIds ?? []),
+      projectProfileIds,
     });
   };
 
@@ -2406,6 +2415,18 @@ const make = Effect.gen(function* () {
       reportedProfiles?.defaultProfileId
     );
   };
+
+  // Status follows operations that already ran, so a failed lookup leaves out the default
+  // instead of failing them.
+  const statusDefaultProfileId = (threadId: ThreadId): Promise<string | undefined> =>
+    threadDefaultProfileId(threadId).catch((cause: unknown) =>
+      runPromise(
+        Effect.logWarning("could not resolve the thread's default browser profile", {
+          threadId,
+          cause,
+        }),
+      ).then(() => undefined),
+    );
 
   const profileStatus = (defaultProfileId: string | undefined) => {
     const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
@@ -2486,7 +2507,7 @@ const make = Effect.gen(function* () {
     tab: ServerTab | undefined,
     agentSessionId?: string,
   ): Promise<PreviewAutomationStatus> => {
-    const profileInfo = profileStatus(await threadDefaultProfileId(threadId));
+    const profileInfo = profileStatus(await statusDefaultProfileId(threadId));
     if (!tab) {
       return {
         available: true,

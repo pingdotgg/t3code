@@ -3950,14 +3950,19 @@ it.effect("project profiles from several clients combine, and a reset clears onl
         { id: "profile-work", name: "Work", kind: "persistent" },
         { id: "profile-client", name: "Client", kind: "persistent" },
       ] as const;
-      const projectDefault = broker
-        .invoke<PreviewAutomationStatus>({
-          scope: { ...scope, thread: { ...testThread, threadId: projectThread } },
+      const statusIn = (threadId: ThreadId) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope: { ...scope, thread: { ...testThread, threadId } },
           operation: "status",
           input: {},
-        })
-        .pipe(Effect.map((status) => status.defaultProfileId));
-      const desktop = yield* browser.profileReporter;
+        });
+      const projectDefault = statusIn(projectThread).pipe(
+        Effect.map((status) => status.defaultProfileId),
+      );
+      const desktopScope = yield* Scope.make();
+      const desktop = yield* browser.profileReporter.pipe(
+        Effect.provideService(Scope.Scope, desktopScope),
+      );
       const other = yield* browser.profileReporter;
       const chooseClient = desktop({
         profiles,
@@ -3976,7 +3981,8 @@ it.effect("project profiles from several clients combine, and a reset clears onl
       yield* desktop({ profiles, defaultProfileId: "profile-work", projectProfileIds: {} });
       expect(yield* projectDefault).toBe("profile-work");
 
-      // A thread whose project cannot be read fails rather than open another account's profile.
+      // A thread whose project cannot be read fails an open that relies on its default, rather
+      // than open another account's profile. An explicit profile still opens, without a default.
       yield* chooseClient;
       const failed = yield* broker
         .invoke<PreviewAutomationStatus>({
@@ -3986,6 +3992,22 @@ it.effect("project profiles from several clients combine, and a reset clears onl
         })
         .pipe(Effect.flip);
       expect(String(failed.message)).toContain("browser profile");
+      const explicit = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: { ...scope, thread: { ...testThread, threadId: unreadableThread } },
+        operation: "open",
+        input: { reuseExistingTab: false, show: false, profileId: "Work" },
+      });
+      expect(explicit.tabId).not.toBeNull();
+      expect(explicit.defaultProfileId).toBeUndefined();
+
+      // Web clients report none of the desktop's profiles or choices. Once the desktop leaves,
+      // they keep both the choice and the profile it names.
+      yield* other({ profiles: [], defaultProfileId: "default" });
+      yield* Scope.close(desktopScope, Exit.void);
+      yield* (yield* browser.profileReporter)({ profiles: [], defaultProfileId: "default" });
+      const afterDesktop = yield* statusIn(projectThread);
+      expect(afterDesktop.defaultProfileId).toBe("profile-client");
+      expect(afterDesktop.profiles).toContainEqual({ id: "profile-client", name: "Client" });
     }),
   ).pipe(Effect.provide(Layer.fresh(layer))),
 );
