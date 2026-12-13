@@ -20701,7 +20701,7 @@
   "09699211838572a5": "Requiere inicio de sesión",
   "4cfc9c05b5b568d7": "Otros servidores",
   "ba8cfeebeeb329d5": "Quitar todos",
-  "02308154a99a8332": "T3 Code cierra la sesión de los servidores en los que la tiene iniciada. Los servidores de las configuraciones propias de tus agentes se conservan allí, y puedes volver a activarlos en «Encontrados en tus agentes».",
+  "ada79e71a41f4dd9": "T3 Code cierra la sesión de los servidores en los que la tiene iniciada, a menos que otra configuración la use. Los servidores de las configuraciones propias de tus agentes se conservan allí, y puedes volver a activarlos en «Encontrados en tus agentes».",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
   "1982fcdabf3508e7": "T3 Code cierra la sesión a menos que otra configuración la use.",
   "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",

@@ -20464,7 +20464,7 @@
   "09699211838572a5": "Needs sign-in",
   "4cfc9c05b5b568d7": "Other servers",
   "ba8cfeebeeb329d5": "Remove all",
-  "02308154a99a8332": "T3 Code signs out of servers it holds a sign-in for. Servers from your agents' own configs stay there, and you can turn them back on under Found in your agents.",
+  "ada79e71a41f4dd9": "T3 Code signs out of servers it holds a sign-in for, unless another configuration uses that sign-in. Servers from your agents' own configs stay there, and you can turn them back on under Found in your agents.",
   "ce3e67b64d87bb9c": "Signing out…",
   "1982fcdabf3508e7": "T3 Code signs out unless another configuration uses this sign-in.",
   "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",

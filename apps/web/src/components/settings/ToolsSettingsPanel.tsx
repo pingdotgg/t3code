@@ -194,14 +194,17 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       locked !== undefined || (definedBy === "project" ? !canWriteSettings : !canEdit);
     return { source, locked, disabled };
   };
-  // The same server can fail in several providers; Remove all removes it once.
+  // The same server can fail in several providers or projects; Remove all removes it once.
   const removableFailures = settings
     ? [
         ...new Map(
           failures.flatMap((failure) => {
             const { source, disabled } = failureRemoval(failure, settings);
             const { name, definedBy, projectId } = failure;
-            const key = JSON.stringify([name, definedBy, projectId]);
+            // Turning off an agent's server applies to every project.
+            const key = JSON.stringify(
+              source === "agent" ? [name, definedBy] : [name, definedBy, projectId],
+            );
             return source && !disabled ? [[key, { key, name, source }] as const] : [];
           }),
         ).values(),
@@ -635,8 +638,9 @@ function RemoveAllMcpServers({
             <AlertDialogDescription>
               <span className="block">
                 <T>
-                  T3 Code signs out of servers it holds a sign-in for. Servers from your agents' own
-                  configs stay there, and you can turn them back on under Found in your agents.
+                  T3 Code signs out of servers it holds a sign-in for, unless another configuration
+                  uses that sign-in. Servers from your agents' own configs stay there, and you can
+                  turn them back on under Found in your agents.
                 </T>
               </span>
               <span className="mt-2 block max-h-40 overflow-y-auto">

@@ -22233,7 +22233,7 @@
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
   "ba8cfeebeeb329d5": "Usuń wszystkie",
-  "02308154a99a8332": "T3 Code wyloguje Cię z serwerów, dla których przechowuje logowanie. Serwery z własnych konfiguracji Twoich agentów pozostaną bez zmian. Możesz je ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
+  "ada79e71a41f4dd9": "T3 Code wyloguje Cię z serwerów, dla których przechowuje logowanie, chyba że inna konfiguracja korzysta z tego logowania. Serwery z własnych konfiguracji Twoich agentów pozostaną bez zmian. Możesz je ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
   "1982fcdabf3508e7": "T3 Code wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "e1c877654d08f0ac": "Agenci przestają go dostawać od T3 Code.",

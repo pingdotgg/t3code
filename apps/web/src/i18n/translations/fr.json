@@ -20824,7 +20824,7 @@
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
   "ba8cfeebeeb329d5": "Tout retirer",
-  "02308154a99a8332": "T3 Code vous déconnecte des serveurs pour lesquels il détient une connexion. Les serveurs issus des configurations de vos agents y restent, et vous pouvez les réactiver dans « Trouvés dans vos agents ».",
+  "ada79e71a41f4dd9": "T3 Code vous déconnecte des serveurs pour lesquels il détient une connexion, sauf si une autre configuration utilise cette connexion. Les serveurs issus des configurations de vos agents y restent, et vous pouvez les réactiver dans « Trouvés dans vos agents ».",
   "ce3e67b64d87bb9c": "Déconnexion…",
   "1982fcdabf3508e7": "T3 Code vous déconnecte sauf si une autre configuration utilise cette connexion.",
   "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",

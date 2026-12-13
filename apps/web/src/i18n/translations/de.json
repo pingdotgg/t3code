@@ -20787,7 +20787,7 @@
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
   "ba8cfeebeeb329d5": "Alle entfernen",
-  "02308154a99a8332": "T3 Code meldet dich bei Servern ab, für die es eine Anmeldung hat. Server aus den eigenen Konfigurationen deiner Agenten bleiben dort erhalten. Unter „In deinen Agenten gefunden“ kannst du sie wieder aktivieren.",
+  "ada79e71a41f4dd9": "T3 Code meldet dich bei Servern ab, für die es eine Anmeldung hat, sofern keine andere Konfiguration diese Anmeldung verwendet. Server aus den eigenen Konfigurationen deiner Agenten bleiben dort erhalten. Unter „In deinen Agenten gefunden“ kannst du sie wieder aktivieren.",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
   "1982fcdabf3508e7": "T3 Code meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
   "e1c877654d08f0ac": "Agenten erhalten ihn nicht mehr über T3 Code.",

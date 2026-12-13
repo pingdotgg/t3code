@@ -20608,7 +20608,7 @@
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
   "ba8cfeebeeb329d5": "Ta bort alla",
-  "02308154a99a8332": "T3 Code loggar ut dig från servrar som det har en inloggning för. Servrar från dina agenters egna konfigurationer finns kvar där, och du kan aktivera dem igen under Hittade i dina agenter.",
+  "ada79e71a41f4dd9": "T3 Code loggar ut dig från servrar som det har en inloggning för, om ingen annan konfiguration använder inloggningen. Servrar från dina agenters egna konfigurationer finns kvar där, och du kan aktivera dem igen under Hittade i dina agenter.",
   "ce3e67b64d87bb9c": "Loggar ut …",
   "1982fcdabf3508e7": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
   "e1c877654d08f0ac": "Agenterna slutar få den från T3 Code.",
