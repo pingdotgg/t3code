@@ -2886,6 +2886,100 @@ it.effect("a follow-up ends here when its own run ends there, with another queue
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("linked row Stop interrupts the child result's own turn and preserves a later send", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const {
+        a,
+        started,
+        remoteThreadId: threadId,
+        send,
+      } = yield* followUpsBehindEachOther(false, true);
+      const peer = () => a.orchestrator.getThreadProjection(threadId);
+      const run = (yield* peer()).runs[0]!;
+      yield* a.threads.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:request-review"),
+        parentThreadId: threadId,
+        parentRunId: run.id,
+        parentNodeId: run.rootNodeId!,
+        task: "Review the report",
+        driver,
+        modelSelection,
+        remoteChild: {
+          environmentId: box.environmentId,
+          threadId: ThreadId.make("thread:review"),
+          label: "Lab",
+        },
+        completionWake: "always",
+      });
+      const now = yield* DateTime.now;
+      yield* a.sink.write({
+        commandId: CommandId.make("command:finish-first"),
+        events: [
+          {
+            id: EventId.make("event:finish-first"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* a.threads.dispatch({
+        type: "delegated_task.remote.complete",
+        commandId: CommandId.make("command:review-finished"),
+        parentThreadId: threadId,
+        taskId: (yield* peer()).subagents[0]!.id,
+        status: "completed",
+        result: "One finding.",
+      });
+      const delivery = (yield* peer()).runs[0]!.delegatedCompletion!.delivery!;
+      yield* a.threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:deliver-review"),
+        threadId,
+        messageId: delivery.messageId,
+        text: "Review finished",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+        delegatedCompletion: {
+          parentRunId: run.id,
+          generation: delivery.generation,
+          taskIds: delivery.taskIds,
+        },
+      });
+      // After acceptance, only the stored message still identifies the tasks that started this run.
+      yield* a.threads.dispatch({
+        type: "notification.delivery.accept",
+        commandId: CommandId.make("command:accept-review"),
+        threadId,
+        messageId: delivery.messageId,
+      });
+      yield* send("Then check the logs.", "queue");
+      expect((yield* peer()).runs.map((r) => r.status)).toEqual([
+        "completed",
+        "starting",
+        "queued",
+      ]);
+      yield* a.threads.dispatch({
+        type: "subagent.stop",
+        commandId: CommandId.make("command:stop-review"),
+        threadId: parentThreadId,
+        runId: parentRunId,
+        subagentId: started,
+      });
+      yield* stoppedThere(a, started, null);
+      const { runs } = yield* peer();
+      expect(runs.map((r) => r.status)).toEqual(["completed", "interrupted", "queued"]);
+      expect(runs[2]?.queueHeld).not.toBe(true);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a follow-up whose run there waits on its own task ends with the answer after it", () =>
   Effect.scoped(
     Effect.gen(function* () {

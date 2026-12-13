@@ -15900,14 +15900,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             now,
           })
         : Effect.gen(function* () {
-            for (const parentRunId of new Set([completionCohortRunId, run.id])) {
+            // A restart can leave a replacement delivery on the original owner.
+            const owners = command.ownerRunIds ?? new Set([completionCohortRunId, run.id]);
+            for (const parentRunId of owners) {
               yield* disposeStoppedCompletionCohort({
                 command,
                 events,
                 projection,
                 parentRunId,
                 now,
-                ...(parentRunId !== run.id && completionMessage?.delegatedCompletion !== undefined
+                ...(command.ownerRunIds === undefined &&
+                parentRunId !== run.id &&
+                completionMessage?.delegatedCompletion !== undefined
                   ? { interruptedWakeTaskIds: completionMessage.delegatedCompletion.taskIds }
                   : {}),
               });
@@ -19374,6 +19378,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : dispatch;
   });
 
+  // A wait can follow a result steered into someone else's turn. Stop can follow
+  // only a turn started by the wake itself, with no other sender sharing it.
+  const linkedWakeParents = Effect.fnUntraced(function* (
+    command: RunInterruptCommand,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    const parents = new Map<RunId, RunId>();
+    if (runs.length === 0) return parents;
+    const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+      messageRoles: ["user"],
+      messageRunIds: runs.map((run) => run.id),
+    });
+    const inputs = Map.groupBy(messages, (message) => message.runId);
+    // Acceptance clears the live delivery, but the message still names all its tasks.
+    const ids = messages.flatMap((message) => message.delegatedCompletion?.taskIds ?? []);
+    const tasks = ids.length
+      ? (yield* loadProjectionForCommand(command, ["subagents"], { subagentIds: ids })).subagents
+      : [];
+    const agents = new Map(
+      tasks.filter((task) => task.createdBy === "agent").map((task) => [task.id, task.runId]),
+    );
+    for (const run of runs) {
+      const own = inputs.get(run.id);
+      if (own?.length !== 1) continue;
+      const message = own[0]!;
+      if (
+        message.id !== run.userMessageId ||
+        message.createdBy !== "agent" ||
+        message.creationSource !== "server"
+      )
+        continue;
+      const wake = message.delegatedCompletion;
+      if (wake !== undefined) {
+        if (wake.taskIds.length && wake.taskIds.every((id) => agents.get(id) === wake.parentRunId))
+          parents.set(run.id, wake.parentRunId);
+      } else if (message.notification?.sourceRunId !== undefined) {
+        parents.set(run.id, message.notification.sourceRunId);
+      }
+    }
+    return parents;
+  });
+
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
     Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command, linkedTaskStop) {
       return yield* threadDispatch.withLock(
@@ -19388,16 +19434,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: `Run ${command.runId} no longer exists.`,
             });
           }
-          // Runs arrive in ordinal order. Only automatic retries carry the original
-          // task's stop forward, never a later send or a shared answer.
+          const wakeParents = linkedTaskStop
+            ? yield* linkedWakeParents(
+                command,
+                projection.runs.filter(
+                  (next) => next.ordinal > source.ordinal && next.status !== "queued",
+                ),
+              )
+            : undefined;
+          // Queued deliveries are still handled through their parent's cohort.
           const ownedRuns = [source];
+          const ownerRunIds = new Set([source.id]);
           let run = source;
           for (const next of projection.runs) {
+            const parent = wakeParents?.get(next.id);
             if (
               next.restartContinuationOfRunId === run.id ||
-              (linkedTaskStop !== undefined && next.usageLimitContinuationOfRunId === run.id)
+              (linkedTaskStop !== undefined && next.usageLimitContinuationOfRunId === run.id) ||
+              (parent !== undefined && ownerRunIds.has(parent))
             ) {
               ownedRuns.push(next);
+              ownerRunIds.add(next.id);
               run = next;
             }
           }
@@ -19425,7 +19482,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             };
           }
-          const ownerRunIds = new Set(ownedRuns.map((owner) => owner.id));
           const target = { ...command, runId: run.id, ...(linkedTaskStop ? { ownerRunIds } : {}) };
           if (run.status === "queued") {
             const dispatch = yield* dispatchWithReceiptEffect({
