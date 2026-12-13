@@ -2265,7 +2265,7 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        const replacementClient = yield* replacement.subscribeEvents!;
+        const replacementClient = yield* replacement.subscribeEvents!();
         const newQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
         assert.isDefined(newQueue);
         yield* Queue.offer(oldQueue!, {

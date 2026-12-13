@@ -5800,8 +5800,10 @@ it.effect("a failed run's unanswered steer does not block the next send", () =>
         providerThreadId: firstTurn.providerThread.id,
         providerTurnId: ProviderTurnId.make(`provider-turn:${firstTurn.attemptId}`),
         runOrdinal: firstTurn.runOrdinal,
+        failureItemOrdinal: 1,
         status: "failed",
         failure: {
+          class: "provider_error",
           code: "provider_error",
           message: "provider disconnected",
           retryable: false,

@@ -470,6 +470,7 @@ export function layerWithRegistry<Error>(
         PreviewAgentActivity.layer,
         layerCheckpointServiceProvided,
         layerEventSinkProvided,
+        ThreadViewers.layer,
         IdAllocator.layer,
         layerProviderEventIngestorProvided,
         layerServerSettings,
@@ -515,6 +516,7 @@ export function layerWithRegistry<Error>(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
         layerEventSinkProvided,
+        ThreadViewers.layer,
         IdAllocator.layer,
         layerStores,
         layerProviderSessionManagerProvided,
@@ -530,6 +532,7 @@ export function layerWithRegistry<Error>(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
         layerEventSinkProvided,
+        ThreadViewers.layer,
         IdAllocator.layer,
         layerStores,
         ThreadCommandExecutor.layer,

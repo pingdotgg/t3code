@@ -27,6 +27,28 @@ import type { Borrower, Connection } from "effect/sql/SqlConnection";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 
+type StatementBatchResults<T extends ReadonlyArray<Statement.Statement<unknown>>> = {
+  readonly [K in keyof T]: T[K] extends Statement.Statement<infer A> ? ReadonlyArray<A> : never;
+};
+
+declare module "effect/sql/SqlConnection" {
+  interface Connection {
+    readonly executeBatch?:
+      | ((
+          statements: ReadonlyArray<readonly [sql: string, params: ReadonlyArray<unknown>]>,
+        ) => Effect.Effect<ReadonlyArray<ReadonlyArray<unknown>>, SqlError>)
+      | undefined;
+  }
+}
+
+declare module "effect/sql/Statement" {
+  interface Constructor {
+    readonly batch: <const T extends ReadonlyArray<Statement<unknown>>>(
+      statements: T,
+    ) => Effect.Effect<StatementBatchResults<T>, SqlError>;
+  }
+}
+
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
 export interface SqliteClientConfig {
@@ -251,29 +273,44 @@ parentPort.on("message", (request) => {
     parentPort.close();
     return;
   }
-  const { id, sql, params, cached, values, raw, safeIntegers, received, savepoints } = request;
+  const { id, values, raw, safeIntegers, received, savepoints, batch } = request;
+  let sql = request.sql;
   let operation = "open";
   let iterator;
+  let atomic = false;
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
     operation = "execute";
+    if (request.atomic) {
+      db.exec("BEGIN IMMEDIATE");
+      atomic = true;
+    }
     for (const savepoint of savepoints) db.exec(savepoint);
-    operation = "prepare";
-    const statement = prepare(sql, cached);
-    operation = "execute";
-    statement.setReadBigInts(safeIntegers);
-    if (statement.columns().length > 0 || ${incrementalVacuum}.test(sql)) {
-      const canceled = () => workerData.readOnly && Atomics.load(received, 1);
-      // A sort or aggregate can scan the entire table before yielding its first row.
-      if (canceled()) {
-        parentPort.postMessage({ id, rows: [] });
-        return;
+    const canceled = () => workerData.readOnly && Atomics.load(received, 1);
+    let rows = [];
+    let bytes = 0;
+    let pendingBatch = false;
+    const counts = batch ? [] : undefined;
+    for (const query of batch ?? [request]) {
+      sql = query.sql;
+      operation = "prepare";
+      const statement = prepare(sql, query.cached);
+      operation = "execute";
+      if (statement.columns().length === 0 && !${incrementalVacuum}.test(sql)) {
+        // A discarded result is read as BigInt: see the same line in the in-process client.
+        statement.setReadBigInts(!raw || safeIntegers);
+        const result = statement.run(...query.params);
+        if (raw) rows = result;
+        counts?.push(0);
+        continue;
       }
-      statement.setReturnArrays(values);
-      let rows = [];
-      let bytes = 0;
-      let pendingBatch = false;
-      iterator = statement.iterate(...params);
+      // A sort or aggregate can scan the entire table before yielding its first row.
+      if (canceled()) break;
+      statement.setReadBigInts(safeIntegers);
+      let count = 0;
+      // Node 23.11 returns objects and has no array mode. Atomic batches use objects.
+      if (values || statement.setReturnArrays) statement.setReturnArrays(values ?? false);
+      iterator = statement.iterate(...query.params);
       for (const row of iterator) {
         let rowBytes = 0;
         for (const key in row) {
@@ -292,21 +329,36 @@ parentPort.on("message", (request) => {
           pendingBatch = true;
         }
         rows.push(row);
+        count++;
         bytes += rowBytes;
       }
-      if (pendingBatch) Atomics.wait(received, 0, 0);
-      parentPort.postMessage({ id, rows: canceled() ? [] : rows });
-    } else {
-      // A discarded result is read as BigInt: see the same line in the in-process client.
-      if (!raw) statement.setReadBigInts(true);
-      const result = statement.run(...params);
-      parentPort.postMessage({ id, rows: raw ? result : [] });
+      counts?.push(count);
     }
+    if (pendingBatch) Atomics.wait(received, 0, 0);
+    if (atomic) {
+      db.exec("COMMIT");
+      atomic = false;
+    }
+    if (counts) parentPort.postMessage({ id, rows, counts });
+    else parentPort.postMessage({ id, rows: canceled() ? [] : rows });
   } catch (error) {
     // A step that throws leaves its statement active; an active write blocks every later COMMIT.
     try {
       iterator?.return();
     } catch {}
+    if (atomic && db.isTransaction !== false) {
+      // Never lend a connection with a failed rollback to another writer.
+      try {
+        db.exec("ROLLBACK");
+      } catch (rollback) {
+        // Older node:sqlite versions lack isTransaction, and SQLite can roll back on its own.
+        if (!/no transaction is active/i.test(rollback.message)) {
+          try { db.close(); } catch {}
+          db = undefined;
+          parentPort.close();
+        }
+      }
+    }
     // A failed iterator can report its previous SQLite error when the statement is reused.
     statements.delete(sql);
     parentPort.postMessage({ id, error: { operation, ...describe(error) } });
@@ -314,13 +366,50 @@ parentPort.on("message", (request) => {
 });
 `;
 
-interface WorkerRequest {
+const workerClients = new WeakSet<Client.SqlClient>();
+const AtomicWrite = Context.Reference<boolean>("@t3tools/shared/nodeSqliteClient/AtomicWrite", {
+  defaultValue: () => false,
+});
+
+/** Hold one writer reservation across a failed batch and any ordered retries. */
+export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(function* <A, E, R>(
+  sql: Client.SqlClient,
+  use: (batch: Client.SqlClient["batch"]) => Effect.Effect<A, E, R>,
+) {
+  if (
+    !workerClients.has(sql) ||
+    (yield* ReadOnly) ||
+    Option.isSome(yield* Effect.serviceOption(sql.transactionService))
+  ) {
+    return yield* sql.withTransaction(
+      Effect.suspend(() => use((statements) => sql.withTransaction(sql.batch(statements)))),
+    );
+  }
+  // The worker owns BEGIN/COMMIT. Bind only the submitted batches to the
+  // reservation so the caller cannot run other SQL outside their transactions.
+  return yield* Effect.scoped(
+    Effect.flatMap(sql.reserve, (connection) =>
+      use((statements) =>
+        sql
+          .batch(statements)
+          .pipe(
+            Effect.provideService(sql.transactionService, [connection, 0]),
+            Effect.provideService(AtomicWrite, true),
+          ),
+      ),
+    ),
+  );
+});
+
+interface WorkerStatement {
   readonly sql: string;
   readonly params: ReadonlyArray<unknown>;
   readonly cached: boolean;
-  readonly values: boolean;
-  readonly raw: boolean;
 }
+
+type WorkerRequest =
+  | (WorkerStatement & { readonly values: boolean; readonly raw: boolean })
+  | { readonly batch: ReadonlyArray<WorkerStatement>; readonly atomic?: boolean };
 
 interface WorkerFailure {
   readonly message: string;
@@ -334,7 +423,12 @@ type WorkerStartup =
   | ({ readonly type: "unavailable" } & WorkerFailure);
 
 type WorkerReply =
-  | { readonly id: number; readonly rows: ReadonlyArray<any>; readonly more?: boolean }
+  | {
+      readonly id: number;
+      readonly rows: ReadonlyArray<any>;
+      readonly more?: boolean;
+      readonly counts?: ReadonlyArray<number>;
+    }
   | {
       readonly id: number;
       readonly error: WorkerFailure & { readonly operation: "open" | "prepare" | "execute" };
@@ -448,7 +542,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       options.onReply?.();
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
-        request.resume({ id: reply.id, rows: request.rows });
+        request.resume({ ...reply, rows: request.rows });
       } else {
         request.resume(reply);
       }
@@ -459,9 +553,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     const request = (input: WorkerRequest) =>
       Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
         // A COMMIT that never reached a writer must fail; only its ROLLBACK is moot.
-        const endsTransaction = readOnly
-          ? endsReadTransaction(input.sql)
-          : /^\s*ROLLBACK\b/i.test(input.sql);
+        const endsTransaction =
+          "sql" in input &&
+          (readOnly ? endsReadTransaction(input.sql) : /^\s*ROLLBACK\b/i.test(input.sql));
         if (stoppedMessage !== undefined) {
           return endsTransaction
             ? Effect.succeed([])
@@ -476,15 +570,24 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             endsTransaction,
             received,
             rows: [],
-            resume: (reply) =>
-              resume(
-                "rows" in reply
-                  ? Effect.succeed(reply.rows)
-                  : Effect.fail(failedWith(reply.error, reply.error.operation)),
-              ),
+            resume: (reply) => {
+              if ("error" in reply)
+                return resume(Effect.fail(failedWith(reply.error, reply.error.operation)));
+              if (!reply.counts) return resume(Effect.succeed(reply.rows));
+              let offset = 0;
+              return resume(
+                Effect.succeed(
+                  reply.counts.map((count) => {
+                    const rows = reply.rows.slice(offset, offset + count);
+                    offset += count;
+                    return rows;
+                  }),
+                ),
+              );
+            },
           });
           if (pending.size === 1) worker.ref();
-          const cached = input.cached && !hasLargeBinding(input.params);
+          const cached = "sql" in input && input.cached && !hasLargeBinding(input.params);
           const message = {
             id,
             safeIntegers,
@@ -518,6 +621,35 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const effect = request({ sql, params, cached: true, values: false, raw: false });
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },
+      ...(options.role === "writer" && {
+        // SqlClient.batch already owns a span for the group.
+        executeBatch: Effect.fnUntraced(function* (statements) {
+          if (yield* AtomicWrite) {
+            const batch = statements.map(([sql, params]) => ({
+              sql,
+              params,
+              cached: !hasLargeBinding(params),
+            }));
+            return yield* request({ batch, atomic: true });
+          }
+          let batch: WorkerStatement[] = [];
+          const groups = [batch];
+          let hasLarge = false;
+          for (const [sql, params] of statements) {
+            const large = hasLargeBinding(params);
+            // Avoid cloning multiple large snapshots in one synchronous postMessage.
+            if (large && hasLarge) {
+              batch = [];
+              groups.push(batch);
+            }
+            batch.push({ sql, params, cached: !large });
+            hasLarge ||= large;
+          }
+          if (groups.length === 1) return yield* request({ batch });
+          const results = yield* Effect.forEach(groups, (group) => request({ batch: group }));
+          return results.flat();
+        }),
+      }),
       executeRaw(sql, params) {
         return request({ sql, params, cached: true, values: false, raw: true });
       },
@@ -1147,6 +1279,10 @@ const make = Effect.fn("makeWithDatabase")(function* (
     return /no transaction is active/i.test(message);
   };
 
+  const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
+    ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
+    [ATTR_DB_SYSTEM_NAME, "sqlite"],
+  ];
   const client = yield* Client.make({
     driver: "node:sqlite",
     acquirer: transactionAcquirer,
@@ -1161,13 +1297,67 @@ const make = Effect.fn("makeWithDatabase")(function* (
         isNoTransactionError,
         () => Effect.void,
       ).pipe(Effect.asVoid),
-    spanAttributes: [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "sqlite"],
-    ],
+    spanAttributes,
   });
+  if (writerWorker && !options.readonly) workerClients.add(client);
+  const useBatchConnection = <A, E, R>(
+    use: (connection: Connection) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | SqlError, R> =>
+    Effect.flatMap(
+      Effect.serviceOption(client.transactionService),
+      Option.match({
+        onNone: () => borrower(use),
+        onSome: (transaction) =>
+          Effect.flatMap(Client.activeTransactionConnection(transaction), use),
+      }),
+    );
+  const makeBatch =
+    (
+      constructor: Statement.Constructor,
+      withoutTransform: boolean,
+    ): Statement.Constructor["batch"] =>
+    <const T extends ReadonlyArray<Statement.Statement<unknown>>>(statements: T) => {
+      if (statements.length === 0) {
+        return Effect.succeed([] as unknown as StatementBatchResults<T>);
+      }
+      return Effect.useSpan("sql.batch", { kind: "client" }, (span) =>
+        Effect.withFiber<StatementBatchResults<T>, SqlError>((fiber) => {
+          for (const [key, value] of spanAttributes) {
+            span.attribute(key, value);
+          }
+          span.attribute("sql.method", "executeBatch");
+          const transform = fiber.getRef(Statement.CurrentTransformer);
+          const prepared: Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>> =
+            transform === undefined
+              ? Effect.succeed(statements)
+              : Effect.forEach(statements, (statement) =>
+                  transform(statement, constructor, fiber, span),
+                );
+          const propagate =
+            fiber.getRef(References.TracerEnabled) &&
+            fiber.getRef(Statement.SpanPropagationEnabled);
+          return Effect.flatMap(prepared, (resolved) => {
+            const compiled = resolved.map((statement) => statement.compile(withoutTransform));
+            const execute = useBatchConnection((connection) =>
+              connection.executeBatch !== undefined
+                ? connection.executeBatch(compiled)
+                : Effect.forEach(compiled, ([sqlText, params]) =>
+                    connection.execute(sqlText, params, undefined),
+                  ),
+            ) as Effect.Effect<StatementBatchResults<T>, SqlError>;
+            return propagate ? Effect.provideService(execute, Tracer.ParentSpan, span) : execute;
+          });
+        }),
+      );
+    };
   const withTransaction = client.withTransaction;
+  const withoutTransforms = client.withoutTransforms.bind(client);
   return Object.assign(client, {
+    batch: makeBatch(client, false),
+    withoutTransforms: () => {
+      const raw = withoutTransforms();
+      return Object.assign(raw, { batch: makeBatch(raw, true) });
+    },
     withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.uninterruptibleMask((restore) => {
         // SqlClient masks setup; acquisition must preserve the caller's interruptibility.
