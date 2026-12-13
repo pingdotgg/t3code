@@ -470,11 +470,17 @@ export const OrchestratorV2Error = Schema.Union([
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
-type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
-  readonly allowAlreadySettled?: true;
-};
+// Only the peer can narrow a Stop to the run chain it verified under the thread lock.
+type TaskStopScope = { readonly ownerRunIds?: ReadonlySet<RunId> };
+type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> &
+  TaskStopScope & {
+    readonly allowAlreadySettled?: true;
+  };
+type ThreadStopCommand = Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }> &
+  TaskStopScope;
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "thread.stop" }>
+  | ThreadStopCommand
   | RunInterruptCommand;
 
 export interface OrchestratorV2DispatchResult {
@@ -12982,6 +12988,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    */
   const closePendingLinkRequests = Effect.fn("orchestrationV2.closePendingLinkRequests")(
     function* (input: {
+      readonly ownerRunIds?: ReadonlySet<RunId> | undefined;
       readonly command: OrchestrationV2ServerCommand;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly threadId: ThreadId;
@@ -12991,6 +12998,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadRecords(input.threadId, ["turnItems"], {
           turnItemTypes: ["link_request"],
           turnItemStatuses: ["waiting"],
+          ...(input.ownerRunIds ? { turnItemRunIds: [...input.ownerRunIds] } : {}),
           messageRoles: [],
         })
         .pipe(mapDispatchError(input.command));
@@ -15264,10 +15272,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const holdStoppedThread = Effect.fn("Orchestrator.holdStoppedThread")(function* (input: {
-    readonly command: Extract<
-      OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.stop" }
-    >;
+    readonly command: RunInterruptCommand | ThreadStopCommand;
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "subagents">;
     readonly cohortRunIds: ReadonlyArray<RunId>;
@@ -15396,7 +15401,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // Each disposal reads the events the ones before it wrote.
+    const { ownerRunIds } = input.command;
     for (const parentRunId of cohortRunIds) {
+      if (ownerRunIds && !ownerRunIds.has(parentRunId)) continue;
       yield* disposeStoppedCompletionCohort({
         command: input.command,
         events: input.events,
@@ -15405,7 +15412,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now: input.now,
       });
     }
-    yield* closePendingLinkRequests({ ...input, threadId: thread.id });
+    yield* closePendingLinkRequests({ ...input, ownerRunIds, threadId: thread.id });
   });
 
   const dispatchInterruptUnresponsive = Effect.fn("Orchestrator.dispatchInterruptUnresponsive")(
@@ -16279,10 +16286,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const cancelIdleOrphans = Effect.fn("Orchestrator.cancelIdleOrphans")(
     function* (input: {
-      readonly command: Extract<
-        OrchestrationV2ServerCommand,
-        { readonly type: "run.interrupt" | "thread.stop" }
-      >;
+      readonly command: RunInterruptCommand | ThreadStopCommand;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly projection: Pick<OrchestrationV2ThreadProjection, "subagents" | "turnItems">;
     }) {
@@ -16295,6 +16299,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const idleChildren = new Map<ThreadId, boolean>();
       let nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
       for (const recorded of projection.subagents) {
+        if (
+          command.ownerRunIds &&
+          (recorded.runId === null || !command.ownerRunIds.has(recorded.runId))
+        )
+          continue;
         const updated = pending.findLast(
           (event) => event.type === "subagent.updated" && event.payload.id === recorded.id,
         );
@@ -16441,7 +16450,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const dispatchThreadStop = Effect.fn("Orchestrator.dispatchThreadStop")(function* (
-    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
+    command: ThreadStopCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
@@ -16493,6 +16502,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId: command.commandId,
             threadId: command.threadId,
             runId: target.id,
+            ...(command.ownerRunIds ? { ownerRunIds: command.ownerRunIds } : {}),
             holdQueue: true,
             ...(command.reason === undefined ? {} : { reason: command.reason }),
           },
@@ -19305,7 +19315,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             stopThreadIfOwned &&
             !projection.runs.some(
-              (other) => other.ordinal > run.ordinal && other.status !== "queued",
+              (other) =>
+                other.ordinal > run.ordinal &&
+                other.status !== "queued" &&
+                !cancelledBeforeStart(other),
             )
           ) {
             const queued = projection.runs.filter((other) => other.status === "queued");
@@ -19318,20 +19331,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 messageIds: queued.map((other) => other.userMessageId),
               },
             );
+            const ownerRunIds = new Set(owned.runs.map((owner) => owner.id));
             const canStop = isActiveRun(run)
-              ? !owned.messages.some((message) => message.linkedSender !== undefined)
+              ? !owned.messages.some((message) => {
+                  const from =
+                    message.delegatedCompletion?.parentRunId ?? message.notification?.sourceRunId;
+                  return (
+                    message.linkedSender !== undefined ||
+                    (from !== undefined && !ownerRunIds.has(from))
+                  );
+                })
               : queued.length === 0 &&
                 !projection.runs.some(isActiveRun) &&
                 delegatedTaskAwaitsWork(owned.runs, owned);
             if (canStop) {
               const dispatch = yield* dispatchWithReceiptEffect({
                 type: "thread.stop",
+                ownerRunIds,
                 commandId: command.commandId,
                 threadId: command.threadId,
                 stopDelegatedTasks: false,
                 ...(command.reason === undefined ? {} : { reason: command.reason }),
               });
-              return { run, dispatch, stoppedRunIds: new Set(owned.runs.map((owner) => owner.id)) };
+              return { run, dispatch, stoppedRunIds: ownerRunIds };
             }
           }
           if (isActiveRun(run)) {
