@@ -771,6 +771,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 threadId={coordinatorRef.threadId}
                 routeKind="server"
                 embedded={hubParentPanel}
+                embeddedPanelSheet
                 workerBoardVisible={boardOpen && boardFits && rightPaneMode.kind === "board"}
                 embeddedUsage={{ handle: usageHandle, workers: workerModels }}
               />

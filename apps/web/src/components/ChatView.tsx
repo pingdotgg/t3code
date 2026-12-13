@@ -510,6 +510,7 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      embeddedPanelSheet?: boolean;
       workerBoardVisible?: boolean;
       embeddedUsage?: {
         readonly handle: ReturnType<typeof PopoverCreateHandle>;
@@ -656,6 +657,7 @@ export default function ChatView(props: ChatViewProps) {
     embedded: parentPanel,
   } = props;
   const embedded = parentPanel !== undefined;
+  const embeddedPanelSheet = embedded && props.embeddedPanelSheet === true;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -1390,7 +1392,8 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const shouldUsePlanSidebarSheet =
+    embeddedPanelSheet || (prefersPlanSidebarSheet && rightPanelState.maximized !== true);
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
       null)
@@ -4784,7 +4787,7 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
+      {rightPanelPresent && activeThreadRef && (!embedded || embeddedPanelSheet) ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
@@ -4797,7 +4800,14 @@ export default function ChatView(props: ChatViewProps) {
           getShortcutContext={getShortcutContextStable}
           maximized={rightPanelMaximized}
           layoutControls={
-            rightPanelOpen ? (
+            rightPanelOpen && embeddedPanelSheet ? (
+              <PanelLayoutControls
+                {...panelToggleControlProps}
+                showThreadPanelControl={false}
+                showTerminalControl={false}
+                rightPanelShortcutLabel={null}
+              />
+            ) : rightPanelOpen ? (
               <div className="mr-px flex items-center gap-1">
                 <RightPanelMaximizeControl
                   maximized={rightPanelMaximized}

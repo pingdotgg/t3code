@@ -15,7 +15,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
@@ -848,6 +848,54 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   await expect
     .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
     .not.toBeInTheDocument();
+});
+
+it("opens and dismisses host files in the Coordinator Hub without leaving the board", async () => {
+  const history = threadWithHistory("host-file", 1);
+  const path = "C:/Users/test/AppData/Local/Temp/coordinator-smoke.md";
+  const thread = {
+    ...history,
+    title: "[Coordinator] render",
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? { ...item, text: `[Smoke checklist](${path}) [Line seven](${path}:7)` }
+        : item,
+    ),
+  };
+  using _read = answerRpc(
+    WS_METHODS.projectsReadFile,
+    ({ relativePath }: { relativePath: string }) =>
+      Effect.succeed({ relativePath, contents: "Smoke passed", byteLength: 12, truncated: false }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const projectKey = encodeURIComponent(`${ENVIRONMENT_ID}:/workspace/render`);
+  const route = `/coordinator/${projectKey}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [route] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await page.getByText("Smoke checklist").click();
+  await expect.element(page.getByText("Smoke passed")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(page.getByRole("dialog", { name: "Workspace panel" }))
+    .not.toBeInTheDocument();
+  await page.getByText("Line seven").click();
+  await expect.element(page.getByText("Smoke passed")).toBeVisible();
+  const panel = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    scopeThreadRef(ENVIRONMENT_ID, thread.id),
+  );
+  expect(panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)).toMatchObject({
+    kind: "file",
+    relativePath: path,
+    revealLine: 7,
+  });
+  await expect.element(page.getByTestId("project-coordinator-hub")).toBeInTheDocument();
 });
 
 it("opening the right panel keeps the chat on screen", async () => {
