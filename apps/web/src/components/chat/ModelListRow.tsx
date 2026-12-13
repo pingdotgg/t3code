@@ -75,7 +75,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         <div
           className={cn(
             "min-w-0 truncate text-sm leading-snug",
-            props.stacked && props.isSelected && "font-semibold text-foreground",
+            props.stacked && props.isSelected && "font-medium text-foreground",
           )}
           // Names the row in full on hover only when it is cut off.
           onPointerEnter={(event) => {
@@ -113,7 +113,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
         <SharedTooltipTrigger
           render={
             <Button
@@ -134,8 +134,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
                   "size-3.5 sm:size-3",
                   props.isFavorite && "fill-current text-warning",
                   (!props.isFavorite || props.favoriteStarOnHover) &&
-                    !(props.stacked && props.isSelected) &&
-                    "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 in-focus-visible:opacity-100 pointer-coarse:opacity-100",
+                    "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 in-[button:focus-visible]:opacity-100 pointer-coarse:opacity-100",
                 )}
               />
             </Button>
@@ -144,7 +143,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
           side="top"
           align="center"
         />
-        {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
+        {props.jumpLabel ? <Kbd variant="subtle">{props.jumpLabel}</Kbd> : null}
       </div>
     </ComboboxItem>
   );
