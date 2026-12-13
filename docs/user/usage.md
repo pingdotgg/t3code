@@ -31,10 +31,12 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 ## Tokens in a thread
 
-Turn on **Settings → Appearance → Thread details → Tokens** (web/desktop) to see the thread's own token total and cost; hover it for the split by token type. It needs the same access as Usage and uses its prices and model mappings. Subagents, compaction and rewound turns are not counted, and Fast-mode surcharges are not applied.
+Turn on **Settings → Appearance → Thread details → Tokens** on web or desktop. Hover over the row or focus it with the keyboard for exact counts by type, cache hit rate and estimated API cost. Thinking tokens are part of output, not extra tokens.
 
-- **~** before a cost means it is approximate, and usually a little low. A turn ran several models, reported incomplete counts or had no usage data, a turn's combined prompts passed a model's long-context price tier (priced at the base rate), or cache writes may be billed at the 1-hour rate (priced at the 5-minute one).
-- **Unpriced** models count toward tokens but not cost; set a price under **Usage → Model prices**.
+The panel uses the thread's recorded turns, not the history scanned by Usage. It excludes subagents, compaction and rewound turns. It uses Usage's model mappings and base prices, without Fast surcharges or long-context and one-hour cache premiums.
+
+- **~** marks incomplete usage or uncertain pricing, for example when a turn used several models.
+- **Unpriced** tokens count toward the total but not the cost. Set a price in **Usage → Model prices**. If no turn has a price, only the token count appears.
 
 ## Subscription limits
 

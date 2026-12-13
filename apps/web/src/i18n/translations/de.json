@@ -22377,6 +22377,7 @@
   "5cfb53d6b102b371": ["Ohne Preis: ", ["models"]],
   "cfdd9ed540dfeb1c": ["Runden ohne Nutzungsdaten: ", ["count"]],
   "a1837e8970bd115d": [["count"], " Tokens"],
+  "3ac83cb07d2c70cd": ["Die Ausgabe enthält ", ["count"], " Denk-Tokens"],
   "b93044eda8efddb7": ["Cache-Treffer: ", ["percent"]],
   "28b61d66af6934a2": "Cache-Lesen",
   "8a51da6d48b38844": "Cache-Schreiben",

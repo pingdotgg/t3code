@@ -22400,6 +22400,7 @@
   "5cfb53d6b102b371": ["Sans prix : ", ["models"]],
   "cfdd9ed540dfeb1c": ["Tours sans données d’utilisation : ", ["count"]],
   "a1837e8970bd115d": [["count"], " tokens"],
+  "3ac83cb07d2c70cd": ["La sortie comprend ", ["count"], " jetons de réflexion"],
   "b93044eda8efddb7": ["Succès du cache : ", ["percent"]],
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",

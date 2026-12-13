@@ -22144,6 +22144,7 @@
   "5cfb53d6b102b371": ["Utan pris: ", ["models"]],
   "cfdd9ed540dfeb1c": ["Omgångar utan användningsdata: ", ["count"]],
   "a1837e8970bd115d": [["count"], " token"],
+  "3ac83cb07d2c70cd": ["Utdata innehåller ", ["count"], " resonemangstoken"],
   "b93044eda8efddb7": ["Cacheträffar: ", ["percent"]],
   "28b61d66af6934a2": "Cacheläsning",
   "8a51da6d48b38844": "Cacheskrivning",

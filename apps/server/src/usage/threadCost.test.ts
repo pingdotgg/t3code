@@ -82,17 +82,20 @@ describe("priceThreadTurns", () => {
     const result = priceThreadTurns(pricing, [
       turn(usage(1_000, 0)),
       // Several models in one turn: its tokens are priced under one of them.
-      turn(usage(1_000, 0, { models: ["model-a", "model-b"] })),
+      turn(usage(1_000, 0, { models: ["model-a", "model-b"] }), { model: "not-executed" }),
       turn(usage(500, 50), { model: "unlisted-model" }),
+      turn(usage(20, 0), { model: null }),
       turn(null),
       turn(null, { status: "running" }),
       turn(usage(9_999, 9_999, { localCommand: true })),
     ]);
 
-    expect(result.totals.uncachedInputTokens).toBe(2_500);
+    expect(result.totals.uncachedInputTokens).toBe(2_520);
     expect(result.totals.outputTokens).toBe(50);
     expect(result.costUsd).toBeCloseTo(2_000e-6, 12);
     expect(result.unpricedModels).toEqual(["unlisted-model"]);
+    expect(result.unpricedTokens).toBe(570);
+    expect(result.categoryCostUsd).toBeNull();
     expect(result.turnsWithoutUsage).toBe(1);
     expect(result.estimated).toBe(true);
   });
@@ -171,6 +174,7 @@ describe("priceThreadTurns", () => {
       turn(usage(0, 0)),
       turn(usage(10, 1), { model: "unlisted" }),
     ]);
+    expect(unpricedOnly.unpricedTokens).toBe(11);
     expect(unpricedOnly.costUsd).toBeNull();
     expect(unpricedOnly.categoryCostUsd).toBeNull();
   });

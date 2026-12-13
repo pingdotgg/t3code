@@ -198,12 +198,11 @@ export const ThreadUsageCost = Schema.Struct({
   totals: UsageTokenTotals,
   /** Null when no turn has a known price. */
   costUsd: Schema.NullOr(Schema.Number),
+  /** A partial price cannot be attributed to the full token counts beside it. */
   categoryCostUsd: Schema.NullOr(UsageCategoryCost),
-  /**
-   * The cost is a guess, and usually a little low: a turn ran several models, named none, or missed
-   * a counter; summed prompts passed a price tier; or cache writes may be priced at the wrong TTL.
-   */
+  /** The base-rate estimate also includes guesses or omits usage. */
   estimated: Schema.Boolean,
+  unpricedTokens: NonNegativeInt,
   /** Models whose tokens count in `totals` but not in the cost. */
   unpricedModels: Schema.Array(TrimmedNonEmptyString),
   /** Finished turns that reported no usage. */

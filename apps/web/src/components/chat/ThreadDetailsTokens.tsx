@@ -8,7 +8,6 @@ import { useEnvironmentQueryData } from "../../state/query";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow } from "./ThreadDetailsUsage";
 
-/** The thread's own recorded token usage and its cost, priced by the server. */
 export function ThreadDetailsTokens({
   environmentId,
   threadId,
@@ -25,13 +24,14 @@ export function ThreadDetailsTokens({
   const { totals, categoryCostUsd: category } = cost;
   const input = totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
   const total = input + totals.outputTokens;
-  if (total === 0) return null;
+  if (total === 0 && cost.turnsWithoutUsage === 0) return null;
 
-  // A cost that leaves out unpriced models is as much a guess as an estimated one.
-  const approximate = cost.estimated || cost.unpricedModels.length > 0;
+  const price = (usd: number) =>
+    usd > 0 && usd < 0.01 ? `<${formatUsd(0.01, locale)}` : formatUsd(usd, locale);
   const costText =
-    cost.costUsd === null ? null : `${approximate ? "~" : ""}${formatUsd(cost.costUsd, locale)}`;
-  const tokens = formatTokens(total, locale);
+    cost.costUsd === null ? "" : ` · ${cost.estimated ? "~" : ""}${price(cost.costUsd)}`;
+  const tokens = total > 0 ? formatTokens(total, locale) : gt`Unavailable`;
+  const exact = total > 0 ? gt`${{ count: formatCount(total, locale) }} tokens` : tokens;
   const lines = (
     [
       [gt`Uncached input`, totals.uncachedInputTokens, category?.input],
@@ -39,24 +39,35 @@ export function ThreadDetailsTokens({
       [gt`Cache write`, totals.cacheCreationTokens, category?.cacheWrite],
       [gt({ context: "output tokens" })`Output`, totals.outputTokens, category?.output],
     ] as const
-  ).map(([label, count, usd]) => ({
-    label,
-    count,
-    price: usd === undefined ? "" : ` · ${formatUsd(usd, locale)}`,
-  }));
-  const cacheHit =
-    input > 0
-      ? gt`Cache hit: ${{ percent: formatPercent(totals.cachedInputTokens / input, 0, locale) }}`
-      : null;
-  const notes = [
-    ...(approximate && cost.costUsd !== null ? [gt`~ Estimated cost`] : []),
-    ...(cost.unpricedModels.length > 0
-      ? [gt`Unpriced: ${{ models: cost.unpricedModels.join(", ") }}`]
-      : []),
-    ...(cost.turnsWithoutUsage > 0
-      ? [gt`Turns without usage: ${{ count: formatCount(cost.turnsWithoutUsage, locale) }}`]
-      : []),
-  ];
+  )
+    .filter(([, count]) => count > 0)
+    .map(([label, count, usd]) => ({
+      label,
+      count: formatCount(count, locale),
+      amount: usd === undefined ? "" : price(usd),
+    }));
+  const notes: string[] = [];
+  if (totals.reasoningTokens > 0) {
+    notes.push(
+      gt`Output includes ${{ count: formatCount(totals.reasoningTokens, locale) }} thinking tokens`,
+    );
+  }
+  if (input > 0) {
+    notes.push(
+      gt`Cache hit: ${{ percent: formatPercent(totals.cachedInputTokens / input, undefined, locale) }}`,
+    );
+  }
+  if (cost.estimated && cost.costUsd !== null) notes.push(gt`~ Estimated cost`);
+  if (cost.unpricedTokens > 0) {
+    const unpriced = gt`${{ count: formatCount(cost.unpricedTokens, locale) }} tokens`;
+    const models = cost.unpricedModels.length
+      ? `${unpriced} (${cost.unpricedModels.join(", ")})`
+      : unpriced;
+    notes.push(gt`Unpriced: ${{ models }}`);
+  }
+  if (cost.turnsWithoutUsage > 0) {
+    notes.push(gt`Turns without usage: ${{ count: formatCount(cost.turnsWithoutUsage, locale) }}`);
+  }
 
   return (
     <ThreadDetailsSection
@@ -65,36 +76,32 @@ export function ThreadDetailsTokens({
       showHeading={false}
       data-thread-details-compact-rows
     >
-      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
           label={gt`Tokens`}
           fill={null}
           tone={null}
-          value={costText === null ? tokens : `${tokens} · ${costText}`}
+          value={`${tokens}${costText}`}
+          ariaValue={`${total > 0 ? formatCount(total, locale) : tokens}${costText}`}
           description={[
-            ...lines.map(
-              ({ label, count, price }) => `${label}: ${formatCount(count, locale)}${price}`,
-            ),
-            ...(cacheHit === null ? [] : [cacheHit]),
+            ...lines.map(({ label, count, amount }) => `${label}: ${count} ${amount}`.trimEnd()),
             ...notes,
           ]}
           tooltip={
             <>
-              <span className="text-foreground">
-                {gt`${{ count: formatCount(total, locale) }} tokens`}
+              <span className="font-medium text-foreground tabular-nums">
+                {exact}
+                {costText}
               </span>
-              <span className="grid grid-cols-[auto_auto] gap-x-3 text-muted-foreground tabular-nums">
-                {lines.map(({ label, count, price }) => (
+              <span className="grid grid-cols-[1fr_auto_auto] gap-x-2 tabular-nums">
+                {lines.map(({ label, count, amount }) => (
                   <span key={label} className="contents">
-                    <span>{label}</span>
-                    <span className="text-end">
-                      {formatTokens(count, locale)}
-                      {price}
-                    </span>
+                    <span className="text-muted-foreground">{label}</span>
+                    <span className="text-end">{count}</span>
+                    <span className="text-end">{amount}</span>
                   </span>
                 ))}
               </span>
-              {cacheHit === null ? null : <span className="text-muted-foreground">{cacheHit}</span>}
               {notes.map((note) => (
                 <span key={note} className="text-muted-foreground">
                   {note}

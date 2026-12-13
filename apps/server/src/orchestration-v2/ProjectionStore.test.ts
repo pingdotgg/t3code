@@ -1120,7 +1120,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
           id: ProviderTurnId.make(`turn:compacted:${ordinal}`),
           providerThreadId,
           nodeId,
-          runAttemptId: attemptId(ordinal),
+          runAttemptId: ordinal === 13 || ordinal === 14 ? null : attemptId(ordinal),
           nativeTurnRef: null,
           ordinal,
           status: ended === null ? "running" : "completed",
@@ -1183,7 +1183,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       usage.map((row) => row.turnTokenUsage?.inputTokens ?? 0).toSorted((a, b) => a - b),
       [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15],
     );
-    assert.strictEqual(usage[0]?.fallbackModel, "run-model");
+    assert.isTrue(usage.every((row) => row.fallbackModel === "run-model"));
     assert.strictEqual(
       (yield* store
         .getThreadTurnUsage(ThreadId.make("thread:turn-usage:unknown"))

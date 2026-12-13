@@ -107,7 +107,10 @@ interface ThreadDetailsPanelProps extends Pick<
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
-  const canReadUsage = useEnvironmentScope(props.environmentId, AuthDiagnosticsReadScope);
+  const canReadUsage = useEnvironmentScope(
+    visible.tokens ? props.environmentId : null,
+    AuthDiagnosticsReadScope,
+  );
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
     props.environmentId,

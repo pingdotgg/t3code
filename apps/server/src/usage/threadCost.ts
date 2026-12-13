@@ -36,6 +36,7 @@ export function priceThreadTurns(
   let categoryCostUsd: UsageCategoryCost | null = null;
   let estimated = false;
   let turnsWithoutUsage = 0;
+  let unpricedTokens = 0;
   const unpricedModels = new Set<string>();
 
   for (const turn of turns) {
@@ -81,11 +82,16 @@ export function priceThreadTurns(
     const reported = usage.models ?? [];
     // Tokens of a turn that ran several models are not split by model, so its price is a guess.
     if (reported.length > 1) estimated = true;
-    const named = reported.length === 1 ? reported[0] : (turn.model ?? reported[0]);
-    // A turn that names no model is priced as its run's model, which may not be the one that ran.
-    if (named === undefined) estimated = true;
+    const named =
+      turn.model !== null && reported.includes(turn.model)
+        ? turn.model
+        : (reported[0] ?? turn.model);
+    if (named === null) estimated = true;
     const model = named ?? turn.fallbackModel;
-    if (model === null) continue;
+    if (model === null) {
+      unpricedTokens += inputTokens + outputTokens;
+      continue;
+    }
     const reader = turn.driver === null ? undefined : pricing.usageByDriver.get(turn.driver);
     const identity = reader?.turnModel?.(model) ?? { model };
     const rateModel = identity.rateModel ?? reader?.rateModel?.(identity.model);
@@ -102,6 +108,7 @@ export function priceThreadTurns(
     const rate =
       pricing.priceOverrides.get(record.model.trim()) ?? recordRate(pricing.rates, record);
     if (rate === null) {
+      unpricedTokens += inputTokens + outputTokens;
       unpricedModels.add(record.model);
       continue;
     }
@@ -123,8 +130,9 @@ export function priceThreadTurns(
   return {
     totals,
     costUsd: categoryCostUsd === null ? null : sumCategories(categoryCostUsd),
-    categoryCostUsd,
-    estimated: estimated || turnsWithoutUsage > 0,
+    categoryCostUsd: unpricedTokens > 0 ? null : categoryCostUsd,
+    estimated: estimated || turnsWithoutUsage > 0 || unpricedTokens > 0,
+    unpricedTokens,
     unpricedModels: [...unpricedModels],
     turnsWithoutUsage,
   };

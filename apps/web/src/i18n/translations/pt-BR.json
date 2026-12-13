@@ -22309,6 +22309,7 @@
   "5cfb53d6b102b371": ["Sem preço: ", ["models"]],
   "cfdd9ed540dfeb1c": ["Turnos sem dados de uso: ", ["count"]],
   "a1837e8970bd115d": [["count"], " tokens"],
+  "3ac83cb07d2c70cd": ["A saída inclui ", ["count"], " tokens de raciocínio"],
   "b93044eda8efddb7": ["Acertos de cache: ", ["percent"]],
   "28b61d66af6934a2": "Leitura de cache",
   "8a51da6d48b38844": "Gravação de cache",

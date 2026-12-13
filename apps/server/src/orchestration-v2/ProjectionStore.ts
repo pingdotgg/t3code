@@ -253,7 +253,7 @@ export interface ProjectionTurnUsage {
   readonly status: OrchestrationV2ProviderTurn["status"];
   readonly driver: string | null;
   readonly model: string | null;
-  /** The run's model, else the thread's: the name for a turn that reported none. */
+  /** The run selection, never the thread's current model. */
   readonly fallbackModel: string | null;
   readonly turnTokenUsage: TurnTokenUsage | null;
 }
@@ -12378,19 +12378,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             turns.status,
             provider_threads.driver,
             json_extract(turns.payload_json, '$.model') AS model,
-            COALESCE(
-              json_extract(runs.payload_json, '$.modelSelection.model'),
-              json_extract(threads.payload_json, '$.modelSelection.model')
-            ) AS "fallbackModel",
+            json_extract(runs.payload_json, '$.modelSelection.model') AS "fallbackModel",
             json_extract(turns.payload_json, '$.turnTokenUsage') AS "turnTokenUsage"
           FROM orchestration_v2_projection_provider_turns AS turns
           LEFT JOIN orchestration_v2_projection_provider_threads AS provider_threads
             ON provider_threads.provider_thread_id = turns.provider_thread_id
-          LEFT JOIN orchestration_v2_projection_threads AS threads
-            ON threads.thread_id = turns.thread_id
           LEFT JOIN orchestration_v2_projection_run_attempts AS attempts
             ON attempts.attempt_id = turns.run_attempt_id
-          LEFT JOIN orchestration_v2_projection_runs AS runs ON runs.run_id = attempts.run_id
+          LEFT JOIN orchestration_v2_projection_nodes AS nodes
+            ON attempts.run_id IS NULL AND nodes.node_id = turns.node_id
+          LEFT JOIN orchestration_v2_projection_runs AS runs
+            ON runs.run_id = COALESCE(attempts.run_id, nodes.run_id) AND runs.thread_id = turns.thread_id
           WHERE turns.thread_id = ${threadId}
             AND json_valid(turns.payload_json)
             AND json_extract(turns.payload_json, '$.promptDropped') IS NULL

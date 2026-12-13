@@ -140,13 +140,13 @@ export function applyModelAlias<
   aliases: ReadonlyMap<string, string> | undefined,
   rates: RateTable,
   rateModelFor: ((provider: Priced["provider"], model: string) => string | undefined) | undefined,
-): Priced {
+) {
   const model = aliases?.get(record.model);
   if (model === undefined) return record;
   const { rateModel: _rateModel, ...rest } = record;
   const rateModel =
     lookupRate(rates, model) === null ? rateModelFor?.(record.provider, model) : undefined;
-  return (rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel }) as Priced;
+  return rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel };
 }
 
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */

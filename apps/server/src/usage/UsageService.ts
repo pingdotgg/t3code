@@ -2407,8 +2407,6 @@ export const make = Effect.gen(function* () {
   const readThreadCost = Effect.fn("UsageService.readThreadCost")(function* (
     input: ThreadUsageCostInput,
   ) {
-    const settings = yield* readSettings;
-    yield* ensureRates(false);
     const turns = yield* projectionStore.getThreadTurnUsage(input.threadId).pipe(
       Effect.mapError(
         (cause) =>
@@ -2422,12 +2420,25 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+    const needsRates = turns.some(
+      ({ turnTokenUsage: usage }) =>
+        usage && !usage.localCommand && usage.usageStatus !== "unavailable",
+    );
+    if (needsRates) yield* ensureRates(false);
+    const settings = yield* readSettings;
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
-    return priceThreadTurns(
-      { rates, priceOverrides, modelAliases, usageByDriver, rateModelFor: rateModelResolver },
-      turns,
-    );
+    const price = () =>
+      priceThreadTurns(
+        { rates, priceOverrides, modelAliases, usageByDriver, rateModelFor: rateModelResolver },
+        turns,
+      );
+    const currentRates = rates;
+    const result = price();
+    if (result.unpricedModels.length > 0) {
+      yield* refreshForUnlistedModels(new Set(result.unpricedModels));
+    }
+    return currentRates === rates ? result : price();
   });
 
   return { readSummary, refreshRates, readThreadCost, awaitPersisted } as const;

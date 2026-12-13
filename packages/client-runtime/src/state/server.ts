@@ -1721,36 +1721,59 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
     ),
   );
-  // Settings snapshots can rebuild the same prices and aliases in a different key order.
+  // The thread panel uses the rate table but doesn't scan provider histories.
+  const ratesRevision = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
   const usagePricingAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
       return {
-        prices: settings?.usagePriceOverrides ?? {},
-        aliases: settings?.usageModelAliases ?? {},
+        rates: get(ratesRevision(environmentId)),
+        prices: settings?.usagePriceOverrides,
+        aliases: settings?.usageModelAliases,
       };
-    }).pipe(
-      Atom.withEquality(sameData),
-      Atom.withLabel(`environment-data:server:usage-pricing:${environmentId}`),
-    ),
+    }).pipe(Atom.withEquality(sameData)),
+  );
+  const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
+      // Only changed prices should trigger another transcript scan. Settings
+      // snapshots can recreate the same mapping in a different property order.
+      return JSON.stringify(
+        Object.keys(overrides)
+          .sort()
+          .map((model) => {
+            const price = overrides[model]!;
+            return [
+              model,
+              price.inputCostPerMillionTokens,
+              price.outputCostPerMillionTokens,
+              price.cacheReadCostPerMillionTokens,
+              price.cacheWriteCostPerMillionTokens,
+            ];
+          }),
+      );
+    }).pipe(Atom.withLabel(`environment-data:server:usage-prices:${environmentId}`)),
   );
   const usageScanSettingsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const instances = get(settingsValueAtom(environmentId))?.providerInstances ?? {};
-      return {
-        pricing: get(usagePricingAtom(environmentId)),
+      const settings = get(settingsValueAtom(environmentId));
+      const aliases = settings?.usageModelAliases ?? {};
+      const instances = settings?.providerInstances ?? {};
+      return JSON.stringify([
+        get(usagePricesAtom(environmentId)),
+        Object.keys(aliases)
+          .sort()
+          .map((model) => [model, aliases[model]]),
         // The server scans only enabled instances whose usage access is allowed.
-        instances: Object.fromEntries(
-          Object.entries(instances).map(([id, instance]) => [
+        Object.entries(instances)
+          .map(([id, instance]) => [
             id,
-            [resolveProviderInstanceEnabled(instance), instance.usageAccess],
-          ]),
-        ),
-      };
-    }).pipe(
-      Atom.withEquality(sameData),
-      Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`),
-    ),
+            resolveProviderInstanceEnabled(instance),
+            instance.usageAccess,
+          ])
+          .sort(([a], [b]) => String(a).localeCompare(String(b))),
+      ]);
+    }).pipe(Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`)),
   );
   // Settings snapshots rebuild the filter object; only a changed filter should touch the Usage tab.
   const usageModelFilterAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -2646,6 +2669,10 @@ export function createServerEnvironmentAtoms<R, E>(
       onStart: ({ environmentId }) => {
         forcedFreshUsageEnvironments.add(environmentId);
       },
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() =>
+          registry.update(ratesRevision(environmentId), (revision) => revision + 1),
+        ),
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId }) => environmentId,

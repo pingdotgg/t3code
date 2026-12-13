@@ -16,7 +16,10 @@ const sameTurnUsage = Arr.makeEquivalence<OrchestrationV2ProviderTurn>(
   (a, b) =>
     a === b ||
     (a.id === b.id &&
-      a.status === b.status &&
+      a.nodeId === b.nodeId &&
+      a.providerThreadId === b.providerThreadId &&
+      (a.status === "pending" || a.status === "running") ===
+        (b.status === "pending" || b.status === "running") &&
       a.model === b.model &&
       a.promptDropped === b.promptDropped &&
       a.runAttemptId === b.runAttemptId &&

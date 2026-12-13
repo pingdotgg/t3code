@@ -22284,6 +22284,7 @@
   "5cfb53d6b102b371": ["Sin precio: ", ["models"]],
   "cfdd9ed540dfeb1c": ["Turnos sin datos de uso: ", ["count"]],
   "a1837e8970bd115d": [["count"], " tokens"],
+  "3ac83cb07d2c70cd": ["La salida incluye ", ["count"], " tokens de razonamiento"],
   "b93044eda8efddb7": ["Aciertos de caché: ", ["percent"]],
   "28b61d66af6934a2": "Lectura de caché",
   "8a51da6d48b38844": "Escritura de caché",
