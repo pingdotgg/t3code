@@ -54,8 +54,8 @@ export const listedOnItsOwn = (
 /**
  * The pin key for a thread joining a group whose other `members` are given, or undefined when the
  * group is not pinned. A group has no record of its own: it is pinned while a member is, and stays
- * pinned once every member settled remembering its key. The key sorts after the group's keys and
- * before the next of `pinnedKeys`; null when no key can (it then lists with the group anyway).
+ * pinned once every member settled remembering its key. The key sorts before the next of
+ * `pinnedKeys`; null when no key can (it then lists with the group anyway).
  */
 export function joinedGroupPinKey(
   members: ReadonlyArray<
@@ -78,14 +78,20 @@ export function joinedGroupPinKey(
         ? listed
         : undefined;
   if (keyed === undefined) return undefined;
-  let last: string | null = null;
+  // Clients list a group at its first key. A pinned group already holds it, so the thread joins
+  // after its last; a settled one is listed by the joining thread alone, so it takes the first.
+  let base: string | null = null;
   for (const { pinOrderKey } of keyed) {
-    if (pinOrderKey != null && (last === null || pinOrderKey > last)) last = pinOrderKey;
+    if (
+      pinOrderKey != null &&
+      (base === null || (pinned.length > 0 ? pinOrderKey > base : pinOrderKey < base))
+    )
+      base = pinOrderKey;
   }
-  if (last === null) return null;
+  if (base === null) return null;
   let next: string | null = null;
-  for (const key of pinnedKeys) {
-    if (key != null && key > last && (next === null || key < next)) next = key;
+  for (const key of [...pinnedKeys, ...keyed.map((member) => member.pinOrderKey)]) {
+    if (key != null && key > base && (next === null || key < next)) next = key;
   }
-  return pinOrderKeyBetween(last, next);
+  return pinOrderKeyBetween(base, next);
 }

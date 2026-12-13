@@ -3445,7 +3445,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const [restoredPinned, restoredKey] = yield* pinOf("pin-restored");
       assert.isTrue(restoredPinned);
-      assert.isTrue(restoredKey! > joinedKey! && restoredKey! < "t", String(restoredKey));
+      assert.isTrue(restoredKey! > "m" && restoredKey! < joinedKey!, String(restoredKey));
       // Once the user unpins it, settling the group again does not bring the old place back.
       yield* unpin("pin-restored");
       yield* settle("pin-restored");
