@@ -2990,6 +2990,91 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // agy keeps a command's stdin open, so a detached command that reads it never ends. Its wait
+  // must not hold the thread (and a delegated task) forever; progress keeps the wait alive.
+  it.effect("stops awaiting a detached command that stays silent for the post-settle hold", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-silent-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const progress = (output: string) =>
+        agy.send({
+          sessionUpdate: "tool_call_update",
+          ...agy.command,
+          status: "in_progress",
+          rawOutput: { output },
+        });
+
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("5 seconds");
+      yield* progress("step 10/100");
+      yield* TestClock.adjust("6 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+          .pendingBackgroundTasks,
+        [
+          {
+            taskId: agy.command.toolCallId,
+            kind: "command" as const,
+            description: agy.command.title,
+            awaited: true as const,
+          },
+        ],
+      );
+      // The harness replays recorded events, so only a later update counts as the release.
+      const settledUpdates = new Set(agy.harness.eventsOf("provider_thread.updated"));
+      const isRelease = (
+        event: Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { readonly type: "provider_thread.updated" }
+        >,
+      ) =>
+        !settledUpdates.has(event) &&
+        !(event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === agy.command.toolCallId,
+        );
+
+      // Output 20 minutes in restarts the silence, so 40 minutes after the detach it still waits.
+      yield* TestClock.adjust("20 minutes");
+      yield* progress("step 50/100");
+      yield* TestClock.adjust("20 minutes");
+      assert.isFalse(agy.harness.eventsOf("provider_thread.updated").some(isRelease));
+
+      // 30 minutes without output: the thread stops waiting, the command is left running.
+      yield* TestClock.adjust("11 minutes");
+      const released = yield* agy.harness.awaitEventOf("provider_thread.updated", isRelease);
+      assert.deepEqual(
+        {
+          status: released.providerThread.status,
+          pendingBackgroundTasks: released.providerThread.pendingBackgroundTasks,
+        },
+        { status: "idle", pendingBackgroundTasks: [] },
+      );
+      assert.equal(
+        agy.harness
+          .turnItems(turn1)
+          .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId)?.status,
+        "running",
+      );
+      assert.equal(agy.controller().cancels(), 0);
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-toolcall-");
