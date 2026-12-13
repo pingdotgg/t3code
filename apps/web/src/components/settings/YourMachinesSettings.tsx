@@ -16,7 +16,8 @@ import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-const yourMachines = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+/** The machines this server links to; the Bots form offers them as places a bot runs. */
+export const yourMachines = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:fork:your-machines",
   tag: WS_METHODS.yourMachinesList,
   // Listing asks every linked machine, so a list stays fresh briefly.

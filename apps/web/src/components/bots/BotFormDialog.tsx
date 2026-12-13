@@ -1,11 +1,16 @@
 /* oxlint-disable t3code/no-untranslated-copy -- the fork's Bots UI stays English until its words join the catalogs (FORK.md) */
 import {
   botDraftToRecordInput,
+  botMachineChoices,
+  botPlacementForm,
+  botPlacementFromForm,
+  botPlacementNote,
   botProviderSupport,
   draftFromBotRecord,
   emptyBotDraft,
   isStaleBotSave,
   type BotFormDraft,
+  type BotPlacementForm,
   type BotProviderSupportOptions,
 } from "@t3tools/client-runtime/bots";
 import {
@@ -23,7 +28,9 @@ import { AsyncResult } from "effect/reactivity";
 import { InfoIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "../../state/server";
+import { yourMachines } from "../settings/YourMachinesSettings";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Alert, AlertDescription } from "../ui/alert";
@@ -42,6 +49,12 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+
+const RUNS_ON_LABELS: Record<BotPlacementForm["runsOn"], string> = {
+  any: "Any",
+  macos: "macOS",
+  linux: "Linux",
+};
 
 const DELIVER_OPTIONS: ReadonlyArray<{
   readonly value: BotDeliver;
@@ -152,6 +165,7 @@ export function BotFormDialog({
   const [stale, setStale] = useState(false);
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const setBot = useAtomCommand(serverEnvironment.setBot);
+  const machinesQuery = useEnvironmentQuery(yourMachines({ environmentId, input: {} }));
 
   const selectedProvider = providers.find(
     (provider) => String(provider.instanceId) === draft.instanceId,
@@ -227,6 +241,18 @@ export function BotFormDialog({
 
   const deliverOption =
     DELIVER_OPTIONS.find((option) => option.value === draft.deliver) ?? DELIVER_OPTIONS[0]!;
+
+  // Where its runs go (fork/workflows/BOTS.md, "Placement"): the best machine, this server, or a linked machine.
+  const placement = botPlacementForm(draft.placement);
+  const machineChoices = botMachineChoices(
+    machinesQuery.data?.machines ?? [],
+    draft.placement?.machine,
+  );
+  const machineChoice =
+    machineChoices.find((choice) => choice.value === placement.machine) ?? machineChoices[0]!;
+  const placementNote = botPlacementNote(placement, draft.deliver, draft.tools !== undefined);
+  const setPlacement = (patch: Partial<BotPlacementForm>) =>
+    update({ placement: botPlacementFromForm({ ...placement, ...patch }) });
 
   return (
     <Dialog
@@ -394,6 +420,91 @@ export function BotFormDialog({
                 />
               </FormField>
             </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField
+                id="bot-machine"
+                label="Machine"
+                hint={
+                  placement.machine === "auto"
+                    ? "Invincible picks the machine that has the project and the most room."
+                    : placement.machine === "here"
+                      ? "Always this server."
+                      : `Only ${machineChoice.label}: a run it can't take is refused, never sent elsewhere.`
+                }
+              >
+                <Select
+                  value={placement.machine}
+                  onValueChange={(value) => {
+                    if (typeof value === "string")
+                      setPlacement({ machine: value, pushFromPin: false });
+                  }}
+                >
+                  <SelectTrigger id="bot-machine" aria-label="Machine">
+                    <SelectValue>{machineChoice.label}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {machineChoices.map((choice) => (
+                      <SelectItem key={choice.value} value={choice.value}>
+                        {choice.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </FormField>
+
+              <FormField
+                id="bot-runs-on"
+                label="Platform"
+                hint="The platform its runs need, such as macOS for an Apple build."
+              >
+                <Select
+                  value={placement.runsOn}
+                  onValueChange={(value) => {
+                    if (value === "any" || value === "macos" || value === "linux") {
+                      setPlacement({ runsOn: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger id="bot-runs-on" aria-label="Platform">
+                    <SelectValue>{RUNS_ON_LABELS[placement.runsOn]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {(["any", "macos", "linux"] as const).map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {RUNS_ON_LABELS[value]}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </FormField>
+            </div>
+
+            {draft.deliver === "pr" && machineChoice.linked ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+                <div className="min-w-0">
+                  <Label htmlFor="bot-push-from">
+                    Open pull requests from {machineChoice.label}
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Its branch is pushed and its pull request opened there, with that machine's
+                    accounts.
+                  </p>
+                </div>
+                <Switch
+                  id="bot-push-from"
+                  checked={placement.pushFromPin}
+                  onCheckedChange={(checked) => setPlacement({ pushFromPin: Boolean(checked) })}
+                />
+              </div>
+            ) : null}
+
+            {placementNote ? (
+              <Alert>
+                <InfoIcon />
+                <AlertDescription>{placementNote}</AlertDescription>
+              </Alert>
+            ) : null}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField

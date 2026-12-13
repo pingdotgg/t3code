@@ -240,6 +240,19 @@ export function botDraftToRecordInput(
   if (taskUsd !== "none" && !Number.isFinite(taskUsd)) {
     return { ok: false, error: 'Per-task cap must be $0.01 or more, or "none".' };
   }
+  // A pull request opened on a linked machine is pushed with that machine's accounts: the record must say so (BOTS.md).
+  const placement = draft.placement ?? {};
+  const linkedPin =
+    placement.machine !== undefined && placement.machine !== BOT_MACHINE_HERE
+      ? placement.machine
+      : null;
+  if (draft.deliver === "pr" && linkedPin !== null && placement.pushFrom !== linkedPin) {
+    return {
+      ok: false,
+      error:
+        "This bot opens pull requests on the machine it's pinned to, with that machine's accounts: turn on “Open pull requests from” that machine to say so, or pin it here.",
+    };
+  }
   const preservedOptions =
     draft.originalAgent !== undefined &&
     draft.originalAgent.instanceId === instanceId &&
@@ -359,6 +372,86 @@ export function botsCeilingSignature(
     })
     .sort()
     .join("|");
+}
+
+const BOT_MACHINE_HERE = "here";
+const BOT_MACHINE_AUTO = "auto";
+
+/** Where a bot's runs go, as the form edits it (BOTS.md, "Placement"). */
+export interface BotPlacementForm {
+  /** "auto" (the best machine), "here" (this server), or a linked machine's environment id. */
+  readonly machine: string;
+  readonly runsOn: "any" | "macos" | "linux";
+  /** That a pull request it opens on the linked machine it's pinned to is pushed with that machine's accounts. */
+  readonly pushFromPin: boolean;
+}
+
+export interface BotMachineChoice {
+  readonly value: string;
+  readonly label: string;
+  readonly linked: boolean;
+}
+
+/** The Machine field's choices: the best machine, this server, each linked machine, and a pin no longer linked. */
+export function botMachineChoices(
+  machines: ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
+  pinned: string | undefined,
+): ReadonlyArray<BotMachineChoice> {
+  const linked = machines.map((machine) => ({
+    value: machine.environmentId,
+    label: machine.label,
+    linked: true,
+  }));
+  const gone =
+    pinned !== undefined &&
+    pinned !== BOT_MACHINE_HERE &&
+    !machines.some((machine) => machine.environmentId === pinned)
+      ? [{ value: pinned, label: `${pinned} (not linked now)`, linked: true }]
+      : [];
+  return [
+    { value: BOT_MACHINE_AUTO, label: "Best machine", linked: false },
+    { value: BOT_MACHINE_HERE, label: "This server", linked: false },
+    ...linked,
+    ...gone,
+  ];
+}
+
+export function botPlacementForm(placement: BotFormDraft["placement"]): BotPlacementForm {
+  return {
+    machine: placement?.machine ?? BOT_MACHINE_AUTO,
+    runsOn: placement?.runsOn ?? "any",
+    pushFromPin: placement?.pushFrom !== undefined && placement.pushFrom === placement.machine,
+  };
+}
+
+/** The record's placement for the form: pushFrom names the pin only when it is a linked machine. */
+export function botPlacementFromForm(
+  form: BotPlacementForm,
+): NonNullable<BotFormDraft["placement"]> {
+  const pinned = form.machine !== BOT_MACHINE_AUTO;
+  const linked = pinned && form.machine !== BOT_MACHINE_HERE;
+  return {
+    ...(pinned ? { machine: form.machine } : {}),
+    ...(form.runsOn === "any" ? {} : { runsOn: form.runsOn }),
+    ...(linked && form.pushFromPin ? { pushFrom: form.machine } : {}),
+  };
+}
+
+/** Why a bot pinned to a linked machine can't deliver what it's set to there, as placement refuses its runs; else null. */
+export function botPlacementNote(
+  form: BotPlacementForm,
+  deliver: BotDeliver,
+  walled: boolean,
+): string | null {
+  const linked = form.machine !== BOT_MACHINE_AUTO && form.machine !== BOT_MACHINE_HERE;
+  if (!linked || deliver === "answer") return null;
+  if (walled) {
+    return "A bot limited to some MCP servers delivers a branch or pull request only from this server: its runs on that machine are refused.";
+  }
+  if (deliver === "branch") {
+    return "A bot delivers a branch only from this server: its runs on that machine are refused. Answer, or open a pull request, there.";
+  }
+  return null;
 }
 
 const ROOM_SCHEDULE_TITLE_CHARS = 60;
