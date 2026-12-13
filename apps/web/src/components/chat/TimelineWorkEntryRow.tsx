@@ -914,7 +914,7 @@ function QuestionAnswerHistory({
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
-  const attachments = Object.values(answer.attachmentsByQuestionId).flat();
+  const attachments = entries.flatMap((entry) => entry.attachments);
   const resources = attachments.map((attachment) => ({
     _tag: "attachment" as const,
     attachmentId: attachment.id,
@@ -922,26 +922,17 @@ function QuestionAnswerHistory({
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
     <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
-      {[
-        ...new Set([
-          ...Object.keys(answer.questionTextById ?? {}),
-          ...Object.keys(answer.answers),
-          ...Object.keys(answer.attachmentsByQuestionId),
-        ]),
-      ].map((questionId) => {
-        const answerText = entries.find((entry) => entry.id === questionId)?.text;
+      {entries.map(({ id, question, text, attachments: entryAttachments }) => {
         return (
-          <div key={questionId} className="space-y-1">
-            {answer.questionTextById?.[questionId] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[questionId]}
-              </p>
+          <div key={id} className="space-y-1">
+            {question ? (
+              <p className="whitespace-pre-wrap text-sm text-muted-foreground">{question}</p>
             ) : null}
-            {answerText ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
+            {text ? (
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{text}</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
+              {entryAttachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
                 return (
                   <a
