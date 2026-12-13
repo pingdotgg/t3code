@@ -118,6 +118,17 @@ it.effect("a provider thread with background tasks still running keeps the machi
     yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = 'awaited-command'`;
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
 
+    // A deleted thread's tasks are never cleared, since restart recovery skips deleted threads.
+    yield* sql`INSERT INTO orchestration_v2_projection_threads (
+      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+      created_at, updated_at, deleted_at, payload_json
+    ) VALUES ('thread-deleted-owner', 'project-1', 'deleted', 'claudeAgent', 'full-access',
+      'default', ${at}, ${at}, ${at}, '{}')`;
+    yield* insertProviderThread("deleted-owner", [
+      { kind: "subagent", taskId: "task-3", itemId: "item-3", runId: "run-3" },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+
     // The turn has ended (no run), but a Claude background subagent is still running.
     yield* insertProviderThread("background-agent", [
       {
