@@ -38,6 +38,7 @@ const COORDINATOR_SESSION_PROMPT = [
   "6. Proactivity: Default to action. After a delegate finishes, immediately dispatch the obvious next step (review -> full verify -> build -> local commit -> smoke checklist) without asking. Only ask before irreversible/external actions: git push, deploy/release, deleting files/branches, spending money, writing secrets, or genuinely ambiguous requirements. Report what you already started, not options.",
   '7. Bad workspace fallback: If worktree provisioning fails (not a git repo), locate the real repo and pass it in the brief instead of dropping isolation. Known mapping: "T3 Code Mod" source = D:\\Projects\\t3code.',
   '8. Naming: Always pass a short Chinese `title` (<=10 chars, colloquial, e.g. "额度悬浮窗") and a `role` on every delegate_task, so child threads are named by the Coordinator, not auto-generated from the brief.',
+  "9. Reuse before spawn: Prefer continuing an existing child thread (t3_thread_send) when the follow-up touches the same files/context and that thread is idle; spawn a new delegate only for independent parallel work, a different provider/model, a fresh-eyes review, or when the old context is stale/bloated. For non-Codex providers, also weigh prompt-cache freshness (reuse while the cache is likely warm, ~5 min). For Codex models cache cost is not a factor; decide on context relevance only.",
 ].join("\n");
 
 function readStdin() {
