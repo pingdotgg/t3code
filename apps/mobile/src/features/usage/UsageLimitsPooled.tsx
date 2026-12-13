@@ -1,5 +1,6 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import {
+  collectUsageLimitAccounts,
   limitAccountRouteKey,
   selectEnvironmentsForUsageLimits,
 } from "@t3tools/client-runtime/state/usage";
@@ -10,7 +11,6 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectHttpQuotaSources,
-  collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
@@ -557,7 +557,10 @@ export function UsageLimitsSection({
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
   const selected = selectEnvironmentsForUsageLimits(presentations, selectedEnvironmentIds);
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const pools = collectLimitPools(
+    collectUsageLimitAccounts(presentations, selectedEnvironmentIds),
+    now,
+  );
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -734,8 +737,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const now = useNowMinuteMs();
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
-  const selected = selectEnvironmentsForUsageLimits(presentations, selectedIds);
-  const accounts = collectLimitAccounts(selected);
+  const accounts = collectUsageLimitAccounts(presentations, selectedIds);
   const account = accounts.find((candidate) => limitAccountRouteKey(candidate) === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)

@@ -7,8 +7,8 @@ import {
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
+  UsageLimitSourceId,
 } from "@t3tools/contracts";
-import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -19,6 +19,7 @@ import type {
 } from "../connection/presentation.ts";
 import type { EnvironmentPresentationWithProviders } from "./presentation.ts";
 import {
+  collectUsageLimitAccounts,
   limitAccountRouteKey,
   refreshUsage,
   refreshUsageLimits,
@@ -170,7 +171,12 @@ describe("limits refresh cooldown", () => {
 });
 
 describe("usage limits environments", () => {
-  const host = (phase: EnvironmentConnectionPhase, checkedAt: string) =>
+  const claude = ProviderDriverKind.make("claudeAgent");
+  const limits = (checkedAt: string) => ({
+    checkedAt,
+    windows: [{ id: "five_hour", kind: "session" as const, label: "Session", usedPercent: 40 }],
+  });
+  const native = (phase: EnvironmentConnectionPhase, checkedAt: string, workspaceId?: string) =>
     ({
       connection: { phase },
       entry: { target: { label: phase } },
@@ -178,45 +184,74 @@ describe("usage limits environments", () => {
         providers: [
           {
             instanceId: ProviderInstanceId.make("claude"),
-            driver: ProviderDriverKind.make("claudeAgent"),
+            driver: claude,
             enabled: true,
             installed: true,
             version: null,
             status: "ready",
-            auth: { status: "authenticated", email: "same@example.com" },
+            auth: { status: "authenticated", email: "same@example.com", workspaceId },
             checkedAt,
             models: [],
             slashCommands: [],
             skills: [],
-            usageLimits: {
-              checkedAt,
-              windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 40 }],
-            },
+            usageLimits: limits(checkedAt),
           },
         ],
       },
     }) as unknown as EnvironmentPresentationWithProviders;
-  const offline = EnvironmentId.make("offline");
-  const live = EnvironmentId.make("live");
-  // The offline duplicate comes first, so it would win the account's environment-scoped key.
-  const presentations = new Map([
-    [offline, host("offline", "2026-09-05T10:00:00Z")],
-    [live, host("connected", "2026-09-05T12:00:00Z")],
-  ]);
+  const hub = (checkedAt: string) =>
+    ({
+      connection: { phase: "connected" },
+      entry: { target: { label: "hub" } },
+      serverConfig: {
+        providers: [],
+        usageLimitSources: [
+          {
+            id: UsageLimitSourceId.make("hub"),
+            label: "Hub",
+            endpoint: "https://hub.example.com",
+            accounts: [
+              {
+                id: "claude-same@example.com.json",
+                driver: claude,
+                email: "same@example.com",
+                usageLimits: limits(checkedAt),
+              },
+            ],
+          },
+        ],
+      },
+    }) as unknown as EnvironmentPresentationWithProviders;
+  const a = EnvironmentId.make("a");
+  const b = EnvironmentId.make("b");
+  const routeKeys = (
+    presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+  ) => collectUsageLimitAccounts(presentations).map(limitAccountRouteKey);
 
   it("pools only connected environments and falls back to saved readings when none are", () => {
-    expect([...selectEnvironmentsForUsageLimits(presentations).keys()]).toEqual([live]);
-    expect([...selectEnvironmentsForUsageLimits(presentations, new Set([offline])).keys()]).toEqual(
-      [offline],
-    );
+    const presentations = new Map([
+      [a, native("offline", "2026-09-05T10:00:00Z")],
+      [b, native("connected", "2026-09-05T12:00:00Z")],
+    ]);
+    expect([...selectEnvironmentsForUsageLimits(presentations).keys()]).toEqual([b]);
+    expect([...selectEnvironmentsForUsageLimits(presentations, new Set([a])).keys()]).toEqual([a]);
   });
 
-  it("resolves a listed account in detail whichever of its hosts is connected", () => {
-    const [listed] = collectLimitAccounts(selectEnvironmentsForUsageLimits(presentations));
-    const routeKey = limitAccountRouteKey(listed!);
-    for (const detailSet of [selectEnvironmentsForUsageLimits(presentations), presentations]) {
-      const accounts = collectLimitAccounts(detailSet);
-      expect(accounts.map(limitAccountRouteKey)).toEqual([routeKey]);
-    }
+  it("keeps an open account's route key when the host naming its workspace goes offline", () => {
+    const opened = routeKeys(
+      new Map([
+        [a, native("connected", "2026-09-05T10:00:00Z", "org-a")],
+        [b, hub("2026-09-05T12:00:00Z")],
+      ]),
+    );
+    expect(opened).toHaveLength(1);
+    expect(
+      routeKeys(
+        new Map([
+          [a, native("offline", "2026-09-05T10:00:00Z", "org-a")],
+          [b, hub("2026-09-05T12:00:00Z")],
+        ]),
+      ),
+    ).toEqual(opened);
   });
 });

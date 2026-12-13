@@ -4,7 +4,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   resetCreditFailureText,
   limitAccountRouteKey,
-  selectEnvironmentsForUsageLimits,
+  collectUsageLimitAccounts,
 } from "@t3tools/client-runtime/state/usage";
 import {
   AuthProvidersManageScope,
@@ -14,7 +14,6 @@ import {
   type ServerProviderResetCredits,
 } from "@t3tools/contracts";
 import {
-  collectLimitAccounts,
   collectLimitPools,
   paceRemainingPercent,
   remainingPercent,
@@ -183,11 +182,10 @@ export function UsageAccountScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const now = useNowMinuteMs();
   const [revealed, setRevealed] = useState(false);
-  const selected = selectEnvironmentsForUsageLimits(
+  const accounts = collectUsageLimitAccounts(
     presentations,
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id))),
   );
-  const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => limitAccountRouteKey(candidate) === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)

@@ -6,7 +6,7 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
-import type { LimitAccount } from "@t3tools/shared/usageLimits";
+import { collectLimitAccounts, type LimitAccount } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { AtomRegistry } from "effect/reactivity";
@@ -99,6 +99,21 @@ export function selectEnvironmentsForUsageLimits(
   const connected = selected.filter(([, host]) => host.connection.phase === "connected");
 
   return new Map(connected.length > 0 ? connected : selected);
+}
+
+/** Accounts read from the displayed hosts, named from every selected host so routes survive disconnects. */
+export function collectUsageLimitAccounts(
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+  selectedIds: ReadonlySet<EnvironmentId> | null = null,
+) {
+  const selected =
+    selectedIds === null
+      ? presentations
+      : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
+  return collectLimitAccounts(
+    selectEnvironmentsForUsageLimits(presentations, selectedIds),
+    selected,
+  );
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();

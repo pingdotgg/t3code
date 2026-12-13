@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  collectUsageLimitAccounts,
   limitAccountRouteKey,
   selectEnvironmentsForUsageLimits,
 } from "@t3tools/client-runtime/state/usage";
@@ -9,7 +10,6 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
-  collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
@@ -399,7 +399,10 @@ export function UsageLimitsSection(props: {
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const selected = selectEnvironmentsForUsageLimits(presentations, selectedEnvironmentIds);
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const pools = collectLimitPools(
+    collectUsageLimitAccounts(presentations, selectedEnvironmentIds),
+    now,
+  );
   const quotaSources = collectHttpQuotaSources(selected);
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);

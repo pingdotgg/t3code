@@ -356,7 +356,11 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+/** `identityContext` names accounts; pass a wider set so identities stay put when hosts drop out. */
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  identityContext: LimitPresentations = presentations,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -430,7 +434,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       },
     });
   };
-  const resolveKey = limitAccountKeyResolver(presentations);
+  const resolveKey = limitAccountKeyResolver(identityContext);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
