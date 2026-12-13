@@ -220,13 +220,15 @@ async function stopApp() {
       : new Promise((resolve) => app.once("exit", resolve));
   app.kill("SIGTERM");
   killChildTreeByPid(app.pid, "TERM");
-  const timedOut = await Promise.race([
-    exited.then(() => false),
-    new Promise((resolve) => setTimeout(() => resolve(true), forcedShutdownTimeoutMs)),
-  ]);
-  if (timedOut && app.exitCode === null && app.signalCode === null) {
+  const waitForExit = () =>
+    Promise.race([
+      exited.then(() => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), forcedShutdownTimeoutMs)),
+    ]);
+  if (!(await waitForExit()) && app.exitCode === null && app.signalCode === null) {
     killChildTreeByPid(app.pid, "KILL");
     app.kill("SIGKILL");
+    if (!(await waitForExit())) log(`T3 Code (Dev) pid ${app.pid} did not exit`);
   }
 }
 
