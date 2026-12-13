@@ -427,6 +427,7 @@ function AgentRow(props: {
           prompt: "",
           status: row.status,
           result: null,
+          delegationProfileName: undefined,
         }
       : null);
   if (displaySubagent === null) return null;
@@ -462,6 +463,14 @@ function AgentRow(props: {
                 <T>
                   on <Var>{presentation.runsOn}</Var>
                 </T>
+              </Text>
+            </>
+          ) : null}
+          {displaySubagent.delegationProfileName ? (
+            <>
+              <MetaSeparator />
+              <Text textRole="label" numberOfLines={1} className="shrink text-foreground-muted">
+                {displaySubagent.delegationProfileName}
               </Text>
             </>
           ) : null}

@@ -44,6 +44,7 @@ import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
+  createEditableThreadGroupIdsCache,
   filterThreadListV2RowMenuActions,
   getThreadListV2OrderedSection,
   layoutThreadListV2RowMenuActions,
@@ -271,6 +272,126 @@ describe("resolveEditableThreadGroupIds", () => {
       ]),
     );
     expect([...editable].toSorted()).toEqual(["g1", "g3"]);
+  });
+
+  it("blocks editing when a read-only member sits in another section or hidden list", () => {
+    const editableEnv = environmentId;
+    const readOnlyEnv = EnvironmentId.make("env-readonly");
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const threads = [
+      makeThread({
+        id: ThreadId.make("active-writable"),
+        title: "Active writable",
+        modelSelection,
+        group: { id: "g-cross", name: "Cross-section" },
+      }),
+      {
+        ...makeThread({
+          id: ThreadId.make("settled-readonly"),
+          title: "Settled readonly",
+          modelSelection,
+          group: { id: "g-cross", name: "Cross-section" },
+          settledOverride: "settled",
+        }),
+        environmentId: readOnlyEnv,
+      },
+    ];
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      settlementEnvironmentIds: new Set([editableEnv, readOnlyEnv]),
+      now: NOW,
+    });
+    const activeHeading = layout.groupHeadings?.find(
+      (entry) => entry.heading.section === "active",
+    )?.heading;
+    expect(activeHeading?.environmentIds).toEqual([editableEnv]);
+
+    const editable = resolveEditableThreadGroupIds(
+      threads,
+      new Map([
+        [editableEnv, { canOperateThread: true }],
+        [readOnlyEnv, { canOperateThread: false }],
+      ]),
+    );
+    expect(editable.has("g-cross")).toBe(false);
+  });
+
+  it("caches the editable group set reference until group editability changes", () => {
+    const editableEnv = environmentId;
+    const readOnlyEnv = EnvironmentId.make("env-readonly");
+    const readEditableGroupIds = createEditableThreadGroupIdsCache();
+    const initialThreads = [
+      makeThread({
+        id: ThreadId.make("t1"),
+        title: "First",
+        group: { id: "g1", name: "Group 1" },
+      }),
+    ];
+    const initialPermissions = new Map([
+      [editableEnv, { canOperateThread: true }],
+      [readOnlyEnv, { canOperateThread: false }],
+    ]);
+
+    const first = readEditableGroupIds(initialThreads, initialPermissions);
+    expect([...first]).toEqual(["g1"]);
+
+    // Adding another writable thread to the same group preserves the Set identity.
+    const sameMembership = readEditableGroupIds(
+      [
+        ...initialThreads,
+        makeThread({
+          id: ThreadId.make("t2"),
+          title: "Second",
+          group: { id: "g1", name: "Group 1" },
+        }),
+      ],
+      new Map([
+        [editableEnv, { canOperateThread: true }],
+        [readOnlyEnv, { canOperateThread: false }],
+      ]),
+    );
+    expect(sameMembership).toBe(first);
+
+    // Adding an unarchived read-only member updates the Set identity and blocks the group.
+    const blocked = readEditableGroupIds(
+      [
+        ...initialThreads,
+        {
+          ...makeThread({
+            id: ThreadId.make("t3"),
+            title: "Readonly member",
+            group: { id: "g1", name: "Group 1" },
+          }),
+          environmentId: readOnlyEnv,
+        },
+      ],
+      initialPermissions,
+    );
+    expect(blocked).not.toBe(first);
+    expect([...blocked]).toEqual([]);
+
+    // Flipping that environment back to writable restores editability with a fresh Set.
+    const restored = readEditableGroupIds(
+      [
+        ...initialThreads,
+        {
+          ...makeThread({
+            id: ThreadId.make("t3"),
+            title: "Readonly member",
+            group: { id: "g1", name: "Group 1" },
+          }),
+          environmentId: readOnlyEnv,
+        },
+      ],
+      new Map([
+        [editableEnv, { canOperateThread: true }],
+        [readOnlyEnv, { canOperateThread: true }],
+      ]),
+    );
+    expect(restored).not.toBe(blocked);
+    expect([...restored]).toEqual(["g1"]);
   });
 });
 

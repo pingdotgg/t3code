@@ -271,6 +271,31 @@ export function resolveEditableThreadGroupIds(
   return editable;
 }
 
+/**
+ * `resolveEditableThreadGroupIds` that returns the previous set when its membership stays the
+ * same, so LegendList `extraData` does not invalidate rows on unrelated thread updates.
+ */
+export function createEditableThreadGroupIdsCache() {
+  let previous: ReadonlySet<string> = new Set();
+  return (
+    threads: Parameters<typeof resolveEditableThreadGroupIds>[0],
+    rowPermissionsByEnvironmentId: Parameters<typeof resolveEditableThreadGroupIds>[1],
+  ): ReadonlySet<string> => {
+    const next = resolveEditableThreadGroupIds(threads, rowPermissionsByEnvironmentId);
+    if (next.size !== previous.size) {
+      previous = next;
+      return previous;
+    }
+    for (const id of next) {
+      if (!previous.has(id)) {
+        previous = next;
+        return previous;
+      }
+    }
+    return previous;
+  };
+}
+
 export function filterThreadListV2RowMenuActions(
   actions: readonly MenuAction[],
   allowedIds: ReadonlySet<string>,

@@ -65,7 +65,7 @@ import {
   useThreadListV2,
   useThreadListV2SnoozePresets,
 } from "../threads/useThreadListV2";
-import { resolveEditableThreadGroupIds } from "../threads/threadListV2";
+import { createEditableThreadGroupIdsCache } from "../threads/threadListV2";
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
@@ -502,6 +502,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
+  const [readEditableThreadGroupIds] = useState(createEditableThreadGroupIdsCache);
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -531,7 +532,7 @@ export function HomeScreen(props: HomeScreenProps) {
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
-  const editableThreadGroupIds = resolveEditableThreadGroupIds(
+  const editableThreadGroupIds = readEditableThreadGroupIds(
     props.threads,
     rowPermissionsByEnvironmentId,
   );
@@ -724,9 +725,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListV2GroupHeader
           heading={item.heading}
           sharedWakeLabelText={item.sharedWakeLabelText}
-          canEdit={item.heading.environmentIds.every(
-            (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread === true,
-          )}
+          canEdit={editableThreadGroupIds.has(item.heading.group.id)}
           onToggle={toggleThreadGroup}
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
@@ -879,6 +878,7 @@ export function HomeScreen(props: HomeScreenProps) {
   // extraData changes invalidate every visible row; put reorder support and the minute clock on items to limit updates.
   const v2ExtraData = {
     listedThreadGroups,
+    editableThreadGroupIds,
     snoozeMenuLocale,
     activeNewTask,
     projectByKey,

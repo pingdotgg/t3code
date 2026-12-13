@@ -182,6 +182,7 @@ describe("composer file attachments", () => {
             size = next;
             return context;
           },
+          release: vi.fn(),
           renderAsync: async () => ({
             width: size.width,
             height: size.height,
@@ -391,16 +392,56 @@ describe("composer file attachments", () => {
       mocks.readBase64.mockResolvedValue(
         Buffer.from("<!doctype html><title>404</title>").toString("base64"),
       );
+      const contextRelease = vi.fn();
       mocks.manipulate.mockReturnValue({
         renderAsync: async () => {
           throw new Error("Could not decode image");
         },
+        release: contextRelease,
       });
 
       const result = await pickComposerFiles({ existingCount: 0 });
 
       expect(result).toEqual({ files: [], error: "'shot.png' is empty or could not be read." });
+      expect(contextRelease).toHaveBeenCalledOnce();
       expect(mocks.delete).toHaveBeenCalledWith(`${STORED}-shot.png`);
+    });
+
+    it("releases both the image manipulator context and rendered image when header parsing falls back to decoding", async () => {
+      mocks.pickFile.mockResolvedValue({
+        canceled: false,
+        assets: [
+          { uri: "file:///picker/exif-shot.jpg", name: "exif-shot.jpg", mimeType: "image/jpeg" },
+        ],
+      });
+      sizeOtherFilesAs(33);
+      mocks.readBase64.mockResolvedValue(
+        Buffer.from("not-a-recognizable-header-window").toString("base64"),
+      );
+      const renderedRelease = vi.fn();
+      const contextRelease = vi.fn();
+      mocks.manipulate.mockReturnValue({
+        renderAsync: async () => ({
+          width: 640,
+          height: 480,
+          release: renderedRelease,
+        }),
+        release: contextRelease,
+      });
+
+      const result = await pickComposerFiles({ existingCount: 0 });
+
+      expect(result.error).toBeNull();
+      expect(result.files).toEqual([
+        expect.objectContaining({
+          type: "image",
+          name: "exif-shot.jpg",
+          mimeType: "image/jpeg",
+        }),
+      ]);
+      expect(renderedRelease).toHaveBeenCalledOnce();
+      expect(contextRelease).toHaveBeenCalledOnce();
+      expect(mocks.delete).not.toHaveBeenCalled();
     });
 
     it.each([{ name: "diagram.svg", mimeType: "image/svg+xml" }])(
@@ -511,6 +552,7 @@ describe("composer file attachments", () => {
             resize(size);
             return context;
           },
+          release: vi.fn(),
           renderAsync,
         };
         return context;

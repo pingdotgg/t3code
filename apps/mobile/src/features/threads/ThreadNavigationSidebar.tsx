@@ -65,7 +65,7 @@ import {
   useThreadListV2,
   useThreadListV2SnoozePresets,
 } from "./useThreadListV2";
-import { resolveEditableThreadGroupIds } from "./threadListV2";
+import { createEditableThreadGroupIdsCache } from "./threadListV2";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "./threadMessageJump";
@@ -376,6 +376,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
+  const [readEditableThreadGroupIds] = useState(createEditableThreadGroupIdsCache);
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -404,7 +405,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
-  const editableThreadGroupIds = resolveEditableThreadGroupIds(
+  const editableThreadGroupIds = readEditableThreadGroupIds(
     launchingThreads,
     rowPermissionsByEnvironmentId,
   );
@@ -577,6 +578,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     rowLayout,
     boringSidebarMultilineRows,
     listedThreadGroups,
+    editableThreadGroupIds,
   };
   useThreadJumpShortcuts(threadListV2Items, handleSelectThread, props.onOpenPendingTask);
   const sidebarItemsAreEqual = (previous: SidebarListItem, item: SidebarListItem): boolean => {
@@ -735,9 +737,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <ThreadListV2GroupHeader
             heading={item.heading}
             sharedWakeLabelText={item.sharedWakeLabelText}
-            canEdit={item.heading.environmentIds.every(
-              (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread === true,
-            )}
+            canEdit={editableThreadGroupIds.has(item.heading.group.id)}
             onToggle={toggleThreadGroup}
             pane="sidebar"
           />

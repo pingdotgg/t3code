@@ -130,9 +130,9 @@ export function renameThreadGroup(group: ThreadGroup) {
     onConfirm: (value) => {
       const name = threadGroupName(value);
       if (name === null) return;
-      const targets = threadGroupEditTargets(liveThreads(), group.id).filter(
-        (thread) => thread.group?.name !== name,
-      );
+      const allTargets = threadGroupEditTargets(liveThreads(), group.id);
+      if (allTargets.length === 0 || !canChange(allTargets)) return;
+      const targets = allTargets.filter((thread) => thread.group?.name !== name);
       if (targets.length === 0) return;
       void setThreadGroups(targets.map((thread) => ({ thread, group: { id: group.id, name } })));
     },
@@ -147,6 +147,7 @@ export function ungroupThreadGroup(group: ThreadGroup) {
     confirmText: m(msg("Ungroup threads")),
     onConfirm: () => {
       const targets = threadGroupEditTargets(liveThreads(), group.id);
+      if (targets.length === 0 || !canChange(targets)) return;
       void setThreadGroups(targets.map((thread) => ({ thread, group: null })));
     },
   });

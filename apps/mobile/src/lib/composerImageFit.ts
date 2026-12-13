@@ -163,7 +163,13 @@ export async function fitComposerImageFile(image: {
   if (dimensions === null) {
     // Metadata can push a valid JPEG's dimensions past the header window, so decode before rejecting.
     const { ImageManipulator } = await import("expo-image-manipulator");
-    (await ImageManipulator.manipulate(image.uri).renderAsync()).release();
+    const context = ImageManipulator.manipulate(image.uri);
+    try {
+      const rendered = await context.renderAsync();
+      rendered.release();
+    } finally {
+      context.release();
+    }
     return null;
   }
   const mimeType = downscalableImageMimeType(image.mimeType);
