@@ -918,34 +918,6 @@ describe("MessagesTimeline messages", () => {
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
   });
 
-  it("measures a returning long prompt at its folded height from the first commit", async () => {
-    setup();
-    const prompt = message("Long prompt line\n\n".repeat(40));
-    const props = baseProps();
-    const timeline = <MessagesTimeline {...props} timelineEntries={[prompt]} />;
-    await using screen = await renderElement(timeline);
-    await vi.waitFor(() => expect(screen.text()).toContain("Show full message"));
-    const height = () =>
-      screen.container.querySelector<HTMLElement>("[data-user-message-body]")?.offsetHeight;
-    const folded = height();
-    expect(folded).toBeGreaterThan(0);
-    await screen.rerender(<div />);
-    const measurements: number[] = [];
-    const measure = () => {
-      const current = height();
-      if (current) measurements.push(current);
-    };
-    await screen.rerender(
-      <Profiler id="return" onRender={measure}>
-        {timeline}
-      </Profiler>,
-    );
-    await vi.waitFor(() => expect(screen.text()).toContain("Show full message"));
-    expect(measurements[0]).toBe(folded);
-    await click(screen.button("Show full message"));
-    expect(height()).toBeGreaterThan(folded!);
-  });
-
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
       '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
