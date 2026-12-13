@@ -2043,12 +2043,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       staleTimeMs: 60_000,
       refreshTrigger: refRefreshTrigger,
     }),
-    // Not persisted: a message is sent only for the head it was read for.
+    // Kept only while an editor is open, so the next one never starts from an older head's message.
     mergeMessage: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:merge-message",
       tag: WS_METHODS.pullRequestsMergeMessage,
       execute: (input) => routedRequest(WS_METHODS.pullRequestsMergeMessage, input),
       staleTimeMs: 0,
+      idleTtlMs: 0,
     }),
     /**
      * One write in flight per change request: the host applies these in order, and a reader

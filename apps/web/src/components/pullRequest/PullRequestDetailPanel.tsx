@@ -1068,7 +1068,12 @@ export function PullRequestDetailPanel({
     setPendingAction(action);
     return finishAction(action, method, updateMethod);
   };
-  const [mergeMessageOpen, setMergeMessageOpen] = useState(false);
+  // Captured at opening, so a refresh after a failed merge cannot close the editor and lose the text.
+  const [mergeMessageEdit, setMergeMessageEdit] = useState<{
+    readonly pullRequestKey: string;
+    readonly action: MergeMessageAction;
+    readonly method: PullRequestMessageMergeMethod;
+  } | null>(null);
   const performWithMessage = async (
     action: MergeMessageAction,
     method: PullRequestMessageMergeMethod,
@@ -1982,27 +1987,39 @@ export function PullRequestDetailPanel({
                 pendingAction={pendingAction}
                 perform={perform}
                 onEditMergeMessage={
-                  mergeMessageAction === null ? null : () => setMergeMessageOpen(true)
+                  mergeMessageAction === null || messageMergeMethod === null
+                    ? null
+                    : () =>
+                        setMergeMessageEdit({
+                          pullRequestKey,
+                          action: mergeMessageAction,
+                          method: messageMergeMethod,
+                        })
                 }
                 openOnHostText={openOnHostText}
                 copyReference={copyReference}
               />
-              {mergeMessageOpen && mergeMessageAction !== null && messageMergeMethod !== null ? (
+              {mergeMessageEdit?.pullRequestKey === pullRequestKey ? (
                 <PullRequestMergeMessageDialog
                   key={pullRequestKey}
                   environmentId={environmentId}
                   reference={reference}
-                  mergeMethod={messageMergeMethod}
-                  action={mergeMessageAction}
-                  submitLabel={
-                    mergeMessageAction === "merge"
-                      ? selectedMergeMethodLabel
-                      : pendingAutoMergeLabel
-                  }
+                  mergeMethod={mergeMessageEdit.method}
+                  action={mergeMessageEdit.action}
+                  submitLabel={resolve(
+                    mergeMessageEdit.action === "merge"
+                      ? PULL_REQUEST_MERGE_METHOD_LABELS[mergeMessageEdit.method]
+                      : AUTO_MERGE_LABELS[mergeMessageEdit.method],
+                  )}
                   shownHeadSha={shownHeadSha}
-                  onClose={() => setMergeMessageOpen(false)}
+                  onClose={() => setMergeMessageEdit(null)}
                   onSubmit={(message, headSha) =>
-                    performWithMessage(mergeMessageAction, messageMergeMethod, message, headSha)
+                    performWithMessage(
+                      mergeMessageEdit.action,
+                      mergeMessageEdit.method,
+                      message,
+                      headSha,
+                    )
                   }
                 />
               ) : null}

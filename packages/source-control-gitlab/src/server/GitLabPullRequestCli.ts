@@ -1903,6 +1903,31 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const projectMergeCapabilities = (input: {
+    readonly cwd: string;
+    readonly host?: string | undefined;
+    readonly repository: string;
+  }) =>
+    api({
+      cwd: input.cwd,
+      host: input.host,
+      path: `projects/${projectPath(input.repository)}?license=false`,
+    }).pipe(
+      Effect.flatMap((result) => {
+        const decoded = decodeProjectMergeCapabilitiesJson(result.stdout.trim());
+        return Result.isSuccess(decoded)
+          ? Effect.succeed(decoded.success)
+          : Effect.fail(
+              new GitLabMergeRequestReadError({
+                command: "glab",
+                cwd: input.cwd,
+                operation: "getProjectMergeCapabilities",
+                cause: decoded.failure,
+              }),
+            );
+      }),
+    );
+
   const readMergeMessages = (input: {
     readonly cwd: string;
     readonly host?: string | undefined;
@@ -2760,27 +2785,7 @@ export const make = Effect.gen(function* () {
     }),
 
     getProjectMergeCapabilities: Effect.fn("GitLabPullRequestCli.getProjectMergeCapabilities")(
-      function (input) {
-        return api({
-          cwd: input.cwd,
-          host: input.host,
-          path: `projects/${projectPath(input.repository)}?license=false`,
-        }).pipe(
-          Effect.flatMap((result) => {
-            const decoded = decodeProjectMergeCapabilitiesJson(result.stdout.trim());
-            return Result.isSuccess(decoded)
-              ? Effect.succeed(decoded.success)
-              : Effect.fail(
-                  new GitLabMergeRequestReadError({
-                    command: "glab",
-                    cwd: input.cwd,
-                    operation: "getProjectMergeCapabilities",
-                    cause: decoded.failure,
-                  }),
-                );
-          }),
-        );
-      },
+      projectMergeCapabilities,
     ),
 
     listProjectLabels: Effect.fn("GitLabPullRequestCli.listProjectLabels")(function (input) {
@@ -3052,6 +3057,15 @@ export const make = Effect.gen(function* () {
             const squashes = input.mergeMethod === "squash" || messages.squashOnMerge;
             const custom =
               input.commitMessage === undefined ? null : joinCommitMessage(input.commitMessage);
+            // A fast-forward project writes no merge commit, so the message would be dropped.
+            if (custom !== null && !squashes && !(yield* projectMergeCapabilities(input)).merge) {
+              return yield* new GitLabMutationRefusedError({
+                command: "glab",
+                cwd: input.cwd,
+                operation: "runMergeRequestAction",
+                reasons: ["this project writes no merge commit to carry the message"],
+              });
+            }
             // glab drops an empty message, which would bring the credits back.
             const clean = (message: string) => {
               const cleaned = removeAgentCredits(message);

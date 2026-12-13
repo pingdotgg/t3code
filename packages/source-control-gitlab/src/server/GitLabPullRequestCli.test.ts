@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, assert, describe, expect, it, vi } from "@effect/vitest";
 import { VcsProcessExitError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Layer from "effect/Layer";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -702,6 +703,61 @@ layer("GitLabPullRequestCli.layer", (it) => {
           "--yes",
           ...flags,
         ]);
+      }),
+  );
+
+  it.effect.each([
+    { mergeMethod: "merge", sent: true },
+    { mergeMethod: "ff", sent: false },
+  ] as const)(
+    "writes an edited merge commit only where the project makes one ($mergeMethod)",
+    ({ mergeMethod, sent }) =>
+      Effect.gen(function* () {
+        mockedExecute.mockImplementation(({ args }) =>
+          Effect.succeed(
+            output(
+              args[1] === "graphql"
+                ? JSON.stringify({
+                    data: {
+                      project: {
+                        mergeRequest: {
+                          title: "Add thing",
+                          squashOnMerge: false,
+                          defaultMergeCommitMessage: "Merge branch 'feature' into 'main'",
+                          defaultSquashCommitMessage: null,
+                        },
+                      },
+                    },
+                  })
+                : args[0] === "api" && String(args[1]).startsWith("projects/acme%2Fweb?")
+                  ? JSON.stringify({ merge_method: mergeMethod, squash_option: "default_off" })
+                  : args[0] === "api"
+                    ? mergeRequestJson({
+                        diff_refs: { base_sha: "base", head_sha: "head", start_sha: "start" },
+                      })
+                    : "",
+            ),
+          ),
+        );
+        const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+        const result = yield* cli
+          .runMergeRequestAction({
+            cwd: "/w",
+            repository: "acme/web",
+            number: 7,
+            action: "merge",
+            mergeMethod: "merge",
+            expectedHeadSha: "head",
+            commitMessage: { title: "Ship it", body: "" },
+          })
+          .pipe(Effect.result);
+
+        const merges = mockedExecute.mock.calls.filter(([call]) => call.args[1] === "merge");
+        expect(Result.isSuccess(result)).toBe(sent);
+        expect(merges.map(([call]) => call.args.slice(-2))).toEqual(
+          sent ? [["--message", "Ship it"]] : [],
+        );
       }),
   );
 
