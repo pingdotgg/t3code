@@ -346,8 +346,10 @@ export function HostedBrowserWebview(props: {
     document.addEventListener("fullscreenchange", exitGuestFullscreen);
     return () => document.removeEventListener("fullscreenchange", exitGuestFullscreen);
   }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The webview mounts once settings and config load, and remounts after a crash; the listener follows the element.
+    clientSettingsHydrated,
+    config,
     shown,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listener watches the new element.
     webviewGeneration,
   ]);
 
