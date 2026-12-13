@@ -17,7 +17,7 @@ final class OutputParts: UIView {
 
     // TextKit can stall on thousands of short paragraphs or one huge line
     // of JSON. Limit both while keeping ordinary reports in one view.
-    private static func boundaries(in contents: String) -> [Int] {
+    nonisolated static func boundaries(in contents: String) -> [Int] {
         let string = contents as NSString
         var starts = [0]
         var lines = 0
@@ -42,8 +42,8 @@ final class OutputParts: UIView {
         return starts
     }
 
-    init?(_ contents: NSAttributedString, text: ToolOutputTextView) {
-        starts = Self.boundaries(in: contents.string)
+    init?(_ contents: NSAttributedString, text: ToolOutputTextView, boundaries: [Int]? = nil) {
+        starts = boundaries ?? Self.boundaries(in: contents.string)
         guard starts.count > 1 else { return nil }
         source = contents
         self.text = text

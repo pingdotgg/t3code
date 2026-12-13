@@ -7,13 +7,10 @@ final class GitTextReader: OutputReaderController {
     weak var parentDiff: GitDiffViewController?
     var path: String?
     var diff: GitDiffViewController? { path == nil ? nil : parentDiff }
-    private var digest: Data?
+    private(set) var digest: Data?
     private var updated = false
     private(set) var updateNotice: String?
-    private var partial = false
-    private var connection: Task<Void, Never>?
-
-    deinit { connection?.cancel() }
+    var partial = false
 
     var restorationLocation: GitDiffBookmark? {
         guard var saved = parentDiff?.restorationLocation else { return nil }
@@ -38,51 +35,47 @@ final class GitTextReader: OutputReaderController {
         text.restore((text.parts?.show(range) ?? range, saved.distance))
     }
 
-    private func updateTitle(offline: Bool = false) {
+    func updateTitle(offline: Bool = false) {
         guard let diff, let path else { return }
         let tools = navigationController as? ThreadTools
-        let warning = offline ? String(localized: "Not live") : partial ? String(localized: "Partial diff") : nil
-        let notice = warning == nil && updated ? String(localized: "Updated") : nil
+        let warning = offline || diff.notLive ? String(localized: "Not live") : nil
+        let limit = partial ? String(localized: "Partial diff") : nil
+        let notice = warning == nil && !partial && updated ? String(localized: "Updated") : nil
         updateNotice = tools == nil ? nil : notice
         let status = warning ?? (tools == nil ? notice : nil)
-        title = [status, diff.revisionLabel, visibleApprovalText(path)].compactMap { $0 }.joined(separator: " · ")
+        title = [status, limit, diff.revisionLabel, visibleApprovalText(path)].compactMap { $0 }.joined(separator: " · ")
+        if diff.notLive, !text.isHidden {
+            let retry = UIBarButtonItem(barButtonSystemItem: .refresh, target: diff, action: #selector(GitDiffViewController.fetch))
+            retry.accessibilityLabel = String(localized: "Retry live updates")
+            navigationItem.rightBarButtonItems = [searchButton, retry]
+        } else if navigationItem.rightBarButtonItems?.count != 1 { navigationItem.rightBarButtonItems = [searchButton] }
         tools?.updateMachineSubtitle(self)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         guard let diff, diff.liveSource != nil else { return }
-        if updated { updateTitle(offline: workspace != nil && diff.liveBranch == nil) }
+        if updated || diff.notLive { updateTitle() }
         diff.observe(self)
         if text.refreshControl == nil {
             let refresh = UIRefreshControl()
             refresh.addTarget(diff, action: #selector(GitDiffViewController.fetch), for: .valueChanged)
             text.refreshControl = refresh
         }
-        if let workspace {
-            connection?.cancel()
-            connection = Task { [weak self, rpc = workspace.rpc] in
-                for await status in await rpc.statusUpdates(connect: false) {
-                    guard !Task.isCancelled else { return }
-                    if status != .connected { self?.updateTitle(offline: true) }
-                }
-            }
-        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        connection?.cancel()
         if navigationController?.topViewController !== diff { diff?.stopObserving(self) }
     }
 
-    func refresh(_ files: [GitPatch], branchChanged: Bool) {
+    func refresh(_ files: [GitPatch], branchChanged: Bool, content: Content?) {
         guard !branchChanged else {
             unavailable(String(localized: "The checkout changed. Reopen Changes to check the branch."))
             return
         }
         guard let path, files.count == 1, let file = files.first, file.path.utf8.elementsEqual(path.utf8),
-              let source = file.originalText else {
+              file.originalText != nil else {
             unavailable(String(localized: "No changes to show"))
             return
         }
@@ -91,12 +84,12 @@ final class GitTextReader: OutputReaderController {
         navigationItem.rightBarButtonItem?.isEnabled = true
         text.isHidden = false
         partial = file.isPartial
-        if !source.utf8.elementsEqual(text.searchSource.utf8) {
-            display(source, lines: file.lines)
+        if let content {
+            display(content)
             updated = true
             UIAccessibility.post(notification: .announcement, argument: String(localized: "Updated from the server."))
         }
-        updateTitle(offline: workspace != nil && diff?.liveBranch == nil)
+        updateTitle()
         rememberToolPosition()
     }
 
@@ -142,10 +135,24 @@ final class GitTextReader: OutputReaderController {
         }
     }
 
-    func display(_ source: Substring, lines: [GitPatch.Line]) {
-        digest = Data(SHA256.hash(data: Data(source.utf8)))
-        let output = NSMutableAttributedString(string: String(source), attributes: [.font: outputFont, .foregroundColor: UIColor.label])
-        var changes: [(range: NSRange, added: Bool, number: Int)] = []
+    struct Content {
+        typealias Change = (range: NSRange, added: Bool, number: Int)
+        let digest: Data
+        let output: NSAttributedString
+        let changes: [Change]
+        let boundaries: [Int]
+    }
+
+    @concurrent static func prepare(_ file: GitPatch, replacing previous: Data?, font: UIFont) async -> sending Content? {
+        guard let source = file.originalText else { return nil }
+        let digest = Data(SHA256.hash(data: Data(source.utf8)))
+        guard digest != previous, !Task.isCancelled else { return nil }
+        return format(source, lines: file.lines, font: font, digest: digest)
+    }
+
+    nonisolated static func format(_ source: Substring, lines: [GitPatch.Line], font: UIFont, digest: Data? = nil) -> Content {
+        let output = NSMutableAttributedString(string: String(source), attributes: [.font: font, .foregroundColor: UIColor.label])
+        var changes: [Content.Change] = []
         // A wrapped match can be screens away from its sign. The parser keeps
         // slices of the original patch, so measure each UTF-16 span just once.
         var start = source.startIndex
@@ -173,6 +180,13 @@ final class GitTextReader: OutputReaderController {
         }
         finishRun()
         output.endEditing()
+        return Content(digest: digest ?? Data(SHA256.hash(data: Data(source.utf8))), output: output,
+                       changes: changes, boundaries: OutputParts.boundaries(in: output.string))
+    }
+
+    func display(_ content: Content) {
+        digest = content.digest
+        let changes = content.changes
         find.matchDetail = nil
         if !changes.isEmpty {
             find.matchDetail = { [changes] match in
@@ -188,6 +202,6 @@ final class GitTextReader: OutputReaderController {
                 return label + " " + String(change.number)
             }
         }
-        text.replaceOutput(output, in: view)
+        text.replaceOutput(content.output, in: view, boundaries: content.boundaries)
     }
 }

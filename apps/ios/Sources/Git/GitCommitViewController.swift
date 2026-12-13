@@ -679,7 +679,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             draft.newBranch
             ? pushPreview.map { String(localized: "Create \(visibleApprovalText($0.branch)) from \(name).") }
                 ?? String(localized: "Create a branch from \(name).")
-            : isDefault && pushPreview == nil ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
+            : isDefault ? String(localized: "This changes the local default branch \(name).") : String(localized: "Use \(name).")
         let summary = draft.message.isEmpty ? String(localized: "Generate a message with your configured model.") : visibleApprovalText(draft.message)
         let details = SettingsList.Section(nil, [.init(summary, detail: destination + " · " + target)])
         if needsReview {

@@ -215,10 +215,10 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
         if keepPosition { scheduleMatchCheck() }
     }
 
-    func replaceOutput(_ output: NSAttributedString, in host: UIView) {
+    func replaceOutput(_ output: NSAttributedString, in host: UIView, boundaries: [Int]? = nil) {
         let start = min(searchOffset, output.length)
         let keepPosition = searchBar?.followsResult != true
-        let next = OutputParts(output, text: self)
+        let next = OutputParts(output, text: self, boundaries: boundaries)
         var resume: Place?
         if parts != nil || next != nil {
             // A refresh can move a part boundary. Keep the absolute character.

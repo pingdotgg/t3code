@@ -433,6 +433,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             }
         }
         configure(diff)
+        if page == .workingTree { diff.workingPath = path }
         if let saved {
             diff.setBookmark(saved)
         } else if let branch, let workspace, page != .branch || baseRef != nil {
@@ -466,20 +467,6 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 }
 
 extension WorkspaceFiles {
-    @MainActor func observeWorkingFile(_ path: String, refresh: @escaping @MainActor () -> Void) -> Task<Void, Never> {
-        Task { [rpc, cwd] in
-            let input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
-            var previous: JSON?
-            do {
-                for try await version in try await rpc.stream("subscribeProjectFile", input) {
-                    guard !Task.isCancelled else { return }
-                    if let previous, previous != version { refresh() }
-                    previous = version
-                }
-            } catch { /* The Git subscription and pull to refresh are independent. */ }
-        }
-    }
-
     // Start the preview after the snapshot so a commit cannot slip between reading and subscribing.
     // Reconnect sends another snapshot, even if the line counts are unchanged.
     @MainActor func observeWorkingTree(in directory: String, refresh: @escaping @MainActor (Bool, String?) -> Void) -> Task<Void, Never> {
@@ -499,10 +486,8 @@ extension WorkspaceFiles {
                     previous = state
                     refresh(local["workingTree"]["stagedDigest"].string != nil, local["refName"].string)
                 }
-            } catch {
-                // Older hosts and restricted connections can still serve a one-shot preview.
-                if !Task.isCancelled { refresh(false, nil) }
-            }
+            } catch { /* A rejected subscription and a clean close both stop live updates. */ }
+            if !Task.isCancelled { refresh(false, nil) }
         }
     }
 }

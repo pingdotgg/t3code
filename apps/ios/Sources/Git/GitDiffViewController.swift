@@ -67,12 +67,17 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     var initialRow: ((GitPatch) -> Int?)?
     var workspace: WorkspaceFiles?
     var liveSource: (directory: String, staged: Bool)?
+    var workingPath: String?
     var isWorkingTree: Bool { liveSource?.staged == false }
     var openStaged: (() -> Void)?
     private var hasStagedChanges = false
     private(set) var liveBranch: String?
     private var subscription: Task<Void, Never>?
     private var fileWatch: Task<Void, Never>?
+    private var connection: Task<Void, Never>?
+    private var fileReady = false
+    private var receivedTree = false
+    private(set) var notLive = false
     private var needsRefresh = false
     private let load: @Sendable (Options) async throws -> [GitPatch]
     private let canIgnoreWhitespace: Bool
@@ -156,6 +161,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     deinit {
         subscription?.cancel()
         fileWatch?.cancel()
+        connection?.cancel()
         reviewTask?.cancel()
         task?.cancel()
         highlights?.cancel()
@@ -210,15 +216,52 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         guard let liveSource, subscription == nil else { return }
         guard let workspace else { fetch(); return }
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
+        liveBranch = nil
+        receivedTree = false
+        connection = Task { [weak self, rpc = workspace.rpc] in
+            for await status in await rpc.statusUpdates(connect: false) {
+                guard !Task.isCancelled else { return }
+                if status != .connected {
+                    self?.liveBranch = nil
+                    self?.receivedTree = false
+                    self?.fileReady = false
+                    self?.updateLiveStatus()
+                }
+            }
+        }
+        if !liveSource.staged, let path = workingPath {
+            fileWatch = Task { [weak self, rpc = workspace.rpc, cwd = workspace.cwd] in
+                let input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
+                do {
+                    for try await _ in try await rpc.stream("subscribeProjectFile", input) {
+                        guard !Task.isCancelled, let self else { return }
+                        fileReady = true
+                        // If Git arrived first, a same-size edit could predate this first file event.
+                        if receivedTree { changed() }
+                    }
+                } catch { /* Keep the Git subscription and allow a manual retry. */ }
+                guard !Task.isCancelled, let self else { return }
+                fileReady = false
+                updateLiveStatus()
+            }
+        }
         subscription = workspace.observeWorkingTree(in: liveSource.directory) { [weak self] staged, branch in
-            self?.liveBranch = branch
-            self?.hasStagedChanges = staged
-            self?.changed()
+            guard let self else { return }
+            receivedTree = true
+            liveBranch = branch
+            hasStagedChanges = staged
+            if branch == nil { updateLiveStatus() }
+            changed()
         }
-        // Editing a line twice can leave the Git summary unchanged.
-        if !liveSource.staged, let path = bookmark?.path {
-            fileWatch = workspace.observeWorkingFile(path) { [weak self] in self?.changed() }
-        }
+    }
+
+    private func updateLiveStatus() {
+        guard let liveSource, workspace != nil else { return }
+        let stopped = liveBranch == nil || (!liveSource.staged && !fileReady)
+        guard notLive != stopped else { return }
+        notLive = stopped
+        navigationItem.title = stopped ? String(localized: "Not live") + " · " + (title ?? "") : title
+        activeText?.updateTitle()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -234,6 +277,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         subscription = nil
         fileWatch?.cancel()
         fileWatch = nil
+        connection?.cancel()
+        connection = nil
+        fileReady = false
         needsRefresh = false
         if liveSource != nil, task != nil {
             task?.cancel()
@@ -275,7 +321,13 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         (navigationController as? ThreadTools)?.updateCloseButton()
     }
 
-    @objc func fetch() { loadPatch(automatic: false) }
+    @objc func fetch() {
+        if notLive, workspace != nil, liveSource != nil {
+            let reader = activeText
+            stopObserving(reader)
+            observe(reader)
+        } else { loadPatch(automatic: false) }
+    }
 
     private func loadPatch(automatic: Bool) {
         needsRefresh = false
@@ -293,11 +345,16 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             do {
                 // The nonisolated loader parses patches away from the main actor.
                 let files = try await load(filter)
+                let reader = self?.activeText
+                let content: GitTextReader.Content?
+                if let reader, files.count == 1, let file = files.first {
+                    content = await GitTextReader.prepare(file, replacing: reader.digest, font: reader.outputFont)
+                } else { content = nil }
                 guard let self, !Task.isCancelled else { return }
                 task = nil
                 tableView.refreshControl?.endRefreshing()
                 tableView.isUserInteractionEnabled = true
-                if automatic, scrolling {
+                if activeText !== reader || (automatic && scrolling) {
                     needsRefresh = true
                     return
                 }
@@ -358,8 +415,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 }
                 options.isEnabled = true
                 setDiffAction(options)
-                if let reader = activeText {
-                    reader.refresh(files, branchChanged: changedBranch)
+                updateLiveStatus()
+                if let reader {
+                    reader.refresh(files, branchChanged: changedBranch, content: content)
                 } else {
                     restoreText()
                     rememberDiff()
@@ -408,6 +466,11 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
     private func menuActions() -> [UIMenuElement] {
         var actions: [UIMenuElement] = []
+        if notLive {
+            actions.append(UIAction(title: String(localized: "Retry live updates"), image: UIImage(systemName: "arrow.clockwise")) {
+                [weak self] _ in self?.fetch()
+            })
+        }
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
             actions.append(action)
         }
@@ -544,7 +607,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     func textReader(_ text: Substring, lines: [GitPatch.Line]) -> GitTextReader {
         let reader = GitTextReader()
         reader.workspace = workspace
-        reader.display(text, lines: lines)
+        reader.display(GitTextReader.format(text, lines: lines, font: reader.outputFont))
         if let search = columns.search, !search.isHidden, search.searchQuery() != nil {
             reader.find.show(restoring: search.input)
         } else if let textSearch {
@@ -565,6 +628,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                           partial: Bool = false, find: Bool = false, excerpt: Bool = false,
                           restoring saved: GitDiffBookmark.Text? = nil) {
         let reader = textReader(text, lines: lines)
+        reader.partial = partial
         let warning = partial ? String(localized: "Partial diff") :
             (excerpt && liveSource != nil ? String(localized: "Not live") : nil)
         reader.title = [warning, revision, visibleApprovalText(title)].compactMap { $0 }.joined(separator: " · ")

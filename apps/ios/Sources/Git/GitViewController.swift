@@ -171,6 +171,8 @@ final class GitViewController: UITableViewController {
                     render()
                     openPendingWorkingTree()
                 }
+                guard !Task.isCancelled else { return }
+                throw RPCError(String(localized: "Git updates stopped."))
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 statusError = error.localizedDescription
@@ -405,7 +407,9 @@ final class GitViewController: UITableViewController {
         let staged = String(localized: "Staged changes")
         let singleStaged = files.count == 1 && files.first?["staging"] == "staged"
         if (files.count != 1 || singleStaged), !onlyStagedChanges {
-            summary.append(review(.workingTree, title, "t3-files", counts(tree)))
+            // Git's numstat omits untracked files until they enter the index.
+            let lines = counts(tree).map { String(localized: "Tracked lines") + "   " + $0 }
+            summary.append(review(.workingTree, title, "t3-files", lines))
         }
         if hasStagedChanges, !singleStaged, files.count != 1 || !onlyStagedChanges {
             summary.append(review(.staged, staged, "checkmark.square"))
