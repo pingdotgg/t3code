@@ -97,12 +97,19 @@ function holdRpc<Input>(method: string, end: Effect.Effect<never, Error>) {
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const received = Promise.withResolvers<void>();
   const calls: Input[] = [];
   const answer = answerRpc(method, (input: Input) => {
     calls.push(input);
+    received.resolve();
     return Effect.promise(() => held).pipe(Effect.andThen(end));
   });
-  return { calls, release, [Symbol.dispose]: () => answer[Symbol.dispose]() };
+  return {
+    calls,
+    received: received.promise,
+    release,
+    [Symbol.dispose]: () => answer[Symbol.dispose](),
+  };
 }
 
 // The socket is the only fake layer.
@@ -475,15 +482,16 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
   editor
     .element()
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Preview shot.png" })).toBeEnabled();
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  await launch.received;
   await userEvent.keyboard("next draft");
   await expect.element(editor).toHaveTextContent("next draft");
   launch.release();
 
   await expect.element(page.getByText("Message not sent")).toBeVisible();
   await expect.element(editor).toHaveTextContent("next draft");
+  expect(launch.calls).toHaveLength(1);
   // With no text there is nothing to copy.
   expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
 });
@@ -561,10 +569,11 @@ it.each(["new", "existing"] as const)(
     await expect.element(page.getByText(`Answer 0 for upload-wait-other-${kind}.`)).toBeVisible();
 
     compressed.resolve();
-    await vi.waitFor(() => {
-      if (kind === "new") {
-        expect(launch.calls).toHaveLength(1);
-      } else {
+    if (kind === "new") {
+      await launch.received;
+      expect(launch.calls).toHaveLength(1);
+    } else {
+      await vi.waitFor(() => {
         expect(dispatchedCommands()).toContainEqual(
           expect.objectContaining({
             type: "message.dispatch",
@@ -572,8 +581,8 @@ it.each(["new", "existing"] as const)(
             attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
           }),
         );
-      }
-    });
+      });
+    }
     launch.release();
   },
 );
