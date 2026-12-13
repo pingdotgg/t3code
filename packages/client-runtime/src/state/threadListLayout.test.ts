@@ -10,6 +10,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   partitionThreadList,
   resolveThreadSwipeButtons,
+  threadListRowsAreEqual,
 } from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
@@ -178,5 +179,50 @@ describe("buildThreadListItems", () => {
       "group:snoozed:group-b:true:true",
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
+  });
+
+  it("marks only the last pending item with showPendingEndDivider when anything follows it", () => {
+    const draft = { key: "draft-1" };
+    const layout = buildThreadListItems({
+      threads: [active!],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const withThreads = buildThreadListRowItems({
+      ...layout,
+      pendingTasks: [draft, { key: "queued-1" }],
+    });
+    expect(
+      withThreads.flatMap((row) =>
+        row.type === "list-pending"
+          ? [[row.showPendingDivider, row.showPendingEndDivider, row.showTrailingDivider]]
+          : [],
+      ),
+    ).toEqual([
+      [true, false, true],
+      [false, true, true],
+    ]);
+
+    const beforeShelf = buildThreadListRowItems({
+      items: [],
+      pendingTasks: [draft],
+      settledCount: 1,
+      settledShelfHeaderIndex: 0,
+      settledShelfExpanded: false,
+    });
+    const pendingOnly = buildThreadListRowItems({
+      items: [],
+      pendingTasks: [draft],
+    });
+    expect(beforeShelf[0]).toMatchObject({
+      showPendingEndDivider: true,
+      showTrailingDivider: false,
+    });
+    expect(pendingOnly[0]).toMatchObject({
+      showPendingEndDivider: false,
+      showTrailingDivider: false,
+    });
+    expect(threadListRowsAreEqual(beforeShelf[0]!, pendingOnly[0]!)).toBe(false);
   });
 });

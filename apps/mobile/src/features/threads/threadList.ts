@@ -386,6 +386,7 @@ export interface ThreadListPendingListItem {
   readonly key: string;
   readonly pendingTask: PendingNewTask;
   readonly showPendingDivider: boolean;
+  readonly showPendingEndDivider: boolean;
   readonly showTrailingDivider: boolean;
 }
 
@@ -476,6 +477,7 @@ export function threadListRowsAreEqual(
         previous.key === item.key &&
         previous.pendingTask === item.pendingTask &&
         previous.showPendingDivider === item.showPendingDivider &&
+        previous.showPendingEndDivider === item.showPendingEndDivider &&
         previous.showTrailingDivider === item.showTrailingDivider
       );
     case "list-project-folder":
@@ -605,6 +607,7 @@ export function buildThreadListRowItems(input: {
     key: `list-${pendingTask.key}`,
     pendingTask,
     showPendingDivider: index === 0,
+    showPendingEndDivider: false,
     showTrailingDivider: false,
   }));
   const workingCount = input.workingCount ?? 0;
@@ -677,6 +680,13 @@ export function buildThreadListRowItems(input: {
     const next = result[index + 1];
     const showTrailingDivider =
       next?.type === "list-thread" || (next?.type === "list-pending" && !next.showPendingDivider);
+    if (entry.type === "list-pending") {
+      const showPendingEndDivider = next !== undefined && next.type !== "list-pending";
+      return showTrailingDivider === entry.showTrailingDivider &&
+        showPendingEndDivider === entry.showPendingEndDivider
+        ? entry
+        : { ...entry, showTrailingDivider, showPendingEndDivider };
+    }
     return showTrailingDivider === entry.showTrailingDivider
       ? entry
       : { ...entry, showTrailingDivider };

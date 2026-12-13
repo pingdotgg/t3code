@@ -458,6 +458,17 @@ const ThreadListSectionDivider = memo(function ThreadListSectionDivider(props: {
   return <ThreadListSection {...props} />;
 });
 
+function ThreadListSectionEndDivider(props: { readonly pane?: "screen" | "sidebar" }) {
+  const sidebarPane = props.pane === "sidebar";
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      className={cn("my-1.5 h-px", sidebarPane ? "mx-3 bg-drawer-border" : "mx-5 bg-border")}
+    />
+  );
+}
+
 type ThreadListShelfHeaderProps = {
   readonly count: number;
   readonly disabled?: boolean;
@@ -1059,6 +1070,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
   readonly showPendingDivider: boolean;
+  readonly showPendingEndDivider: boolean;
   readonly showTrailingDivider?: boolean;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onDeletePendingTask: (pendingTask: PendingNewTask) => void;
@@ -1262,7 +1274,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
               ) : (
                 <View>
                   <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
-                  {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+                  {THREAD_LIST_ROW_DIVIDERS &&
+                  props.showTrailingDivider !== false &&
+                  !props.showPendingEndDivider ? (
                     <View className="ml-5 h-px bg-border-subtle" />
                   ) : null}
                 </View>
@@ -1271,6 +1285,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
           </Menu>
         )}
       </ThreadSwipeable>
+      {props.showPendingEndDivider ? <ThreadListSectionEndDivider pane={props.pane} /> : null}
     </>
   );
 });

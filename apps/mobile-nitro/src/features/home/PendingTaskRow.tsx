@@ -106,6 +106,22 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
   );
 }
 
+function UnsentEndDivider(props: { readonly sidebarPane: boolean }) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        height: 1,
+        marginTop: 6,
+        marginBottom: 6,
+        marginLeft: 20,
+        marginRight: 20,
+      }}
+      style={{ background: props.sidebarPane ? theme.drawerBorder : theme.border }}
+    />
+  );
+}
+
 /**
  * apps/mobile's ThreadListPendingRow: a new thread still in the outbox, which sends when its
  * environment reconnects, or one the server refused, which waits for Retry or Delete.
@@ -113,6 +129,7 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
 export function PendingTaskRow(props: {
   readonly task: PendingTask;
   readonly showDivider: boolean;
+  readonly showEndDivider: boolean;
   readonly environmentLabel: string | null;
   readonly machine: EnvironmentMachineKind | undefined;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
@@ -265,6 +282,7 @@ export function PendingTaskRow(props: {
           {row}
         </ContextMenu>
       </SwipeActions>
+      {props.showEndDivider ? <UnsentEndDivider sidebarPane={sidebarPane} /> : null}
     </View>
   );
 }
