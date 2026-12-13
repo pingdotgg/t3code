@@ -2610,6 +2610,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.deepStrictEqual(rootMetadata.files, rootSource.files);
         assert.isTrue(rootMetadata.patchesDeferred);
         assert.isEmpty(rootMetadata.diff);
+        const blob = yield* git(upstream, ["rev-parse", "HEAD:README.md"]);
+        for (const commitSha of [blob, "0".repeat(40)]) {
+          const error = yield* driver
+            .getReviewDiffPreview({ cwd: upstream, commitSha })
+            .pipe(Effect.flip);
+          assert.include(error.detail, "no longer available");
+        }
 
         yield* writeTextFile(upstream, "README.md", "# boundary\n");
         yield* git(upstream, ["commit", "-am", "boundary"]);
@@ -10193,6 +10200,110 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       yield* writeTextFile(cwd, "notes.txt", "one\ntwo\n");
       const status = yield* read;
       assert.strictEqual(listings, 3);
+      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
+    }),
+  );
+
+  const failTotalsThenRemoveFolder = Effect.fn("failTotalsThenRemoveFolder")(function* (
+    refreshWithTotals: boolean,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* makeTmpDir("git-untracked-totals-return-");
+    yield* initRepoWithCommit(cwd);
+    const many = path.join(cwd, "many");
+    yield* fs.makeDirectory(many);
+    yield* Effect.forEach(
+      Array.from({ length: 5_001 }, (_, index) => index),
+      (index) => fs.writeFileString(path.join(many, `file-${index}`), ""),
+      { concurrency: 64, discard: true },
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(Effect.provide(layerServerConfig));
+    const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+    assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
+
+    yield* fs.remove(many, { recursive: true });
+    yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: refreshWithTotals });
+
+    yield* fs.makeDirectory(many);
+    yield* writeTextFile(cwd, "many/notes.txt", "one\ntwo\n");
+    return (yield* read).branchChanges;
+  });
+
+  it.effect("count a folder that returns after a status refresh without totals", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* failTotalsThenRemoveFolder(false), {
+        baseRef: null,
+        insertions: 2,
+        deletions: 0,
+      });
+    }),
+  );
+
+  it.effect("count a folder that returns after a status refresh with totals", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* failTotalsThenRemoveFolder(true), {
+        baseRef: null,
+        insertions: 2,
+        deletions: 0,
+      });
+    }),
+  );
+
+  it.effect("count a folder that returns while an older listing was still finishing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir("git-untracked-totals-late-");
+      yield* initRepoWithCommit(cwd);
+      const many = path.join(cwd, "many");
+      yield* fs.makeDirectory(many);
+      yield* Effect.forEach(
+        Array.from({ length: 5_001 }, (_, index) => index),
+        (index) => fs.writeFileString(path.join(many, `file-${index}`), ""),
+        { concurrency: 64, discard: true },
+      );
+
+      let listings = 0;
+      const listingStarted = yield* Deferred.make<void>();
+      const releaseListing = yield* Deferred.make<void>();
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const handle = yield* delegate.spawn(command);
+          if (
+            !ChildProcess.isStandardCommand(command) ||
+            !command.args.includes("ls-files") ||
+            !command.args.includes("--others")
+          )
+            return handle;
+          listings++;
+          if (listings > 1) return handle;
+          yield* Deferred.succeed(listingStarted, undefined);
+          return ChildProcessSpawner.makeHandle({
+            ...handle,
+            exitCode: handle.exitCode.pipe(Effect.tap(() => Deferred.await(releaseListing))),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provide(layerServerConfig),
+      );
+      const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+      const first = yield* read.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(listingStarted);
+      yield* fs.remove(many, { recursive: true });
+      const refreshed = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
+      assert.strictEqual(refreshed.hasWorkingTreeChanges, false);
+      yield* Deferred.succeed(releaseListing, undefined);
+      assert.strictEqual((yield* Fiber.join(first)).branchChanges, undefined);
+
+      yield* fs.makeDirectory(many);
+      yield* writeTextFile(cwd, "many/notes.txt", "one\ntwo\n");
+      const status = yield* read;
+      assert.strictEqual(listings, 2, "the returning folder is listed again");
       assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
     }),
   );
