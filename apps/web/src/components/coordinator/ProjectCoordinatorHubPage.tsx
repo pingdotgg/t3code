@@ -62,6 +62,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import type { ChildPendingThreadSource } from "../chat/ChildThreadUserInputs";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
@@ -305,6 +306,27 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       params: buildThreadRouteParams(threadRef),
     });
   };
+
+  const handleInspectBubbledThread = (threadRef: ScopedThreadRef) => {
+    if (projectGroup) {
+      useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
+    }
+    setRightPaneMode({ kind: "thread", workerRef: threadRef });
+  };
+
+  const extraBubbledThreads: ReadonlyArray<ChildPendingThreadSource> = projectThreads
+    .filter((thread) => {
+      if (thread.deletedAt !== null || thread.archivedAt !== null) return false;
+      if (!thread.hasPendingApprovals && !thread.hasPendingUserInput) return false;
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      return coordinatorKey === null || scopedThreadKey(ref) !== coordinatorKey;
+    })
+    .map((thread) => ({
+      thread: scopeThreadRef(thread.environmentId, thread.id),
+      title: thread.title,
+      hasPendingApprovals: thread.hasPendingApprovals,
+      hasPendingUserInput: thread.hasPendingUserInput,
+    }));
 
   const handleCreateCoordinatorThread = async () => {
     if (!projectGroup || !primaryProject || creatingCoordinator || !canCreate) return;
@@ -732,10 +754,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 </div>
               </div>
             ) : null}
-            <div
-              data-side-chat-pane={coordinatorRef.threadId}
-              className="flex min-h-0 flex-1 flex-col overflow-hidden"
-            >
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <ChatView
                 key={scopedThreadKey(coordinatorRef)}
                 environmentId={coordinatorRef.environmentId}
@@ -744,6 +763,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 embedded={hubParentPanel}
                 embeddedPanelSheet
                 workerBoardVisible={boardOpen && boardFits && rightPaneMode.kind === "board"}
+                extraBubbledThreads={extraBubbledThreads}
+                onInspectChildThread={handleInspectBubbledThread}
                 embeddedUsage={{ handle: usageHandle, workers: workerModels }}
               />
             </div>

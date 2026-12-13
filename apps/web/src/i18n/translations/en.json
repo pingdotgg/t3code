@@ -23242,5 +23242,17 @@
   ],
   "95b3fdbe842f2f92": "2. Run the read-only hook installer in PowerShell:",
   "64892f205a93d014": "Recent project threads",
-  "7aa2645d72fb454b": "Attach"
+  "7aa2645d72fb454b": "Attach",
+  "8cf2339513f6ca29": "View thread",
+  "da5c18215568f19e": ["Question from ", ["title"]],
+  "6c5790a9180ca153": "Or type a custom answer…",
+  "f47001bad96171a8": [
+    "Question from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cc9d52e2bd44d24c": "Provider process is gone. Open the worker thread to continue.",
+  "300e9670d16701f5": "Submit answer"
 }

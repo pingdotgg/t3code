@@ -2,6 +2,7 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { ChildThreadUserInputs, type ChildPendingThreadSource } from "./chat/ChildThreadUserInputs";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -512,6 +513,8 @@ type ChatViewProps =
       embedded?: SideChatParentPanel;
       embeddedPanelSheet?: boolean;
       workerBoardVisible?: boolean;
+      extraBubbledThreads?: ReadonlyArray<ChildPendingThreadSource>;
+      onInspectChildThread?: (threadRef: ScopedThreadRef) => void;
       embeddedUsage?: {
         readonly handle: ReturnType<typeof PopoverCreateHandle>;
         readonly workers: ReadonlyMap<string, string | null>;
@@ -658,6 +661,8 @@ export default function ChatView(props: ChatViewProps) {
   } = props;
   const embedded = parentPanel !== undefined;
   const embeddedPanelSheet = embedded && props.embeddedPanelSheet === true;
+  const extraBubbledThreads = routeKind === "server" ? props.extraBubbledThreads : undefined;
+  const onInspectChildThread = routeKind === "server" ? props.onInspectChildThread : undefined;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -4371,7 +4376,16 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
-                    <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <ChildThreadApprovals
+                      threadRef={activeThreadRef}
+                      extraPendingThreads={extraBubbledThreads}
+                      onInspectThread={onInspectChildThread}
+                    />
+                    <ChildThreadUserInputs
+                      threadRef={activeThreadRef}
+                      extraPendingThreads={extraBubbledThreads}
+                      onInspectThread={onInspectChildThread}
+                    />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

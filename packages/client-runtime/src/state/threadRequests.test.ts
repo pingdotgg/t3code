@@ -20,6 +20,7 @@ import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixture
 import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
+  createChildThreadUserInputsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
   approvalTextParts,
@@ -469,6 +470,71 @@ it("loads only child approvals and retains their destination across environments
       .map((child) => ({ ...child, hasPendingApprovals: false, hasPendingUserInput: true })),
   );
   expect(registry.get(approvalsAtom(parent))).toEqual([]);
+  expect(readDetails).not.toHaveBeenCalled();
+  unmount();
+  registry.dispose();
+});
+
+it("loads only child user input option cards and retains their destination across environments", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const parent = { environmentId: local, threadId: ThreadId.make("parent") };
+  const childId = ThreadId.make("child");
+  const children = Atom.make(
+    [local, remote].map((environmentId) => ({
+      ...presentThreadShell(environmentId, v2ThreadShell),
+      id: childId,
+      title: environmentId,
+      hasPendingUserInput: true,
+    })),
+  );
+  const details = Atom.family((key: string) =>
+    Atom.make<PendingThreadRequests | null>({
+      approvals: [],
+      userInputs: [
+        {
+          requestId: RuntimeRequestId.make(key),
+          createdAt: "2026-10-19T00:00:00Z",
+          questions: [
+            {
+              id: "q1",
+              header: "Direction",
+              question: "Which approach?",
+              multiSelect: false,
+              options: [{ label: "Option A", description: "Fast" }],
+            },
+          ],
+          responseCapability: "live",
+          dismissible: false,
+        },
+      ],
+    }),
+  );
+  const readDetails = vi.fn((ref: ScopedThreadRef) => details(threadKey(ref)));
+  const userInputsAtom = createChildThreadUserInputsAtom({
+    childThreadInputsAtom: () => children,
+    pendingRequestsAtom: readDetails,
+  });
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(userInputsAtom(parent));
+  const pending = registry.get(userInputsAtom(parent));
+  expect(pending.map((entry) => entry.thread)).toEqual(
+    [local, remote].map((environmentId) => ({ environmentId, threadId: childId })),
+  );
+  expect(pending.map((entry) => entry.title)).toEqual(["local", "remote"]);
+  registry.set(details(threadKey({ environmentId: remote, threadId: childId })), {
+    approvals: [],
+    userInputs: [],
+  });
+  expect(registry.get(userInputsAtom(parent))).toEqual([pending[0]]);
+  readDetails.mockClear();
+  registry.set(
+    children,
+    registry
+      .get(children)
+      .map((child) => ({ ...child, hasPendingApprovals: true, hasPendingUserInput: false })),
+  );
+  expect(registry.get(userInputsAtom(parent))).toEqual([]);
   expect(readDetails).not.toHaveBeenCalled();
   unmount();
   registry.dispose();
