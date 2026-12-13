@@ -301,6 +301,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         store.threadPanelVisibilityByThreadKey,
         activeThreadRef,
         "inline",
+        store.threadPanelInlineOpenByDefault,
       );
       if (!open) requestWorkspaceFocus({ area: "details" }, view.document);
       else if (view.document.activeElement?.closest('[data-workspace-area="details"]'))

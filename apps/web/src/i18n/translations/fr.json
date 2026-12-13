@@ -23555,5 +23555,10 @@
   "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
   "454bb336dd9f898e": "Retour",
   "0cba1f5dd57f69fe": "J’ai compris",
-  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez."
+  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
+  "dab9aea4c2b8b0af": "Réinitialiser l’affichage des détails du fil à la valeur par défaut",
+  "9b6cf113432ce154": "Afficher les détails du fil",
+  "3235c53959bacf7d": "fil détails carte panneau masquer masqué défaut nouveaux fils espace",
+  "58b7b16215c6e911": "Affiche la carte des détails du fil dans les fils où vous ne l’avez pas basculée. Le bouton d’en-tête permet toujours de la basculer dans n’importe quel fil.",
+  "6599b1e09cad2bc5": "Afficher les détails du fil par défaut"
 }

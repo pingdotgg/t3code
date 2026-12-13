@@ -153,7 +153,12 @@ export function ChatCanvas({
   const detailsCardInlineOpen = useRightPanelStore((state) =>
     threadRef === null
       ? false
-      : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
+      : selectThreadPanelOpen(
+          state.threadPanelVisibilityByThreadKey,
+          threadRef,
+          "inline",
+          state.threadPanelInlineOpenByDefault,
+        ),
   );
   const model = resolveChatCanvasModel({
     measurements,

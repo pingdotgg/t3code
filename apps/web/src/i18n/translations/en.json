@@ -23147,5 +23147,10 @@
   "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
   "454bb336dd9f898e": "Go back",
   "0cba1f5dd57f69fe": "I understand",
-  "7fb7ec3e37bcad13": "Couldn't save. Try again."
+  "7fb7ec3e37bcad13": "Couldn't save. Try again.",
+  "dab9aea4c2b8b0af": "Reset show thread details to default",
+  "9b6cf113432ce154": "Show thread details",
+  "3235c53959bacf7d": "thread details card panel hide hidden default new threads space",
+  "58b7b16215c6e911": "Show the thread details card in threads where you haven't toggled it. The header button still toggles it in any thread.",
+  "6599b1e09cad2bc5": "Show thread details by default"
 }
