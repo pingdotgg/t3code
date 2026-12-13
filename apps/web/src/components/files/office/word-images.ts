@@ -23,8 +23,18 @@ type Decoded = {
   image: Promise<CanvasImageSource | null>;
   /** The decoded image once it is one; the shared placeholder is never closed. */
   bitmap: ImageBitmap | undefined;
-  /** An SVG picture, which the window rasterizes into `bitmap` (sized) or `intrinsic` (tiled); `failed` once it could not. */
-  vector: { readonly blob: Blob; failed: boolean; intrinsic: ImageBitmap | undefined } | undefined;
+  /**
+   * An SVG picture, which the window rasterizes into `bitmap` (sized) or `intrinsic` (tiled); `failed` and
+   * `intrinsicFailed` once that variant could not be rasterized and has no bitmap to fall back on.
+   */
+  vector:
+    | {
+        readonly blob: Blob;
+        failed: boolean;
+        intrinsic: ImageBitmap | undefined;
+        intrinsicFailed: boolean;
+      }
+    | undefined;
 };
 
 /**
@@ -50,7 +60,12 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
 
     return blob.then((decoded) => {
       if (decoded.type === "image/svg+xml") {
-        entry.vector = { blob: decoded, failed: false, intrinsic: undefined };
+        entry.vector = {
+          blob: decoded,
+          failed: false,
+          intrinsic: undefined,
+          intrinsicFailed: false,
+        };
 
         return null;
       }
@@ -80,8 +95,9 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
         drawn.add(key);
 
         const bitmap = intrinsic ? cached.vector.intrinsic : cached.bitmap;
+        const failed = intrinsic ? cached.vector.intrinsicFailed : cached.vector.failed;
 
-        return Promise.resolve(bitmap ?? (cached.vector.failed ? placeholder : null));
+        return Promise.resolve(bitmap ?? (failed ? placeholder : null));
       }
 
       return cached.image;
@@ -114,14 +130,15 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
         const entry = cache.get(source);
         const size = sizes.get(source);
 
-        if (!entry?.vector || entry.vector.failed) return [];
+        if (!entry?.vector) return [];
 
         if (intrinsic)
-          return entry.vector.intrinsic
+          return entry.vector.intrinsic || entry.vector.intrinsicFailed
             ? []
             : [{ asset: key, blob: entry.vector.blob, size: undefined }];
 
-        if (entry.bitmap && (!size || covers(entry.bitmap, size))) return [];
+        if (entry.vector.failed || (entry.bitmap && (!size || covers(entry.bitmap, size))))
+          return [];
 
         return [{ asset: source, blob: entry.vector.blob, size }];
       });
@@ -143,7 +160,8 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
         }
 
         if (!bitmap) {
-          entry.vector.failed = true;
+          if (intrinsic) entry.vector.intrinsicFailed = true;
+          else entry.vector.failed = !entry.bitmap;
           continue;
         }
 

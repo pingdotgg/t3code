@@ -69,7 +69,7 @@ describe("createBitmapImageResolver", () => {
     );
     const page = withIntrinsicTiles(
       makePage([
-        { kind: "image", relId: "media:0", x: 0, y: 0, w: 480, h: 480 },
+        { kind: "image", relId: "media:0", x: 0, y: 0, w: 240, h: 240 },
         {
           kind: "shape",
           x: 0,
@@ -85,7 +85,7 @@ describe("createBitmapImageResolver", () => {
     const tileSource = tile?.kind === "shape" ? tile.fillPaint?.pictureSrc : undefined;
     const sizes = pictureSizes(page, 1);
 
-    expect(sizes.get("media:0")).toEqual({ width: 480, height: 480 });
+    expect(sizes.get("media:0")).toEqual({ width: 240, height: 240 });
     expect(image?.kind === "image" && image.relId).toBe("media:0");
     expect(tileSource).toBeDefined();
     expect(tileSource).not.toBe("media:0");
@@ -95,11 +95,11 @@ describe("createBitmapImageResolver", () => {
 
     const requests = resolver.vectors(sizes);
     expect(requests.map((request) => request.size)).toEqual([
-      { width: 480, height: 480 },
+      { width: 240, height: 240 },
       undefined,
     ]);
 
-    const sized = { width: 480, height: 480, close: vi.fn() } as unknown as ImageBitmap;
+    const sized = { width: 240, height: 240, close: vi.fn() } as unknown as ImageBitmap;
     const intrinsic = { width: 24, height: 24, close: vi.fn() } as unknown as ImageBitmap;
     resolver.provide([
       { asset: requests[0]!.asset, bitmap: sized },
@@ -109,5 +109,18 @@ describe("createBitmapImageResolver", () => {
     expect(await resolver.resolve("media:0")).toBe(sized);
     expect(await resolver.resolve(tileSource!)).toBe(intrinsic);
     expect(resolver.vectors(sizes)).toEqual([]);
+
+    // A failed larger size keeps the smaller bitmap and leaves the picture eligible for a later size.
+    const zoomed = new Map([["media:0", { width: 960, height: 960 }]]);
+    await resolver.resolve("media:0");
+    const [failing] = resolver.vectors(zoomed);
+    expect(failing?.size).toEqual({ width: 960, height: 960 });
+    resolver.provide([{ asset: failing!.asset, bitmap: undefined }]);
+
+    expect(await resolver.resolve("media:0")).toBe(sized);
+    const settled = new Map([["media:0", { width: 480, height: 480 }]]);
+    expect(resolver.vectors(settled).map((request) => request.size)).toEqual([
+      { width: 480, height: 480 },
+    ]);
   });
 });
