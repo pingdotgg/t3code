@@ -593,8 +593,12 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   readonly rank: number;
   readonly key: string;
 } {
-  const separator = window.label.indexOf(" · ");
-  const labelGroup = separator > 0 ? window.label.slice(0, separator).trim().toLowerCase() : null;
+  // Older servers separate the family with a dot. The primary family now omits its name.
+  const label = window.label.toLowerCase();
+  const labelGroup =
+    label === "session" || label === "weekly"
+      ? "gemini"
+      : (label.match(/^(.+?)(?: · .+| session| weekly)$/)?.[1]?.replace(/ models$/, "") ?? null);
   const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
   const key =
     (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase();
