@@ -674,12 +674,32 @@ describe("AcpRegistrySupport", () => {
       }
       // A running server never prunes: open terminals keep old versions on their PATH.
       expect(yield* fileSystem.exists(`${cacheDir}/tools/example-agent/1.2.3`)).toBe(true);
+      // Another instance of the agent runs 1.2.4 through a saved executable override.
+      yield* (yield* TestProviderHost.TestProviderHostSettings).set({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("pinned-override")]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            displayName: "Pinned override",
+            enabled: true,
+            config: {
+              agentId: "example-agent",
+              commandPath: `${cacheDir}/tools/example-agent/1.2.4/linux-x86_64/bin/example-agent`,
+            },
+          },
+        },
+      });
       // A later server start, with no session running any version.
       const restarted = yield* AcpRegistrySupport.makeAcpRegistryCatalog(options);
       const resolved = yield* restarted.resolve(settings(), "/workspace", {});
 
       expect(resolved.spawn.command).toContain("/tools/example-agent/1.2.5/");
       expect(yield* fileSystem.exists(`${cacheDir}/tools/example-agent/1.2.3`)).toBe(false);
+      expect(
+        yield* fileSystem.exists(
+          `${cacheDir}/tools/example-agent/1.2.4/linux-x86_64/bin/example-agent`,
+        ),
+      ).toBe(true);
     }).pipe(
       Effect.scoped,
       Effect.provide(

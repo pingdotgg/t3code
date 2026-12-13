@@ -566,6 +566,8 @@ export const layerFromHost = Layer.merge(
         toolsDir: path.join(paths.baseDir, "tools"),
         // Beside the built-in driver's runtime temp, short for Windows' 260-character path limit.
         runtimeTempDir: path.join(paths.stateDir, "antigravity-tmp", "acp-registry"),
+        // A dev server's stateDir is <baseDir>/dev, beside the live install sharing these tools.
+        pruneSupersededVersions: paths.stateDir === path.join(paths.baseDir, "userdata"),
       });
     }),
   ),
@@ -578,6 +580,8 @@ export interface AcpRegistryCatalogOptions {
   /** Owns the temp files of agents whose unpacker cannot clean up after a kill. */
   readonly runtimeTempDir?: string;
   readonly registryUrl?: string;
+  /** Off for a server that shares toolsDir with another server's live agents and terminals. */
+  readonly pruneSupersededVersions?: boolean;
 }
 
 // Unpacks about 140 MB into TEMP on every launch and cannot remove it when the process is killed.
@@ -1729,12 +1733,30 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   // Runs only while the catalog is built: agent processes and terminals whose PATH names an
   // install all belong to a running server, so none uses an old version yet.
-  // Keeps the newest finished install and the cached index's version; skips non-registry tools.
+  // Keeps the newest finished install, the cached index's version and any version holding a
+  // saved executable path; skips non-registry tools.
   const pruneSupersededBinaryVersions = Effect.fn(
     "AcpRegistryCatalog.pruneSupersededBinaryVersions",
   )(function* () {
     const cached = yield* readCachedRegistry;
     if (Option.isNone(cached)) return;
+    const settings = yield* hostSettings.get.pipe(Effect.option);
+    if (Option.isNone(settings)) return;
+    const configuredExecutables = Object.values(settings.value.providerInstances).flatMap(
+      (instance) => {
+        const config = instance.config as Record<string, unknown> | null;
+        const commandPath =
+          typeof config?.commandPath === "string" ? config.commandPath.trim() : "";
+        return path.isAbsolute(commandPath) ? [path.resolve(commandPath)] : [];
+      },
+    );
+    const holdsConfiguredExecutable = (versionRoot: string) =>
+      configuredExecutables.some((executable) => {
+        // Windows paths compare case-insensitively.
+        const fold = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
+        const relative = path.relative(fold(versionRoot), fold(executable));
+        return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+      });
     for (const agent of cached.value.agents) {
       const agentRoot = path.join(installsDirectory, agent.id);
       const versions = (yield* fileSystem
@@ -1757,6 +1779,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           continue;
         }
         if (version === encodeURIComponent(agent.version)) continue;
+        if (holdsConfiguredExecutable(versionRoot)) continue;
         yield* removeBinaryVersion(versionRoot).pipe(
           Effect.catch(() =>
             Effect.logWarning(
@@ -2464,7 +2487,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         }),
       );
 
-  yield* pruneSupersededBinaryVersions();
+  if (input.pruneSupersededVersions !== false) yield* pruneSupersededBinaryVersions();
 
   return AcpRegistryCatalog.of({
     search,
