@@ -717,15 +717,19 @@ it.effect.each([
     change: ({ git }: CaptureIndexChange) => git(["config", "core.autocrlf", "true"]),
   },
   {
-    name: "its clean filter changed in the global config",
+    name: "its clean filter changed in a global config that kept its size and timestamp",
     reuses: false,
-    setup: ({ write, path, cwd }: CaptureIndexChange) =>
+    setup: ({ write, fs, path, cwd }: CaptureIndexChange) =>
       write(".git/info/attributes", "*.txt filter=upper\n").pipe(
-        Effect.andThen(write(".git/team.gitconfig", upperFilter("cat"))),
+        Effect.andThen(write(".git/team.gitconfig", upperFilter("tr A-Z a-z"))),
+        Effect.andThen(fs.utimes(path.join(cwd, ".git/team.gitconfig"), 946_684_800, 946_684_800)),
         Effect.andThen(useGlobalConfig(path.join(cwd, ".git/team.gitconfig"))),
       ),
-    change: ({ write }: CaptureIndexChange) =>
-      write(".git/team.gitconfig", upperFilter("tr a-z A-Z")),
+    // Written in place and dated back, as a sync that preserves timestamps leaves it.
+    change: ({ write, fs, path, cwd }: CaptureIndexChange) =>
+      write(".git/team.gitconfig", upperFilter("tr a-z A-Z")).pipe(
+        Effect.andThen(fs.utimes(path.join(cwd, ".git/team.gitconfig"), 946_684_800, 946_684_800)),
+      ),
   },
   {
     name: "its clean filter changed in a relative global config, captured from a subfolder",
@@ -925,6 +929,28 @@ it.effect.each(["sha1"] as const)(
       assert.deepEqual(yield* fs.readFile(path.join(cwd, ".git/index")), originalIndex);
       yield* git(["fsck", "--full"]);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+// On the real clock: a config file written moments ago is not settled enough to vouch for.
+it.live("a capture reads the config again while a config file has only just changed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    let configReads = 0;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("--get-regexp")) configReads++;
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capture-config-" });
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.strictEqual(configReads, 2);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("a linked worktree reuses its index scan across clean-head probes", () =>

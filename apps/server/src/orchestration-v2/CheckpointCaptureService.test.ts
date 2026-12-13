@@ -23,6 +23,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
+import { ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -40,6 +42,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+
+// Git reads the server's own environment, so a test that needs its own sets and restores it.
+const serverEnv = process.env;
 
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {
@@ -1374,6 +1379,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly ids: IdAllocator.IdAllocatorV2["Service"];
       readonly diffs: CheckpointDiffQuery.CheckpointDiffQuery["Service"];
       /** The git commands run since the last call, each as its subcommand and arguments. */
+      /** Points Git at an empty global and system config, so the developer's own is not read. */
+      readonly useOwnGitConfig: Effect.Effect<void>;
       readonly takeGitCommands: Effect.Effect<ReadonlyArray<ReadonlyArray<string>>>;
     }) => Effect.Effect<A, E, R>,
   ) =>
@@ -1389,6 +1396,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
       const layerNode = NodeServices.layer;
       let gitCommands: Array<ReadonlyArray<string>> = [];
+      let ownGitConfig: string | undefined;
       const layerVcsProcess = Layer.effect(
         VcsProcess.VcsProcess,
         Effect.map(VcsProcess.VcsProcess, (inner) =>
@@ -1396,7 +1404,16 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             run: (input) =>
               Effect.suspend(() => {
                 gitCommands.push(input.args);
-                return inner.run(input);
+                // Git before 2.42 cannot name its config files; the test's own are known.
+                return ownGitConfig !== undefined && input.args[0] === "var"
+                  ? Effect.succeed({
+                      exitCode: ChildProcessSpawner.ExitCode(0),
+                      stdout: `${ownGitConfig}\n`,
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    })
+                  : inner.run(input);
               }),
           }),
         ),
@@ -1667,6 +1684,30 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           threadId: repositoryThreadId,
           ids: yield* IdAllocator.IdAllocatorV2,
           diffs: yield* CheckpointDiffQuery.CheckpointDiffQuery,
+          useOwnGitConfig: Effect.gen(function* () {
+            const file = path.join(
+              yield* fileSystem.makeTempDirectoryScoped({ prefix: `${name}-config-` }),
+              "gitconfig",
+            );
+            yield* fileSystem.writeFileString(file, "");
+            const names = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] as const;
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const previous = names.map((key) => serverEnv[key]);
+                for (const key of names) serverEnv[key] = file;
+                ownGitConfig = file;
+                return previous;
+              }),
+              (previous) =>
+                Effect.sync(() => {
+                  ownGitConfig = undefined;
+                  names.forEach((key, index) => {
+                    if (previous[index] === undefined) delete serverEnv[key];
+                    else serverEnv[key] = previous[index];
+                  });
+                }),
+            );
+          }).pipe(Effect.orDie, Effect.provideService(Scope.Scope, yield* Effect.scope)),
           takeGitCommands: Effect.sync(() => {
             const taken = gitCommands;
             gitCommands = [];
@@ -1680,6 +1721,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
     withTrackedRepositories("capture-git-commands", (thread) =>
       Effect.gen(function* () {
         const { root } = thread;
+        // An include in the developer's config would keep the config read from being reused.
+        yield* thread.useOwnGitConfig;
         yield* thread.initRepository(root);
         yield* thread.turn(1, thread.write(`${root}/README.md`, "# one\n"));
         // Counted from after the turn's edits, so only the capture itself.

@@ -1,4 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's FileSystem reports no ctime.
 import * as NodeBuffer from "node:buffer";
+import * as NodeFSP from "node:fs/promises";
 
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
@@ -1380,6 +1382,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     });
 
   const CAPTURE_CONFIG_REUSE_MS = 60_000;
+  // A file changed this recently can change again within its timestamp's resolution.
+  const CAPTURE_CONFIG_SETTLED_MS = 2_000;
   const CAPTURE_CONFIG_REUSE_CAPACITY = 256;
   const captureConfigs = new Map<
     string,
@@ -1419,6 +1423,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return globalConfigFiles.files;
   });
 
+  // ctime moves on every write, also one whose mtime was put back; a tool cannot set it. Null
+  // when the file cannot be told apart from a changed one: no ctime, or a stat that failed.
+  const configFileStamp = (file: string) =>
+    Effect.promise(() =>
+      NodeFSP.stat(file, { bigint: true }).then(
+        (info) =>
+          info.ctimeNs > 0n
+            ? {
+                signature: `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`,
+                changedAt: Number(info.ctimeNs / 1_000_000n),
+              }
+            : null,
+        (cause: NodeJS.ErrnoException) =>
+          cause.code === "ENOENT" ? { signature: "-", changedAt: -Infinity } : null,
+      ),
+    );
+
   /**
    * The capture config, read again only once a file it comes from changed. Consecutive captures of
    * a folder otherwise run the same command every turn. Config Git reads from files not watched
@@ -1431,11 +1452,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
     if (files === null) return yield* readCaptureConfig(cwd);
     // Stat before the read: a file rewritten in between is then read again next time.
-    const sources = `${environment}\0${(yield* Effect.forEach(
+    const stamps = yield* Effect.forEach(
       [path.join(gitCommonDir, "config"), ...files],
-      (file) => CheckpointCaptureIndex.statSignature(fileSystem, file),
+      configFileStamp,
       { concurrency: "unbounded" },
-    )).join("\0")}`;
+    );
+    const sources = `${environment}\0${stamps.map((stamp) => stamp?.signature).join("\0")}`;
     const now = yield* Clock.currentTimeMillis;
     const kept = captureConfigs.get(gitCommonDir);
     if (kept !== undefined && kept.sources === sources && kept.expiresAt > now) return kept.result;
@@ -1443,6 +1465,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const result = yield* readCaptureConfig(cwd);
     if (
       result.exitCode > 1 ||
+      // Either side of now: a network mount keeps its own clock.
+      stamps.some(
+        (stamp) => stamp === null || Math.abs(now - stamp.changedAt) < CAPTURE_CONFIG_SETTLED_MS,
+      ) ||
       /(?:^|\0)(?:include\.|includeif\.|extensions\.worktreeconfig)/.test(result.stdout)
     ) {
       return result;

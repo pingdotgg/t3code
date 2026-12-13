@@ -95,7 +95,7 @@ export const gitBool = (value: string | null) => {
   return integer !== null && /[1-9a-f]/i.test(integer[1] ?? integer[2]!);
 };
 
-export const statSignature = (fileSystem: FileSystem.FileSystem, file: string) =>
+const statSignature = (fileSystem: FileSystem.FileSystem, file: string) =>
   fileSystem.stat(file).pipe(
     Effect.map(
       (info) =>
