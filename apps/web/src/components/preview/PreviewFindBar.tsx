@@ -1,16 +1,19 @@
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { FindBar } from "../FindBar";
+import { HiddenThreadContext } from "../chat/backgroundThread";
 import { previewBridge } from "./previewBridge";
 
 interface PreviewFindBarProps {
   readonly tabId: string;
   readonly focusRequestId: number;
+  readonly visible: boolean;
   readonly onClose: () => void;
 }
 
-export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBarProps) {
+export function PreviewFindBar({ tabId, focusRequestId, visible, onClose }: PreviewFindBarProps) {
   const gt = useGT();
+  const hidden = use(HiddenThreadContext);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ active: number; matches: number } | null>(null);
 
@@ -65,6 +68,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
       onQueryChange={handleQueryChange}
       onStep={step}
       onClose={onClose}
+      stepShortcutEnabled={visible && !hidden}
     />
   );
 }

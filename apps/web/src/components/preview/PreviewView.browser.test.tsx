@@ -12,8 +12,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
+import { dispatchPreviewAction } from "./previewActionBus";
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
@@ -44,6 +45,10 @@ const mocks = vi.hoisted(() => ({
   captureScreenshot: vi.fn(),
   stopBrowserRecording: vi.fn(),
   readArtifact: vi.fn(async (_path: string) => new Uint8Array([1, 2, 3])),
+  findInPage: vi.fn(
+    async (_tabId: string, _text: string, _options: { forward: boolean; newSession: boolean }) =>
+      undefined,
+  ),
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -82,7 +87,7 @@ vi.mock(import("./previewBridge"), async (original) => ({
       open: mocks.openPictureInPicture,
       close: mocks.closePictureInPicture,
     },
-    findInPage: vi.fn(async () => undefined),
+    findInPage: mocks.findInPage,
     stopFindInPage: vi.fn(async () => undefined),
     onFindResult: vi.fn(() => () => undefined),
   } as never,
@@ -302,5 +307,29 @@ describe("PreviewView", () => {
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("steps find matches on Mod+G and Mod+Shift+G only while the preview is visible", async () => {
+    setup();
+    await using screen = await render(view());
+    const mod = navigator.platform.toLowerCase().includes("mac") ? "Meta" : "Control";
+
+    act(() => dispatchPreviewAction("find"));
+    await expect.element(page.getByRole("searchbox", { name: "Find in page" })).toHaveFocus();
+    await userEvent.keyboard("needle");
+    await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+    await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+
+    expect(mocks.findInPage.mock.calls.slice(-2)).toEqual([
+      [expect.any(String), "needle", { forward: true, newSession: false }],
+      [expect.any(String), "needle", { forward: false, newSession: false }],
+    ]);
+
+    await screen.rerender(
+      <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible={false} />,
+    );
+    const calls = mocks.findInPage.mock.calls.length;
+    await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+    expect(mocks.findInPage.mock.calls.length).toBe(calls);
   });
 });
