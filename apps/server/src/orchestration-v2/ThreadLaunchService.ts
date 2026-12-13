@@ -1373,10 +1373,13 @@ const make = Effect.gen(function* () {
             yield* terminals
               .close({ threadId, terminalId: setupTerminalId, deleteHistory: true })
               .pipe(Effect.ignore);
+          // Shutdown can leave a resumable run with a committed workspace
+          // command. Keep its checkout. An explicit cancellation still removes it.
+          const stopped = cancelled && preparationScope.state._tag !== "Closed";
           if (
             tracked &&
             createdWorktreePath &&
-            ((cancelled && !workspaceReleased) || !workspaceRecorded)
+            ((stopped && !workspaceReleased) || !workspaceRecorded)
           ) {
             if (branchRename !== null) yield* Fiber.interrupt(branchRename);
             yield* stopBranchName;

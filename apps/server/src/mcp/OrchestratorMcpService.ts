@@ -3434,38 +3434,33 @@ const make = Effect.gen(function* () {
           );
           // Task and run identities outlive the creation events. Recover the
           // original task within this parent, never a follow-up on the child.
-          const taskId =
-            taskEvent?.event.type === "subagent.updated"
-              ? taskEvent.event.payload.id
-              : IdAllocator.derive.delegatedTaskNode({ commandId });
-          const task =
-            taskEvent?.event.type === "subagent.updated"
-              ? taskEvent.event.payload
-              : result.replayed
-                ? (yield* loadTasks(scope.thread.threadId, [taskId])).find(
-                    (candidate) => candidate.id === taskId && candidate.origin === "app_owned",
-                  )
-                : undefined;
+          let task =
+            taskEvent?.event.type === "subagent.updated" ? taskEvent.event.payload : undefined;
+          if (!task && result.replayed) {
+            const taskId = IdAllocator.derive.delegatedTaskNode({ commandId });
+            task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
+              (candidate) => candidate.id === taskId && candidate.origin === "app_owned",
+            );
+          }
           if (!task) {
             return yield* failure(
               "orchestration_error",
               "Delegated task command did not produce a task projection.",
             );
           }
-          const childThreadId = task.childThreadId;
+          const { id: taskId, childThreadId } = task;
           const childRunEvent = result.storedEvents.find(
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
           );
           if (childThreadId !== null) {
-            const childRun =
-              childRunEvent?.event.type === "run.created"
-                ? childRunEvent.event.payload
-                : result.replayed
-                  ? (yield* loadThreadRecords(childThreadId, ["runs"], {
-                      runIds: [IdAllocator.derive.run({ threadId: childThreadId, ordinal: 1 })],
-                    })).runs[0]
-                  : undefined;
+            let childRun =
+              childRunEvent?.event.type === "run.created" ? childRunEvent.event.payload : undefined;
+            if (!childRun && result.replayed) {
+              const runId = IdAllocator.derive.run({ threadId: childThreadId, ordinal: 1 });
+              childRun = (yield* loadThreadRecords(childThreadId, ["runs"], { runIds: [runId] }))
+                .runs[0];
+            }
             if (childRun?.workspacePreparation !== undefined) {
               yield* threadLaunch
                 .prepareRun({
