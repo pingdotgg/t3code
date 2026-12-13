@@ -118,6 +118,7 @@ import {
   pullRequestWaitRunId,
   releasesGoalWait,
   quietReleaseMessagePrefix,
+  type QuietReleaseSiblings,
   quietReleaseWatch,
 } from "./pendingGoalWake.ts";
 import { outputRequestProblem } from "./runOutput.ts";
@@ -1372,6 +1373,31 @@ function queuedRunCancellationEvents(
       providerInstanceId: run.providerInstanceId,
       occurredAt: now,
       payload: { ...rootNode, status: "cancelled", completedAt: now },
+    });
+  }
+  return events;
+}
+
+/** These events commit with the starting run. Enqueuing a wake leaves its alternatives intact. */
+function satisfyQuietReleaseSiblings(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "nodes" | "attempts">,
+  siblings: QuietReleaseSiblings | undefined,
+  now: DateTime.Utc,
+): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
+  if (!siblings) return [];
+  const events = siblings.queued.flatMap((run) =>
+    queuedRunCancellationEvents(projection, run, now),
+  );
+  for (const link of siblings.deferred) {
+    const { pendingGoalReleaseId: _satisfied, ...registration } = pendingPullRequestRelease(link)!;
+    events.push({
+      type: "thread.pull-request-link-updated",
+      threadId: projection.thread.id,
+      providerInstanceId: projection.thread.providerInstanceId,
+      occurredAt: now,
+      payload: link.watch
+        ? { ...link, watch: registration }
+        : { ...link, endedWatch: registration },
     });
   }
   return events;
@@ -2740,6 +2766,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
+      let satisfiedReleases: QuietReleaseSiblings | undefined;
       const queuedWatchDisposition = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
         const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
         if (!message) return "ready" as const;
@@ -2750,10 +2777,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) {
           const release = quietReleaseWatch(projection.thread, message);
           if (!release) return "stale" as const;
-          return yield* releasesGoalWait(projectionStore, projection.thread, release, true).pipe(
-            Effect.map((result): "stale" | "ready" | "wait-sibling" =>
-              !result ? "stale" : result.blocked ? "wait-sibling" : "ready",
-            ),
+          return yield* releasesGoalWait(projectionStore, projection.thread, release).pipe(
+            Effect.map((result): "stale" | "ready" | "wait-sibling" => {
+              if (!result) return "stale";
+              if (result.blocked) return "wait-sibling";
+              satisfiedReleases = result.siblings;
+              return "ready";
+            }),
             Effect.catch((cause) =>
               Effect.logWarning("Retrying queued PR release eligibility", {
                 threadId,
@@ -3500,6 +3530,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : "Provider or model selection changed.";
       yield* writeSystemEvents(
         [
+          ...satisfyQuietReleaseSiblings(projection, satisfiedReleases, now),
           ...(selectionChanged
             ? [
                 {
@@ -4702,6 +4733,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const link = entries[0]!.link;
       const registration = retryEnded ? link?.endedWatch : link?.watch;
       let deferredRelease: MessageId | undefined;
+      let satisfiedReleases: QuietReleaseSiblings | undefined;
       let quietOwner: RunId | undefined;
       // The watch update and its last-wait notification commit together, including a silent end.
       if (
@@ -4719,17 +4751,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (!next || registration.headSha === next.headSha))) &&
           !pullRequestWatchHoldsCompletion({ ...link, watch: next })
         ) {
-          const eligibility = yield* releasesGoalWait(
-            projectionStore,
-            thread,
-            release,
-            registration.pendingGoalReleaseId !== undefined,
-          ).pipe(mapDispatchError(command));
+          const eligibility = yield* releasesGoalWait(projectionStore, thread, release).pipe(
+            mapDispatchError(command),
+          );
           if (eligibility?.blocked) {
             if (retryingRelease) return;
             deferredRelease = registration.pendingGoalReleaseId;
           } else if (eligibility) {
             quietOwner = eligibility.owner;
+            satisfiedReleases = eligibility.siblings;
             const messageId =
               registration.pendingGoalReleaseId ??
               MessageId.make(`${quietReleaseMessagePrefix}${command.commandId}`);
@@ -4846,6 +4876,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         events,
         effects,
+        satisfiedReleases,
       );
     },
   );
@@ -8205,6 +8236,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    satisfiedReleases?: QuietReleaseSiblings,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
@@ -9843,6 +9875,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
           : null;
       const emitEvent = emit(events, command);
+      for (const event of satisfyQuietReleaseSiblings(projection, satisfiedReleases, now)) {
+        yield* emitEvent(event);
+      }
       yield* emitEvent({
         type: "provider-thread.updated",
         threadId: command.threadId,

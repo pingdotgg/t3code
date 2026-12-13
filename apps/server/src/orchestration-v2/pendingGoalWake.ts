@@ -382,12 +382,16 @@ export const hasPendingPullRequestWake = Effect.fn("PendingGoalWake.hasPendingPu
   },
 );
 
+export interface QuietReleaseSiblings {
+  readonly queued: ReadonlyArray<OrchestrationV2Run>;
+  readonly deferred: ReadonlyArray<ThreadPullRequestLink>;
+}
+
 /** A release without PR news needs a turn only if this goal has no other wake to wait for. */
 export const releasesGoalWait = Effect.fn("PendingGoalWake.releasesGoalWait")(function* (
   store: ProjectionStore.ProjectionStoreV2Shape,
   thread: OrchestrationV2AppThread,
   released: ThreadPullRequestLink,
-  alreadyOwed: boolean,
 ) {
   if (!thread.activeProviderThreadId) return undefined;
   const { providerThreads } = yield* store.getThreadRecords(thread.id, ["providerThreads"], {
@@ -406,29 +410,38 @@ export const releasesGoalWait = Effect.fn("PendingGoalWake.releasesGoalWait")(fu
     thread.pullRequests?.filter(
       (link) => !threadPullRequestKeysEqual(link, released) && link.source !== "stack-dismissed",
     ) ?? [];
-  const siblings = others.filter(pullRequestWatchHoldsCompletion);
-  if (!alreadyOwed) {
-    // An earlier quiet release can resume this goal when its last sibling settles.
+  const live = others.filter(pullRequestWatchHoldsCompletion);
+  const blocked = live.length > 0 && (yield* awaits(live)) !== undefined;
+  const queued: OrchestrationV2Run[] = [];
+  const deferred: ThreadPullRequestLink[] = [];
+  if (!blocked && others.length > 0) {
+    // Each PR keeps its own claim until a valid wake for this goal actually starts.
     for (const link of others) {
       const prior = pendingPullRequestRelease(link);
-      if (prior) siblings.push({ ...link, watch: prior });
+      if (prior && (yield* awaits([{ ...link, watch: prior }])) === owner) deferred.push(link);
     }
-    const queued = records.runs.filter(
-      (r) =>
-        r.status === "queued" &&
-        r.providerThreadId === thread.activeProviderThreadId &&
-        r.userMessageId.startsWith(quietReleaseMessagePrefix),
+    const candidates = records.runs.filter(
+      (run) =>
+        run.status === "queued" &&
+        run.providerThreadId === thread.activeProviderThreadId &&
+        run.userMessageId.startsWith(quietReleaseMessagePrefix),
     );
-    if (queued.length) {
+    if (candidates.length) {
       const inputs = yield* store.getMessagesById(
         thread.id,
-        queued.map((r) => r.userMessageId),
+        candidates.map((run) => run.userMessageId),
       );
-      for (const msg of inputs.values()) {
-        const prior = quietReleaseWatch(thread, msg);
-        if (prior && !threadPullRequestKeysEqual(prior, released)) siblings.push(prior);
+      for (const run of candidates) {
+        const message = inputs.get(run.userMessageId);
+        const prior = message && quietReleaseWatch(thread, message);
+        if (
+          prior &&
+          !threadPullRequestKeysEqual(prior, released) &&
+          (yield* awaits([prior])) === owner
+        )
+          queued.push(run);
       }
     }
   }
-  return { owner, blocked: siblings.length > 0 && (yield* awaits(siblings)) !== undefined };
+  return { owner, blocked, siblings: { queued, deferred } };
 });

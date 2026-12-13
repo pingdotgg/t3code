@@ -304,6 +304,8 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
     "policy-ended",
     "sibling-deferred",
     "sibling-queued",
+    "sibling-settled",
+    "sibling-unlinked",
     "unwatch",
     "stop-ended",
   ] as const;
@@ -475,6 +477,39 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         const releaseRuns = engine
           .getThreadRecords(threadId, ["runs"])
           .pipe(Effect.map(({ runs }) => runs.filter((run) => run.id !== root.id)));
+        if (scenario === "sibling-settled" || scenario === "sibling-unlinked") {
+          yield* toggleSibling(true);
+          const second = (yield* engine.getThreadShell(threadId))!.pullRequests!.find(
+            (p) => p.number === 2,
+          )!.watch!;
+          yield* engine.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}:end-sibling`),
+            ...sibling,
+            startedAt: second.startedAt,
+            watch: null,
+          });
+          if (scenario === "sibling-unlinked")
+            yield* engine.dispatch({
+              type: "thread.pull-request.unlink",
+              commandId: CommandId.make(`${threadId}:unlink`),
+              ...key,
+            });
+          yield* updateRun("completed");
+          yield* engine.resumeQueuedRuns;
+          const delivered = (yield* releaseRuns).filter((r) => r.status === "starting");
+          assert.lengthOf(delivered, 1);
+          assert.isFalse((yield* releaseRuns).some((r) => r.status === "queued"));
+          const notice = (yield* store.getMessagesById(threadId, [
+            delivered[0]!.userMessageId,
+          ])).get(delivered[0]!.userMessageId)?.notification?.source;
+          assert.equal(
+            notice?.kind === "monitor" && notice.pullRequest?.number,
+            scenario === "sibling-unlinked" ? 2 : 1,
+          );
+          assert.isFalse(yield* pending);
+          return;
+        }
         if (blocked) {
           assert.lengthOf(yield* releaseRuns, 0);
           assert.isDefined(marker);
