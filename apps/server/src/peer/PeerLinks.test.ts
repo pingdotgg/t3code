@@ -479,6 +479,30 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("resolves a link on a new connection when its kept one stops answering", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      // Leaves a kept connection behind, as the wait before a remote task's reply is read does.
+      yield* a.links.resolve(box.environmentId);
+
+      yield* Ref.set(b.quietOnKeptConnections, true);
+      const resolving = yield* a.links.resolve(box.environmentId).pipe(Effect.forkScoped);
+      yield* Queue.take(b.unanswered);
+      // Well inside the probe's deadline, which the kept connection alone would use up.
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect((yield* Fiber.join(resolving)).url).toBe(b.url);
+
+      // The quiet connection is gone, so the next resolve does not wait on it.
+      expect((yield* a.links.resolve(box.environmentId)).url).toBe(b.url);
+      expect(yield* Queue.size(b.unanswered)).toBe(0);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
   Effect.scoped(
     Effect.gen(function* () {
