@@ -9,12 +9,12 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { legacyReviewCommentSpans } from "@t3tools/shared/composerContextLegacy";
 import { trimMessageText } from "@t3tools/shared/model";
 import { Schema } from "effect";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
-const REVIEW_COMMENT_BLOCK_PATTERN = /<review_comment\b[^>]*>[\s\S]*?<\/review_comment>/g;
 const TRAILING_LEGACY_CONTEXT =
   /\n*<(terminal_context|element_context|preview_annotation)>\n([\s\S]*?)\n<\/\1>\s*$/;
 
@@ -62,10 +62,9 @@ interface ComposerPromptHistoryStep {
 
 function stripTrailingReviewComments(prompt: string): string {
   let cut = prompt.length;
-  for (const match of [...prompt.matchAll(REVIEW_COMMENT_BLOCK_PATTERN)].toReversed()) {
-    const blockEnd = match.index + match[0].length;
-    if (prompt.slice(blockEnd, cut).trim().length > 0) break;
-    cut = match.index;
+  for (const { start, end } of legacyReviewCommentSpans(prompt).toReversed()) {
+    if (prompt.slice(end, cut).trim().length > 0) break;
+    cut = start;
   }
   return cut === prompt.length ? prompt : prompt.slice(0, cut).trimEnd();
 }
