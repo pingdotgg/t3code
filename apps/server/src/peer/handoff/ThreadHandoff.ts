@@ -160,12 +160,15 @@ const watchedPullRequests = (thread: OrchestrationV2AppThread) =>
     (link) => link.watch !== undefined && link.source !== "stack-dismissed",
   );
 
-/** Asks the agent there to watch again what this thread watched here; empty when it watched none. */
+/**
+ * Asks the agent there to watch again what this thread watched here, for a machine that cannot
+ * take the watches over; empty when it watched none.
+ */
 const rewatchPrompt = (watched: ReadonlyArray<ThreadPullRequestLink>) =>
   watched.length === 0
     ? ""
     : [
-        "This thread watched these pull requests on the machine it moved from. Watches do not move with a thread, so call watch_pull_request for each of them again:",
+        "This thread watched these pull requests on the machine it moved from. Their watches could not move with it, so call watch_pull_request for each of them again:",
         ...watched.map(
           (link) => `- ${link.url}${link.watch?.until === "merged" ? ' (until: "merged")' : ""}`,
         ),
@@ -1038,7 +1041,6 @@ const make = Effect.gen(function* () {
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
       const watched = watchedPullRequests(thread);
-      const rewatch = rewatchPrompt(watched);
       const lfsNotice =
         packed?.lfs || sentScratch?.lfs
           ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
@@ -1065,9 +1067,16 @@ const make = Effect.gen(function* () {
         ]),
         ...(queuedMessages.length === 0 ? {} : { queuedMessages }),
         ...(queuedMessages.length > 0 && queue.held ? { queuedMessagesHeld: true as const } : {}),
-        // Only an agent's own request carries on there; a move of an idle thread stays idle,
-        // unless it watched pull requests: watches stay here, so its agent starts them again.
-        ...(handoff.idle === true
+        // Auto moves it, so turning Auto off for the next machine moves it again. A user's
+        // move pins it where it lands.
+        ...(handoff.autoPlaced === true ? { autoPlaced: true as const } : {}),
+        ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
+        ...(bundle === undefined ? {} : { bundle }),
+      };
+      // Only an agent's own request carries on there; a move of an idle thread stays idle,
+      // unless its watches could not move with it, so its agent starts them again.
+      const continuing = (rewatch: string) =>
+        handoff.idle === true
           ? rewatch === ""
             ? {}
             : { continuationPrompt: rewatch }
@@ -1076,27 +1085,37 @@ const make = Effect.gen(function* () {
                 continuation.slice(0, 120_000 - lfsNotice.length - rewatch.length - 1) +
                 lfsNotice +
                 (rewatch === "" ? "" : `\n${rewatch}`),
-            }),
-        // Auto moves it, so turning Auto off for the next machine moves it again. A user's
-        // move pins it where it lands.
-        ...(handoff.autoPlaced === true ? { autoPlaced: true as const } : {}),
-        ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
-        ...(bundle === undefined ? {} : { bundle }),
-      };
+            };
       const importWith = (
         args: typeof importArgs & {
+          readonly continuationPrompt?: string;
           readonly group?: ThreadGroup;
           readonly pullRequests?: ReadonlyArray<ImportedPullRequest>;
+          readonly pullRequestWatches?: OrchestratorMcpThreadImportInput["pullRequestWatches"];
         },
       ) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
       const group = thread.group;
       // The import takes at most 200; the newest links matter most.
-      const pullRequests = threadPullRequestsOf(thread).slice(-200).map(importedPullRequest);
+      const sent = threadPullRequestsOf(thread).slice(-200);
+      const pullRequests = sent.map(importedPullRequest);
+      const pullRequestWatches = watched.flatMap((link) =>
+        link.watch !== undefined && sent.includes(link)
+          ? [
+              {
+                host: link.host,
+                repository: link.repository,
+                number: link.number,
+                watch: link.watch,
+              },
+            ]
+          : [],
+      );
       // An older machine there refuses arguments it does not know; the thread still moves without them.
       const optional = {
         ...(group ? { group } : {}),
         ...(pullRequests.length === 0 ? {} : { pullRequests }),
+        ...(pullRequestWatches.length === 0 ? {} : { pullRequestWatches }),
       };
       const importOmitting = (
         omitted: ReadonlyArray<keyof typeof optional>,
@@ -1106,7 +1125,12 @@ const make = Effect.gen(function* () {
             ([key]) => !omitted.includes(key as keyof typeof optional),
           ),
         ) as Partial<typeof optional>;
-        return importWith({ ...importArgs, ...kept }).pipe(
+        const rewatch = rewatchPrompt(
+          kept.pullRequestWatches === undefined
+            ? watched
+            : watched.filter((link) => !sent.includes(link)),
+        );
+        return importWith({ ...importArgs, ...continuing(rewatch), ...kept }).pipe(
           Effect.catch((error) => {
             const refused = (Object.keys(kept) as Array<keyof typeof optional>).filter((key) =>
               refusesArgument(error, key),
@@ -1174,7 +1198,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignoreCause({ log: true })),
       { discard: true },
     );
-    // Its agent there watches them now; a watch here would wake a copy that only reads.
+    // They are watched there now; a watch here would wake a copy that only reads.
     yield* Effect.forEach(
       watchedPullRequests(thread),
       (link) =>

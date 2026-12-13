@@ -278,6 +278,7 @@ const make = Effect.gen(function* () {
       }),
     );
     yield* linkPullRequests(threadId, input);
+    yield* resumeWatches(threadId, input);
     const runId = yield* startContinuation(threadId, input);
     yield* queueMessages(threadId, input, runId !== null);
     return { threadId, projectId: input.projectId, created, runId };
@@ -362,6 +363,38 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.catch((cause) =>
               Effect.logWarning("thread-import.pull-request-link-failed", {
+                threadId,
+                index,
+                cause,
+              }),
+            ),
+          ),
+      { discard: true },
+    );
+
+  /**
+   * Watches its pull requests from where they were there, so news that came during the move still
+   * wakes it and news it already had does not. A retry finds them watched and changes nothing.
+   */
+  const resumeWatches = (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+  ): Effect.Effect<void> =>
+    Effect.forEach(
+      input.pullRequestWatches ?? [],
+      ({ watch, ...key }, index) =>
+        threads
+          .dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`command:thread-import:${threadId}:watch:${index}`),
+            threadId,
+            ...key,
+            watching: true,
+            resume: watch,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-import.pull-request-watch-failed", {
                 threadId,
                 index,
                 cause,

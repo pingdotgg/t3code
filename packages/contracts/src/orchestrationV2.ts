@@ -3788,6 +3788,11 @@ export const OrchestrationV2Command = Schema.Union([
      * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.
      */
     expectedEndedWatch: Schema.optional(Schema.NullOr(IsoDateTime)),
+    /**
+     * With `watching`, the watch as it was on the machine its thread moved from. It carries on
+     * from there instead of taking its first read as a baseline. Ignored when already watching.
+     */
+    resume: Schema.optional(ThreadPullRequestWatch),
     link: Schema.optional(
       Schema.Struct({
         url: TrimmedNonEmptyString,
