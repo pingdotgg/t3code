@@ -345,7 +345,8 @@ final class ChatController: UIViewController {
         controlsCenter = controls.centerXAnchor.constraint(equalTo: safe.centerXAnchor)
         controlsWidth = controls.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor)
         preferredWidth = controls.widthAnchor.constraint(equalTo: safe.widthAnchor)
-        preferredWidth.priority = .defaultHigh
+        // The expanded model button hugs its title at 750. Keep the draft as wide as the pane.
+        preferredWidth.priority = .init(751)
         let keyboardBottom = controls.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         keyboardBottom.priority = .init(999)
         let restingBottom = controls.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
