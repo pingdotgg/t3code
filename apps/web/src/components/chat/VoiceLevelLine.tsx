@@ -17,6 +17,9 @@ const DEFAULT_LEVEL_INTERVAL_MS = 50;
 const MIN_LEVEL_INTERVAL_MS = 16;
 const MAX_LEVEL_INTERVAL_MS = 200;
 const LEVEL_INTERVAL_SMOOTHING = 0.2;
+// 60 fps already slides smoothly; high-refresh displays skip frames rather than pay to draw them.
+// Just under 1000/60 ms, so a 60 Hz display whose frame times jitter still draws every frame.
+const MIN_DRAW_INTERVAL_MS = 15;
 
 // Ordinary speech sits low on the meter's scale, so the gain and curve lift it to fill the row.
 const lift = (level: number) => Math.min(1, Math.max(0, level) * LEVEL_GAIN) ** LEVEL_CURVE;
@@ -41,6 +44,7 @@ export function VoiceLevelLine(props: {
     lastRevision: revision,
     arrivedAt: Number.NEGATIVE_INFINITY,
     interval: DEFAULT_LEVEL_INTERVAL_MS,
+    drawnAt: Number.NEGATIVE_INFINITY,
     frame: 0,
   });
 
@@ -110,6 +114,11 @@ export function VoiceLevelLine(props: {
 
     view.cancelAnimationFrame(state.frame);
     const tick = (time: number) => {
+      if (time - state.drawnAt < MIN_DRAW_INTERVAL_MS) {
+        state.frame = view.requestAnimationFrame(tick);
+        return;
+      }
+      state.drawnAt = time;
       state.frame = draw(time) ? 0 : view.requestAnimationFrame(tick);
     };
     tick(now);
