@@ -366,6 +366,31 @@ describe.skipIf(isWindowsHost)("Antigravity usage limits", () => {
     }).pipe(Effect.scoped, Effect.provide(probeServices)),
   );
 
+  it.effect("requests a retry at backoff expiry unless another read is already running", () =>
+    Effect.gen(function* () {
+      const options: { respond: Respond; afterRead?: Effect.Effect<void> } = {
+        respond: { exitCode: 1 },
+      };
+      const usage = yield* fixture(options);
+      expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+      yield* TestClock.adjust("2 minutes");
+      expect(yield* usage.invalidateFailure).toBe(true);
+
+      expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+      yield* TestClock.adjust("2 minutes");
+      yield* usage.respond(SUCCESS);
+      let requested: boolean | undefined;
+      options.afterRead = usage.invalidateFailure.pipe(
+        Effect.map((retry) => {
+          requested = retry;
+        }),
+      );
+      expect((yield* usage.probe).windows).toHaveLength(4);
+      expect(requested).toBe(false);
+      expect(yield* usage.spawns).toBe(3);
+    }).pipe(Effect.scoped, Effect.provide(probeServices)),
+  );
+
   it.effect.each(["legacy", "unified"])(
     "keeps a refreshed private token for a %s sign-in",
     (format) =>

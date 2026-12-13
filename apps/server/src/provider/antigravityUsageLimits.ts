@@ -553,13 +553,12 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       if (!failure) return false;
       const { key } = failure;
       failure = undefined;
-      // An expired entry may already have a retry in flight. Let the refresh join it.
       const cached = yield* Cache.getSuccess(quotas, key);
       if (Option.isSome(cached) && cached.value.unavailable?.reason === "probeFailed") {
         yield* Cache.invalidate(quotas, key);
-        return true;
       }
-      return false;
+      // Both an expired failure and a pending retry lack a result. Only the retry still has a key.
+      return !(yield* Cache.has(quotas, key));
     }),
     probe: Effect.gen(function* () {
       // API-key and Agent Platform sign-ins have no account quota.
