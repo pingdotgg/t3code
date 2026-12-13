@@ -223,13 +223,16 @@ import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as Workflows from "./workflows/Workflows.ts";
+import * as LayoutCommandApprovals from "./workspace/LayoutCommandApprovals.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import * as TaskFolderStore from "./workspace/TaskFolderStore.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
@@ -355,6 +358,7 @@ const layerWsBoundaryDefaults = Layer.mergeAll(
   }),
   boundaryLayer(ManagedProjectFolders.ManagedProjectFolders, {
     scratchRoot: Effect.succeedNone,
+    settledScratchRoot: Effect.succeedNone,
     namedProjectsRoot: process.cwd(),
   }),
   boundaryLayer(ServerEnvironment.ServerEnvironment, {
@@ -567,7 +571,12 @@ const openWsTestServer = Effect.fn("test.openWsTestServer")(function* <
     payload: unknown,
     id?: string,
   ) {
-    const requestId = RpcMessage.RequestId(id ?? `stream-${nextId++}`);
+    let requestId = RpcMessage.RequestId(id ?? `stream-${nextId++}`);
+    if (id === undefined) {
+      while (streamQueues.has(requestId)) {
+        requestId = RpcMessage.RequestId(`stream-${nextId++}`);
+      }
+    }
     const queue = yield* Queue.unbounded<unknown, ServerError>();
     streamQueues.set(requestId, queue);
     yield* server.write(0, {
@@ -1224,6 +1233,7 @@ const resumeSkipsUnknownTypes = Effect.fn("test.resumeSkipsUnknownTypes")(functi
   const after = yield* insert(2);
   const highWater = yield* insert(3, true);
   let liveSequence = 0;
+  const liveEmitted = yield* Deferred.make<void>();
   const consume = <A extends { readonly kind: string; readonly sequence?: number }, E, R>(
     stream: Stream.Stream<A, E, R>,
   ) =>
@@ -1247,16 +1257,37 @@ const resumeSkipsUnknownTypes = Effect.fn("test.resumeSkipsUnknownTypes")(functi
       Stream.runCollect,
     );
   const items = yield* Effect.gen(function* () {
-    return scope === "thread"
-      ? yield* subscribeOrchestrationV2Thread({
-          threadId,
-          afterSequence: before,
-          requestCompletionMarker: true,
-        }).pipe(Effect.flatMap(consume))
-      : yield* subscribeOrchestrationV2Shell({
-          afterSequence: before,
-          requestCompletionMarker: true,
-        }).pipe(Effect.flatMap(consume));
+    if (scope === "thread") {
+      return yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: before,
+        requestCompletionMarker: true,
+      }).pipe(Effect.flatMap(consume));
+    }
+    const collect = yield* subscribeOrchestrationV2Shell({
+      afterSequence: before,
+      requestCompletionMarker: true,
+    }).pipe(
+      Effect.flatMap(consume),
+      Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+        ...store,
+        streamProjectedApplicationEvents: (input) =>
+          store
+            .streamProjectedApplicationEvents(input)
+            .pipe(
+              Stream.tap((event) =>
+                event.sequence === liveSequence
+                  ? Deferred.succeed(liveEmitted, undefined)
+                  : Effect.void,
+              ),
+            ),
+      }),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(liveEmitted);
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("50 millis");
+    return yield* Fiber.join(collect);
   }).pipe(
     Effect.provide(
       provideReplayServices({
@@ -1294,8 +1325,7 @@ it.effect("thread resume skips unknown types, synchronizes, and receives the liv
   resumeSkipsUnknownTypes("thread").pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-// Shell updates batch through `Stream.groupedWithin`, whose window needs real time to close.
-it.live("shell resume skips unknown types, synchronizes, and receives the live tail", () =>
+it.effect("shell resume skips unknown types, synchronizes, and receives the live tail", () =>
   resumeSkipsUnknownTypes("shell").pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
@@ -4318,11 +4348,24 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
 
 const openOmittableShellWireCaller = Effect.fn("test.openOmittableShellWireCaller")(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
   const projectionError = (cause: unknown) =>
     new Orchestrator.OrchestratorProjectionError({
       threadId: ThreadId.make("thread:shell"),
       cause,
     });
+  const sqlLayer = Layer.succeed(SqlClient.SqlClient, sql);
+  const realTaskFolders = TaskFolders.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerWsBoundaryDefaults,
+        Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
+        TaskFolderStore.layer.pipe(Layer.provide(sqlLayer)),
+        LayoutCommandApprovals.layer.pipe(Layer.provide(sqlLayer)),
+        boundaryLayer(GitVcsDriver.GitVcsDriver),
+      ),
+    ),
+  );
   return yield* openWsWireCaller(omittableShellRpcs, {
     scopes: [AuthOrchestrationReadScope],
     overrides: Layer.mergeAll(
@@ -4332,14 +4375,7 @@ const openOmittableShellWireCaller = Effect.fn("test.openOmittableShellWireCalle
             .readShellSnapshot(options)
             .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError))),
       }),
-      boundaryLayer(TaskFolders.TaskFolders, {
-        worktreeThreadIds: (worktreePath) =>
-          projections.getThreadWorktreePaths({ includeArchived: true }).pipe(
-            Effect.orDie,
-            Effect.flatMap((bindings) => TaskFolders.findWorktreeThreadIds(bindings, worktreePath)),
-            Effect.provide(NodeServices.layer),
-          ),
-      }),
+      realTaskFolders,
     ),
   });
 });
