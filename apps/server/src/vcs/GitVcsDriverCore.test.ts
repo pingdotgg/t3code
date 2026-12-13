@@ -601,6 +601,36 @@ it.effect("repeat status polls reuse a checkout's paths until the checkout is re
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("status polls with branch totals reuse paths and diff against the current commit", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { driver, pathReads } = yield* makeDriverCountingPathReads;
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    const file = NodePath.join(cwd, "notes.txt");
+    const read = driver.statusDetailsLocal(cwd, {
+      includeDivergence: false,
+      includeBranchChanges: true,
+    });
+
+    yield* read;
+    yield* read;
+    assert.equal(pathReads(), 1);
+
+    // A diff still pinned to the commit of the last poll would count the committed lines too.
+    yield* fileSystem.writeFileString(file, "one\ntwo\n");
+    yield* git(cwd, ["add", "notes.txt"]);
+    yield* git(cwd, ["commit", "-m", "notes"]);
+    yield* fileSystem.writeFileString(file, "one\ntwo\nthree\n");
+    for (let poll = 0; poll < 2; poll++) {
+      const status = yield* read;
+      assert.equal(status.workingTree.insertions, 1);
+      assert.equal(status.branchChanges?.insertions, 1);
+    }
+    assert.equal(pathReads(), 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["no", "an empty", "an unfinished"] as const)(
   "status follows a repository initialized over %s nested .git between polls",
   (nestedGit) =>

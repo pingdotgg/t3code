@@ -1311,6 +1311,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly commonDir: string;
       readonly root: string;
       readonly expiresAt: number;
+      // The commit the last status reported, for pinning the next read's parallel diff.
+      headOid: string | undefined;
     }
   >();
   const remoteHeadRefreshedAt = new Map<string, number>();
@@ -4334,25 +4336,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         index ?? (indexResult?.exitCode === 0 ? indexResult.stdout.replace(/\n$/, "") : undefined);
       return { index, commonDir, root, pinnedHead, indexPath };
     });
-    // A pinned read needs HEAD from the same rev-parse, so only unpinned polls reuse paths.
-    const checkout = pinHead
-      ? null
-      : yield* readStatusCheckout(cwd).pipe(Effect.orElseSucceed(() => null));
+    const checkout = yield* readStatusCheckout(cwd).pipe(Effect.orElseSucceed(() => null));
     const checkoutPathsKey = normalizeRepositoryPathsCacheKey(cwd);
     const cachedPaths = checkout === null ? undefined : statusCheckoutPaths.get(checkoutPathsKey);
     const reusedPaths =
       cachedPaths !== undefined &&
       cachedPaths.checkout === checkout?.key &&
+      (!pinHead || cachedPaths.headOid !== undefined) &&
       cachedPaths.expiresAt > (yield* Clock.currentTimeMillis)
         ? cachedPaths
         : undefined;
     const freshPaths = reusedPaths ? undefined : yield* readFreshPaths();
     if (freshPaths === null) return NON_REPOSITORY_STATUS_DETAILS;
+    // A reused pin is the last commit status saw. The status below says whether HEAD has moved
+    // since, in which case the diff is read again exactly as after a checkout during the read.
     const { index, commonDir, root, pinnedHead, indexPath } = freshPaths ?? {
       ...reusedPaths,
-      pinnedHead: undefined,
+      pinnedHead: pinHead ? reusedPaths?.headOid : undefined,
       indexPath: reusedPaths?.index,
     };
+    let checkoutPaths = reusedPaths;
     // Git can pass over the nearest `.git` (an unfinished init, a ceiling directory), and then its
     // paths belong to another checkout than the one the next poll would compare against.
     if (
@@ -4366,14 +4369,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.orElseSucceed(() => false),
       ))
     ) {
-      statusCheckoutPaths.delete(checkoutPathsKey);
-      statusCheckoutPaths.set(checkoutPathsKey, {
+      checkoutPaths = {
         checkout: checkout.key,
         index,
         commonDir,
         root,
         expiresAt: (yield* Clock.currentTimeMillis) + STATUS_CHECKOUT_PATHS_TTL_MS,
-      });
+        headOid: undefined,
+      };
+      statusCheckoutPaths.delete(checkoutPathsKey);
+      statusCheckoutPaths.set(checkoutPathsKey, checkoutPaths);
       if (statusCheckoutPaths.size > REPOSITORY_PATHS_CACHE_CAPACITY) {
         const oldestKey = statusCheckoutPaths.keys().next().value;
         if (oldestKey !== undefined) statusCheckoutPaths.delete(oldestKey);
@@ -4594,6 +4599,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       }
     }
+
+    if (checkoutPaths) checkoutPaths.headOid = headOid ?? undefined;
 
     if (!upstreamRefExists && !isUnbornHead) upstreamRef = null;
 
