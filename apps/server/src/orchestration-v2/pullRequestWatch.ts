@@ -41,12 +41,12 @@ export function pullRequestSnapshotEndsWatch(
     // A restarted watch can see a closed snapshot from before the PR reopened.
     (snapshot?.state === "closed" &&
       DateTime.isGreaterThanOrEqualTo(
-        DateTime.makeUnsafe(snapshot.syncedAt),
+        DateTime.makeUnsafe(snapshot.closedObservedAt ?? snapshot.syncedAt),
         DateTime.makeUnsafe(watchStartedAt),
       ) &&
       (openObservedAt === undefined ||
         DateTime.isGreaterThanOrEqualTo(
-          DateTime.makeUnsafe(snapshot.syncedAt),
+          DateTime.makeUnsafe(snapshot.closedObservedAt ?? snapshot.syncedAt),
           DateTime.makeUnsafe(openObservedAt),
         )))
   );

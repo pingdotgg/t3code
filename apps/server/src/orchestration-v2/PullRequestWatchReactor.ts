@@ -13,7 +13,10 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
-import { pendingPullRequestRelease } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  pendingPullRequestRelease,
+  pullRequestWatchHoldsCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
@@ -396,6 +399,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
   let retryFailures = new Set<MessageId>();
   let recoverReleases = true;
+  let changedReleaseThreads = new Set<ThreadId>();
   const retryPendingReleases = Effect.fn("PullRequestWatchReactor.retryPendingReleases")(function* (
     thread: Pick<ProjectionStore.ProjectionThreadPullRequests, "id" | "pullRequests">,
     failedOnly?: ReadonlySet<MessageId>,
@@ -867,14 +871,28 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   // The sweep and change reads each name their own span.
   const pass = Effect.fnUntraced(function* (changed: string | undefined) {
     held = [];
-    const threads = yield* projections.getThreadsWithPullRequests();
-    if (changed === undefined && (recoverReleases || retryFailures.size)) {
+    // Snapshot the pending event keys first. Changes during the projection read belong to the next sweep.
+    const changedThreads = changed === undefined ? changedReleaseThreads : undefined;
+    if (changedThreads) changedReleaseThreads = new Set();
+    const threads = yield* projections.getThreadsWithPullRequests().pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          recoverReleases = true;
+        }),
+      ),
+    );
+    if (changedThreads && (recoverReleases || retryFailures.size || changedThreads.size)) {
       const failedOnly = recoverReleases ? undefined : retryFailures;
       recoverReleases = false;
       retryFailures = new Set();
-      yield* Effect.forEach(threads, (thread) => retryPendingReleases(thread, failedOnly), {
-        discard: true,
-      });
+      yield* Effect.forEach(
+        threads,
+        (thread) =>
+          retryPendingReleases(thread, changedThreads.has(thread.id) ? undefined : failedOnly),
+        {
+          discard: true,
+        },
+      );
     }
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
@@ -1098,7 +1116,17 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type === "thread.runtime-mode-updated")
           return retryPendingReleases(event.payload);
+        // A sibling settling or being removed can unblock an older release. The sweep
+        // already reads these registrations and retries only markers that still exist.
+        if (
+          event.type === "thread.pull-request-link-updated" &&
+          (event.payload.watch || event.payload.endedWatch) &&
+          !pullRequestWatchHoldsCompletion(event.payload)
+        )
+          changedReleaseThreads.add(event.threadId);
         if (event.type !== "thread.pull-request-synced") return Effect.void;
+        if (event.payload.pullRequests?.some(pendingPullRequestRelease))
+          changedReleaseThreads.add(event.threadId);
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
             ? []

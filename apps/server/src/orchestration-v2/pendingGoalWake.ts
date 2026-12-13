@@ -387,6 +387,7 @@ export const releasesGoalWait = Effect.fn("PendingGoalWake.releasesGoalWait")(fu
   store: ProjectionStore.ProjectionStoreV2Shape,
   thread: OrchestrationV2AppThread,
   released: ThreadPullRequestLink,
+  alreadyOwed: boolean,
 ) {
   if (!thread.activeProviderThreadId) return undefined;
   const { providerThreads } = yield* store.getThreadRecords(thread.id, ["providerThreads"], {
@@ -401,8 +402,33 @@ export const releasesGoalWait = Effect.fn("PendingGoalWake.releasesGoalWait")(fu
     pullRequestWaitRunId(records.runs, thread, links, store);
   const owner = yield* awaits([released]);
   if (!owner) return undefined;
-  const others = thread.pullRequests?.filter(
-    (link) => !threadPullRequestKeysEqual(link, released) && pullRequestWatchHoldsCompletion(link),
-  );
-  return others?.length && (yield* awaits(others)) ? undefined : owner;
+  const others =
+    thread.pullRequests?.filter(
+      (link) => !threadPullRequestKeysEqual(link, released) && link.source !== "stack-dismissed",
+    ) ?? [];
+  const siblings = others.filter(pullRequestWatchHoldsCompletion);
+  if (!alreadyOwed) {
+    // An earlier quiet release can resume this goal when its last sibling settles.
+    for (const link of others) {
+      const prior = pendingPullRequestRelease(link);
+      if (prior) siblings.push({ ...link, watch: prior });
+    }
+    const queued = records.runs.filter(
+      (r) =>
+        r.status === "queued" &&
+        r.providerThreadId === thread.activeProviderThreadId &&
+        r.userMessageId.startsWith(quietReleaseMessagePrefix),
+    );
+    if (queued.length) {
+      const inputs = yield* store.getMessagesById(
+        thread.id,
+        queued.map((r) => r.userMessageId),
+      );
+      for (const msg of inputs.values()) {
+        const prior = quietReleaseWatch(thread, msg);
+        if (prior && !threadPullRequestKeysEqual(prior, released)) siblings.push(prior);
+      }
+    }
+  }
+  return { owner, blocked: siblings.length > 0 && (yield* awaits(siblings)) !== undefined };
 });

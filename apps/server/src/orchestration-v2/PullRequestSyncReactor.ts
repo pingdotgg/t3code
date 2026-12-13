@@ -359,9 +359,14 @@ function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): s
     : null;
 }
 
-function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
+function snapshotFieldsOf(summary: PullRequestSummary, readStartedAt: number): SnapshotFields {
   return {
     state: summary.state,
+    ...(summary.state === "closed" && {
+      closedObservedAt: DateTime.formatIso(
+        DateTime.makeUnsafe(summary.observedAt ?? readStartedAt),
+      ),
+    }),
     title: summary.title,
     headBranch: summary.headBranch,
     baseBranch: summary.baseBranch,
@@ -604,6 +609,10 @@ export const make = Effect.gen(function* () {
         url !== null ||
         link.snapshot === null ||
         !snapshotFieldsEqual(link.snapshot, fields) ||
+        (link.watch !== undefined &&
+          fields.closedObservedAt !== undefined &&
+          (link.snapshot.closedObservedAt === undefined ||
+            Date.parse(fields.closedObservedAt) > Date.parse(link.snapshot.closedObservedAt))) ||
         !stacksEqual(link.stack, nextStack);
       // Persist siblings before terminal snapshots trigger settlement; settled threads get snapshots without new links.
       for (const layer of isUnsettled(thread) ? (fetchedStack?.stack?.layers ?? []) : []) {
@@ -663,6 +672,7 @@ export const make = Effect.gen(function* () {
       // A stack retry reads past the cache, or it could get back the layer list it is retrying.
       const invalidated = refreshRequested || missingMergedAt || retryStacks.has(key);
       if (invalidated) yield* pullRequests.invalidate({ reference: ref });
+      const readStartedAt = yield* Clock.currentTimeMillis;
       const summary = yield* pullRequests.summary(ref, { recoverTransientFailure: false }).pipe(
         Effect.tapError((error) =>
           error.reason === "not-found" || error._tag === "PullRequestUnavailableError"
@@ -677,7 +687,7 @@ export const make = Effect.gen(function* () {
         ),
       );
       missing.delete(key);
-      const fields = snapshotFieldsOf(summary);
+      const fields = snapshotFieldsOf(summary, readStartedAt);
       const needsStack =
         refreshRequested ||
         retryStacks.has(key) ||

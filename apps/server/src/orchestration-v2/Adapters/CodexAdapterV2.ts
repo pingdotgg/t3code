@@ -2822,7 +2822,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         >();
         const goalActivations = new Map<
           string,
-          { stopped: boolean; wakeObjective: string | undefined; settled: Deferred.Deferred<void> }
+          {
+            stopped: boolean;
+            objective: string | undefined;
+            runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"];
+            settled: Deferred.Deferred<void>;
+          }
         >();
         // Held runs must not complete while Stop resolves its target.
         const goalStops = new Map<string, number>();
@@ -2869,11 +2874,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           if (
             activation !== undefined &&
             (goal === null ||
-              goal.objective !== activation.wakeObjective ||
+              goal.objective !== activation.objective ||
               goal.status === "active" ||
               goal.status === "complete")
           ) {
-            activation.wakeObjective = undefined;
+            activation.objective = undefined;
           }
           if (goal?.status !== "paused") {
             goalsPausedForWake.delete(nativeThreadId);
@@ -6882,7 +6887,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   (goalsPausedForWake.has(payload.threadId) ||
                     (activation &&
                       !activation.stopped &&
-                      activation.wakeObjective === goal.objective))));
+                      activation.runId === context.input.runId &&
+                      activation.objective === goal.objective))));
             const pendingWake = blankGoalFinal
               ? (yield* mcpSessions.read(context.input.threadId))?.hasPendingWake
               : undefined;
@@ -7719,30 +7725,50 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return;
               }
               const activation = goalActivations.get(nativeThreadId);
-              const goal = goalsByNativeThread.get(nativeThreadId);
+              const heldObjective = goalsByNativeThread.get(nativeThreadId)?.objective;
+              const activatingThisTurn = () =>
+                activation !== undefined &&
+                !activation.stopped &&
+                activation.runId === input.context.input.runId &&
+                goalActivations.get(nativeThreadId) === activation &&
+                activation.objective !== undefined &&
+                goalsByNativeThread.get(nativeThreadId)?.status === "paused" &&
+                goalsByNativeThread.get(nativeThreadId)?.objective === activation.objective;
+              const claimAfterLookup = (graceExpired: boolean) =>
+                turnTerminalizationPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (
+                      goalHolds.get(nativeThreadId)?.event !== event ||
+                      goalStops.has(nativeThreadId)
+                    )
+                      return;
+                    if (goalsByNativeThread.get(nativeThreadId)?.objective !== heldObjective)
+                      return { hold: undefined, waits: false };
+                    const pending = (yield* mcpSessions.read(input.context.input.threadId))
+                      ?.hasPendingWake;
+                    const waits = pending === undefined ? false : yield* pending;
+                    const hold =
+                      waits || graceExpired ? claimGoalHold(nativeThreadId, event) : undefined;
+                    return { hold, waits };
+                  }),
+                );
               yield* Effect.gen(function* () {
-                // A fast turn can finish before goal/set answers. Wait outside the
-                // terminalization permit, then recheck the same goal and its wake.
-                if (waitsForWake && hasPendingWake && activation && goal?.status === "paused") {
+                // A fast turn can finish before goal/set answers. Await activation outside the permit.
+                if (waitsForWake && activation && activatingThisTurn()) {
                   yield* Deferred.await(activation.settled);
-                  if (goalHolds.get(nativeThreadId)?.event !== event) return;
-                  const hold = yield* turnTerminalizationPermit.withPermits(1)(
-                    Effect.gen(function* () {
-                      if (
-                        activation.stopped ||
-                        goalsByNativeThread.get(nativeThreadId)?.objective !== goal.objective ||
-                        goalHolds.get(nativeThreadId)?.event !== event ||
-                        !(yield* hasPendingWake)
-                      )
-                        return undefined;
-                      return claimGoalHold(nativeThreadId, event);
-                    }),
-                  );
-                  if (hold) return yield* pauseClaimedGoal(nativeThreadId, hold, true);
+                  const result = yield* claimAfterLookup(false);
+                  if (!result) return;
+                  if (result.hold)
+                    return yield* pauseClaimedGoal(nativeThreadId, result.hold, true);
                 }
                 yield* Effect.sleep(CODEX_GOAL_CONTINUATION_GRACE);
-                const hold = claimGoalHold(nativeThreadId, event);
-                if (hold) yield* pauseClaimedGoal(nativeThreadId, hold, false);
+                let result = yield* claimAfterLookup(true);
+                if (result?.waits && !result.hold && activation && activatingThisTurn()) {
+                  yield* Deferred.await(activation.settled);
+                  result = yield* claimAfterLookup(true);
+                }
+                if (result?.hold)
+                  return yield* pauseClaimedGoal(nativeThreadId, result.hold, result.waits);
                 yield* turnTerminalizationPermit.withPermits(1)(
                   releaseGoalHold(nativeThreadId, event),
                 );
@@ -9030,9 +9056,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const activation = {
             settled: yield* Deferred.make<void>(),
             stopped: false,
-            wakeObjective: goalsPausedForWake.delete(threadId)
-              ? goalsByNativeThread.get(threadId)?.objective
-              : undefined,
+            objective: goalsByNativeThread.get(threadId)?.objective,
+            runId: turnInput.runId,
+            restoreWake: goalsPausedForWake.delete(threadId),
           };
           goalActivations.set(threadId, activation);
           yield* Effect.gen(function* () {
@@ -9065,10 +9091,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.gen(function* () {
                 const goal = goalsByNativeThread.get(threadId);
                 if (
+                  activation.restoreWake &&
                   !activation.stopped &&
                   goalActivations.get(threadId) === activation &&
                   goal?.status === "paused" &&
-                  goal.objective === activation.wakeObjective
+                  goal.objective === activation.objective
                 ) {
                   goalsPausedForWake.add(threadId);
                   yield* emitGoalUpdate(threadId);

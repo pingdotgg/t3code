@@ -302,6 +302,8 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
     "reopened-pr",
     "merged-notice",
     "policy-ended",
+    "sibling-deferred",
+    "sibling-queued",
     "unwatch",
     "stop-ended",
   ] as const;
@@ -315,7 +317,11 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         yield* createThread(threadId);
         yield* engine.dispatch(sendMessage(threadId, `${threadId}:goal`));
         const cancel = scenario === "unwatch" || scenario === "stop-ended";
-        const blocked = scenario === "policy" || scenario === "policy-ended" || cancel;
+        const blocked =
+          scenario === "policy" ||
+          scenario === "policy-ended" ||
+          scenario === "sibling-deferred" ||
+          cancel;
         const ended =
           scenario === "own-merge" ||
           scenario === "policy-ended" ||
@@ -405,7 +411,8 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
               baseBranch: "main",
               isDraft: false,
               updatedAt: null,
-              syncedAt: DateTime.formatIso(close),
+              syncedAt: DateTime.formatIso(DateTime.subtract(now, { seconds: 1 })),
+              closedObservedAt: DateTime.formatIso(close),
             },
             stack: null,
           });
@@ -453,6 +460,18 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           .pipe(Effect.flatMap((records) => hasPendingPullRequestWake(records, store)));
         assert.isTrue(yield* pending, "the queued or deferred notice must keep the goal resumable");
 
+        const sibling = { ...key, number: 2 };
+        const toggleSibling = (watching: boolean) =>
+          engine.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}:sibling:${watching}`),
+            ...sibling,
+            watching,
+            checksPending: true,
+            link: { source: "agent", url: "https://github.com/test/repo/pull/2" },
+          });
+        if (scenario === "sibling-deferred" || scenario === "sibling-queued")
+          yield* toggleSibling(true);
         const releaseRuns = engine
           .getThreadRecords(threadId, ["runs"])
           .pipe(Effect.map(({ runs }) => runs.filter((run) => run.id !== root.id)));
@@ -496,6 +515,15 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
               retryGoalRelease: true,
             });
           yield* retry("mode-change");
+          if (scenario === "sibling-deferred") {
+            assert.equal(
+              (yield* engine.getThreadShell(threadId))?.pullRequests?.[0]?.watch
+                ?.pendingGoalReleaseId,
+              marker,
+            );
+            assert.lengthOf(yield* releaseRuns, 0);
+            yield* toggleSibling(false);
+          }
           yield* retry("recovery");
           assert.isFalse(yield* pending, "a started release cannot wait for itself");
           assert.deepEqual(
@@ -549,6 +577,14 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           if (scenario === "retry-read") unavailableGoalReads.add(threadId);
           yield* updateRun("completed");
           yield* engine.resumeQueuedRuns;
+          if (scenario === "sibling-queued") {
+            assert.deepEqual(
+              (yield* releaseRuns).map((r) => r.status),
+              ["queued"],
+            );
+            yield* toggleSibling(false);
+            yield* TestClock.adjust("1 second");
+          }
           if (scenario === "retry-read") {
             assert.deepEqual(
               (yield* releaseRuns).map((r) => r.status),
@@ -560,7 +596,13 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           assert.deepEqual(
             (yield* releaseRuns).map((r) => r.status),
             [
-              ["own-merge", "merged-notice", "retry-read", "reopened-pr"].includes(scenario)
+              [
+                "own-merge",
+                "merged-notice",
+                "retry-read",
+                "reopened-pr",
+                "sibling-queued",
+              ].includes(scenario)
                 ? "starting"
                 : "cancelled",
             ],

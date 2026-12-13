@@ -1192,8 +1192,11 @@ function worktreeSetupPending(
 
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  skipped?: ReadonlySet<RunId>,
 ): OrchestrationV2Run | undefined {
-  return queuedRunsInDeliveryOrder(projection).find((run) => run.queueHeld !== true);
+  return queuedRunsInDeliveryOrder(projection).find(
+    (run) => run.queueHeld !== true && !skipped?.has(run.id),
+  );
 }
 
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
@@ -2737,18 +2740,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
-      const staleWatchWake = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+      const queuedWatchDisposition = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
         const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-        if (!message) return false;
+        if (!message) return "ready" as const;
         if (
           message.creationSource === "server" &&
           message.createdBy === "agent" &&
           message.id.startsWith(quietReleaseMessagePrefix)
         ) {
           const release = quietReleaseWatch(projection.thread, message);
-          if (!release) return true;
-          return yield* releasesGoalWait(projectionStore, projection.thread, release).pipe(
-            Effect.map((owner) => !owner),
+          if (!release) return "stale" as const;
+          return yield* releasesGoalWait(projectionStore, projection.thread, release, true).pipe(
+            Effect.map((result): "stale" | "ready" | "wait-sibling" =>
+              !result ? "stale" : result.blocked ? "wait-sibling" : "ready",
+            ),
             Effect.catch((cause) =>
               Effect.logWarning("Retrying queued PR release eligibility", {
                 threadId,
@@ -2759,21 +2764,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         }
         const stamps = monitorPullRequestStamps(message.notification?.source);
-        return (
-          stamps.length > 0 &&
+        return stamps.length > 0 &&
           stamps.every((stamp) => currentLinkForWatchStamp(projection, stamp) === undefined)
-        );
+          ? ("stale" as const)
+          : ("ready" as const);
       });
+      const blockedReleases = new Set<RunId>();
       while (storedQueuedRun !== undefined) {
-        const stale = yield* staleWatchWake(storedQueuedRun);
-        if (stale === "retry-release") return stale;
-        if (!stale) break;
+        const disposition = yield* queuedWatchDisposition(storedQueuedRun);
+        if (disposition === "wait-sibling") {
+          if (options?.queuedRunId) return "retry-release" as const;
+          blockedReleases.add(storedQueuedRun.id);
+          storedQueuedRun = nextQueuedRun(projection, blockedReleases);
+          continue;
+        }
+        if (disposition === "retry-release") return disposition;
+        if (disposition === "ready") break;
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = nextQueuedRun(projection);
+        storedQueuedRun = nextQueuedRun(projection, blockedReleases);
       }
+      if (!storedQueuedRun && blockedReleases.size) return "retry-release" as const;
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
         storedQueuedRun === undefined
@@ -4642,7 +4655,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeModeCeiling?.maxRuntimeMode,
       );
       let retryEnded = false;
-      if (command.retryGoalRelease) {
+      const retryingRelease = command.retryGoalRelease;
+      if (retryingRelease) {
         const key = normalizeThreadPullRequestKey(command);
         const link = threadPullRequestsOf(thread).find((candidate) =>
           threadPullRequestKeysEqual(candidate, key),
@@ -4705,10 +4719,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (!next || registration.headSha === next.headSha))) &&
           !pullRequestWatchHoldsCompletion({ ...link, watch: next })
         ) {
-          quietOwner = yield* releasesGoalWait(projectionStore, thread, release).pipe(
-            mapDispatchError(command),
-          );
-          if (quietOwner) {
+          const eligibility = yield* releasesGoalWait(
+            projectionStore,
+            thread,
+            release,
+            registration.pendingGoalReleaseId !== undefined,
+          ).pipe(mapDispatchError(command));
+          if (eligibility?.blocked) {
+            if (retryingRelease) return;
+            deferredRelease = registration.pendingGoalReleaseId;
+          } else if (eligibility) {
+            quietOwner = eligibility.owner;
             const messageId =
               registration.pendingGoalReleaseId ??
               MessageId.make(`${quietReleaseMessagePrefix}${command.commandId}`);

@@ -48,6 +48,8 @@ export const ThreadPullRequestSnapshot = Schema.Struct({
   isDraft: Schema.Boolean,
   updatedAt: Schema.NullOr(IsoDateTime),
   syncedAt: IsoDateTime,
+  /** When the host summary read observed this PR closed. */
+  closedObservedAt: Schema.optional(IsoDateTime),
   closedAt: Schema.optional(Schema.NullOr(Schema.String)),
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
   author: Schema.optional(Schema.NullOr(PullRequestActor)),

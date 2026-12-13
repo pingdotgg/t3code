@@ -447,7 +447,15 @@ describe("PullRequestSyncReactor", () => {
       yield* TestClock.setTime(Date.parse(NOW));
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot([makeThread("one", { pullRequests: [makeLink(42)] })]),
-        summary: (input) => Effect.succeed(makeSummary(input, { title: "Ship it", isDraft: true })),
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              title: "Ship it",
+              state: "closed",
+              isDraft: true,
+              observedAt: Date.parse(NOW) + 1000,
+            }),
+          ),
       });
 
       yield* Effect.gen(function* () {
@@ -471,13 +479,14 @@ describe("PullRequestSyncReactor", () => {
               repository: "owner/repository",
               number: 42,
               snapshot: {
-                state: "open",
+                state: "closed",
                 title: "Ship it",
                 headBranch: "feature",
                 baseBranch: "main",
                 isDraft: true,
                 updatedAt: "2026-08-27T00:00:00.000Z",
                 syncedAt: NOW,
+                closedObservedAt: "2026-08-28T12:00:01.000Z",
                 closedAt: null,
                 mergedAt: null,
               },
