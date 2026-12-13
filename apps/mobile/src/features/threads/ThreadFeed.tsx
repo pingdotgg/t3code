@@ -11,6 +11,7 @@ import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { Toast } from "../../components/ui/Toast";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
@@ -202,7 +203,8 @@ import {
   notifyClipboardWriteStart,
   subscribeClipboardWriteStart,
 } from "../../lib/clipboardWriteObserver";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useDeadlinePassed } from "../../lib/clock";
+import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
@@ -281,6 +283,7 @@ import {
   ThreadWorkGroupToggle,
   ThreadThinkingRow,
   ThreadWorkLog,
+  type RenderReasoning,
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
@@ -1381,6 +1384,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
+  readonly onCopyThought?: () => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
@@ -1432,6 +1436,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
             ? (text, path) => {
@@ -1498,6 +1503,7 @@ function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
+  readonly onCopyThought?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
   readonly markdownStyles: MarkdownStyleSet;
@@ -1560,6 +1566,7 @@ function AssistantMarkdownBlocks(props: {
           skills={props.skills}
           models={props.models}
           textStyle={props.markdownStyles.nativeTextStyle}
+          onCopyThought={props.onCopyThought}
           onCiteText={
             props.onCiteText
               ? (text) =>
@@ -2084,7 +2091,7 @@ function renderFeedEntry(
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: MarkdownImageRenderer;
-    readonly renderReasoning: (text: string, sourceId?: MessageId) => ReactNode;
+    readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
@@ -3252,6 +3259,9 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
   return null;
 }
 
+const THOUGHT_TOAST_DURATION_MS = 2_000;
+const nextThoughtToastUntil = () => Date.now() + THOUGHT_TOAST_DURATION_MS;
+
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const gt = useGT();
   const m = useMessages();
@@ -3373,6 +3383,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setPreview((current) => (current === null ? null : { ...current, file: null }));
   const closeVideoPreview = () =>
     setPreview((current) => (current === null ? null : { ...current, video: null }));
+  const [toast, setToast] = useState<{ message: string; until: number } | null>(null);
+  const toastExpired = useDeadlinePassed(toast?.until ?? null);
+  const copyThought = async (text: string) => {
+    if (await tryCopyTextWithHaptic(text)) {
+      setToast({ message: gt("Copied"), until: nextThoughtToastUntil() });
+    } else {
+      Dialog.alert(gt("Could not copy"), gt("Try again."));
+    }
+  };
   const fileShareSourceIdentifier = useId();
   const shareFileChip = useFileChipShare(
     props.environmentId,
@@ -3927,13 +3946,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ) : null;
   };
   const markdownStyles = useMarkdownStyles();
-  const renderReasoning = (text: string, sourceId?: MessageId) => (
+  const renderReasoning: RenderReasoning = (text, options) => (
     <AssistantMarkdownContent
       markdown={text}
       environmentId={props.environmentId}
-      {...(sourceId
+      onCopyThought={options?.copyThought ? () => void copyThought(text) : undefined}
+      {...(options?.sourceId
         ? {
-            citationSource: { threadId: props.threadId, messageId: sourceId },
+            citationSource: { threadId: props.threadId, messageId: options.sourceId },
             onCiteAssistantText: props.onCiteAssistantText,
           }
         : {})}
@@ -4712,6 +4732,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           />
         ) : null}
         <FilePreviewModal source={expandedFile} onRequestClose={closeFilePreview} />
+        {toast && !toastExpired ? (
+          <View
+            pointerEvents="none"
+            className="absolute z-[100]"
+            style={{
+              top: barInset + 8,
+              left: contentLeftInset + 12,
+              right: contentRightInset + 12,
+            }}
+          >
+            <Toast message={toast.message} singleLine />
+          </View>
+        ) : null}
       </View>
     </PresentationSource>
   );
