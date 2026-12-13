@@ -136,3 +136,60 @@ describe("MessagesTimeline follow at the end (fork diagnostics)", () => {
     await waitUntilFollowingEnd();
   });
 });
+
+// While a turn works the timeline follows the end smoothly, but a jump of more than a viewport (a long reply landing at
+// once) goes at once: a smooth scroll that far outlasts upstream's 1 s wait on CI's GPU-less Linux.
+describe("MessagesTimeline follow while working (fork)", () => {
+  const setUp = async (runId: RunId) => {
+    const props = { ...baseProps(), isWorking: true };
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
+    const entries = [
+      ...Array.from({ length: 30 }, (_, index) =>
+        message(`Earlier context ${index}`, {}, `context-${index}`),
+      ),
+      message("Started", { role: "assistant", runId }, "started"),
+    ];
+    const screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
+      container,
+    });
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => expect(distance()).toBeLessThan(2));
+    const scrolls = vi.spyOn(viewport, "scrollTo");
+    const add = (text: string) =>
+      screen.rerender(
+        <MessagesTimeline
+          {...props}
+          timelineEntries={[...entries, message(text, { role: "assistant", runId }, "streamed")]}
+        />,
+      );
+    return { screen, viewport, distance, scrolls, add };
+  };
+  const behaviors = (scrolls: {
+    readonly mock: { readonly calls: ReadonlyArray<ReadonlyArray<unknown>> };
+  }) => scrolls.mock.calls.map(([options]) => (options as ScrollToOptions | undefined)?.behavior);
+
+  it("follows the end at once, not smoothly, when it jumps more than a viewport", async () => {
+    const { screen, viewport, distance, scrolls, add } = await setUp(RunId.make("jump-run"));
+    await using _screen = screen;
+    const before = viewport.scrollHeight;
+    await add("Streamed reply\n\n".repeat(40));
+    const grew = viewport.scrollHeight - before;
+    expect(grew, "the reply moved the end more than a viewport").toBeGreaterThan(
+      viewport.clientHeight,
+    );
+    await vi.waitFor(() => expect(distance()).toBeLessThan(2));
+    expect(behaviors(scrolls)).toContain("instant");
+  });
+
+  it("keeps the smooth follow for a small streaming step", async () => {
+    const { screen, distance, scrolls, add } = await setUp(RunId.make("step-run"));
+    await using _screen = screen;
+    await add("One more line of the reply");
+    await vi.waitFor(() => expect(distance()).toBeLessThan(2));
+    expect(behaviors(scrolls)).toContain("smooth");
+    expect(behaviors(scrolls)).not.toContain("instant");
+  });
+});
