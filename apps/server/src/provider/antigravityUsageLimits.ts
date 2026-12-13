@@ -32,6 +32,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
+  acquireAntigravityRuntimeTemp,
   antigravityAuthUsesBrowser,
   antigravityTokenFileNames,
   antigravityUsageEnvironment,
@@ -42,6 +43,7 @@ import type { AntigravityInstallationError } from "./AntigravityInstallation.ts"
 
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
+const FAILURE_BACKOFF = ["2 minutes", "5 minutes", "15 minutes"] as const;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
@@ -183,6 +185,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly profileDirectory: string;
   /** Private to this instance; the probe replaces it whenever the credential changes. */
   readonly usageHome: string;
+  readonly runtimeTemp: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
   /** The executable sessions use, held for the duration of the read. */
@@ -198,10 +201,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const digester = yield* Digest.Digest;
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-  const caBundlePath = yield* resolveAntigravityCaBundle(
-    yield* HostProcess.Platform,
-    input.environment,
-  );
+  const platform = yield* HostProcess.Platform;
+  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const ownerLock = yield* Semaphore.make(1);
   let generation = 0;
   let cachedOwner:
@@ -271,6 +272,30 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Effect.map((now) => unavailableAntigravityLimits(DateTime.formatIso(now), reason, message)),
     );
 
+  const prepareToken = Effect.fn("AntigravityUsageProbe.prepareToken")(function* (
+    credential: Credential,
+  ) {
+    if (usageHomeCredential !== credential.key.fingerprint) {
+      yield* fs.remove(input.usageHome, { recursive: true, force: true });
+      usageHomeCredential = credential.key.fingerprint;
+    }
+    // The CLI rejects the ACP credential an earlier runtime stores and can update its own copy.
+    const contents = credential.token?.refresh_token
+      ? encodeAntigravityCliToken(credential.token.refresh_token)
+      : credential.contents;
+    const stored = yield* fs
+      .readFileString(usageTokenPath)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+    if (stored === contents) {
+      if (platform !== "win32" && ((yield* fs.stat(usageTokenPath)).mode & 0o777) !== 0o600) {
+        yield* fs.chmod(usageTokenPath, 0o600);
+      }
+      return;
+    }
+    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+    yield* writeFileStringAtomically({ filePath: usageTokenPath, mode: 0o600, contents });
+  });
+
   const readUsage = Effect.fn("AntigravityUsageProbe.readUsage")(function* (key: CredentialKey) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     if (input.authMethod === "oauth-business") {
@@ -287,20 +312,19 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     ) {
       return unavailableAntigravityLimits(checkedAt, "unsupported", UPDATE_MESSAGE);
     }
-    if (usageHomeCredential !== key.fingerprint) {
-      yield* fs.remove(input.usageHome, { recursive: true, force: true });
-      usageHomeCredential = key.fingerprint;
-    }
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    // The CLI rejects the ACP credential an earlier runtime stores.
-    const contents = credential.token?.refresh_token
-      ? encodeAntigravityCliToken(credential.token.refresh_token)
-      : credential.contents;
-    yield* writeFileStringAtomically({ filePath: usageTokenPath, mode: 0o600, contents });
+    yield* prepareToken(credential);
+    yield* fs.makeDirectory(input.runtimeTemp, { recursive: true, mode: 0o700 });
+    const tempDirectory = yield* acquireAntigravityRuntimeTemp(input.runtimeTemp);
     const child = yield* spawner.spawn(
       ChildProcess.make(executable.executablePath, ["usage", "--json"], {
         cwd: input.usageHome,
-        env: antigravityUsageEnvironment(input.environment, input.usageHome, caBundlePath),
+        env: antigravityUsageEnvironment(
+          input.environment,
+          input.usageHome,
+          caBundlePath,
+          platform,
+          tempDirectory,
+        ),
         extendEnv: false,
         shell: false,
         stdin: "ignore",
@@ -335,8 +359,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }).pipe(Effect.as(unavailableAntigravityLimits(checkedAt, "probeFailed", FAILED_MESSAGE)));
   });
 
-  // Each read starts the CLI and refreshes the sign-in, so a recent read is reusable for the same
-  // credential. A failed read is not kept, so the next refresh retries at once.
+  // Both quota and owner lookups can start the CLI. Count completed reads, not cache hits.
+  let failure: { key: CredentialKey; step: number } | undefined;
   const quotas = yield* Cache.makeWith(
     (key: CredentialKey) =>
       input.withReadPermit(
@@ -352,8 +376,19 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ),
     {
       capacity: 1,
-      timeToLive: (exit) =>
-        Exit.isSuccess(exit) && exit.value.unavailable?.reason !== "probeFailed" ? "5 minutes" : 0,
+      timeToLive: (exit, key) => {
+        if (!Exit.isSuccess(exit) || !isActiveProfile(key)) return 0;
+        if (exit.value.unavailable?.reason !== "probeFailed") {
+          failure = undefined;
+          return "5 minutes";
+        }
+        const step =
+          failure && Equal.equals(failure.key, key)
+            ? Math.min(failure.step + 1, FAILURE_BACKOFF.length - 1)
+            : 0;
+        failure = { key, step };
+        return FAILURE_BACKOFF[step]!;
+      },
     },
   );
   // A 1.5.25 sign-in carries no OAuth client to refresh with, so its owner is read with an access
@@ -482,6 +517,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       : undefined;
   });
   return {
+    invalidateFailure: Effect.gen(function* () {
+      if (!failure) return;
+      const { key } = failure;
+      failure = undefined;
+      // An expired entry may already have a retry in flight. Let the refresh join it.
+      const cached = yield* Cache.getSuccess(quotas, key);
+      if (Option.isSome(cached) && cached.value.unavailable?.reason === "probeFailed") {
+        yield* Cache.invalidate(quotas, key);
+      }
+    }),
     probe: Effect.gen(function* () {
       // API-key and Agent Platform sign-ins have no account quota.
       if (!tokenFiles) return yield* unavailable("unsupported");
@@ -505,6 +550,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // Sign-out and sign-in remove the converted credential and the CLI's account cache with it.
     clear: Effect.sync(() => {
       generation++;
+      failure = undefined;
       cachedOwner = undefined;
       usageHomeCredential = undefined;
     }).pipe(

@@ -136,6 +136,8 @@ export interface ProviderInstance {
    */
   readonly reachabilityProbeHosts?: ReadonlyArray<string>;
   readonly invalidateCaches?: Effect.Effect<void>;
+  /** A manual refresh may retry a failed quota read without discarding a successful one. */
+  readonly invalidateUsageFailure?: Effect.Effect<void>;
   /** Moves a long-lived service onto a newly updated binary before its version is read back. */
   readonly afterUpdate?: Effect.Effect<void, ProviderDriverError>;
   /**

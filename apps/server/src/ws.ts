@@ -2779,6 +2779,9 @@ export const layerWsRpc = (
               yield* providerRegistry.refreshModelCatalog;
               return { providers: [] };
             }
+            if (input.refreshModels || input.retryFailedUsage) {
+              yield* providerRegistry.invalidateUsageFailures(input.instanceId);
+            }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
                 instanceId: input.instanceId,

@@ -22,7 +22,7 @@ const limitsRefreshes = new Map<EnvironmentId, Promise<unknown>>();
 
 export async function refreshUsageLimits<A>(
   environmentId: EnvironmentId,
-  refresh: () => Promise<A>,
+  refresh: (input: { readonly retryFailedUsage?: true }) => Promise<A>,
   automatic = false,
 ): Promise<A | undefined> {
   const pending = limitsRefreshes.get(environmentId);
@@ -33,7 +33,7 @@ export async function refreshUsageLimits<A>(
   // @effect-diagnostics-next-line globalDate:off
   if (automatic && Date.now() < refreshAfter) return;
   const current = Promise.resolve()
-    .then(refresh)
+    .then(() => refresh(automatic ? {} : { retryFailedUsage: true }))
     .finally(() => {
       limitsRefreshes.delete(environmentId);
       // @effect-diagnostics-next-line globalDate:off

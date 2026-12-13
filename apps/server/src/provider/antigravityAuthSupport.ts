@@ -98,6 +98,9 @@ const removedEnvironmentKeys = new Set([
   "BROWSER",
   "PYTHONUNBUFFERED",
   "ELECTRON_RUN_AS_NODE",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
   // An inherited pipe whose owner exited makes Electron-as-Node print Crashpad errors to stderr.
   "CHROME_CRASHPAD_PIPE_NAME",
 ]);
@@ -391,6 +394,29 @@ function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+// Allocate before spawning so the scope stops the child before removing its unpacked runtime.
+// Windows may keep files open after a kill. The driver sweeps leftovers at startup.
+export const acquireAntigravityRuntimeTemp = Effect.fn("AntigravityAuth.acquireRuntimeTemp")(
+  function* (root: string) {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* Effect.acquireRelease(
+      fs.makeTempDirectory({ directory: root, prefix: "run-" }),
+      (directory) =>
+        fs.remove(directory, { recursive: true, force: true }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not remove an Antigravity runtime temp directory.", {
+              reason: error.reason._tag,
+            }),
+          ),
+        ),
+    );
+  },
+);
+
+function runtimeTempEnvironment(platform: NodeJS.Platform, directory: string) {
+  return platform === "win32" ? { TEMP: directory, TMP: directory } : { TMPDIR: directory };
+}
+
 function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
@@ -431,9 +457,7 @@ function antigravityEnvironment(
     BROWSER: profile.browserCommand,
     PYTHONUNBUFFERED: "1",
     ELECTRON_RUN_AS_NODE: "1",
-    ...(profile.platform === "win32"
-      ? { TEMP: tempDirectory, TMP: tempDirectory }
-      : { TMPDIR: tempDirectory }),
+    ...runtimeTempEnvironment(profile.platform, tempDirectory),
   };
 }
 
@@ -469,6 +493,8 @@ export function antigravityUsageEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   home: string,
   caBundlePath: string | undefined,
+  platform: NodeJS.Platform,
+  runtimeTempDirectory: string,
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -483,6 +509,7 @@ export function antigravityUsageEnvironment(
       : {}),
     HOME: home,
     USERPROFILE: home,
+    ...runtimeTempEnvironment(platform, runtimeTempDirectory),
     // Like the storage switches, keeps earlier 1.5 runtimes on the copied token file.
     SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
     ...fileStorageEnvironment,

@@ -57,6 +57,7 @@ During browser sign-in, chats continue using the current Google account. CodeShi
 ## Usage and troubleshooting
 
 - Open **Usage** to see tokens and estimated API cost from Antigravity's local conversation history. With a Google sign-in and Antigravity 1.5.22+, **Usage > Limits** shows your Gemini and Claude/GPT allowances, read with `agy usage`. Business (Gemini Enterprise) sign-ins show a notice instead of limits; `agy usage` does not read them yet.
+- After a failed check, CodeShip waits at least 2 minutes before trying again automatically. Repeated failures increase the wait to 5 minutes, then 15. Choose **Refresh limits** to retry right away.
 - Use **Refresh provider status** (web/desktop) or **Refresh models** (mobile) to reload models and access.
 - For `SUBSCRIPTION_REQUIRED` or account restriction errors, see [Google's account plans](https://antigravity.google/docs/plans).
 - Google meters Antigravity in separate quotas: Claude and GPT models share one, Gemini models another, and Gemini Argon and Carbon have their own. When one runs out, only the models on that quota wait for its reset. Other models on the same account keep working, and a chat waiting on the quota resumes after the reset.

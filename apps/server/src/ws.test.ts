@@ -1513,6 +1513,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       ],
     };
     let scansCwd = true;
+    const usageRetries: Array<ProviderInstanceId | undefined> = [];
     let registryProviders: ReadonlyArray<ServerProvider> = [provider];
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
     const pulled = yield* Queue.unbounded<void>();
@@ -1529,6 +1530,12 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           Stream.tap(() => Queue.offer(pulled, undefined)),
         ),
         refresh: () => Effect.sync(() => registryProviders),
+        invalidateUsageFailures: (id) =>
+          Effect.sync(() => {
+            usageRetries.push(id);
+          }),
+        invalidateModelCaches: () => Effect.void,
+        refreshInstance: () => Effect.sync(() => registryProviders),
         refreshWorkspaceSnapshot: () => Effect.sync(() => registryProviders),
       }),
       Layer.mock(ProjectService.ProjectService)({
@@ -1794,6 +1801,21 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       headers: Headers.empty,
     });
     assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+    assert.deepEqual(usageRetries, []);
+    for (const [index, payload] of [
+      { retryFailedUsage: true },
+      { instanceId, refreshModels: true },
+    ].entries()) {
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId(`refresh-manual-${index}`),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { ...payload, omitProviders: true },
+        headers: Headers.empty,
+      });
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+    }
+    assert.deepEqual(usageRetries, [undefined, instanceId]);
 
     // The cwd snapshot brings the lists the digest stands for, under the same digest.
     yield* server.write(0, {

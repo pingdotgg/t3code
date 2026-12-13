@@ -149,6 +149,8 @@ export class ProviderRegistry extends Context.Service<
       readonly scanCwd: string;
     }) => Effect.Effect<ReadonlyArray<ProviderRuntimeModeLimit>>;
 
+    readonly invalidateUsageFailures: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
+
     /**
      * Drop T3-owned model caches before an explicit model refresh. Pass the
      * target of the refresh that follows. Background and ordinary refreshes
@@ -1926,6 +1928,15 @@ export const layer = Layer.effect(
         : yield* instance.runtimeModeLimitsForCwd(input.scanCwd);
     });
 
+    const invalidateUsageFailures = Effect.fn("ProviderRegistry.invalidateUsageFailures")(
+      function* (instanceId?: ProviderInstanceId) {
+        for (const instance of yield* instanceRegistry.listInstances) {
+          if (instanceId !== undefined && instance.instanceId !== instanceId) continue;
+          if (instance.invalidateUsageFailure) yield* instance.invalidateUsageFailure;
+        }
+      },
+    );
+
     const invalidateModelCaches = Effect.fn("ProviderRegistry.invalidateModelCaches")(function* (
       input: Parameters<ProviderRegistry["Service"]["invalidateModelCaches"]>[0],
     ) {
@@ -2206,6 +2217,7 @@ export const layer = Layer.effect(
       refreshAfterUpdate: (...args) =>
         refreshAfterUpdate(...args).pipe(Effect.flatMap(withBilling)),
       runtimeModeLimits,
+      invalidateUsageFailures,
       invalidateModelCaches,
       refreshModelCatalog: refreshModelCatalog().pipe(
         Effect.catchCause(recoverRefreshFailure),

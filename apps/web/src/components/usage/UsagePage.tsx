@@ -369,7 +369,7 @@ export function UsagePage() {
           }
           const refreshed = await refreshUsageLimits(
             environmentId,
-            () => refreshProviders({ environmentId, input: {} }),
+            (input) => refreshProviders({ environmentId, input }),
             automatic,
           );
           // A throttled or shared refresh answers nothing new, so it keeps the earlier outcome.

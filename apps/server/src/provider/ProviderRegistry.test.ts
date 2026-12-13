@@ -3392,6 +3392,7 @@ it.layer(
     it.effect("invalidates model caches only for an explicit model refresh", () =>
       Effect.gen(function* () {
         const forceRefreshCalls = yield* Ref.make(0);
+        const usageRetries = yield* Ref.make<ReadonlyArray<string>>([]);
         const manifest = yield* Ref.make(ModelManifest.BUNDLED_MODEL_MANIFEST);
         const updateEvents = yield* Ref.make<ReadonlyArray<string>>([]);
         const hookFails = yield* Ref.make(false);
@@ -3440,6 +3441,7 @@ it.layer(
                 bindUsageLimits: Effect.succeed(() => Effect.void),
                 refreshAfterRedemption: Effect.die("unused"),
               },
+              invalidateUsageFailure: Ref.update(usageRetries, (names) => [...names, name]),
               invalidateCaches: Ref.update(invalidations, (count) => count + 1).pipe(
                 Effect.andThen(
                   Ref.update(updateEvents, (events) => [...events, `invalidate:${name}`]),
@@ -3505,6 +3507,11 @@ it.layer(
 
           yield* registry.refreshInstance(first.instance.instanceId);
           yield* registry.refresh();
+          assert.deepStrictEqual(yield* Ref.get(usageRetries), []);
+          yield* registry.invalidateUsageFailures(first.instance.instanceId);
+          assert.deepStrictEqual(yield* Ref.getAndSet(usageRetries, []), ["codex_first"]);
+          yield* registry.invalidateUsageFailures();
+          assert.deepStrictEqual(yield* Ref.get(usageRetries), ["codex_first", "codex_second"]);
           assert.strictEqual(yield* Ref.get(forceRefreshCalls), 0);
           assert.strictEqual(yield* Ref.get(first.invalidations), 0);
           assert.strictEqual(yield* readCachedVersion("codex_first-package"), "1.0.0");

@@ -29,6 +29,7 @@ import {
   type AntigravityAuthConfig,
   type AntigravityProfile,
   antigravityTokenFileNames,
+  antigravityUsageEnvironment,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
@@ -189,6 +190,19 @@ describe("Antigravity process environment", () => {
     });
     expect(perRun.env?.TEMP).toBe(`${windowsProfile.tempDirectory}\\run-1`);
     expect(perRun.env?.TMP).toBe(`${windowsProfile.tempDirectory}\\run-1`);
+    const usage = antigravityUsageEnvironment(
+      { ...input.baseEnv, Tmp: "ambient", TMPDIR: "ambient" },
+      windowsProfile.geminiHome,
+      undefined,
+      "win32",
+      `${windowsProfile.tempDirectory}\\run-2`,
+    );
+    expect(usage).toMatchObject({
+      TEMP: `${windowsProfile.tempDirectory}\\run-2`,
+      TMP: `${windowsProfile.tempDirectory}\\run-2`,
+    });
+    expect(usage).not.toHaveProperty("Tmp");
+    expect(usage).not.toHaveProperty("TMPDIR");
   });
 
   it.effect(

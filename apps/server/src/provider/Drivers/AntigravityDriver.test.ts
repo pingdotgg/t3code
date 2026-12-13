@@ -1135,7 +1135,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   });
 
   const makeUsageSpawner = (
-    onUsageRead: (context: { readonly attempt: number }) => {
+    onUsageRead: (context: {
+      readonly attempt: number;
+      readonly tempDirectory: string | undefined;
+    }) => {
       readonly beforeExit?: Effect.Effect<void>;
     },
   ) => {
@@ -1169,7 +1172,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           attempts++;
           active++;
           maxConcurrent = Math.max(maxConcurrent, active);
-          const behavior = onUsageRead({ attempt: attempts });
+          const temp = command.options.env?.[windowsHost ? "TEMP" : "TMPDIR"];
+          const behavior = onUsageRead({
+            attempt: attempts,
+            tempDirectory: Redacted.isRedacted(temp) ? Redacted.value(temp) : temp,
+          });
           let released = false;
           const release = Effect.sync(() => {
             if (released) return;
@@ -1277,17 +1284,19 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   };
 
   it.effect(
-    "does not cache timed-out usage reads and retries immediately on the next refresh",
+    "removes a timed-out usage runtime's temporary directory and allows a manual retry during backoff",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-retry-" });
         const installation = yield* makeManagedAntigravityInstallation(baseDir);
-        const attempt1Started = yield* Deferred.make<void>();
-        const fake = makeUsageSpawner(({ attempt }) => ({
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const attempt1Started = yield* Deferred.make<string | undefined>();
+        const fake = makeUsageSpawner(({ attempt, tempDirectory }) => ({
           beforeExit:
             attempt === 1
-              ? Deferred.succeed(attempt1Started, undefined).pipe(Effect.andThen(Effect.never))
+              ? Deferred.succeed(attempt1Started, tempDirectory).pipe(Effect.andThen(Effect.never))
               : Effect.void,
         }));
         const google = makeGoogleIdentityHttpClient({});
@@ -1306,22 +1315,32 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
 
         const firstRefresh = yield* instance.snapshot.refreshUsage!.pipe(Effect.forkChild);
-        yield* Deferred.await(attempt1Started);
+        const { runtimeTemp } = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+        const directory = yield* Deferred.await(attempt1Started);
+        expect(path.dirname(directory ?? "")).toBe(runtimeTemp);
+        yield* fs.writeFileString(path.join(directory!, "_MEI123"), "unpacked");
         yield* TestClock.adjust("31 seconds");
         yield* Fiber.join(firstRefresh);
 
         const failedSnapshot = yield* instance.snapshot.getSnapshot;
         expect(failedSnapshot.usageLimits?.unavailable?.reason).toBe("probeFailed");
+        expect(yield* fs.readDirectory(runtimeTemp)).toEqual([]);
+        yield* instance.snapshot.refreshUsage!;
         expect(fake.getAttempts()).toBe(1);
 
-        // Immediate retry succeeds without waiting for the 5-minute TTL.
+        yield* instance.invalidateUsageFailure!;
         yield* instance.snapshot.refreshUsage!;
         const recoveredSnapshot = yield* instance.snapshot.getSnapshot;
         expect(recoveredSnapshot.usageLimits?.unavailable).toBeUndefined();
         expect(recoveredSnapshot.usageLimits?.windows.length).toBeGreaterThan(0);
         expect(fake.getAttempts()).toBe(2);
+        expect(fake.getMaxConcurrent()).toBe(1);
 
-        // Subsequent refresh within 5 minutes reuses the cached successful reading.
+        expect(yield* fs.readDirectory(runtimeTemp)).toEqual([]);
+        yield* instance.invalidateUsageFailure!;
         yield* instance.snapshot.refreshUsage!;
         expect(fake.getAttempts()).toBe(2);
       }).pipe(Effect.scoped),

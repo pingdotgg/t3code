@@ -205,6 +205,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     usageHome,
+    runtimeTemp: path.join(root, "runtime-temp"),
     authMethod: options.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin" },
     // The release runs once the read has finished, before the probe checks the credential again.
@@ -340,17 +341,49 @@ describe.skipIf(isWindowsHost)("Antigravity usage limits", () => {
     }).pipe(Effect.scoped, Effect.provide(probeServices)),
   );
 
-  it.effect("reuses a reading for five minutes and retries a failed one at once", () =>
+  it.effect("backs off repeated failures and resets the delay after a successful read", () =>
     Effect.gen(function* () {
-      const usage = yield* fixture({ respond: { stderr: "network unreachable", exitCode: 1 } });
+      const failure = { stderr: "network unreachable", exitCode: 1 };
+      const usage = yield* fixture({ respond: failure });
       expect((yield* usage.probe).unavailable).toEqual({ reason: "probeFailed", message: FAILED });
-      yield* usage.respond(SUCCESS);
+      for (const [index, minutes] of [2, 5, 15, 15].entries()) {
+        yield* TestClock.adjust((minutes * 60 - 1) * 1_000);
+        expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+        expect(yield* usage.spawns).toBe(index + 1);
+        yield* TestClock.adjust("1 second");
+        if (index === 3) yield* usage.respond(SUCCESS);
+        yield* usage.probe;
+        expect(yield* usage.spawns).toBe(index + 2);
+      }
+      yield* usage.respond(failure);
+      yield* TestClock.adjust("299 seconds");
       expect((yield* usage.probe).windows).toHaveLength(4);
+      yield* TestClock.adjust("1 second");
+      expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+      yield* usage.respond(SUCCESS);
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* usage.probe).windows).toHaveLength(4);
+    }).pipe(Effect.scoped, Effect.provide(probeServices)),
+  );
+
+  it.effect("keeps an unchanged private usage token and replaces a modified copy", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const usage = yield* fixture();
+      yield* usage.probe;
+      const original = yield* fs.stat(usage.usageTokenPath);
+      yield* TestClock.adjust("5 minutes");
       expect((yield* usage.probe).windows).toHaveLength(4);
       expect(yield* usage.spawns).toBe(2);
-      yield* TestClock.adjust("6 minutes");
-      yield* usage.probe;
-      expect(yield* usage.spawns).toBe(3);
+      expect((yield* fs.stat(usage.usageTokenPath)).ino).toEqual(original.ino);
+
+      yield* fs.writeFileString(usage.usageTokenPath, "{}");
+      yield* TestClock.adjust("5 minutes");
+      expect((yield* usage.probe).windows).toHaveLength(4);
+      yield* fs.chmod(usage.usageTokenPath, 0o644);
+      yield* TestClock.adjust("5 minutes");
+      expect((yield* usage.probe).windows).toHaveLength(4);
+      expect((yield* fs.stat(usage.usageTokenPath)).mode & 0o777).toBe(0o600);
     }).pipe(Effect.scoped, Effect.provide(probeServices)),
   );
 
@@ -421,6 +454,11 @@ describe.skipIf(isWindowsHost)("Antigravity usage limits", () => {
         },
       });
       expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+      yield* usage.respond(SUCCESS);
+      expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+      yield* usage.writeToken("replacement");
+      expect((yield* usage.probe).windows).toHaveLength(4);
+      expect(yield* usage.spawns).toBe(2);
     }).pipe(Effect.scoped, Effect.provide(probeServices)),
   );
 

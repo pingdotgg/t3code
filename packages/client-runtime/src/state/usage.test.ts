@@ -224,6 +224,14 @@ describe("manual usage refresh", () => {
 });
 
 describe("limits refresh cooldown", () => {
+  it("requests a retry of failed reads only for a manual refresh", async () => {
+    const id = EnvironmentId.make("limits-manual-retry");
+    const refresh = vi.fn(async () => "limits");
+    await refreshUsageLimits(id, refresh, true);
+    await refreshUsageLimits(id, refresh);
+    expect(refresh.mock.calls).toEqual([[{}], [{ retryFailedUsage: true }]]);
+  });
+
   it("shares an in-flight check and skips duplicate automatic refreshes", async () => {
     const id = EnvironmentId.make("limits-in-flight");
     const oldCheck = Promise.withResolvers<string>();
