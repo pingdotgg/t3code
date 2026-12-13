@@ -102,7 +102,10 @@ import {
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
-import { draftModelSelectionApplies } from "./lib/chatThreadActions";
+import {
+  draftModelSelectionApplies,
+  hasExplicitComposerModelSelection,
+} from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
 import {
@@ -1422,10 +1425,9 @@ export function deriveEffectiveComposerModelState(input: {
       instanceId: input.selectedInstanceId ?? baseSelection.instanceId,
       model: selectedModel,
     });
-  const fallbackSelection =
-    draft?.modelSelectionExplicit && activeSelection
-      ? modelSelectionForReuse(baseSelection ?? null)
-      : baseSelection;
+  const fallbackSelection = hasExplicitComposerModelSelection(draft)
+    ? modelSelectionForReuse(baseSelection ?? null)
+    : baseSelection;
   const storedOptions = optionsFrom(
     !draftPicksOtherModel && (draftOptions === null || storedIsShownModel)
       ? selectionsByInstance(fallbackSelection)
