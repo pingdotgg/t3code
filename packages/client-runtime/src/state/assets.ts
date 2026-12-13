@@ -89,6 +89,32 @@ export function blockedAssetUrlState(
     : { _tag: "Failure" };
 }
 
+type LoadedAssetUrl = Extract<AssetUrlState, { readonly _tag: "Success" }>;
+
+/**
+ * Remembers the last URL each asset loaded. The supervisor drops the prepared connection while it
+ * reconnects or is offline, which turns a loaded URL back into Loading or Failure; with `keep` set,
+ * the image already on screen stays. A Failure without `keep` is the server's answer and forgets it.
+ * Holds one small entry per asset shown, for the life of the app.
+ */
+export function makeLoadedAssetUrlMemory() {
+  const loaded = new Map<string, LoadedAssetUrl>();
+  return <S extends { readonly _tag: string }>(
+    key: string | null,
+    state: S | LoadedAssetUrl,
+    keep: boolean,
+  ): S | LoadedAssetUrl => {
+    if (key === null) return state;
+    if (state._tag === "Success") {
+      loaded.set(key, state as LoadedAssetUrl);
+      return state;
+    }
+    if (keep) return loaded.get(key) ?? state;
+    if (state._tag === "Failure") loaded.delete(key);
+    return state;
+  };
+}
+
 export function assetUrlStateFromResult(
   result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
   httpBaseUrl: string | null,

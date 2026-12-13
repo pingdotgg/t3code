@@ -30,6 +30,7 @@ import {
   ASSET_URL_MAX_IN_FLIGHT,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
+  makeLoadedAssetUrlMemory,
 } from "./assets.ts";
 
 /**
@@ -402,5 +403,20 @@ describe("makeRevisionedAssetUrlFamily", () => {
 
     expect(requested).toEqual([resource]);
     expect(result._tag).toBe("Failure");
+  });
+});
+
+describe("makeLoadedAssetUrlMemory", () => {
+  const success = { _tag: "Success", url: "https://env.example/a.png", expiresAt: 1 } as const;
+
+  // regression: #54948 a loaded image vanished when the connection dropped its HTTP base
+  it("keeps a loaded URL while kept and forgets it on a refusal", () => {
+    const retain = makeLoadedAssetUrlMemory();
+    expect(retain("a", success, false)).toEqual(success);
+    expect(retain("a", { _tag: "Loading" }, true)).toEqual(success);
+    expect(retain("a", { _tag: "Failure" }, true)).toEqual(success);
+    expect(retain("b", { _tag: "Failure" }, true)).toEqual({ _tag: "Failure" });
+    expect(retain("a", { _tag: "Failure" }, false)).toEqual({ _tag: "Failure" });
+    expect(retain("a", { _tag: "Loading" }, true)).toEqual({ _tag: "Loading" });
   });
 });

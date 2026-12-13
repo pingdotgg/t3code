@@ -4,6 +4,7 @@ import {
   assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
+  makeLoadedAssetUrlMemory,
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
@@ -28,6 +29,8 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   preparedConnection: environmentSession.preparedConnectionValueAtom,
 });
 
+const retainLoadedAssetUrl = makeLoadedAssetUrlMemory();
+
 /** A signed URL for `resource` on the environment, with what the server knows of the file. */
 export function useAssetUrlState(
   environmentId: EnvironmentId | null,
@@ -43,9 +46,13 @@ export function useAssetUrlState(
       ? environmentSession.preparedConnectionValueAtom(environmentId)
       : NONE_CONNECTION_ATOM,
   );
-  return assetUrlStateFromResult(
-    result as Parameters<typeof assetUrlStateFromResult>[0],
-    connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+  return retainLoadedAssetUrl(
+    environmentId === null || resource === null ? null : JSON.stringify([environmentId, resource]),
+    assetUrlStateFromResult(
+      result as Parameters<typeof assetUrlStateFromResult>[0],
+      connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+    ),
+    connection._tag === "None",
   );
 }
 

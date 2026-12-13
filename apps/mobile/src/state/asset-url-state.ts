@@ -1,5 +1,8 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { AssetUrlState as SharedAssetUrlState } from "@t3tools/client-runtime/state/assets";
+import {
+  type AssetUrlState as SharedAssetUrlState,
+  makeLoadedAssetUrlMemory,
+} from "@t3tools/client-runtime/state/assets";
 
 export type AssetUrlFailureReason = "disconnected" | "failed" | "missing-file-access";
 
@@ -45,21 +48,15 @@ export function deriveAssetUrlState(input: AssetUrlStateInput): AssetUrlState {
 }
 
 /**
- * {@link deriveAssetUrlState} that keeps showing the last URL an asset loaded through a transient
- * outage: the supervisor drops the prepared connection in backoff and offline, which loses the URL.
- * Holds one small entry per asset shown, for the life of the app.
+ * {@link deriveAssetUrlState} that keeps the last URL an asset loaded while the connection is not
+ * up; nothing but a connected server can say the asset is gone.
  */
 export function makeAssetUrlStateDeriver() {
-  const lastLoaded = new Map<string, LoadedAssetUrl>();
-  return (key: string | null, input: AssetUrlStateInput): AssetUrlState => {
-    const state = deriveAssetUrlState(input);
-    if (key === null) return state;
-    if (state._tag === "Success") {
-      lastLoaded.set(key, state);
-      return state;
-    }
-    if (isTransientOutage(input.connectionPhase)) return lastLoaded.get(key) ?? state;
-    if (state._tag === "Failure") lastLoaded.delete(key);
-    return state;
-  };
+  const retain = makeLoadedAssetUrlMemory();
+  return (key: string | null, input: AssetUrlStateInput): AssetUrlState =>
+    retain(
+      key,
+      deriveAssetUrlState(input),
+      input.connectionPhase !== "connected" && input.connectionPhase !== "unsupported",
+    );
 }

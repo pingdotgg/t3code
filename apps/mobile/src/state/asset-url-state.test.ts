@@ -39,9 +39,16 @@ describe("deriveAssetUrlState during a transient outage", () => {
     expect(derive("image", { connectionPhase: "offline", shared: { _tag: "Failure" } })).toEqual(
       success,
     );
+    // A failed foreground probe starts a fresh connection that presents as connecting.
+    expect(derive("image", { connectionPhase: "connecting", shared: { _tag: "Loading" } })).toEqual(
+      success,
+    );
     expect(
       derive("other", { connectionPhase: "reconnecting", shared: { _tag: "Failure" } }),
     ).toEqual({ _tag: "Failure", reason: "disconnected" });
+    expect(derive("other", { connectionPhase: "connecting", shared: { _tag: "Loading" } })).toEqual(
+      { _tag: "Loading" },
+    );
   });
 
   it("forgets the loaded URL once the connected server refuses it", () => {
