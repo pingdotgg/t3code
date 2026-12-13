@@ -47,7 +47,7 @@ function answer(path: string): string {
       },
       {
         id: 8,
-        body: "closed",
+        body: "unassigned @theo",
         author: { username: "theo" },
         created_at: "2026-07-03T00:00:00Z",
         system: true,
@@ -77,6 +77,14 @@ function answer(path: string): string {
         user: { username: "theo" },
         label: { name: "bug" },
       },
+    ]);
+  }
+  if (path.startsWith("projects/acme%2Fweb/issues/42/resource_state_events")) {
+    const event = { user: { username: "theo" }, resource_type: "Issue" };
+    return encode([
+      { ...event, id: 4, state: "closed", created_at: "2026-07-01T02:00:00Z" },
+      { ...event, id: 5, state: "reopened", created_at: "2026-07-01T03:00:00Z" },
+      { ...event, id: 6, state: "closed", created_at: "2026-07-03T00:00:00Z" },
     ]);
   }
   if (path.startsWith("projects/acme%2Fweb/issues/42/closed_by")) {
@@ -213,9 +221,12 @@ describe("GitLabIssueTracker", () => {
           reactions: [{ content: "thumbs-up", count: 2, actors: ["theo"], viewerHasReacted: true }],
         },
       ]);
-      // System notes become events; label notes are dropped in favour of the label events.
+      // System notes become events; labels and state changes come from their own events.
       expect(issue.events.map((event) => [event.kind, event.detail])).toEqual([
         ["labeled", "bug"],
+        ["closed", null],
+        ["reopened", null],
+        ["unassigned", "theo"],
         ["closed", null],
         ["referenced", "merge request api!51"],
       ]);
