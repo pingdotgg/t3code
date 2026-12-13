@@ -361,6 +361,7 @@ export class ThreadLaunchService extends Context.Service<
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
+const isEventSinkWriteError = Schema.is(EventSink.EventSinkWriteError);
 
 function failureDetail(error: unknown): string {
   if (isThreadLaunchError(error)) {
@@ -376,7 +377,7 @@ function failureDetail(error: unknown): string {
 const liveLaunchServices = new Set<string>();
 
 const make = Effect.gen(function* () {
-  const processRunner = yield* ProcessRunner.make();
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const projects = yield* ProjectService.ProjectService;
   const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -745,6 +746,20 @@ const make = Effect.gen(function* () {
     }
     return false;
   });
+
+  const retryPreparationWrite = <A, E>(
+    write: Effect.Effect<A, E>,
+    retryable: (error: E) => boolean = () => true,
+  ) =>
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- setup holds the thread until storage recovers, ownership changes or the service stops
+    Effect.retry(write, {
+      while: retryable,
+      schedule: Schedule.exponential("1 second").pipe(
+        Schedule.modifyDelay(({ duration }) =>
+          Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+        ),
+      ),
+    });
 
   const prepareInBackground = Effect.fn("ThreadLaunchService.prepareInBackground")(function* (
     input: PreparationInput,
@@ -1336,27 +1351,31 @@ const make = Effect.gen(function* () {
       if (branchRename !== null) yield* Fiber.join(branchRename);
       yield* setupTracker.markUncancellable(threadId);
       yield* setupTracker.stageStatus(threadId, "agent", "running");
-      yield* Effect.gen(function* () {
+      // A failed commit must not turn a successful script into a failed setup.
+      // Keep ownership while retrying the write. Only the commit itself masks cancellation.
+      const completeSetup = Effect.gen(function* () {
         if (runId !== null) {
-          yield* threads
-            .dispatch({
-              type: "prepared-run.release",
-              ...(input.workspaceSetup ? { workspaceSetup: input.workspaceSetup } : {}),
-              commandId: CommandId.make(`${input.commandId}:release`),
-              threadId,
-              runId,
-            })
-            .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
+          yield* threads.dispatch({
+            type: "prepared-run.release",
+            ...(input.workspaceSetup ? { workspaceSetup: input.workspaceSetup } : {}),
+            commandId: CommandId.make(`${input.commandId}:release`),
+            threadId,
+            runId,
+          });
         } else if (input.emptyLaunchId !== undefined) {
           // Binding the path precedes the blocking setup script. Other servers
           // cannot see this process's workspace hold.
-          yield* receipts
-            .changeWorkspaceSetup(input.emptyLaunchId, setupOwner, "empty")
-            .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
+          yield* receipts.changeWorkspaceSetup(input.emptyLaunchId, setupOwner, "empty");
         }
         workspaceReleased = true;
         yield* releaseWorkspace;
       }).pipe(Effect.uninterruptible);
+      yield* retryPreparationWrite(
+        completeSetup,
+        (error) =>
+          error._tag === "CommandReceiptStoreWriteError" ||
+          (error._tag === "OrchestratorDispatchError" && isEventSinkWriteError(error.cause)),
+      ).pipe(Effect.mapError(mapError(input, "release-run", threadId)));
       yield* setupTracker.stageStatus(threadId, "agent", "done");
       yield* awaitAsyncSetup;
       yield* setupTracker.finish(threadId, "done");
@@ -1461,15 +1480,6 @@ const make = Effect.gen(function* () {
       ),
     );
   });
-
-  // oxlint-disable-next-line t3code/no-unbounded-retry -- failed setup blocks the thread until storage recovers, ownership changes or the service stops
-  const retryPreparationWrite = Effect.retry(
-    Schedule.exponential("1 second").pipe(
-      Schedule.modifyDelay(({ duration }) =>
-        Effect.succeed(Duration.min(duration, Duration.seconds(30))),
-      ),
-    ),
-  );
 
   const clearFailedSetup = <E>(write: Effect.Effect<boolean, E>) => {
     const clear = write.pipe(

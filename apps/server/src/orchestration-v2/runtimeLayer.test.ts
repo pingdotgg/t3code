@@ -494,6 +494,7 @@ const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.Manag
 const layerThreadLaunchBase = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      ProcessRunner.layer,
       layerProjectSetupScriptRunnerNoScript,
       layerManagedProjectFoldersNoop,
       CommandReceiptStore.layer,

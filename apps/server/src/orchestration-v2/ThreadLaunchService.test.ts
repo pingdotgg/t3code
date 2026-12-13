@@ -224,6 +224,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        ProcessRunner.layer,
         layerOrchestrator,
         layerExternal,
         layerThreadManagement,
@@ -508,7 +509,7 @@ it.live("launch and manual retry replays cannot replace a retry running in anoth
 );
 
 it.live(
-  "a failed empty setup keeps the first send retryable until the same checkout is ready",
+  "an empty launch retries failed setup but never repeats a successful script after a write failure",
   () =>
     withGitRepo("launch-empty-retry-", ({ repo, tmp }) =>
       Effect.gen(function* () {
@@ -530,7 +531,11 @@ it.live(
           const { threadId } = yield* launches.launch(request);
           const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
           yield* tracker.awaitWorkspaceRelease(threadId);
-          const other = makeLaunchFixture(options);
+          const other = makeLaunchFixture({
+            ...options,
+            runSetup: ({ worktreePath }) =>
+              blockingSetup(worktreePath, Effect.succeed({ exitCode: 0, durationMs: 0 })),
+          });
           yield* Effect.gen(function* () {
             const replays = yield* ThreadLaunch.ThreadLaunchService;
             const local = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -548,6 +553,21 @@ it.live(
             });
             assert.isTrue(Exit.isFailure(yield* Effect.exit(send)));
             assert.isEmpty((yield* threads.getThreadProjection(threadId)).runs);
+            const sql = yield* SqlClient.SqlClient;
+            // SQLite FAIL keeps the marker written by the trigger, so only the first write fails.
+            yield* sql`CREATE TEMP TABLE failed_completion (id TEXT)`;
+            yield* sql`
+              CREATE TEMP TRIGGER fail_completion_once BEFORE UPDATE OF launch_result
+              ON orchestration_command_receipts
+              WHEN NEW.launch_result = '"empty"' AND NOT EXISTS (SELECT 1 FROM failed_completion)
+              BEGIN
+                INSERT INTO failed_completion VALUES (NEW.command_id);
+                SELECT RAISE(FAIL, 'completion write failed');
+              END
+            `;
+            yield* replays.launch(request);
+            yield* local.awaitWorkspaceRelease(threadId);
+            assert.lengthOf(yield* sql`SELECT 1 FROM failed_completion`, 1);
             yield* replays.launch(request);
             yield* local.awaitWorkspaceRelease(threadId);
             yield* send;

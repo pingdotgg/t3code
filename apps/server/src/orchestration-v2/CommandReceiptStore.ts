@@ -194,16 +194,18 @@ const layerBase: Layer.Layer<
               }),
           ),
         ),
-      changeWorkspaceSetup: (commandId, owner, next) =>
-        receipts
-          .changeSetupOwner(
-            commandId,
-            JSON.stringify(owner),
-            next === "empty" ? null : JSON.stringify(next),
-          )
-          .pipe(
-            Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
-          ),
+      changeWorkspaceSetup: Effect.fn("CommandReceiptStoreV2.changeWorkspaceSetup")(
+        (commandId, owner, next) =>
+          receipts
+            .changeSetupOwner(
+              commandId,
+              JSON.stringify(owner),
+              next === "empty" ? null : JSON.stringify(next),
+            )
+            .pipe(
+              Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
+            ),
+      ),
       getByCommandId: (commandId) =>
         receipts.getByCommandId({ commandId }).pipe(
           Effect.flatMap(
