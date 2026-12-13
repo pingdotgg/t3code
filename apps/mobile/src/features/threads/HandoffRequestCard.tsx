@@ -138,7 +138,7 @@ export function HandoffForm(props: {
   const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const machines = useOtherMachines(environmentId);
   const {
-    unlinked,
+    choices,
     chosen,
     needsLink,
     blocked,
@@ -148,6 +148,7 @@ export function HandoffForm(props: {
     targets.data !== null && mayLinkHere ? machines : [],
     wanted,
     item,
+    m,
   );
   const select = (machine: EnvironmentId) => {
     setError(null);
@@ -250,7 +251,6 @@ export function HandoffForm(props: {
       </>
     );
   }
-  const choices = [...options, ...unlinked];
   const failure =
     error ??
     (handoff?.state === "failed" && (picked === null || picked === handoff.environmentId)

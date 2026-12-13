@@ -614,8 +614,9 @@ const make = Effect.gen(function* () {
     yield* secrets
       .set(secretName, new TextEncoder().encode(issued.access_token))
       .pipe(Effect.catch(failStorage));
-    // A token no row names could never be removed.
-    const previous = yield* Effect.gen(function* () {
+    // An interrupt during COMMIT can reach onError after the new credential is in use.
+    let committed = false;
+    yield* Effect.gen(function* () {
       const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
       const previous = yield* readRow(peer.environmentId);
       // Sign-in happens over the network. Recheck the original row inside the write transaction.
@@ -644,25 +645,30 @@ const make = Effect.gen(function* () {
           last_reached_at = excluded.last_reached_at,
           last_error = NULL
       `.pipe(Effect.catch(failStorage));
-      return previous;
+      yield* sql.afterCommit(
+        Effect.gen(function* () {
+          committed = true;
+          yield* linksChanged;
+          if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
+            yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+          }
+        }),
+      );
     }).pipe(
       sql.withTransaction,
       Effect.catchTags({ SqlError: failStorage }),
-      Effect.onError(() =>
-        secrets
+      Effect.onError(() => {
+        if (committed) return Effect.void;
+        return secrets
           .remove(secretName)
           .pipe(
             Effect.ignore,
             Effect.andThen(
               revokeAtPeer(peer.environmentId, JSON.stringify(origins), issued.access_token),
             ),
-          ),
-      ),
+          );
+      }),
     );
-    yield* linksChanged;
-    if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
-      yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
-    }
     return { link: linked, alreadyLinked: false };
   });
 

@@ -8,6 +8,7 @@ import type {
   ThreadHandoffOption,
 } from "@t3tools/contracts";
 
+import { errorDisplayMessage } from "./errors/translatable.ts";
 import type { LinkableMachine } from "./linkRequest.ts";
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./state/models.ts";
 
@@ -107,11 +108,22 @@ const handoffLinkCandidates = (
 
 /** Keep the selected machine visible even if its project check fails or it needs a new link. */
 export function handoffDestinations(
-  options: ReadonlyArray<ThreadHandoffOption>,
+  destinations: ReadonlyArray<ThreadHandoffOption & { readonly inspectionError?: unknown }>,
   machines: ReadonlyArray<LinkableMachine>,
   wanted: EnvironmentId | null | undefined,
   request: HandoffRequestItem | undefined,
+  resolve: M,
 ) {
+  const options = destinations.map((option) =>
+    "inspectionError" in option
+      ? {
+          ...option,
+          reason:
+            errorDisplayMessage(option.inspectionError, resolve) ??
+            resolve(msg("Could not load projects.")),
+        }
+      : option,
+  );
   const candidates = handoffLinkCandidates(machines);
   const unlinked = candidates.filter(
     (machine) => !options.some((option) => option.environmentId === machine.environmentId),
@@ -130,7 +142,7 @@ export function handoffDestinations(
     chosen !== undefined && chosen.reason !== null && !chosen.projectSelectionRequired;
   const projectId =
     selected !== undefined && request?.environmentId === selected ? request.projectId : undefined;
-  return { unlinked, chosen, needsLink, blocked, projectId };
+  return { choices: [...options, ...unlinked], chosen, needsLink, blocked, projectId };
 }
 
 export function handoffActionLabel(

@@ -153,7 +153,7 @@ type PaletteListRow = {
 };
 
 type PaletteHandlers = {
-  readonly select: (item: CommandPaletteResult) => void;
+  readonly select: (key: string) => void;
 };
 
 const PaletteHandlersContext = createContext<React.RefObject<PaletteHandlers> | null>(null);
@@ -168,7 +168,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8 }}>
       <Pressable
-        onPress={() => handlers?.current.select(item)}
+        onPress={() => handlers?.current.select(item.key)}
         layout={{
           flexDirection: "row",
           alignItems: "center",
@@ -719,7 +719,11 @@ function CommandPaletteContent() {
   const handlersRef = useRef<PaletteHandlers>({ select: () => {} });
   useLayoutEffect(() => {
     handlersRef.current = {
-      select: (item) => closeWithAction(() => runResult(item)),
+      // A retained row can outlive the thread its action was built for.
+      select: (key) => {
+        const chosen = results.find((item) => item.key === key);
+        if (chosen) closeWithAction(() => runResult(chosen));
+      },
     };
     paletteKeyDispatcher = (command) => {
       if (command === "commandPalette" || command === "paletteDismiss") {

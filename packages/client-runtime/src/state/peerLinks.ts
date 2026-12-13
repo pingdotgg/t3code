@@ -9,7 +9,6 @@ import {
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { msg, type M } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -19,7 +18,6 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { errorDisplayMessage } from "../errors/translatable.ts";
 import { linkWithMintedCode } from "../linkBatch.ts";
 import {
   followLinkedThread,
@@ -225,7 +223,6 @@ export async function linkHandoffMachine({
 /** Moving threads to linked environments, as one environment's server does it. */
 export function createThreadHandoffEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
-  resolve: M,
 ) {
   const sameThread = {
     mode: "singleFlight" as const,
@@ -306,9 +303,8 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
                 environmentId: selected.environmentId,
                 label: selected.label,
                 projectId: null,
-                reason:
-                  errorDisplayMessage(Cause.squash(checked.cause), resolve) ??
-                  resolve(msg("Could not load projects.")),
+                reason: null,
+                inspectionError: Cause.squash(checked.cause),
               }
             : checked.value.options.find(
                 (option) => option.environmentId === selected.environmentId,

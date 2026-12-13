@@ -93,7 +93,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
   const candidates = useOtherMachines(environmentId);
   const {
     chosen,
-    unlinked,
+    choices,
     needsLink,
     blocked,
     projectId: suggestedProject,
@@ -102,6 +102,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
     canLink && targets.data !== null ? candidates : [],
     wanted,
     request,
+    m,
   );
   const mayMint = useEnvironmentScope(needsLink?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayMint ? needsLink : undefined;
@@ -196,7 +197,6 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
       ? handoff.lastError
       : null;
   const issue = error ?? targets.error ?? previousError;
-  const choices = [...options, ...unlinked];
   const fields = (
     <>
       {choices.length > 0 ? (
@@ -373,17 +373,19 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
       <section
         data-v2-item-type={request.type}
         aria-label={gt`Move this thread`}
-        className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
+        className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
       >
-        <div className="flex min-w-0 flex-col gap-1">
-          <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-            <MonitorUpIcon className="size-3.5 shrink-0 text-icon-muted" aria-hidden />
+        <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1">
+          <MonitorUpIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
+          <h3 className="min-w-0 flex-1 text-sm font-medium text-foreground">
             <T>Move this thread to another machine?</T>
           </h3>
-          <p className="text-xs text-muted-foreground">{description}</p>
         </div>
-        {fields}
-        <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
+        <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
+          <p className="min-w-0 px-1 text-xs text-muted-foreground">{description}</p>
+          {fields}
+          <div className="flex flex-wrap items-center justify-end gap-1">{actions}</div>
+        </div>
       </section>
     );
   }

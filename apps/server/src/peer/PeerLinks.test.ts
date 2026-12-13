@@ -21,6 +21,7 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -185,6 +186,30 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
         removed: true,
         endedThere: false,
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a committed link still works if the caller is interrupted at commit", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential({
+        access: "auto",
+        purpose: "peer-link",
+      });
+      const commit = a.sql.withTransaction;
+      const interruptAfterCommit: typeof commit = (body) =>
+        commit(body).pipe(Effect.andThen(Effect.interrupt));
+      using _interrupt = vi
+        .spyOn(a.sql, "withTransaction")
+        .mockImplementationOnce(interruptAfterCommit);
+      const result = yield* a.links
+        .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+        .pipe(Effect.exit);
+      expect(result._tag).toBe("Failure");
+      expect((yield* probe(a)).caller).toBe("T3 Code · Laptop");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
