@@ -21,6 +21,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -48,6 +50,7 @@ import {
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -70,6 +73,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
 
 interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
+  readonly databasePath?: string;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
@@ -96,7 +100,14 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
 
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const layerDb = SqlitePersistence.layerMemory;
+  const layerDb =
+    options.databasePath === undefined
+      ? SqlitePersistence.layerMemory
+      : // The task-folder fixture migrates its own in-memory database.
+        SqlitePersistence.layerFromPath(options.databasePath).pipe(
+          Layer.fresh,
+          Layer.provide(layerNode),
+        );
   const layerConfig = ServerConfig.layerTest(options.workspaceRoot, {
     prefix: "t3-launch-test-",
   }).pipe(Layer.provide(layerNode));
@@ -226,6 +237,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     setupCalls,
     layer: Layer.mergeAll(
       layerLaunch,
+      layerDb,
       layerThreadManagement,
       layerOutbox,
       layerOrchestrator,
@@ -326,7 +338,16 @@ const preparationSettled = (threadId: ThreadId) =>
     return yield* threads.getThreadProjection(threadId);
   });
 
-it.live("bounds concurrent first launches to one thread per command and replays idempotently", () =>
+const pruneLaunchEvents = Effect.gen(function* () {
+  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const sql = yield* SqlClient.SqlClient;
+  yield* maintenance.pruneEventStore();
+  yield* TestClock.adjust("1 day");
+  yield* maintenance.pruneEventStore();
+  assert.isEmpty(yield* sql`SELECT 1 FROM orchestration_events WHERE event_type = 'run.created'`);
+}).pipe(Effect.provide([ProjectionMaintenance.layer, TestClock.layer()]));
+
+it.live("concurrent launches share one thread and replay the same run after pruning", () =>
   withGitRepo("launch-concurrent-", ({ repo }) =>
     Effect.gen(function* () {
       const setupEntered = yield* Deferred.make<void>();
@@ -381,9 +402,169 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         yield* Deferred.succeed(allowSetup, undefined);
         const settled = yield* preparationSettled(threadId);
         assert.equal(settled.runs[0]?.status, "starting");
+        yield* pruneLaunchEvents;
+        const delayed = yield* launches.launch(request);
+        assert.isTrue(delayed.resumed);
+        assert.equal(delayed.sequence, winner!.value.sequence);
+        assert.equal(delayed.threadId, threadId);
+        assert.deepEqual(
+          delayed.projection.runs.map((run) => run.id),
+          [settled.runs[0]!.id],
+        );
+        assert.equal(fixture.setupCalls.length, 1);
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+const blockingSetup = (
+  cwd: string,
+  completion: Effect.Effect<ProjectSetupScriptRunner.ProjectSetupScriptCompletion>,
+) =>
+  Effect.succeed({
+    status: "started" as const,
+    scriptId: "setup",
+    scriptName: "Setup",
+    scriptCommand: "node setup.cjs",
+    terminalId: "setup-terminal",
+    cwd,
+    async: false,
+    completion,
+  });
+
+it.live("launch and manual retry replays cannot replace a retry running in another service", () =>
+  withGitRepo("launch-retry-", ({ repo, tmp, git }) =>
+    Effect.gen(function* () {
+      const options = {
+        workspaceRoot: repo,
+        databasePath: (yield* Path.Path).join(tmp, "statev2.sqlite"),
+      };
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      let first = true;
+      const owner = makeLaunchFixture({
+        ...options,
+        runSetup: ({ worktreePath }) => {
+          const fail = first;
+          first = false;
+          return blockingSetup(
+            worktreePath,
+            fail
+              ? Effect.succeed({ exitCode: 1, durationMs: 0 })
+              : Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(finish)),
+                  Effect.as({ exitCode: 0, durationMs: 0 }),
+                ),
+          );
+        },
+      });
+      const other = makeLaunchFixture(options);
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const request = launchInput({
+          command: "launch",
+          message: "First",
+          workspace: { type: "worktree", baseRef: "main" },
+        });
+        const launched = yield* launches.launch(request);
+        const { threadId } = launched;
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        const failed = yield* threads.getThreadProjection(threadId);
+        assert.equal(failed.runs[0]?.status, "failed");
+        yield* pruneLaunchEvents;
+        const manual = { commandId: CommandId.make("retry"), threadId, runId: failed.runs[0]!.id };
+        const retry = yield* launches.retryPreparation(manual);
+        yield* Deferred.await(started);
+        yield* Effect.gen(function* () {
+          const replays = yield* ThreadLaunch.ThreadLaunchService;
+          assert.equal((yield* replays.launch(request)).sequence, launched.sequence);
+          assert.equal((yield* replays.retryPreparation(manual)).sequence, retry.sequence);
+          const local = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          assert.isFalse(yield* local.workspaceIsHeld(threadId));
+        }).pipe(Effect.provide(other.layer, { local: true }));
+        assert.isEmpty(other.setupCalls);
+        const sql = yield* SqlClient.SqlClient;
+        const starts = sql`SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'provider-turn.start'`;
+        assert.isEmpty(yield* starts);
+        yield* Deferred.succeed(finish, undefined);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        const current = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(
+          current.runs.map((run) => run.status),
+          ["starting"],
+        );
+        assert.lengthOf(yield* starts, 1);
+        const checkout = failed.thread.worktreePath;
+        assert.deepEqual(
+          owner.setupCalls.map((call) => call.worktreePath),
+          [checkout, checkout],
+        );
+        assert.sameMembers(yield* git.listWorktreePaths(repo), [repo, checkout!]);
+      }).pipe(Effect.provide(owner.layer));
+    }),
+  ),
+);
+
+it.live(
+  "a failed empty setup keeps the first send retryable until the same checkout is ready",
+  () =>
+    withGitRepo("launch-empty-retry-", ({ repo, tmp }) =>
+      Effect.gen(function* () {
+        const options = {
+          workspaceRoot: repo,
+          databasePath: (yield* Path.Path).join(tmp, "statev2.sqlite"),
+        };
+        const first = makeLaunchFixture({
+          ...options,
+          runSetup: ({ worktreePath }) =>
+            blockingSetup(worktreePath, Effect.succeed({ exitCode: 1, durationMs: 0 })),
+        });
+        const request = launchInput({
+          command: "empty",
+          workspace: { type: "worktree", baseRef: "main" },
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const { threadId } = yield* launches.launch(request);
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          yield* tracker.awaitWorkspaceRelease(threadId);
+          const other = makeLaunchFixture(options);
+          yield* Effect.gen(function* () {
+            const replays = yield* ThreadLaunch.ThreadLaunchService;
+            const local = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            const send = threads.sendToThread({
+              commandId: CommandId.make("first-send"),
+              projectId,
+              threadId,
+              messageId: MessageId.make("first-message"),
+              text: "Use the prepared checkout",
+              attachments: [],
+              mode: "queue",
+              createdBy: "agent",
+              creationSource: "mcp",
+            });
+            assert.isTrue(Exit.isFailure(yield* Effect.exit(send)));
+            assert.isEmpty((yield* threads.getThreadProjection(threadId)).runs);
+            yield* replays.launch(request);
+            yield* local.awaitWorkspaceRelease(threadId);
+            yield* send;
+            const ready = yield* threads.getThreadProjection(threadId);
+            assert.deepEqual(
+              ready.runs.map((run) => run.status),
+              ["starting"],
+            );
+            assert.deepEqual(
+              other.setupCalls.map((call) => call.worktreePath),
+              [first.setupCalls[0]!.worktreePath],
+            );
+            assert.equal(ready.thread.worktreePath, first.setupCalls[0]!.worktreePath);
+          }).pipe(Effect.provide(other.layer, { local: true }));
+        }).pipe(Effect.provide(first.layer));
+      }),
+    ),
 );
 
 it.live(
