@@ -71,4 +71,35 @@ describe("matchComposerLinkedPullRequests", () => {
       match([], [[link("owner/b", 7, { title: "Fix login" }), link("owner/b", 8)]], "fix log"),
     ).toEqual(["owner/b#7"]);
   });
+
+  it("matches the target branch", () => {
+    expect(
+      match([], [[link("owner/b", 42, { baseBranch: "release" }), link("owner/b", 8)]], "release"),
+    ).toEqual(["owner/b#42"]);
+  });
+
+  it("offers a pull request the caller found alongside linked ones, exact numbers first", () => {
+    const found = {
+      host: "github.com",
+      repository: "owner/a",
+      number: 45,
+      title: "Unlinked",
+      headBranch: "x",
+      baseBranch: "main",
+    };
+    const result = matchComposerLinkedPullRequests({
+      projectId: "p1",
+      threadLinks: [link("owner/a", 4)],
+      found: [found],
+      projectThreadLinks: [[link("owner/b", 4)]],
+      query: "4",
+      limit: 10,
+      keyOf,
+    });
+    expect(result.map((entry) => `${entry.repository}#${entry.number}`)).toEqual([
+      "owner/a#4",
+      "owner/b#4",
+      "owner/a#45",
+    ]);
+  });
 });

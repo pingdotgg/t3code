@@ -1,4 +1,7 @@
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  legacyThreadPullRequestKey,
+  threadPullRequestKeyOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { matchComposerLinkedPullRequests } from "@t3tools/shared/composerPullRequestMatches";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
@@ -39,6 +42,7 @@ import { orchestrationEnvironment } from "./orchestration";
 import { environmentThreadShells, olderSettledThreads, threadFamilies } from "./threads";
 import { projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
+import { composerPullRequests } from "./pull-requests";
 import { msg, useMessages } from "gt-react-native";
 import { vcsEnvironment } from "./vcs";
 import {
@@ -111,9 +115,33 @@ const NO_THREAD_SHELLS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 export function useComposerPullRequestSearch(input: {
   environmentId: EnvironmentId | null;
   projectId: ProjectId | null;
+  repository?: string | null;
   threadPullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   query: string | null;
 }) {
+  const query = useDebouncedValue(input.query, 180);
+  const number = query !== null && /^\d+$/.test(query) ? Number(query) : null;
+  // Only an exact number reaches the forge, and only the root repository: listing the project fans
+  // out across every repository it tracks.
+  const exact = useEnvironmentQuery(
+    query === input.query &&
+      input.environmentId !== null &&
+      input.projectId !== null &&
+      input.repository &&
+      number !== null &&
+      Number.isSafeInteger(number) &&
+      number > 0 &&
+      !(input.threadPullRequests ?? []).some(
+        (link) =>
+          link.number === number &&
+          link.repository.toLowerCase() === input.repository?.toLowerCase(),
+      )
+      ? composerPullRequests.detail({
+          environmentId: input.environmentId,
+          input: { projectId: input.projectId, repository: input.repository, number },
+        })
+      : null,
+  );
   const projectThreads = useAtomValue(
     input.query !== null && input.environmentId !== null && input.projectId !== null
       ? environmentThreadShells.threadShellsForProjectRefsAtom([
@@ -129,10 +157,17 @@ export function useComposerPullRequestSearch(input: {
             keyOf: threadPullRequestKeyOf,
             projectId: input.projectId,
             threadLinks: input.threadPullRequests ?? [],
+            // Only the host: the URL's full repository path would not match the project's selector.
+            found:
+              exact.data && query === input.query
+                ? [{ ...exact.data, host: legacyThreadPullRequestKey(exact.data).host }]
+                : [],
             projectThreadLinks: projectThreads.map((thread) => thread.pullRequests),
             query: input.query,
             limit: 20,
           }),
+    isPending: input.query !== null && (query !== input.query || exact.isPending),
+    error: exact.error,
   };
 }
 

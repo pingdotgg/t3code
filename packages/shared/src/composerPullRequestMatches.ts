@@ -29,13 +29,21 @@ function composerPullRequestsFromLinks(
 }
 
 /**
- * `#` suggestions from the pull requests threads already link, so typing reaches no forge: the
- * active thread's first, then the project's other threads', newest first. An exact number ranks
- * first; any other query matches words of the number, title, repository and branch.
+ * `#` suggestions from the pull requests threads already link, so typing does not list the forge:
+ * the active thread's first, then any the caller `found` itself, then the project's other threads',
+ * newest first. An exact number ranks first; any other query matches words of the number, title,
+ * repository and branches.
  */
-export function matchComposerLinkedPullRequests(input: {
+export function matchComposerLinkedPullRequests<
+  Found extends ThreadPullRequestKey & {
+    readonly title: string;
+    readonly headBranch: string;
+    readonly baseBranch: string;
+  },
+>(input: {
   readonly projectId: string;
   readonly threadLinks: ReadonlyArray<ThreadPullRequestLink>;
+  readonly found?: ReadonlyArray<Found>;
   readonly projectThreadLinks: ReadonlyArray<ReadonlyArray<ThreadPullRequestLink>>;
   readonly query: string;
   readonly limit: number;
@@ -46,8 +54,8 @@ export function matchComposerLinkedPullRequests(input: {
   const others = input.projectThreadLinks
     .flatMap((links) => composerPullRequestsFromLinks(links, input.projectId))
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-  const unique = new Map<string, (typeof own)[number]>();
-  for (const entry of [...own, ...others]) {
+  const unique = new Map<string, (typeof own)[number] | Found>();
+  for (const entry of [...own, ...(input.found ?? []), ...others]) {
     if (!unique.has(input.keyOf(entry))) unique.set(input.keyOf(entry), entry);
   }
   const candidates = [...unique.values()];
@@ -65,7 +73,7 @@ export function matchComposerLinkedPullRequests(input: {
   return candidates
     .filter((entry) => {
       const text = foldPullRequestCompletionSearch(
-        `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch}`,
+        `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.baseBranch}`,
       );
       return words.every((word) => text.includes(word));
     })

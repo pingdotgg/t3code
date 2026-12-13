@@ -7,7 +7,10 @@ import {
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  legacyThreadPullRequestKey,
+  threadPullRequestKeyOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
@@ -36,6 +39,8 @@ import {
   type ScopedThreadRef,
   type ServerProvider,
   type ServerProviderSkill,
+  type PullRequestDetail,
+  type ThreadPullRequestLink,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import { matchComposerLinkedPullRequests } from "@t3tools/shared/composerPullRequestMatches";
@@ -66,6 +71,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { pullRequests } from "../../state/forge.ts";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -90,6 +96,7 @@ import { useComposerLocalCommands } from "./composerLocalCommands.ts";
 
 // apps/mobile's useComposerPathSearch.
 const PATH_SEARCH_DEBOUNCE_MS = 200;
+const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
 const PATH_SEARCH_LIMIT = 20;
 const MAX_LIST_HEIGHT = 180;
 
@@ -168,6 +175,7 @@ const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_SHELLS = Atom.make([]);
+const NO_PULL_REQUEST = Atom.make(AsyncResult.initial<PullRequestDetail, never>(false));
 const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
 const NO_PEER_LINK_NAMES = Atom.make(
@@ -476,6 +484,49 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
   return sameCheckout ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
 }
 
+/**
+ * The pull request an exact `#number` names in the root repository, unless the thread links it. Only
+ * this reaches the forge: listing the project fans out across every repository it tracks.
+ */
+function useExactPullRequest(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+  readonly repository: string | null;
+  readonly links: ReadonlyArray<ThreadPullRequestLink>;
+  readonly query: string | null;
+}) {
+  const number = input.query !== null && /^\d+$/.test(input.query) ? Number(input.query) : null;
+  const [settled, setSettled] = useState(number);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(number), PULL_REQUEST_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [number]);
+  const result = useAtomValue(
+    settled === number &&
+      number !== null &&
+      Number.isSafeInteger(number) &&
+      number > 0 &&
+      input.projectId !== null &&
+      input.repository !== null &&
+      !input.links.some(
+        (link) =>
+          link.number === number &&
+          link.repository.toLowerCase() === input.repository?.toLowerCase(),
+      )
+      ? pullRequests.detail({
+          environmentId: input.environmentId,
+          input: { projectId: input.projectId, repository: input.repository, number },
+        })
+      : NO_PULL_REQUEST,
+  );
+  const detail = settled === number ? AsyncResult.getOrElse(result, () => null) : null;
+  return {
+    // Only the host: the URL's full repository path would not match the project's selector.
+    found: detail ? [{ ...detail, host: legacyThreadPullRequestKey(detail).host }] : [],
+    pending: settled !== number || result.waiting,
+  };
+}
+
 const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
   app: "square.grid.2x2",
   repo: "folder",
@@ -626,6 +677,13 @@ function MenuPopover(props: {
       ? environmentThreadShells.threadShellAtom(props.threadRef)
       : NO_SHELL,
   );
+  const exactPullRequest = useExactPullRequest({
+    environmentId,
+    projectId: props.projectId,
+    repository: props.repository,
+    links: threadShell?.pullRequests ?? [],
+    query: trigger.kind === "pull-request" ? trigger.query : null,
+  });
   const projectThreads = useAtomValue(
     trigger.kind === "pull-request" && props.projectId !== null
       ? environmentThreadShells.threadShellsForProjectRefsAtom([
@@ -640,6 +698,7 @@ function MenuPopover(props: {
           keyOf: threadPullRequestKeyOf,
           projectId: props.projectId,
           threadLinks: threadShell?.pullRequests ?? [],
+          found: exactPullRequest.found,
           projectThreadLinks: projectThreads.map((thread) => thread.pullRequests),
           query: trigger.query,
           limit: 20,
@@ -757,7 +816,9 @@ function MenuPopover(props: {
       ? null
       : props.projectId === null
         ? m(msg("Pull requests are unavailable for this project."))
-        : m(msg("No matching pull requests."));
+        : exactPullRequest.pending
+          ? m(msg("Loading…"))
+          : m(msg("No matching pull requests."));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toLocaleUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.
