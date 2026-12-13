@@ -71,6 +71,7 @@ import {
   hiddenTrackedChange,
   isLinkedWorktree,
   removeLinkedWorktree,
+  WORKTREE_OPERATIONS,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
@@ -837,22 +838,15 @@ const make = Effect.gen(function* () {
         result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
       );
     });
-    const operations = [
-      "rebase-merge",
-      "rebase-apply",
-      "MERGE_HEAD",
-      "MERGE_AUTOSTASH",
-      "BISECT_LOG",
-    ];
     const paths = yield* read([
       "rev-parse",
       "--git-path",
       "index",
-      ...operations.flatMap((name) => ["--git-path", name]),
+      ...WORKTREE_OPERATIONS.flatMap((name) => ["--git-path", name]),
     ]);
     if (paths === null) return true;
     const [index, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
-    if (!index || states.length !== operations.length) return true;
+    if (!index || states.length !== WORKTREE_OPERATIONS.length) return true;
     if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
       return yield* failure(
         "Git index is locked. Status will resume when the index lock is removed.",

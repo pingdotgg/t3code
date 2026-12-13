@@ -8142,17 +8142,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const first = yield* driver.removeWorktree({ cwd, path }).pipe(Effect.flip);
         assert.deepEqual(first.worktreeChanges?.paths, ["README.md"]);
 
-        yield* writeTextFile(path, "notes.txt", "late edit");
-        const stale = yield* driver
-          .removeWorktree({
-            cwd,
-            path,
-            discardChanges: first.worktreeChanges!.digest,
-          })
-          .pipe(Effect.flip);
-        assert.deepEqual(stale.worktreeChanges?.paths, ["README.md", "notes.txt"]);
-        assert.equal(NodeFS.readFileSync(NodePath.join(path, "notes.txt"), "utf8"), "late edit");
-        yield* driver.removeWorktree({ cwd, path, discardChanges: stale.worktreeChanges!.digest });
+        let discardChanges = first.worktreeChanges!.digest;
+        // Adding a path, then replacing files without changing their status or size.
+        for (const [file, contents] of [
+          ["notes.txt", "first"],
+          ["README.md", "later"],
+          ["notes.txt", "later"],
+        ] as const) {
+          yield* writeTextFile(path, file, contents);
+          const stale = yield* driver
+            .removeWorktree({ cwd, path, discardChanges })
+            .pipe(Effect.flip);
+          assert.deepEqual(stale.worktreeChanges?.paths, ["README.md", "notes.txt"]);
+          assert.equal(NodeFS.readFileSync(NodePath.join(path, file), "utf8"), contents);
+          discardChanges = stale.worktreeChanges!.digest;
+        }
+        yield* driver.removeWorktree({ cwd, path, discardChanges });
         assert.isFalse(NodeFS.existsSync(path));
       }),
     );

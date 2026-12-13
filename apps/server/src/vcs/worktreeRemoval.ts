@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's digest API needs the whole file in memory.
+import * as NodeCrypto from "node:crypto";
 import { GitCommandError } from "@t3tools/contracts";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -209,6 +211,88 @@ export const hiddenTrackedChange = Effect.fn("WorktreeRemoval.hiddenTrackedChang
   return changed === undefined ? null : reason(changed.file);
 });
 
+export const WORKTREE_OPERATIONS = [
+  "rebase-merge",
+  "rebase-apply",
+  "MERGE_HEAD",
+  "MERGE_AUTOSTASH",
+  "BISECT_LOG",
+];
+
+// Git status misses paused operations and files placed inside an uninitialized submodule.
+export const manualRemovalBlocker = Effect.fn("WorktreeRemoval.manualRemovalBlocker")(function* (
+  adminDir: string,
+  gitlinks: ReadonlyArray<Gitlink>,
+  registered?: ReadonlySet<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const metadata = yield* fs.readDirectory(adminDir);
+  if (
+    metadata.includes("index.lock") ||
+    WORKTREE_OPERATIONS.some((name) => metadata.includes(name))
+  )
+    return "A Git operation is in progress. Finish or abort it before removing the worktree.";
+  for (const { repository, file } of gitlinks) {
+    if (file.includes("\uFFFD")) return "Could not inspect the submodule path.";
+    const target = path.resolve(repository, file);
+    if (registered?.has(target)) continue;
+    const info = yield* fs
+      .lstat(target)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    if (info === null) continue;
+    if (info.type !== "Directory" || (yield* fs.readDirectory(target)).length > 0)
+      return "A submodule contains local files. Save them before removing the worktree.";
+  }
+  return null;
+});
+
+// Include staged blob IDs and the actual bytes on disk. A status code can stay the same
+// while an editor or agent replaces a file, including an untracked file.
+const removalDigest = Effect.fn("WorktreeRemoval.removalDigest")(
+  function* (cwd: string, index: string, records: ReadonlyArray<string>) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const hash = NodeCrypto.createHash("sha256")
+      .update(cwd)
+      .update("\0")
+      .update(index)
+      .update("\0");
+    for (const record of records) {
+      hash.update(record).update("\0");
+      const name = record.slice(3);
+      if (name.includes("\uFFFD")) return null;
+      const file = path.join(cwd, name);
+      const info = yield* fs
+        .lstat(file)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+      if (info === null) {
+        if (!record.slice(0, 2).includes("D")) return null;
+        hash.update("absent");
+      } else if (info.type === "SymbolicLink") {
+        const target = yield* fs.readLink(file);
+        if (target.includes("\uFFFD")) return null;
+        hash.update("link:").update(target).update("\0");
+      } else if (info.type === "File") {
+        hash.update(`file:${info.mode}:${info.size}:`);
+        const size = yield* fs.stream(file, { bytesToRead: Number(info.size) + 1 }).pipe(
+          Stream.runFold(
+            () => 0,
+            (bytes, chunk) => {
+              hash.update(chunk);
+              return bytes + chunk.byteLength;
+            },
+          ),
+        );
+        if (size !== Number(info.size)) return null;
+      } else return null;
+    }
+    return hash.digest("hex");
+  },
+  Effect.timeout(WORKTREE_REMOVE_TIMEOUT_MS),
+  Effect.orElseSucceed(() => null),
+);
+
 /**
  * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a
  * folder no repository lists; Git for Windows before 2.54 also follows NTFS junctions. So mirror
@@ -228,7 +312,6 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   /** Interactive removal can ask to discard a specific set of changes. */
   readonly review?: {
     readonly confirmed: string | undefined;
-    readonly hash: (text: string) => Effect.Effect<string>;
   };
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
@@ -370,6 +453,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     ),
   );
   if (locked) {
+    if (input.review)
+      return yield* refuse("The worktree is locked. Check why it was locked before removing it.");
     const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
       Option.map((text) => text.trim()),
       Option.getOrElse(() => ""),
@@ -401,10 +486,21 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
       if (hidden !== null) return yield* refuse(`the worktree ${hidden}`);
     }
+    const gitlinks: Gitlink[] = [];
     for (const entry of entries) {
       if (!entry.startsWith("160000 ", 2)) continue;
       const submodule = entry.slice(entry.indexOf("\t") + 1);
       if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
+      gitlinks.push({ repository: worktreePath, file: submodule });
+    }
+    const recovery = `Commit or copy your work before removing this folder with Git.\n${worktreePath}`;
+    const incomplete = `Could not inspect all changes. ${recovery}`;
+    const changed = `Files changed after confirmation. ${recovery}`;
+    if (input.review) {
+      const blocker = yield* manualRemovalBlocker(adminDir, gitlinks).pipe(
+        Effect.mapError((cause) => refuse(incomplete, cause)),
+      );
+      if (blocker !== null) return yield* refuse(blocker);
     }
     const status = yield* input.execute({
       operation: input.operation,
@@ -426,26 +522,34 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
       env: boundEnv,
     });
-    if (input.review && status.stderr !== "")
-      return yield* refuse("could not fully inspect the worktree");
+    if (input.review && (status.stderr !== "" || status.stderrTruncated))
+      return yield* refuse(incomplete);
+    if (input.review?.confirmed !== undefined && status.stdout === "")
+      return yield* refuse(changed);
     if (status.stdout !== "" || status.stdoutTruncated) {
       if (!input.review || status.stdoutTruncated)
-        return yield* refuse(`'${worktreePath}' contains modified or untracked files`);
+        return yield* refuse(
+          input.review
+            ? `The worktree contains modified or untracked files beyond the inspection limit. ${recovery}`
+            : `'${worktreePath}' contains modified or untracked files`,
+        );
       // With -z, --no-renames and all untracked files, each record names one path.
       // A directory that Git would not descend into is itself a repository.
-      const paths = status.stdout
-        .split("\0")
-        .filter(Boolean)
-        .map((entry) => entry.slice(3));
+      const records = status.stdout.split("\0").filter(Boolean);
+      const paths = records.map((entry) => entry.slice(3));
       if (paths.some((file) => file.endsWith("/")))
         return yield* refuse("the worktree contains a nested Git repository");
-      const digest = yield* input.review.hash(`${worktreePath}\0${status.stdout}`);
+      const digest = yield* removalDigest(worktreePath, index, records);
+      if (digest === null) return yield* refuse(incomplete);
       if (input.review.confirmed !== digest) {
         return yield* new GitCommandError({
           operation: input.operation,
           command: "git worktree remove",
           cwd: input.cwd,
-          detail: "The worktree contains modified or untracked files.",
+          detail:
+            input.review.confirmed === undefined
+              ? "The worktree contains modified or untracked files."
+              : changed,
           worktreeChanges: { paths: paths.slice(0, 8), count: paths.length, digest },
         });
       }

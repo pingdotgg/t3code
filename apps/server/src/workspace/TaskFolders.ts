@@ -49,7 +49,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { hiddenTrackedChange } from "../vcs/worktreeRemoval.ts";
+import { type Gitlink, hiddenTrackedChange, manualRemovalBlocker } from "../vcs/worktreeRemoval.ts";
 import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
@@ -1041,15 +1041,20 @@ const make = Effect.gen(function* () {
           if (entry.type === "Directory") pending.push(path.join(directory, entry.name));
         }
       }
-      for (const { worktreePath: cwd } of checkouts) {
+      for (const checkout of checkouts) {
+        const cwd = checkout.worktreePath;
         if (!(yield* fileSystem.exists(cwd))) continue;
+        const adminDir = yield* linkedGitDir(checkout);
+        if (!adminDir) return false;
         const status = yield* gitDriver.execute({
           operation: "TaskFolders.checkTeardown",
           cwd,
           args: ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"],
         });
         if (status.stdout !== "" || status.stderr !== "") return false;
-        if ((yield* hiddenTrackedChange(cwd, gitDriver.execute)) !== null) return false;
+        const gitlinks: Gitlink[] = [];
+        if ((yield* hiddenTrackedChange(cwd, gitDriver.execute, gitlinks)) !== null) return false;
+        if ((yield* manualRemovalBlocker(adminDir, gitlinks, registered)) !== null) return false;
       }
       return true;
     },

@@ -9876,7 +9876,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       force: input.force === true,
       allowUntracked: input.allowUntracked === true,
       execute,
-      review: { confirmed: input.discardChanges, hash: sha256Hex },
+      review: { confirmed: input.discardChanges },
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
           timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
