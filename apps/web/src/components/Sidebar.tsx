@@ -2258,6 +2258,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       '[data-testid="sidebar-working-header"], [data-testid="sidebar-snoozed-header"], [data-testid="sidebar-settled-header"]',
     );
     const scale = labelHeight / SIDEBAR_DRAG_LABEL_HEIGHT;
+    // Match the sorting strategy's measured card height and fallback when the list has only slim rows.
+    const cardGrowth =
+      activeSection === "settled" || activeSection === "snoozed"
+        ? (list
+            ?.querySelector('[data-testid="sidebar-row-card"]')
+            ?.closest("li")
+            ?.getBoundingClientRect().height ?? 82 * scale) -
+          36 * scale
+        : 0;
     const hints =
       Number(
         activeThreads.length === 0 || (activeSection === "active" && activeThreads.length === 1),
@@ -2277,7 +2286,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       reach:
         2 * labelHeight +
         hints * (36 * scale + 1) +
-        (activeSection === "settled" || activeSection === "snoozed" ? 46 * scale : 0) -
+        cardGrowth -
         (firstShelf ? Number.parseFloat(getComputedStyle(firstShelf).marginTop) : 0) -
         (viewport && dragScrollRef.current
           ? Math.max(
