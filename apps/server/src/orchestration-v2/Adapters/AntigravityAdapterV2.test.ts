@@ -771,6 +771,8 @@ describe("AntigravityAdapterV2 client file system", () => {
       for (const [name, bytes] of [
         ["image.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
         ["data.bin", new Uint8Array([0x61, 0, 0x62])],
+        ["odd-utf16le.txt", new Uint8Array([0xff, 0xfe, 0x61])],
+        ["lone-surrogate-utf16be.txt", new Uint8Array([0xfe, 0xff, 0xd8, 0x00])],
       ] as const) {
         const binaryPath = path.join(workspace, name);
         yield* fileSystem.writeFile(binaryPath, bytes);
@@ -843,6 +845,27 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       });
       const documentPath = host.resolveAttachmentPath(document)!;
       yield* fileSystem.writeFileString(documentPath, "%PDF-1.7");
+      const textUploads = [];
+      for (const [id, payload, encoding] of [
+        ["small-json", "short upload body", "utf8"],
+        ["utf16le-json", "upload body with caf\u00e9", "utf16le"],
+        ["utf16be-json", "upload body with caf\u00e9", "utf16be"],
+      ] as const) {
+        const contents = JSON.stringify({ payload });
+        const bytes =
+          encoding === "utf8" ? Buffer.from(contents) : Buffer.from("\ufeff" + contents, "utf16le");
+        if (encoding === "utf16be") bytes.swap16();
+        const file = ChatFileAttachment.make({
+          type: "file",
+          id,
+          name: `${id}.json`,
+          mimeType: "application/json",
+          sizeBytes: bytes.length,
+        });
+        const filePath = host.resolveAttachmentPath(file)!;
+        yield* fileSystem.writeFile(filePath, bytes);
+        textUploads.push({ file, filePath, contents });
+      }
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-workspace-change-test");
       const adapter = yield* makeAntigravityAdapterV2({
@@ -949,7 +972,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
             creationSource: "web",
             messageId: MessageId.make("message-antigravity-workspace-change"),
             text: "read b.txt",
-            attachments: [document],
+            attachments: [document, ...textUploads.map(({ file }) => file)],
           },
           modelSelection,
           runtimePolicy: policyFor(workspaceB),
@@ -976,7 +999,22 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       if (readTextFile === undefined) {
         return yield* Effect.die("Antigravity sessions must serve client file requests");
       }
+      assert.isFalse(
+        /upload body/.test(JSON.stringify(sent.prompt)),
+        "the prompt omits the JSON upload bodies",
+      );
       const context = { requestId: "test-read", method: "fs/read_text_file" };
+      for (const { filePath, contents } of textUploads) {
+        assert.isTrue(
+          sent.prompt.some((block) => block.type === "text" && block.text.includes(filePath)),
+          `the prompt references ${filePath}`,
+        );
+        const upload = yield* readTextFile(
+          { sessionId: "mock-session-1", path: filePath },
+          context,
+        );
+        assert.equal(upload.content, contents);
+      }
       const fromB = yield* readTextFile(
         { sessionId: "mock-session-1", path: path.join(workspaceB, "b.txt") },
         context,
