@@ -60,7 +60,6 @@ import {
   selectThreadModel,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
-import { readIOSChromePosture } from "../../ui/chromePosture.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -111,11 +110,6 @@ const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 /** The providers whose older models "Show more" has revealed, until the sheet opens again. */
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
-/**
- * The folded iPhone Duo's sheet has its search field in the bar, under the title. The sheet keeps
- * the bar it opened with, so this is read as it opens, not followed through a fold.
- */
-const searchInBarAtom = Atom.make(false).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
 export function useThreadPicks(ref: ThreadRef | null) {
@@ -233,7 +227,7 @@ const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null
 const OptionsContext = createContext<OptionsState | null>(null);
 /** How far the model list fades out above the pinned options. */
 const OPTIONS_FADE = 20;
-/** How far the lists fade out under a search field in the bar. */
+/** How far the lists fade under the grabber or search field. */
 const SEARCH_FADE = 12;
 /** Below this much room (a phone in landscape) the options scroll at the end of the models. */
 const PINNED_OPTIONS_MIN_HEIGHT = 400;
@@ -305,68 +299,73 @@ function ModelRowView(props: MainRowMap["model"]) {
   const actions = useContext(ActionsContext);
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
-      <Pressable
-        onPress={() => actions?.current.selectModel(props.option.key)}
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingLeft: 12,
-          paddingRight: 4,
-          minHeight: 48,
-        }}
+      <View
+        layout={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}
         style={{
           background: props.selected ? theme.groupedCard : theme.screenClear,
           cornerRadius: 12,
           cornerCurve: "continuous",
         }}
       >
-        {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
-        <Text
-          fontSize={16}
-          fontWeight={props.selected ? "semibold" : "medium"}
-          color={theme.foreground}
-          numberOfLines={1}
-          iosRenderer="label"
-          ellipsizeMode="tail"
-          layout={{ flexShrink: 1 }}
+        <Pressable
+          onPress={() => actions?.current.selectModel(props.option.key)}
+          layout={{
+            flex: 1,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 8,
+            minHeight: 48,
+          }}
         >
-          {props.option.label}
-        </Text>
-        {props.option.isDefault ? (
-          <View
-            layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-            style={{
-              background: themeColorWithAlpha(
-                theme.foreground,
-                theme.appearance === "dark" ? 0.09 : 0.07,
-              ),
-              cornerRadius: 6,
-            }}
+          {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
+          <Text
+            fontSize={16}
+            fontWeight={props.selected ? "semibold" : "medium"}
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+            ellipsizeMode="tail"
+            layout={{ flexShrink: 1 }}
           >
-            <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
-              {m(msg({ context: "badge on the default model" })`Default`)}
-            </Text>
-          </View>
-        ) : null}
-        {props.option.isLegacy ? (
-          <View
-            layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-            style={{
-              background: themeColorWithAlpha(
-                theme.foreground,
-                theme.appearance === "dark" ? 0.08 : 0.05,
-              ),
-              cornerRadius: 6,
-            }}
-          >
-            <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-              {m(msg({ context: "badge on an older model" })`Legacy`)}
-            </Text>
-          </View>
-        ) : null}
-        <View layout={{ flexGrow: 1 }} />
-        {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
+            {props.option.label}
+          </Text>
+          {props.option.isDefault ? (
+            <View
+              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+              style={{
+                background: themeColorWithAlpha(
+                  theme.foreground,
+                  theme.appearance === "dark" ? 0.09 : 0.07,
+                ),
+                cornerRadius: 6,
+              }}
+            >
+              <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
+                {m(msg({ context: "badge on the default model" })`Default`)}
+              </Text>
+            </View>
+          ) : null}
+          {props.option.isLegacy ? (
+            <View
+              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+              style={{
+                background: themeColorWithAlpha(
+                  theme.foreground,
+                  theme.appearance === "dark" ? 0.08 : 0.05,
+                ),
+                cornerRadius: 6,
+              }}
+            >
+              <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+                {m(msg({ context: "badge on an older model" })`Legacy`)}
+              </Text>
+            </View>
+          ) : null}
+          <View layout={{ flexGrow: 1 }} />
+          {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
+        </Pressable>
         <Pressable
           onPress={() => actions?.current.toggleFavorite(props.option)}
           layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
@@ -377,7 +376,7 @@ function ModelRowView(props: MainRowMap["model"]) {
             color={props.favorite ? theme.icon : theme.iconSubtle}
           />
         </Pressable>
-      </Pressable>
+      </View>
     </View>
   );
 }
@@ -629,7 +628,6 @@ function ModelPickerContent() {
   const m = useMessages();
   const insets = useSafeArea("top", "bottom", "left", "right");
   const sheetSize = useViewControllerSize(useRootContext());
-  const searchInBar = useAtomValue(searchInBarAtom);
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
   const expandedLegacy = useAtomValue(expandedLegacyAtom);
@@ -1017,8 +1015,7 @@ function ModelPickerContent() {
                 background: {
                   type: "linear-gradient",
                   colors: [theme.screen, theme.screenClear],
-                  // Rows fade out behind a title, but would show through a search field.
-                  locations: [searchInBar ? 1 - SEARCH_FADE / insets.top : 0.4, 1],
+                  locations: [Math.max(0, 1 - SEARCH_FADE / insets.top), 1],
                   ...fadeIn,
                 },
               }}
@@ -1053,7 +1050,6 @@ function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
-  appAtomRegistry.set(searchInBarAtom, readIOSChromePosture() === "duo-folded");
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(
@@ -1065,7 +1061,7 @@ function presentModelSheet(target: PickerTarget): void {
   }
   uikit().presentSheet(
     sheet,
-    mNow(msg("Model")),
+    "",
     mNow(msg("Find a model")),
     (text) => appAtomRegistry.set(queryAtom, text),
     () => appAtomRegistry.set(queryAtom, ""),
