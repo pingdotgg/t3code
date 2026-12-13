@@ -251,9 +251,9 @@ function wrapCommandForCompletion(
       return [
         `$global:LASTEXITCODE = $null; $global:__t3ok = $null; $__t3s = '${script}'`,
         // Parse the script at run time: a syntax error or a throw would otherwise drop the sentinel.
-        // Only the script itself sees its `$?`, and a script of named blocks takes no statement after them.
-        // A native success leaves `$LASTEXITCODE` at 0 through a later cmdlet failure, so `$?` wins.
-        "try { $__t3b = [scriptblock]::Create($__t3s); if ($__t3b.Ast.EndBlock.Unnamed) { $__t3b = [scriptblock]::Create($__t3s + '$global:__t3ok = $?') }; & $__t3b; $__t3c = if ($false -eq $__t3ok) { if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 } } elseif ($__t3ok -or $null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE } } catch { $_ | Out-Host; $__t3c = 1 }",
+        // Only the script itself sees its `$?`: record it at the end of its last block, inside a named block's braces.
+        // A native success leaves `$LASTEXITCODE` at 0 through a later cmdlet failure, so a zero code defers to `$?`.
+        "try { $__t3a = [scriptblock]::Create($__t3s).Ast; $__t3e = @($__t3a.EndBlock, $__t3a.ProcessBlock, $__t3a.BeginBlock) | Where-Object { $_ } | Select-Object -First 1; if ($__t3e) { $__t3s = $__t3s.Insert($__t3e.Extent.EndOffset - [int](-not $__t3e.Unnamed), [char]13 + '$global:__t3ok = $?' + [char]13) }; & ([scriptblock]::Create($__t3s)); $__t3c = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__t3ok) { 1 } else { 0 } } catch { $_ | Out-Host; $__t3c = 1 }",
         `Write-Host "${sentinel}$__t3c"`,
       ].join("; ");
     }
