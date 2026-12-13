@@ -267,7 +267,7 @@ function RoleDetailsEditor({
             setDraftDescription(event.target.value);
             setSaveFailed(false);
           }}
-          placeholder={gt`Short description shown to the orchestrator when picking a role.`}
+          placeholder={gt`When should the orchestrator use this role?`}
         />
       </div>
 
@@ -487,7 +487,10 @@ export function DelegationSettings() {
 
   return (
     <>
-      <SettingsSection {...searchableSetting("delegation")}>
+      <SettingsSection
+        {...searchableSetting("delegation")}
+        description={gt`Changes apply to new threads.`}
+      >
         <SettingsRow
           serverScoped
           settingKeys={["defaultDelegateModelSelection"]}

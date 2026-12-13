@@ -39867,7 +39867,6 @@
     "»."
   ],
   "6fd077884cbcd0d8": "Identificador pasado a delegate_task({ role }). Letras minúsculas, números, guiones o guiones bajos.",
-  "f347776bc4696d97": "p. ej., auditar límites de autenticación, validación de entrada y secretos",
   "2eb18dd9c28b517b": "Proveedor y modelo del rol",
   "6778a5861f0956d6": "Heredar del valor predeterminado",
   "685e383838896b4e": "Modelo no seleccionado",
@@ -39890,7 +39889,6 @@
       "role"
     ]
   ],
-  "9ac862793b98977d": "Descripción breve que se muestra al orquestador al elegir un rol.",
   "185a87da20764d14": [
     "Prompt de ",
     [
@@ -39955,5 +39953,7 @@
       "role"
     ]
   ],
-  "f9df3e966e1ff319": "Selecciona un único destino para renombrar este rol."
+  "f9df3e966e1ff319": "Selecciona un único destino para renombrar este rol.",
+  "84ec475cc2f531a5": "¿Cuándo debe usar este rol el orquestador?",
+  "ac2b82e968bbf0e9": "Los cambios se aplican a los nuevos hilos."
 }

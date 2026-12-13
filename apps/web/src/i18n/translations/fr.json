@@ -39648,7 +39648,6 @@
     " »."
   ],
   "6fd077884cbcd0d8": "Identifiant transmis à delegate_task({ role }). Lettres minuscules, chiffres, tirets ou tirets bas.",
-  "f347776bc4696d97": "ex. auditer les frontières d’authentification, la validation des entrées et les secrets",
   "2eb18dd9c28b517b": "Fournisseur et modèle du rôle",
   "6778a5861f0956d6": "Hériter par défaut",
   "685e383838896b4e": "Modèle non sélectionné",
@@ -39671,7 +39670,6 @@
       "role"
     ]
   ],
-  "9ac862793b98977d": "Brève description affichée à l’orchestrateur lors du choix d’un rôle.",
   "185a87da20764d14": [
     "Prompt de ",
     [
@@ -39736,5 +39734,7 @@
       "role"
     ]
   ],
-  "f9df3e966e1ff319": "Sélectionnez une seule cible pour renommer ce rôle."
+  "f9df3e966e1ff319": "Sélectionnez une seule cible pour renommer ce rôle.",
+  "84ec475cc2f531a5": "Quand l’orchestrateur doit-il utiliser ce rôle ?",
+  "ac2b82e968bbf0e9": "Les modifications s’appliquent aux nouveaux fils."
 }

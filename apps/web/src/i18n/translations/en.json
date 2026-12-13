@@ -39841,7 +39841,6 @@
     "\"."
   ],
   "6fd077884cbcd0d8": "Identifier passed to delegate_task({ role }). Lowercase letters, numbers, hyphens, or underscores.",
-  "f347776bc4696d97": "e.g. audit auth boundaries, input validation, and secrets",
   "2eb18dd9c28b517b": "Role provider and model",
   "6778a5861f0956d6": "Inherit from default",
   "685e383838896b4e": "Model not selected",
@@ -39864,7 +39863,6 @@
     ],
     " description"
   ],
-  "9ac862793b98977d": "Short description shown to the orchestrator when picking a role.",
   "185a87da20764d14": [
     [
       "role"
@@ -39932,5 +39930,7 @@
     ],
     " role"
   ],
-  "f9df3e966e1ff319": "Select a single target to rename this role."
+  "f9df3e966e1ff319": "Select a single target to rename this role.",
+  "84ec475cc2f531a5": "When should the orchestrator use this role?",
+  "ac2b82e968bbf0e9": "Changes apply to new threads."
 }
