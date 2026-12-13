@@ -86,6 +86,12 @@ function threadActivityAtMs(thread: ProjectionStore.ProjectionSettlementCandidat
   );
 }
 
+/** Opening the thread counts as using it. Open times come from the server clock. */
+function threadUsedAtMs(thread: ProjectionStore.ProjectionSettlementCandidate): number {
+  const activityAtMs = threadActivityAtMs(thread);
+  return Math.max(activityAtMs, thread.opens?.openedAt ?? activityAtMs);
+}
+
 function pullRequestMatchesProject(
   pullRequest: GitManager.GitBranchPullRequest,
   project: {
@@ -237,9 +243,7 @@ export function resolveAutoSettlementAt(input: {
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
   const activityAtMs = threadActivityAtMs(thread);
   if (pullRequest !== null && pullRequestSettles(thread, pullRequest, input.autoSettleOnMerge)) {
-    // Opening the thread counts as using it. Open times come from the server clock.
-    const usedAtMs = Math.max(activityAtMs, thread.opens?.openedAt ?? activityAtMs);
-    return input.nowMs - usedAtMs >= FINISHED_PULL_REQUEST_QUIET_MS
+    return input.nowMs - threadUsedAtMs(thread) >= FINISHED_PULL_REQUEST_QUIET_MS
       ? DateTime.makeUnsafe(activityAtMs)
       : null;
   }
@@ -458,6 +462,12 @@ export const make = Effect.gen(function* () {
           thread.branch !== null ||
           thread.linkedPullRequest != null ||
           thread.branchPullRequest != null,
+      )
+      // No pull request settles a thread still in use, so skip its host and git reads until then.
+      .filter(
+        (thread) =>
+          deferred.has(thread.id) ||
+          nowMs - threadUsedAtMs(thread) >= FINISHED_PULL_REQUEST_QUIET_MS,
       );
     const [lookup] = lookupCandidates;
     if (threadId !== undefined && lookup !== undefined) {
