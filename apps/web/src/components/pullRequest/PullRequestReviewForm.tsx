@@ -25,12 +25,12 @@ import {
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 
-import type { ChangeRequestTermKind } from "./changeRequestTerm";
+import { ApprovalNote } from "./pullRequestPresentation";
 
 const VERDICTS: ReadonlyArray<{
   readonly value: PullRequestReviewVerdict;
   readonly label: string;
-  readonly sent: (term: ChangeRequestTermKind) => string;
+  readonly sent: () => string;
   readonly icon: ReactNode;
 }> = [
   {
@@ -42,13 +42,7 @@ const VERDICTS: ReadonlyArray<{
   {
     value: "approve",
     label: msg("Approve", { $context: "review verdict" }),
-    sent: (term) =>
-      m(
-        msg(
-          "{term, select, mr {Merge request} cr {Change request} other {Pull request}} approved",
-          { term },
-        ),
-      ),
+    sent: () => m(msg("Review submitted")),
     icon: <CheckIcon className="size-3" />,
   },
   {
@@ -65,8 +59,8 @@ export function PullRequestReviewForm({
   reference,
   headSha,
   completionScope,
-  term,
   verdicts,
+  approvalAdvisory,
   requestChangesSummaryRequired,
   textareaRef,
   pending,
@@ -81,8 +75,8 @@ export function PullRequestReviewForm({
   /** The head on screen, which the review is pinned to. */
   headSha: string | undefined;
   completionScope: PullRequestCompletionScope | null;
-  term: ChangeRequestTermKind;
   verdicts: ReadonlyArray<PullRequestReviewVerdict>;
+  approvalAdvisory: boolean;
   requestChangesSummaryRequired: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   pending: boolean;
@@ -155,7 +149,7 @@ export function PullRequestReviewForm({
       submittedComments.map((comment) => comment.id),
     );
     clearSummary(reviewKey, submittedBody);
-    toastManager.add({ type: "success", title: verdict.sent(term) });
+    toastManager.add({ type: "success", title: verdict.sent() });
     onSubmitted();
   };
 
@@ -194,6 +188,11 @@ export function PullRequestReviewForm({
           }
         }}
       />
+      {approvalAdvisory && selectedVerdict?.value === "approve" ? (
+        <p className="mt-2 text-muted-foreground text-xs">
+          <ApprovalNote />
+        </p>
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <TextFieldSpeechControls speech={speech} disabled={pending} />
         {offered.length > 1 ? (
