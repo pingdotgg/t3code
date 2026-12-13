@@ -10595,6 +10595,9 @@
   "a8175464e9a87042": "Więcej opcji zatwierdzenia",
   "6c11f1262e9345cf": "Pokaż pytanie i jego opcje",
   "8d81f55316b149aa": "Ukryj pytanie i jego opcje",
+  "4664bc74668eba7f": "Pytanie",
+  "495fcf43280549d1": [["provider"], " potrzebuje odpowiedzi"],
+  "f2491d1cd8ba6272": "Agent potrzebuje odpowiedzi",
   "2b5e43938bc6c7cf": "Zamknij pytanie bez udzielania odpowiedzi",
   "22fd06b218d9da8a": "Przesyłanie...",
   "90fb00d7799dd2a1": "Prześlij",
@@ -22926,7 +22929,6 @@
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
-  "48fd5559566d388a": "Odrzuć powiadomienie",
   "8331636ba4228be0": [["agent"], " (współdzielony)"],
   "c153f5c952ec25fd": [
     [
