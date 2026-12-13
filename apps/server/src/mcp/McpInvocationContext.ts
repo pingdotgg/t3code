@@ -89,7 +89,7 @@ export const LINK_LABEL_HEADER = "t3-link-label";
 
 /** The last run and request seen by a linked task's follower. Older peers ignore it and wait for completion. */
 export const TASK_WAIT_HEADER = "t3-task-wait";
-/** Ask for a thread Stop only if the named run still owns the work. Older peers interrupt just the named run. */
+/** Stop the named task and its descendants. Only an owned thread Stop may hold the queue. */
 export const TASK_STOP_HEADER = "t3-task-stop";
 
 export interface ClientModes {
@@ -161,7 +161,7 @@ export const withRuntimeModeCeiling = (
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
   readonly linkedTaskWait?: string;
-  readonly linkedTaskStop?: true;
+  readonly linkedTaskStop?: "run" | "thread";
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
   readonly issuedAt: number;

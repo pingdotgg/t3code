@@ -233,7 +233,7 @@ export interface ThreadManagementInterruptInput {
   readonly runId?: RunId;
   /** Target the current restart continuation of the named run. */
   readonly followRestart?: boolean;
-  readonly stopThreadIfOwned?: true;
+  readonly linkedTaskStop?: "run" | "thread";
   readonly reason?: string;
 }
 
@@ -1663,7 +1663,7 @@ const make = Effect.gen(function* () {
           runId: explicitRun.id,
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         },
-        input.stopThreadIfOwned,
+        input.linkedTaskStop,
       );
       if (result.stoppedRunIds)
         yield* stopDelegatedTasks({ ...input, ownerRunIds: result.stoppedRunIds });

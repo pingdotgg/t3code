@@ -5359,12 +5359,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
       }
       if (scenario === "linked-stop") {
-        const stopped = yield* orchestrator.interruptRunFollowingRestart({
-          type: "run.interrupt",
-          commandId: CommandId.make(`recovery:stop:${scenario}`),
-          threadId,
-          runId: run.id,
-        });
+        const stopped = yield* orchestrator.interruptRunFollowingRestart(
+          {
+            type: "run.interrupt",
+            commandId: CommandId.make(`recovery:stop:${scenario}`),
+            threadId,
+            runId: run.id,
+          },
+          "run",
+        );
         assert.equal(stopped.run.status, "failed");
       }
       const before = yield* orchestrator.getThreadProjection(threadId);

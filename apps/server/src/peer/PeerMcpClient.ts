@@ -47,7 +47,7 @@ export class PeerMcpClient extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly tool: string;
       readonly linkedTaskWait?: string;
-      readonly linkedTaskStop?: true;
+      readonly linkedTaskStop?: McpInvocationContext.McpInvocationScope["linkedTaskStop"];
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
@@ -291,7 +291,9 @@ const make = Effect.gen(function* () {
             ...limitHeader,
             ...senderHeader,
             ...labelHeader,
-            ...(input.linkedTaskStop ? { [McpInvocationContext.TASK_STOP_HEADER]: "1" } : {}),
+            ...(input.linkedTaskStop
+              ? { [McpInvocationContext.TASK_STOP_HEADER]: input.linkedTaskStop }
+              : {}),
             ...(input.linkedTaskWait === undefined
               ? {}
               : { [McpInvocationContext.TASK_WAIT_HEADER]: input.linkedTaskWait }),

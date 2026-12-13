@@ -4334,7 +4334,10 @@ const make = Effect.gen(function* () {
       const key = yield* requestKey(input.clientRequestId);
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
-      const guardedRun = scope.linkedTaskStop ? input.runId : undefined;
+      const guardedRun =
+        scope.linkedTaskStop && input.runId !== undefined
+          ? { runId: input.runId, linkedTaskStop: scope.linkedTaskStop }
+          : undefined;
       if (input.stop === true || guardedRun !== undefined) {
         // A retry may now name only the run. Both forms need the same receipt.
         const commandId = stableCommandId({
@@ -4363,9 +4366,8 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               commandId,
               reason,
-              runId: guardedRun,
+              ...guardedRun,
               followRestart: true,
-              stopThreadIfOwned: true,
             });
           }
           const stopped = yield* threadManagement.dispatch({

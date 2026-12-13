@@ -601,7 +601,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
       }),
     interruptThread: (input) =>
       Effect.gen(function* () {
-        if (input.stopThreadIfOwned) {
+        if (input.linkedTaskStop === "thread") {
           yield* stopThread(input.commandId);
           yield* recordStop(input.commandId, "delegated-tasks");
         } else yield* recordStop(input.commandId, "interrupt");
