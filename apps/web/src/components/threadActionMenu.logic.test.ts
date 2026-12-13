@@ -71,7 +71,7 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
-  it("disables archive, moving and turning into a project while the thread is running", () => {
+  it("allows a queued transfer while the thread runs but keeps archive and promotion disabled", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,
@@ -80,7 +80,7 @@ describe("buildThreadActionMenuItems", () => {
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
-    expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+    expect(items.some((item) => item.id === "continue-elsewhere" && !item.disabled)).toBe(true);
   });
 });
 

@@ -3228,7 +3228,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canMoveWorkspace: canMoveThreadWorkspace(thread),
               canContinueElsewhere:
-                threadCanStartHandoff(thread.handoff) &&
+                threadCanStartHandoff(thread.handoff, thread.linkOrigin) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,

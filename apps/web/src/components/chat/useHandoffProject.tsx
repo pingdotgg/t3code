@@ -1,7 +1,7 @@
 import type {
   EnvironmentId,
   ProjectId,
-  ScopedThreadRef,
+  ScopedProjectRef,
   ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -9,24 +9,25 @@ import { useState } from "react";
 
 import { useAddProjectTargets } from "~/hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "~/hooks/useLogicalProjectEnvironments";
-import { useProject, useProjects, useThreadShell } from "~/state/entities";
+import { useProject, useProjects } from "~/state/entities";
 import { openAddProjectToMachine } from "../AddProjectToMachineDialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 export function useHandoffProject(
-  threadRef: ScopedThreadRef,
+  projectRef: ScopedProjectRef | null,
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
 ) {
   const gt = useGT();
-  const thread = useThreadShell(threadRef);
-  const source = useProject(
-    thread ? { environmentId: threadRef.environmentId, projectId: thread.projectId } : null,
-  );
+  const source = useProject(projectRef);
   const projects = useProjects();
-  const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
+  const cloneTargets = useAddProjectTargets(
+    source,
+    useLogicalProjectEnvironments(source, false),
+    needsProject ? (targetId ?? null) : null,
+  );
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
@@ -66,25 +67,30 @@ export function useHandoffProject(
     projectId: project?.id,
     clone,
     picker:
-      needsProject && candidates.length > 0 ? (
-        <Select
-          value={project?.id ?? null}
-          disabled={disabled}
-          onValueChange={(projectId) => {
-            if (projectId && targetId) setPicked({ environmentId: targetId, projectId });
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt`Choose a project`}>
-            <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup alignItemWithTrigger={false}>
-            {candidates.map((candidate) => (
-              <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.title} · {candidate.workspaceRoot}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+      needsProject &&
+      candidates.length > 0 &&
+      (matches.length !== 1 || picked?.environmentId === targetId) ? (
+        <div className="space-y-1.5">
+          <span className="text-xs font-medium">{gt`Destination project`}</span>
+          <Select
+            value={project?.id ?? null}
+            disabled={disabled}
+            onValueChange={(projectId) => {
+              if (projectId && targetId) setPicked({ environmentId: targetId, projectId });
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt`Choose a project`}>
+              <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup alignItemWithTrigger={false}>
+              {candidates.map((candidate) => (
+                <SelectItem key={candidate.id} value={candidate.id}>
+                  {candidate.title} · {candidate.workspaceRoot}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
       ) : null,
   };
 }

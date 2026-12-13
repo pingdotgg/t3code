@@ -22,6 +22,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
@@ -31,6 +32,8 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -111,6 +114,9 @@ export class PeerLinks extends Context.Service<
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
+    /** Stored links, without asking any machine to answer. */
+    readonly stored: Effect.Effect<ReadonlyArray<PeerLink>, PeerLinkError>;
+    readonly watchStored: Stream.Stream<ReadonlyArray<PeerLink>, PeerLinkError>;
     /** The unexpired links' names, from what is stored, without asking any peer. */
     readonly names: Effect.Effect<ReadonlyArray<PeerLinkName>, PeerLinkError>;
     /** The stored link, without asking the peer whether it answers. */
@@ -253,6 +259,8 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
+  const revision = yield* SubscriptionRef.make(0);
+  const linksChanged = SubscriptionRef.update(revision, (n) => n + 1);
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -319,6 +327,9 @@ const make = Effect.gen(function* () {
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
 
+  // Older tokens predate link fencing, so only a new pairing can make them usable.
+  const expiresAt = (row: PeerLinkRow) =>
+    DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at);
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
       environmentId: EnvironmentId.make(row.environment_id),
@@ -326,9 +337,7 @@ const make = Effect.gen(function* () {
       urls: yield* decodeUrls(row.urls_json),
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
-      // Its token predates link fencing, so the peer would not fence its work:
-      // like an expired link, only a new pairing code brings it back.
-      expiresAt: DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at),
+      expiresAt: expiresAt(row),
       lastReachedAt: row.last_reached_at === null ? null : DateTime.makeUnsafe(row.last_reached_at),
       lastError: row.last_error,
     } satisfies PeerLink;
@@ -547,6 +556,16 @@ const make = Effect.gen(function* () {
           );
     const row = yield* readRow(peer.environmentId);
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
+    const linkChanged = () =>
+      new PeerLinkError({
+        reason: "pairing_rejected",
+        message: "The link changed on another device. Check the destination and try again.",
+      });
+    if (
+      input.expectedLinkedAt !== undefined &&
+      !Equal.equals(input.expectedLinkedAt, stored?.linkedAt ?? null)
+    )
+      return yield* linkChanged();
     const current =
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
@@ -595,10 +614,17 @@ const make = Effect.gen(function* () {
     yield* secrets
       .set(secretName, new TextEncoder().encode(issued.access_token))
       .pipe(Effect.catch(failStorage));
-    // A token no row names could never be removed.
-    const previous = yield* Effect.gen(function* () {
+    // An interrupt during COMMIT can reach onError after the new credential is in use.
+    let committed = false;
+    yield* Effect.gen(function* () {
       const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
       const previous = yield* readRow(peer.environmentId);
+      // Sign-in happens over the network. Recheck the original row inside the write transaction.
+      if (
+        input.expectedLinkedAt !== undefined &&
+        Option.getOrUndefined(previous)?.secret_name !== Option.getOrUndefined(row)?.secret_name
+      )
+        return yield* linkChanged();
       yield* sql`
         INSERT INTO peer_environment_links (
           environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
@@ -619,13 +645,30 @@ const make = Effect.gen(function* () {
           last_reached_at = excluded.last_reached_at,
           last_error = NULL
       `.pipe(Effect.catch(failStorage));
-      return previous;
-    }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
-    // Linking again replaces the old token. A racing link may leave its own
-    // behind; it is unused either way.
-    if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
-      yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
-    }
+      yield* sql.afterCommit(
+        Effect.gen(function* () {
+          committed = true;
+          yield* linksChanged;
+          if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
+            yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+          }
+        }),
+      );
+    }).pipe(
+      sql.withTransaction,
+      Effect.catchTags({ SqlError: failStorage }),
+      Effect.onError(() => {
+        if (committed) return Effect.void;
+        return secrets
+          .remove(secretName)
+          .pipe(
+            Effect.ignore,
+            Effect.andThen(
+              revokeAtPeer(peer.environmentId, JSON.stringify(origins), issued.access_token),
+            ),
+          );
+      }),
+    );
     return { link: linked, alreadyLinked: false };
   });
 
@@ -659,8 +702,40 @@ const make = Effect.gen(function* () {
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
 
+  const decodeLinks = (rows: ReadonlyArray<PeerLinkRow>) => Effect.forEach(rows, toLink);
+  const storedLinks = readRows.pipe(Effect.flatMap(decodeLinks));
+  // The CLI writes through a separate process. A renewal can race a project check
+  // that saw the previous expiry, even if neither sample saw an expired link.
+  const watchStored = SubscriptionRef.changes(revision).pipe(
+    Stream.merge(Stream.tick("3 seconds").pipe(Stream.drop(1))),
+    Stream.mapEffect(() =>
+      readRows.pipe(
+        Effect.zipWith(DateTime.now, (rows, now) =>
+          rows.map((row) => ({
+            ...row,
+            expired: DateTime.isLessThanOrEqualTo(expiresAt(row), now),
+          })),
+        ),
+      ),
+    ),
+    Stream.changesWith(
+      (a, b) =>
+        a.length === b.length &&
+        a.every((row, i) => {
+          const other = b[i];
+          return (
+            row.secret_name === other?.secret_name &&
+            row.label === other.label &&
+            row.expires_at === other.expires_at &&
+            row.expired === other.expired
+          );
+        }),
+    ),
+    Stream.mapEffect(decodeLinks),
+  );
+
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const links = yield* storedLinks;
     const now = yield* DateTime.now;
     if (disabled !== undefined) {
       return links.map((link) => ({
@@ -675,7 +750,7 @@ const make = Effect.gen(function* () {
   });
 
   const names: PeerLinks["Service"]["names"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const links = yield* storedLinks;
     const now = yield* DateTime.now;
     return links.flatMap((link) =>
       DateTime.isGreaterThan(link.expiresAt, now)
@@ -729,6 +804,7 @@ const make = Effect.gen(function* () {
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
         RETURNING secret_name, urls_json
       `.pipe(Effect.catch(failStorage));
+      if (deleted.length > 0) yield* linksChanged;
       let endedThere = false;
       for (const row of deleted) {
         // Unreadable only skips the revocation; the secret is still removed below.
@@ -863,6 +939,8 @@ const make = Effect.gen(function* () {
     link,
     linkUnlessLinked,
     list,
+    stored: storedLinks,
+    watchStored,
     names,
     get,
     unlink,

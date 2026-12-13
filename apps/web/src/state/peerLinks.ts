@@ -9,6 +9,7 @@ import {
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
 } from "@t3tools/client-runtime/state/peerLinks";
+import { createActiveRelayUrlsAtom } from "@t3tools/client-runtime/state/presentation";
 import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
@@ -21,7 +22,7 @@ import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
-import { useEnvironmentsWithScope } from "./session";
+import { environmentSession, useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
@@ -80,6 +81,24 @@ export function usePeerLinkHosts() {
   );
   const readable = useEnvironmentsWithScope(supported, AuthAccessReadScope);
   return supported.filter((environment) => readable.has(environment.environmentId));
+}
+
+const activeRelayUrlsAtom = createActiveRelayUrlsAtom(
+  environmentPresentations.presentationsAtom,
+  environmentSession.preparedConnectionValueAtom,
+);
+
+/** The move picker already has the links. Use existing routes without probing every peer or relay. */
+export function useOtherMachines(environmentId: EnvironmentId) {
+  const { environments } = useEnvironments();
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  return linkableMachines({
+    environments,
+    threadEnvironmentId: environmentId,
+    links: [],
+    connect: discovery.environments,
+    activeRelayUrls: useAtomValue(activeRelayUrlsAtom),
+  });
 }
 
 /**

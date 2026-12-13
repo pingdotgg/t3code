@@ -125,6 +125,7 @@ export function linkableMachines(input: {
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
+  readonly activeRelayUrls?: ReadonlyMap<EnvironmentId, string>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
@@ -139,7 +140,9 @@ export function linkableMachines(input: {
         const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
         return url === null ? [] : [url];
       });
-      const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
+      const connect =
+        input.activeRelayUrls?.get(environment.environmentId) ??
+        input.connect.get(environment.environmentId)?.environment.endpoint.httpBaseUrl;
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
@@ -149,11 +152,7 @@ export function linkableMachines(input: {
         linked: linkedIds.has(environment.environmentId),
         saved: { enabled: environment.entry.enabled, connection: environment.connection },
         urls: [
-          ...new Set([
-            ...reported,
-            ...routes,
-            ...(connect === undefined ? [] : [connect.httpBaseUrl]),
-          ]),
+          ...new Set([...reported, ...routes, ...(connect === undefined ? [] : [connect])]),
         ].filter((url) => !isLoopbackUrl(url)),
       };
     });

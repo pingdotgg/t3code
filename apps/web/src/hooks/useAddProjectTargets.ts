@@ -1,6 +1,10 @@
 import { canCreateProjectInEnvironment } from "@t3tools/client-runtime/operations/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { AuthSourceControlWriteScope, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+  resolveEnvironmentMachineKind,
+} from "@t3tools/contracts";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import { useEnvironments } from "../state/environments";
@@ -16,15 +20,21 @@ export type AddProjectTarget = Pick<EnvironmentOption, "environmentId" | "label"
 export function useAddProjectTargets(
   project: EnvironmentProject | null,
   projectEnvironments: readonly Pick<EnvironmentOption, "environmentId">[] | undefined,
+  targetEnvironmentId?: EnvironmentId | null,
 ): readonly AddProjectTarget[] {
   const { environments } = useEnvironments();
-  const canClone = useEnvironmentsWithScope(environments, AuthSourceControlWriteScope);
+  // A thread move only needs the chosen machine's permissions.
+  const candidates =
+    targetEnvironmentId === undefined
+      ? environments
+      : environments.filter((environment) => environment.environmentId === targetEnvironmentId);
+  const canClone = useEnvironmentsWithScope(candidates, AuthSourceControlWriteScope);
   if (!project?.repositoryIdentity?.locator.remoteUrl) return [];
   const hasProject = new Set([
     project.environmentId,
     ...(projectEnvironments ?? []).map((env) => env.environmentId),
   ]);
-  return environments
+  return candidates
     .filter(
       (environment) =>
         !hasProject.has(environment.environmentId) &&

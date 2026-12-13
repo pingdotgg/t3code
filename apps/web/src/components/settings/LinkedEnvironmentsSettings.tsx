@@ -263,6 +263,7 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
 export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
+  readonly replace?: Pick<PeerLinkSummary, "environmentId" | "linkedAt">;
   readonly address?: string;
   /** With `address`: more addresses for the same machine, used while `address` is left as is. */
   readonly alternateAddresses?: ReadonlyArray<string>;
@@ -289,12 +290,15 @@ export function LinkEnvironmentDialog({
   environmentId,
   open,
   onOpenChange,
+  onLinkedForMove,
   trigger = null,
   prefill,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** A move needs a writable link and should select the linked machine when the dialog closes. */
+  readonly onLinkedForMove?: (environmentId: EnvironmentId) => void;
   readonly trigger?: ReactNode;
   readonly prefill?: LinkEnvironmentPrefill;
 }) {
@@ -491,11 +495,17 @@ export function LinkEnvironmentDialog({
             prefilledAddress && prefill?.saved ? [url, ...alternateUrls] : null,
           );
     const code = through === null ? await resolvePairingCode() : null;
+    const replace = prefill?.replace;
+    const guard = !onLinkedForMove
+      ? {}
+      : replace && selected === replace.environmentId
+        ? { expectedEnvironmentId: replace.environmentId, expectedLinkedAt: replace.linkedAt }
+        : { expectedLinkedAt: null };
     const result =
       through !== null
         ? throughInput === null
           ? null
-          : await link({ environmentId, input: { ...throughInput, access } })
+          : await link({ environmentId, input: { ...throughInput, ...guard, access } })
         : code === null
           ? null
           : await link({
@@ -513,6 +523,7 @@ export function LinkEnvironmentDialog({
                         expectedLabel: prefilledExpected.label,
                       }
                     : {}),
+                ...guard,
                 pairingCode: code,
                 access,
               },
@@ -556,6 +567,7 @@ export function LinkEnvironmentDialog({
           back.detail ?? linkBatchFailureLabel(back.failure, m),
         );
       }
+      onLinkedForMove?.(result.value.environmentId);
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       linkFailureToast(gt`Could not link the environment`, squashAtomCommandFailure(result));
@@ -696,7 +708,12 @@ export function LinkEnvironmentDialog({
                 ) : null}
               </label>
             )}
-            <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+            <LinkAccessPicker
+              value={access}
+              onChange={setAccess}
+              disabled={busy}
+              forWriting={onLinkedForMove !== undefined}
+            />
             {machine === null || source === null ? null : backOffer.kind === "offered" ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox

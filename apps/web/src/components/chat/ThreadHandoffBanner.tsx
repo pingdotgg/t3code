@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -30,6 +30,8 @@ import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { ComposerBanner } from "./ComposerBanner";
+import { handoffProgress } from "@t3tools/client-runtime/handoff-request";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff"> & {
@@ -84,6 +86,7 @@ export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
@@ -91,8 +94,9 @@ export function useThreadHandoffBannerItem(
   const [cancelling, setCancelling] = useState(false);
   const connected = useConnectedEnvironmentIds();
   const dismissed = useAtomValue(dismissedThreadHandoffsAtom);
-  const canMove = useAtomValue(
-    canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
+  const canMove = useAtomValue(canMoveThreadsAtom(shell?.environmentId ?? null));
+  const canCancel = useAtomValue(
+    threadHandoffEnvironment.cancel.permissionAtom(shell?.environmentId ?? null),
   );
   // Adopting is local to this machine, so it does not need linked environments switched on.
   const canAdopt = useAtomValue(
@@ -150,18 +154,18 @@ export function useThreadHandoffBannerItem(
         id,
         variant: "info",
         icon,
-        title: gt`Moving to ${{ machine }} when this turn ends`,
+        title: gt`Moving to ${{ machine }} when work finishes`,
         description: gt`Sending a message keeps it here instead.`,
         actions: (
           <Button
             size="xs"
             variant="ghost"
-            disabled={cancelling || !canMove}
+            disabled={cancelling || !canCancel}
             onClick={() => {
               setCancelling(true);
               void cancel({
                 environmentId: shell.environmentId,
-                input: { threadId: shell.id },
+                input: { threadId: shell.id, handoffId: handoff.handoffId },
               }).then((result) => {
                 setCancelling(false);
                 if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -181,7 +185,13 @@ export function useThreadHandoffBannerItem(
         ),
       };
     case "departing":
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: gt`Moving to ${{ machine }}…`,
+        description: handoffProgress(handoff, messages),
+      };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {
@@ -223,7 +233,11 @@ export function useThreadHandoffBannerItem(
         variant: "error",
         icon: <TriangleAlertIcon />,
         title: gt`Could not move to ${{ machine }}`,
-        description: handoff.lastError,
+        children: (
+          <ComposerBanner.Body className="pb-1 pe-2 wrap-anywhere text-muted-foreground">
+            <ComposerBanner.Scroll>{handoff.lastError}</ComposerBanner.Scroll>
+          </ComposerBanner.Body>
+        ),
         ...(canMove
           ? {
               actions: (
@@ -246,6 +260,7 @@ export function useThreadHandoffBannerItem(
             dismissedThreadHandoffsAtom,
             new Set([...dismissed, handoff.handoffId]),
           );
+          if (!canCancel) return;
           void cancel({
             environmentId: shell.environmentId,
             input: { threadId: shell.id, handoffId: handoff.handoffId },

@@ -34,6 +34,7 @@ it.effect("checks bundle ownership before looking up the upload", () =>
       message: "Only the caller that prepared a pending upload can import it.",
     });
     expect(owners.owns(attachmentId, "client:sender")).toBe(true);
+    expect(failure.refusedHandoffId).toBeUndefined();
   }).pipe(
     Effect.provide(
       Layer.merge(HandoffImport.layer, PendingUploadOwners.layer).pipe(
