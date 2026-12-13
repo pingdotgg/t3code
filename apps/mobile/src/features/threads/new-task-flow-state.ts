@@ -66,6 +66,25 @@ export function updateNewTaskFlowState(flowKey: string, patch: Partial<NewTaskFl
   });
 }
 
+// Keyed by draft, not by route or screen mount: a remounted screen or a second
+// route on the same draft must see a send that is still queuing, or a repeated
+// tap on a slow send queues the draft again as another thread.
+const sendingDraftKeys = new Set<string>();
+
+/** Runs `send` unless a send of this draft is still queuing, which returns null instead. */
+export async function sendNewTaskDraftOnce<A>(
+  draftKey: string,
+  send: () => Promise<A | null>,
+): Promise<A | null> {
+  if (sendingDraftKeys.has(draftKey)) return null;
+  sendingDraftKeys.add(draftKey);
+  try {
+    return await send();
+  } finally {
+    sendingDraftKeys.delete(draftKey);
+  }
+}
+
 /**
  * What a draft route's `draftId` means for its flow: whether to open it, or,
  * once bound, whether its project is still there. Drafts hydrate from disk and

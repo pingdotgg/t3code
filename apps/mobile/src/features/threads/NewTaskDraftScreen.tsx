@@ -99,7 +99,7 @@ import {
   useIncomingShare,
 } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
-import { newTaskFlowKey } from "./new-task-flow-state";
+import { newTaskFlowKey, sendNewTaskDraftOnce } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -698,43 +698,45 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    const message = flow.buildPendingTaskMessage(creationMetadata, {
-      currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
-    });
-    if (!message) {
-      return null;
-    }
-    // Persist locally before clearing or leaving the draft; server setup runs on the thread.
-    flow.setSubmitting(true);
-    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
-    flow.setSubmitting(false);
-    if (AsyncResult.isFailure(queued)) {
-      const error = squashAtomCommandFailure(queued);
-      Dialog.alert(
-        gt`Could not queue task`,
-        errorDisplayMessage(error, m) ?? gt`The task could not be saved to the outbox.`,
+    return sendNewTaskDraftOnce(draftKey, async () => {
+      const message = flow.buildPendingTaskMessage(creationMetadata, {
+        currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
+      });
+      if (!message) {
+        return null;
+      }
+      // Persist locally before clearing or leaving the draft; server setup runs on the thread.
+      flow.setSubmitting(true);
+      const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
+      flow.setSubmitting(false);
+      if (AsyncResult.isFailure(queued)) {
+        const error = squashAtomCommandFailure(queued);
+        Dialog.alert(
+          gt`Could not queue task`,
+          errorDisplayMessage(error, m) ?? gt`The task could not be saved to the outbox.`,
+        );
+        return null;
+      }
+      promptInputRef.current?.blur();
+      navigation.dispatch(
+        CommonActions.setParams(
+          submittedThreadParams(String(message.environmentId), String(message.threadId)),
+        ),
       );
-      return null;
-    }
-    promptInputRef.current?.blur();
-    navigation.dispatch(
-      CommonActions.setParams(
-        submittedThreadParams(String(message.environmentId), String(message.threadId)),
-      ),
-    );
-    // The composer has moved to the submitted thread; a pick still converting
-    // would otherwise resurrect this draft.
-    abortComposerDraftOperations(draftKey);
-    const draftSnapshot = getComposerDraftSnapshot(draftKey);
-    // The queued message owns the attachments now, so the sweep is deferred
-    // until the write confirms it.
-    clearComposerDraftContent(draftKey, {
-      clearModelSelection: true,
-      clearWorkspaceSelection: true,
-      deferAttachmentCleanup: true,
+      // The composer has moved to the submitted thread; a pick still converting
+      // would otherwise resurrect this draft.
+      abortComposerDraftOperations(draftKey);
+      const draftSnapshot = getComposerDraftSnapshot(draftKey);
+      // The queued message owns the attachments now, so the sweep is deferred
+      // until the write confirms it.
+      clearComposerDraftContent(draftKey, {
+        clearModelSelection: true,
+        clearWorkspaceSelection: true,
+        deferAttachmentCleanup: true,
+      });
+      scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
+      return message.messageId;
     });
-    scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
-    return message.messageId;
   }
 
   // Keep the current surface until the local draft selection is ready. Publishing

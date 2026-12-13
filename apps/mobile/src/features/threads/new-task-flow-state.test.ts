@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -9,6 +9,7 @@ import {
   pruneNewTaskFlowStates,
   readNewTaskFlowState,
   resolveRouteDraft,
+  sendNewTaskDraftOnce,
   stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
@@ -55,6 +56,28 @@ describe("new task flow state", () => {
 
     expect(readNewTaskFlowState(newTaskFlowKey(routeA)!)).toBe(INITIAL_NEW_TASK_FLOW_STATE);
     expect(readNewTaskFlowState(newTaskFlowKey(routeB)!)).toBe(INITIAL_NEW_TASK_FLOW_STATE);
+  });
+});
+
+describe("sendNewTaskDraftOnce", () => {
+  it("queues a draft once while a second screen on it sends again", async () => {
+    let finishQueue = () => {};
+    const queued = new Promise<void>((resolve) => {
+      finishQueue = resolve;
+    });
+    const enqueue = vi.fn(async () => {
+      await queued;
+      return "message";
+    });
+
+    const first = sendNewTaskDraftOnce("new-task:a", enqueue);
+    // A remounted screen, or a second route on the draft, while the first send is still queuing.
+    await expect(sendNewTaskDraftOnce("new-task:a", enqueue)).resolves.toBeNull();
+    finishQueue();
+    await expect(first).resolves.toBe("message");
+    expect(enqueue).toHaveBeenCalledOnce();
+
+    await expect(sendNewTaskDraftOnce("new-task:a", enqueue)).resolves.toBe("message");
   });
 });
 
