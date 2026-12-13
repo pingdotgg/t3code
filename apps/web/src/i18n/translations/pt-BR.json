@@ -20672,6 +20672,35 @@
   ],
   "7acaee18e3a7470e": ["É preciso entrar em ", ["provider"]],
   "30a9a76e5bc07697": ["Falha ao iniciar em ", ["provider"]],
+  "7e70d3850b03699c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor MCP removido"],
+        "other": [["count"], " servidores MCP removidos"]
+      }
+    ]
+  ],
+  "38de125177200655": [
+    "Não foi possível remover ",
+    ["failed"],
+    " de ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " servidor MCP"], "other": [["count"], " servidores MCP"] }
+    ]
+  ],
+  "2ae5b7cea7bcaeea": [
+    "Remover ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " servidor MCP"], "other": [["count"], " servidores MCP"] }
+    ],
+    "?"
+  ],
   "961326a902d7b9df": ["Remover ", ["server"], " do T3 Code"],
   "84f36e855a325b37": "Os agentes no T3 Code deixarão de carregar este servidor. A configuração original será mantida. Você pode reativá-lo em “Encontrados nos seus agentes”.",
   "ed16b7112186fcee": "Encontrados nos seus agentes",
@@ -20707,6 +20736,8 @@
   "1513719fec2eab1c": "Conectado",
   "09699211838572a5": "Precisa de login",
   "4cfc9c05b5b568d7": "Outros servidores",
+  "ba8cfeebeeb329d5": "Remover todos",
+  "02308154a99a8332": "O T3 Code encerra a sessão nos servidores em que mantém um login. Os servidores das configurações próprias dos seus agentes continuam lá, e você pode reativá-los em “Encontrados nos seus agentes”.",
   "ce3e67b64d87bb9c": "Saindo…",
   "1982fcdabf3508e7": "O T3 Code encerra a sessão, a menos que outra configuração a utilize.",
   "e1c877654d08f0ac": "Os agentes deixam de recebê-lo do T3 Code.",

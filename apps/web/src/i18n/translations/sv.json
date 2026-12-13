@@ -20547,6 +20547,31 @@
   ],
   "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
   "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
+  "7e70d3850b03699c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server togs bort"],
+        "other": [["count"], " MCP-servrar togs bort"]
+      }
+    ]
+  ],
+  "38de125177200655": [
+    "Det gick inte att ta bort ",
+    ["failed"],
+    " av ",
+    ["count", "plural", { "one": [["count"], " MCP-server"], "other": [["count"], " MCP-servrar"] }]
+  ],
+  "2ae5b7cea7bcaeea": [
+    "Ta bort ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " MCP-server"], "other": [["count"], " MCP-servrar"] }
+    ],
+    "?"
+  ],
   "961326a902d7b9df": ["Ta bort ", ["server"], " från T3 Code"],
   "84f36e855a325b37": "Agenter i T3 Code slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
   "ed16b7112186fcee": "Hittade i dina agenter",
@@ -20582,6 +20607,8 @@
   "1513719fec2eab1c": "Inloggad",
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
+  "ba8cfeebeeb329d5": "Ta bort alla",
+  "02308154a99a8332": "T3 Code loggar ut dig från servrar som det har en inloggning för. Servrar från dina agenters egna konfigurationer finns kvar där, och du kan aktivera dem igen under Hittade i dina agenter.",
   "ce3e67b64d87bb9c": "Loggar ut …",
   "1982fcdabf3508e7": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
   "e1c877654d08f0ac": "Agenterna slutar få den från T3 Code.",

@@ -20409,6 +20409,25 @@
   ],
   "7acaee18e3a7470e": [["provider"], " needs a sign-in"],
   "30a9a76e5bc07697": ["Failed to start in ", ["provider"]],
+  "7e70d3850b03699c": [
+    "Removed ",
+    ["count", "plural", { "one": [["count"], " MCP server"], "other": [["count"], " MCP servers"] }]
+  ],
+  "38de125177200655": [
+    "Couldn't remove ",
+    ["failed"],
+    " of ",
+    ["count", "plural", { "one": [["count"], " MCP server"], "other": [["count"], " MCP servers"] }]
+  ],
+  "2ae5b7cea7bcaeea": [
+    "Remove ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " MCP server"], "other": [["count"], " MCP servers"] }
+    ],
+    "?"
+  ],
   "961326a902d7b9df": ["Remove ", ["server"], " from T3 Code"],
   "84f36e855a325b37": "Agents in T3 Code will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
   "ed16b7112186fcee": "Found in your agents",
@@ -20444,6 +20463,8 @@
   "1513719fec2eab1c": "Signed in",
   "09699211838572a5": "Needs sign-in",
   "4cfc9c05b5b568d7": "Other servers",
+  "ba8cfeebeeb329d5": "Remove all",
+  "02308154a99a8332": "T3 Code signs out of servers it holds a sign-in for. Servers from your agents' own configs stay there, and you can turn them back on under Found in your agents.",
   "ce3e67b64d87bb9c": "Signing out…",
   "1982fcdabf3508e7": "T3 Code signs out unless another configuration uses this sign-in.",
   "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",

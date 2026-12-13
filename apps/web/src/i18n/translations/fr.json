@@ -20762,6 +20762,32 @@
   ],
   "7acaee18e3a7470e": ["Connexion requise pour ", ["provider"]],
   "30a9a76e5bc07697": ["Échec du démarrage dans ", ["provider"]],
+  "7e70d3850b03699c": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " serveur MCP retiré"], "other": [["count"], " serveurs MCP retirés"] }
+    ]
+  ],
+  "38de125177200655": [
+    "Impossible de retirer ",
+    ["failed"],
+    " sur ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " serveur MCP"], "other": [["count"], " serveurs MCP"] }
+    ]
+  ],
+  "2ae5b7cea7bcaeea": [
+    "Retirer ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " serveur MCP"], "other": [["count"], " serveurs MCP"] }
+    ],
+    " ?"
+  ],
   "961326a902d7b9df": ["Retirer ", ["server"], " de T3 Code"],
   "84f36e855a325b37": "Les agents de T3 Code ne chargeront plus ce serveur. La configuration d’origine est conservée. Vous pouvez le réactiver dans « Trouvés dans vos agents ».",
   "ed16b7112186fcee": "Trouvés dans vos agents",
@@ -20797,6 +20823,8 @@
   "1513719fec2eab1c": "Connecté",
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
+  "ba8cfeebeeb329d5": "Tout retirer",
+  "02308154a99a8332": "T3 Code vous déconnecte des serveurs pour lesquels il détient une connexion. Les serveurs issus des configurations de vos agents y restent, et vous pouvez les réactiver dans « Trouvés dans vos agents ».",
   "ce3e67b64d87bb9c": "Déconnexion…",
   "1982fcdabf3508e7": "T3 Code vous déconnecte sauf si une autre configuration utilise cette connexion.",
   "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",

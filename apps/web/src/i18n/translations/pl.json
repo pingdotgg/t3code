@@ -22155,6 +22155,48 @@
   ],
   "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
   "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
+  "7e70d3850b03699c": [
+    "Usunięto ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serwer MCP"],
+        "few": [["count"], " serwery MCP"],
+        "many": [["count"], " serwerów MCP"],
+        "other": [["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "38de125177200655": [
+    "Nie udało się usunąć ",
+    ["failed"],
+    " z ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serwera MCP"],
+        "few": [["count"], " serwerów MCP"],
+        "many": [["count"], " serwerów MCP"],
+        "other": [["count"], " serwerów MCP"]
+      }
+    ]
+  ],
+  "2ae5b7cea7bcaeea": [
+    "Usunąć ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serwer MCP"],
+        "few": [["count"], " serwery MCP"],
+        "many": [["count"], " serwerów MCP"],
+        "other": [["count"], " serwera MCP"]
+      }
+    ],
+    "?"
+  ],
   "961326a902d7b9df": ["Usuń ", ["server"], " z T3 Code"],
   "84f36e855a325b37": "Agenci w T3 Code przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
@@ -22190,6 +22232,8 @@
   "1513719fec2eab1c": "Zalogowane",
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
+  "ba8cfeebeeb329d5": "Usuń wszystkie",
+  "02308154a99a8332": "T3 Code wyloguje Cię z serwerów, dla których przechowuje logowanie. Serwery z własnych konfiguracji Twoich agentów pozostaną bez zmian. Możesz je ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
   "1982fcdabf3508e7": "T3 Code wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "e1c877654d08f0ac": "Agenci przestają go dostawać od T3 Code.",

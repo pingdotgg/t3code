@@ -20722,6 +20722,35 @@
   ],
   "7acaee18e3a7470e": ["Anmeldung für ", ["provider"], " erforderlich"],
   "30a9a76e5bc07697": ["Start in ", ["provider"], " fehlgeschlagen"],
+  "7e70d3850b03699c": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " MCP-Server entfernt"], "other": [["count"], " MCP-Server entfernt"] }
+    ]
+  ],
+  "38de125177200655": [
+    ["failed"],
+    " von ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-Server konnte nicht entfernt werden"],
+        "other": [["count"], " MCP-Servern konnten nicht entfernt werden"]
+      }
+    ]
+  ],
+  "2ae5b7cea7bcaeea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-Server entfernen?"],
+        "other": [["count"], " MCP-Server entfernen?"]
+      }
+    ]
+  ],
   "961326a902d7b9df": [["server"], " aus T3 Code entfernen"],
   "84f36e855a325b37": "Agenten in T3 Code laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
   "ed16b7112186fcee": "In deinen Agenten gefunden",
@@ -20757,6 +20786,8 @@
   "1513719fec2eab1c": "Angemeldet",
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
+  "ba8cfeebeeb329d5": "Alle entfernen",
+  "02308154a99a8332": "T3 Code meldet dich bei Servern ab, für die es eine Anmeldung hat. Server aus den eigenen Konfigurationen deiner Agenten bleiben dort erhalten. Unter „In deinen Agenten gefunden“ kannst du sie wieder aktivieren.",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
   "1982fcdabf3508e7": "T3 Code meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
   "e1c877654d08f0ac": "Agenten erhalten ihn nicht mehr über T3 Code.",
