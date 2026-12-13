@@ -233,6 +233,7 @@ export interface ThreadManagementInterruptInput {
   readonly runId?: RunId;
   /** Target the current restart continuation of the named run. */
   readonly followRestart?: boolean;
+  readonly stopThreadIfOwned?: true;
   readonly reason?: string;
 }
 
@@ -1653,13 +1654,17 @@ const make = Effect.gen(function* () {
       });
     }
     if (input.followRestart === true && explicitRun !== undefined) {
-      const result = yield* orchestrator.interruptRunFollowingRestart({
-        type: "run.interrupt",
-        threadId: input.threadId,
-        commandId: input.commandId,
-        runId: explicitRun.id,
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-      });
+      const result = yield* orchestrator.interruptRunFollowingRestart(
+        {
+          type: "run.interrupt",
+          threadId: input.threadId,
+          commandId: input.commandId,
+          runId: explicitRun.id,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        },
+        input.stopThreadIfOwned,
+      );
+      if (result.stoppedThread) yield* stopDelegatedTasks(input);
       if (result.dispatch !== undefined) {
         return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;
       }

@@ -4334,8 +4334,14 @@ const make = Effect.gen(function* () {
       const key = yield* requestKey(input.clientRequestId);
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
-      if (input.stop === true) {
-        const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-stop" });
+      const guardedRun = scope.linkedTaskStop ? input.runId : undefined;
+      if (input.stop === true || guardedRun !== undefined) {
+        // A retry may now name only the run. Both forms need the same receipt.
+        const commandId = stableCommandId({
+          scope,
+          requestKey: key,
+          operation: guardedRun === undefined ? "thread-stop" : "thread-interrupt",
+        });
         const reason = agentStopReason(input.reason);
         // The cause goes to the log; the caller learns only that the stop failed.
         const stopFailed = (error: unknown) =>
@@ -4351,6 +4357,17 @@ const make = Effect.gen(function* () {
           );
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         const stopped = yield* Effect.gen(function* () {
+          if (guardedRun !== undefined) {
+            return yield* threadManagement.interruptThread({
+              projectId: target.thread.projectId,
+              threadId: input.threadId,
+              commandId,
+              reason,
+              runId: guardedRun,
+              followRestart: true,
+              stopThreadIfOwned: true,
+            });
+          }
           const stopped = yield* threadManagement.dispatch({
             type: "thread.stop",
             commandId,
@@ -4383,6 +4400,14 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
+        if ("type" in stopped) {
+          return {
+            threadId: input.threadId,
+            checkedRestarts: true,
+            runId: stopped.type === "no_active_run" ? null : stopped.run.id,
+            status: stopped.type === "already_terminal" ? stopped.run.status : stopped.type,
+          } satisfies OrchestratorMcpThreadInterruptResult;
+        }
         // The run this stop interrupted, from its own events, so a retry
         // reports the same run even if another has started since. Stop also
         // holds queued runs and marks runs it could not interrupt, with no
@@ -4433,6 +4458,9 @@ const make = Effect.gen(function* () {
       return {
         threadId: input.threadId,
         runId: result.run.id,
+        ...(scope.client?.linked === true && input.runId !== undefined
+          ? { checkedRestarts: true as const }
+          : {}),
         status: result.type === "already_terminal" ? result.run.status : "interrupt_requested",
       } satisfies OrchestratorMcpThreadInterruptResult;
     }),

@@ -438,6 +438,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const known = request.headers[McpInvocationContext.TASK_WAIT_HEADER];
     return {
       ...limited,
+      ...(limited.client?.linked === true &&
+      request.headers[McpInvocationContext.TASK_STOP_HEADER] === "1"
+        ? { linkedTaskStop: true as const }
+        : {}),
       ...(limited.client?.linked === true && typeof known === "string"
         ? { linkedTaskWait: known }
         : {}),

@@ -506,8 +506,13 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly interruptRunFollowingRestart: (
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
+    stopThreadIfOwned?: boolean,
   ) => Effect.Effect<
-    { readonly run: OrchestrationV2Run; readonly dispatch?: OrchestratorV2DispatchResult },
+    {
+      readonly run: OrchestrationV2Run;
+      readonly dispatch?: OrchestratorV2DispatchResult;
+      readonly stoppedThread?: true;
+    },
     OrchestratorV2Error
   >;
   readonly restartContinuationPending: (run: OrchestrationV2Run) => Effect.Effect<boolean>;
@@ -11996,7 +12001,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: task.id,
         driver: task.driver,
         occurredAt: now,
-        payload: { ...task, remoteChild, updatedAt: now },
+        payload: {
+          ...task,
+          remoteChild,
+          updatedAt: now,
+          ...(task.status === "interrupted" && task.remoteChild.stopScope === "run"
+            ? { result: RUN_STOPPED_BY_USER_REASON }
+            : {}),
+        },
       });
       return;
     }
@@ -15618,7 +15630,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           parentThreadId: command.threadId,
           taskId: subagent.id,
           status: "interrupted",
-          result: RUN_STOPPED_BY_USER_REASON,
+          result: `Stop requested by user. Waiting for confirmation from ${subagent.remoteChild.label}.`,
           stopScope: "run",
         },
         events,
@@ -19258,7 +19270,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
-    Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command) {
+    Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command, stopThreadIfOwned) {
       return yield* threadDispatch.withLock(
         command.threadId,
         Effect.gen(function* () {
@@ -19281,6 +19293,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: run.id,
             });
             return { run, dispatch };
+          }
+          // The peer's status read may predate an independent user turn. Check ownership
+          // under the dispatch lock, including any nested work left after the turn.
+          const later = projection.runs.some(
+            (other) => other.ordinal > run.ordinal && other.status !== "queued",
+          );
+          if (
+            stopThreadIfOwned &&
+            !later &&
+            (isActiveRun(run) ||
+              (projection.runs.every((other) => other.status !== "queued" && !isActiveRun(other)) &&
+                (yield* delegatedTaskResultPending(command.threadId))))
+          ) {
+            const dispatch = yield* dispatchWithReceiptEffect({
+              type: "thread.stop",
+              commandId: command.commandId,
+              threadId: command.threadId,
+              stopDelegatedTasks: false,
+              ...(command.reason === undefined ? {} : { reason: command.reason }),
+            });
+            return { run, dispatch, stoppedThread: true as const };
           }
           if (isActiveRun(run)) {
             if (

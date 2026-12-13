@@ -361,6 +361,17 @@ const boxToolkitLayer = (thread: BoxThread) => {
       ),
     );
   let queuedStartSeen = false;
+  const stopThread = (commandId: CommandId) =>
+    recordStop(commandId, "thread.stop").pipe(
+      Effect.tap(() =>
+        Effect.gen(function* () {
+          if (!(yield* Ref.getAndSet(thread.holdFirstStop, false))) return;
+          yield* Deferred.succeed(thread.stopStarted, undefined);
+          yield* Deferred.await(thread.releaseStop);
+        }),
+      ),
+      Effect.as({ sequence: 0, storedEvents: [] }),
+    );
   const mocked = {
     getThreadShell: shellOf,
     getProjectThreadRecords: (input) => projectionOf(input.threadId),
@@ -589,21 +600,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
         };
       }),
     interruptThread: (input) =>
-      recordStop(input.commandId, "interrupt").pipe(
-        Effect.as({ type: "interrupt_requested", run: runOf("running") } as never),
-      ),
+      Effect.gen(function* () {
+        if (input.stopThreadIfOwned) {
+          yield* stopThread(input.commandId);
+          yield* recordStop(input.commandId, "delegated-tasks");
+        } else yield* recordStop(input.commandId, "interrupt");
+        return { type: "interrupt_requested", run: runOf("running") } as never;
+      }),
     dispatch: (command) =>
       command.type === "thread.stop"
-        ? recordStop(command.commandId, "thread.stop").pipe(
-            Effect.tap(() =>
-              Effect.gen(function* () {
-                if (!(yield* Ref.getAndSet(thread.holdFirstStop, false))) return;
-                yield* Deferred.succeed(thread.stopStarted, undefined);
-                yield* Deferred.await(thread.releaseStop);
-              }),
-            ),
-            Effect.as({ sequence: 0, storedEvents: [] } as never),
-          )
+        ? stopThread(command.commandId)
         : Effect.die(`The box does not expect ${command.type}`),
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>

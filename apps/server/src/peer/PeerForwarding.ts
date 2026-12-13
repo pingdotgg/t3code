@@ -202,6 +202,7 @@ const make = Effect.gen(function* () {
       environmentId,
       tool: toolName,
       ...(scope.linkedTaskWait === undefined ? {} : { linkedTaskWait: scope.linkedTaskWait }),
+      ...(scope.linkedTaskStop ? { linkedTaskStop: true } : {}),
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),

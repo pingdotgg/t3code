@@ -697,26 +697,43 @@ const make = Effect.gen(function* () {
       .pipe(Effect.asVoid);
 
   /**
-   * Stops `runId` there and nothing else on its thread: queued, it is cancelled; running, it is
-   * interrupted and the queue behind it runs on. A refusal fails the stop, so it is sent again.
+   * Always names the run. Only a peer that checks ownership under its lock can also
+   * stop the thread for a task with no sibling. A refusal fails the stop, so it is sent again.
    * With no `key` each send is its own command there, so no recorded refusal answers the next.
    * A run that had already ended succeeds with how it ended: no sign that this stop ended it.
    */
-  const stopRunThere = (
+  const stopRunThere = Effect.fn("RemoteDelegation.stopRunThere")(function* (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
     runId: RunId,
     key?: string,
     reason?: string,
-  ) =>
-    forwarding
-      .interruptThread(scope, remote.environmentId, {
+  ) {
+    const result = yield* forwarding.interruptThread(scope, remote.environmentId, {
+      threadId: remote.threadId,
+      runId,
+      ...(reason === undefined ? {} : { reason }),
+      ...(key === undefined ? {} : { clientRequestId: `${key}:${remote.threadId}` }),
+    });
+    if (result.status === "interrupt_requested") return;
+    // Older peers report only the original run. A different active run could
+    // be its continuation or unrelated work. Never guess which one to stop.
+    if (!result.checkedRestarts) {
+      const { thread } = yield* forwarding.readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
-        runId,
-        ...(reason === undefined ? {} : { reason }),
-        ...(key === undefined ? {} : { clientRequestId: `${key}:${remote.threadId}` }),
-      })
-      .pipe(Effect.map(({ status }) => (status === "interrupt_requested" ? undefined : status)));
+        limit: 1,
+        runLimit: 1,
+      });
+      if (thread.activeRunId !== null && thread.activeRunId !== runId) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message:
+            "This peer cannot confirm whether the run restarted. Update the linked server to confirm the stop.",
+        });
+      }
+    }
+    return result.status;
+  });
 
   /**
    * After a disconnect, even a recent run may have finished and given way to a user turn.
@@ -739,7 +756,8 @@ const make = Effect.gen(function* () {
           (read) =>
             read.recentRuns.find((run) => run.runId === runId)?.status === "queued" ||
             (read.thread.activeRunId !== runId &&
-              (action === "cancel" || !read.recentRuns.some((run) => run.runId === runId))),
+              ((action === "cancel" && read.thread.activeRunId !== null) ||
+                !read.recentRuns.some((run) => run.runId === runId))),
         ),
       );
 
@@ -835,6 +853,9 @@ const make = Effect.gen(function* () {
     ) {
       if (run) yield* run.keep;
       const ended = yield* stopRunThere(scope, remote, runId, key);
+      if (ended !== undefined) return;
+    } else if (cancelKey !== undefined && runId !== undefined) {
+      const ended = yield* stopRunThere({ ...scope, linkedTaskStop: true }, remote, runId, key);
       if (ended !== undefined) return;
     } else {
       yield* stopThere(scope, remote, key);
@@ -1352,9 +1373,15 @@ const make = Effect.gen(function* () {
             runAlone = yield* notes.run.kept;
           }
         }
-        return runAlone && runId !== undefined
-          ? yield* stopRunThere(there, remote, runId, key, reason)
-          : yield* stopThere(there, remote, key, reason).pipe(Effect.as(undefined));
+        if (runId === undefined)
+          return yield* stopThere(there, remote, key, reason).pipe(Effect.as(undefined));
+        return yield* stopRunThere(
+          runAlone ? there : { ...there, linkedTaskStop: true },
+          remote,
+          runId,
+          key,
+          reason,
+        );
       });
       const keepStopped = reached || notes === undefined ? Effect.void : notes.stopped.keep;
       if (task.result !== null) {

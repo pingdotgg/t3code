@@ -1771,6 +1771,9 @@ const decodePlanJson = Schema.decodeUnknownEffect(
 const decodeTurnItemPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
+const decodeWaitingLinks = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(OrchestrationV2TurnItemJsonSchema)),
+);
 const decodeTurnItemPayloadSync = Schema.decodeUnknownSync(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
@@ -2143,11 +2146,9 @@ function pendingRequests(
     ...(cards.length === 0
       ? {}
       : {
-          // Shell SQL selects the latest waiting card of each kind.
-          pendingUserInputRunIds: [
-            cards.find((item) => item.type === "link_request"),
-            cards.find((item) => item.type === "secret_request"),
-          ].flatMap((item) => (item?.runId == null || item.nodeId === null ? [] : [item.runId])),
+          pendingUserInputRunIds: cards.flatMap((item) =>
+            item.runId === null || item.nodeId === null ? [] : [item.runId],
+          ),
         }),
   };
 }
@@ -11182,7 +11183,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_secret_request_payload_json,
               (
-                SELECT link.payload_json
+                SELECT json_group_array(json(link.payload_json) ORDER BY link.updated_at DESC, link.turn_item_id DESC)
                 FROM orchestration_v2_projection_turn_items link
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
                 WHERE link.thread_id = t.thread_id
@@ -11196,8 +11197,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                       AND NOT ${isSilentShellRun("later")}
                   )
-                ORDER BY link.updated_at DESC, link.turn_item_id DESC
-                LIMIT 1
               ) AS pending_link_request_payload_json,
               (
                 SELECT message.updated_at
@@ -11869,9 +11868,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.pending_secret_request_payload_json === null
             ? null
             : yield* decodeTurnItemPayload(row.pending_secret_request_payload_json),
-          row.pending_link_request_payload_json === null
-            ? null
-            : yield* decodeTurnItemPayload(row.pending_link_request_payload_json),
+          ...(row.pending_link_request_payload_json === null ||
+          row.pending_link_request_payload_json === "[]"
+            ? []
+            : yield* decodeWaitingLinks(row.pending_link_request_payload_json)),
         ]
           .filter((item) => item !== null)
           .filter(

@@ -723,6 +723,8 @@ export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
 export type OrchestratorMcpThreadInterruptInput = typeof OrchestratorMcpThreadInterruptInput.Type;
 
 export const OrchestratorMcpThreadInterruptResult = Schema.Struct({
+  /** The linked peer followed restart continuations before reporting a terminal run. */
+  checkedRestarts: Schema.optional(Schema.Literal(true)),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   status: Schema.Union([
