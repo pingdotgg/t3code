@@ -38,6 +38,10 @@ const Updates = Schema.Struct({
 });
 type Account = { baseUrl: string; token: string };
 
+const MAX_ERROR_MESSAGE_LENGTH = 120;
+const MAX_RESPONSE_KEYS = 16;
+const SAFE_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,32}$/u;
+
 const safeCode = (value: unknown): number | string | undefined =>
   value === undefined
     ? undefined
@@ -46,6 +50,47 @@ const safeCode = (value: unknown): number | string | undefined =>
       : typeof value === "number" && Number.isFinite(value)
         ? value
         : typeof value;
+
+const safeErrorMessage = (value: unknown): string | undefined => {
+  if (value === undefined) return undefined;
+  if (value === null) return "null";
+  if (typeof value !== "string") return typeof value;
+  const cleaned = value
+    .replace(/[\r\n\t\p{Cc}]+/gu, " ")
+    .replace(/https?:\/\/[^\s"'<>]+/giu, (raw) => {
+      try {
+        const parsed = new URL(raw);
+        return `${parsed.protocol}//${parsed.host}`;
+      } catch {
+        return "[url]";
+      }
+    })
+    .replace(/\S+@im\.wechat\b/giu, "[redacted]")
+    .replace(/\bBearer\s+\S+/giu, "Bearer [redacted]")
+    .replace(
+      /\b(token|secret|password|key|code|uin|ticket|session|cookie|auth|context_token)\s*([:=])\s*\S+/giu,
+      "$1$2[redacted]",
+    )
+    .replace(
+      /(?:(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])[A-Za-z0-9_+/=-]{16,}|[A-Za-z0-9+/=]{28,}|[0-9]{12,})/gu,
+      "[redacted]",
+    )
+    .trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > MAX_ERROR_MESSAGE_LENGTH
+    ? `${cleaned.slice(0, MAX_ERROR_MESSAGE_LENGTH)}...`
+    : cleaned;
+};
+
+const safeResponseKeys = (payload: Record<string, unknown>): string | undefined => {
+  const keys = Object.keys(payload);
+  if (keys.length === 0) return undefined;
+  return keys
+    .map((key) => (SAFE_KEY_PATTERN.test(key) ? key : "<redacted>"))
+    .toSorted()
+    .slice(0, MAX_RESPONSE_KEYS)
+    .join(",");
+};
 
 export function wechatApiBase(value: string): string {
   const url = new URL(value);
@@ -144,14 +189,20 @@ const make = Effect.gen(function* () {
     if (reason !== undefined) {
       const ret = safeCode(payload.ret);
       const errcode = safeCode(payload.errcode);
+      const errmsg = safeErrorMessage(payload.errmsg ?? payload.err_msg ?? payload.message);
+      const responseKeys = safeResponseKeys(payload);
       yield* Effect.annotateCurrentSpan({
         ...(ret !== undefined ? { "wechat.ret": ret } : {}),
         ...(errcode !== undefined ? { "wechat.errcode": errcode } : {}),
+        ...(errmsg !== undefined ? { "wechat.errmsg": errmsg } : {}),
+        ...(responseKeys !== undefined ? { "wechat.response_keys": responseKeys } : {}),
       });
       yield* Effect.logWarning("WeChat API returned non-zero status", {
         endpoint,
         ...(ret !== undefined ? { ret } : {}),
         ...(errcode !== undefined ? { errcode } : {}),
+        ...(errmsg !== undefined ? { errmsg } : {}),
+        ...(responseKeys !== undefined ? { responseKeys } : {}),
         reason,
       });
       return yield* new WechatError({ reason });
@@ -208,6 +259,10 @@ const make = Effect.gen(function* () {
       };
     }),
     send: Effect.fn("WechatClient.send")(function* (account, input) {
+      yield* Effect.annotateCurrentSpan({
+        "wechat.has_context_token": Boolean(input.contextToken),
+        "wechat.text_length": input.text.length,
+      });
       yield* request(
         account.baseUrl,
         "/sendmessage",
