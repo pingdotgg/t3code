@@ -258,7 +258,7 @@ function confirmThreadDeletion(
   });
   Dialog.confirm({
     title,
-    message: `${message}\n\n${t("When cleanup on deletion is enabled, unused managed worktrees may also be removed. Local changes and files are kept.")}`,
+    message: `${message}\n\n${t("When cleanup on deletion is enabled, unused managed worktrees, local branches, and cleanup metadata will also be removed.")}`,
     confirmText: t("Delete"),
     cancelText: t("Cancel"),
     destructive: true,

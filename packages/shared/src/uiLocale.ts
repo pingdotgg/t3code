@@ -305,6 +305,8 @@ const zhCN: Readonly<Record<string, string>> = {
   "Permanently delete {count} folders?": "彻底删除 {count} 个目录？",
   "All source files, local changes, untracked and ignored files will be permanently deleted without a backup or trash. Independent repositories lose their Git history too. References and running resources are checked again before deletion.":
     "将永久删除全部源码、本地改动、未跟踪和忽略文件，不创建备份、不移入回收站。独立仓库的 Git 历史也会删除。执行前会再次检查引用与运行资源。",
+  "All source files, local changes, untracked and ignored files will be permanently deleted without a backup or trash. Unused local branches of deleted worktrees and Git history of independent repositories are deleted too. References and running resources are checked again before deletion.":
+    "将永久删除全部源码、本地改动、未跟踪和忽略文件，不创建备份、不移入回收站。已删除工作树未再使用的本地分支与独立仓库的 Git 历史也会一并删除。执行前会再次检查引用与运行资源。",
   "Permanently delete": "彻底删除",
   "Could not inspect all worktree registrations.": "无法检查全部工作树登记信息，请重试。",
   "Symbolic links and replaced directories cannot be cleaned.":
@@ -2385,8 +2387,12 @@ const zhCN: Readonly<Record<string, string>> = {
   "Delete worktrees with deleted threads": "删除会话时清理工作树",
   "When cleanup on deletion is enabled, unused managed worktrees may also be removed. Local changes and files are kept.":
     "启用删除时清理后，不再使用的托管工作树也可能被移除。有本地改动或文件的工作树会保留。",
+  "When cleanup on deletion is enabled, unused managed worktrees, local branches, and cleanup metadata will also be removed.":
+    "启用删除时清理后，不再使用的托管工作树、对应本地分支及相关清理元数据也会一并删除。",
   "Remove unused managed worktrees when active or archived threads are deleted. Keep worktrees with local changes or files.":
     "删除活跃或已归档的会话时，清理不再使用的托管工作树。有本地改动或文件的工作树会保留。",
+  "Remove unused managed worktrees, local branches, and cleanup metadata when active or archived threads are deleted.":
+    "删除活跃或已归档的会话时，清理不再使用的托管工作树、对应本地分支及相关清理元数据。",
   "Delete merged worktrees": "清理拉取请求已合并的工作树",
   "Remove worktrees whose pull request is merged and whose commits are included in the default branch.":
     "清理拉取请求已合并且提交已包含在默认分支中的工作树。",

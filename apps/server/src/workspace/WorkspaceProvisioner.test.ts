@@ -514,22 +514,6 @@ it.live(
             cwd: roots[1]!.sourcePath,
             args: ["worktree", "unlock", lockedRoot],
           });
-          const notes = path.join(lockedRoot, "notes.txt");
-          yield* fs.writeFileString(notes, "uncommitted notes");
-          const dirty = yield* cleanup.remove(cleanupInput).pipe(Effect.flip);
-          assert.include(dirty.message, "uncommitted changes");
-          assert.isTrue(yield* fs.exists(prepared));
-          assert.equal(yield* fs.readFileString(notes), "uncommitted notes");
-          yield* fs.writeFileString(
-            path.join(roots[1]!.sourcePath, ".git/info/exclude"),
-            "notes.txt\n",
-          );
-          const ignored = yield* cleanup.remove(cleanupInput).pipe(Effect.flip);
-          assert.include(ignored.message, "ignored files");
-          assert.isTrue(yield* fs.exists(prepared));
-          assert.equal(yield* fs.readFileString(notes), "uncommitted notes");
-          yield* fs.remove(notes);
-
           const gitFile = path.join(lockedRoot, ".git");
           const gitFileContents = yield* fs.readFileString(gitFile);
           yield* fs.remove(gitFile);
@@ -539,6 +523,14 @@ it.live(
           assert.isTrue(yield* fs.exists(lockedRoot));
           yield* fs.writeFileString(gitFile, gitFileContents);
 
+          // Deleted workspaces remove remaining untracked and ignored local files cleanly.
+          const notes = path.join(lockedRoot, "notes.txt");
+          yield* fs.writeFileString(notes, "uncommitted notes");
+          yield* fs.writeFileString(
+            path.join(roots[1]!.sourcePath, ".git/info/exclude"),
+            "ignored.txt\n",
+          );
+          yield* fs.writeFileString(path.join(lockedRoot, "ignored.txt"), "ignored notes");
           yield* cleanup.remove(cleanupInput);
           yield* cleanup.remove(cleanupInput);
           for (const resource of workspace.resources)

@@ -777,7 +777,7 @@ export function WorktreeCleanupSection() {
               status={ruleStatus("worktreeOnDelete")}
               managedPaths={lockablePath("worktreeOnDelete")}
               description={t(
-                "Remove unused managed worktrees when active or archived threads are deleted. Keep worktrees with local changes or files.",
+                "Remove unused managed worktrees, local branches, and cleanup metadata when active or archived threads are deleted.",
               )}
               serverScoped={!isProjectScope}
               control={

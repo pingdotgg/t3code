@@ -37,7 +37,9 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
   const [busy, setBusy] = useState(false);
   const rows = query.data?.directories ?? [];
   const results = query.data?.results ?? [];
-  const selection = rows.filter((row) => selected.has(row.id) && row.reason === null);
+  const eligible = rows.filter((row) => row.reason === null);
+  const allSelected = eligible.length > 0 && eligible.every((row) => selected.has(row.id));
+  const selection = eligible.filter((row) => selected.has(row.id));
   const clean = async () => {
     if (!confirmation || busy) return;
     setBusy(true);
@@ -68,14 +70,36 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
           <p className="text-xs text-muted-foreground">
             {t("Disk usage is an estimate; shared files may not free the displayed space.")}
           </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy || query.isPending}
-            onClick={query.refresh}
-          >
-            {t("Refresh")}
-          </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy || query.isPending}
+              onClick={query.refresh}
+            >
+              {t("Refresh")}
+            </Button>
+            {eligible.length > 0 ? (
+              <label className="flex min-h-9 items-center gap-2 text-xs text-muted-foreground pointer-coarse:min-h-11">
+                <Checkbox
+                  checked={allSelected}
+                  indeterminate={!allSelected && selection.length > 0}
+                  disabled={!allowed || busy || query.isPending}
+                  onCheckedChange={(value) =>
+                    setSelected((current) => {
+                      const next = new Set(current);
+                      for (const row of eligible) {
+                        if (value) next.add(row.id);
+                        else next.delete(row.id);
+                      }
+                      return next;
+                    })
+                  }
+                />
+                {t("Select cleanable ({count})", { count: eligible.length })}
+              </label>
+            ) : null}
+          </div>
           {query.isPending ? (
             <p role="status" className="text-xs">
               {t("Checking worktrees...")}
@@ -90,21 +114,25 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
             <p className="text-xs">{t("No historical leftovers found.")}</p>
           ) : null}
           {rows.map((row) => (
-            <div key={row.id} className="space-y-2 border-t border-border/50 py-3">
-              <label className="flex min-h-11 items-start gap-2">
-                <Checkbox
-                  checked={selected.has(row.id)}
-                  disabled={!allowed || busy || query.isPending || row.reason !== null}
-                  onCheckedChange={(value) =>
-                    setSelected((current) => {
-                      const next = new Set(current);
-                      if (value) next.add(row.id);
-                      else next.delete(row.id);
-                      return next;
-                    })
-                  }
-                />
-                <code className="min-w-0 select-text wrap-anywhere text-xs">{row.path}</code>
+            <div key={row.id} className="space-y-1.5 border-t border-border/50 py-3">
+              <label className="flex min-h-9 items-start gap-2.5 pointer-coarse:min-h-11">
+                <span className="pt-0.5">
+                  <Checkbox
+                    checked={selected.has(row.id)}
+                    disabled={!allowed || busy || query.isPending || row.reason !== null}
+                    onCheckedChange={(value) =>
+                      setSelected((current) => {
+                        const next = new Set(current);
+                        if (value) next.add(row.id);
+                        else next.delete(row.id);
+                        return next;
+                      })
+                    }
+                  />
+                </span>
+                <code className="min-w-0 select-text break-all font-mono text-xs leading-5">
+                  {row.path}
+                </code>
               </label>
               <p className="text-xs text-muted-foreground">
                 {t(
@@ -174,24 +202,41 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t(
-                "All source files, local changes, untracked and ignored files will be permanently deleted without a backup or trash. Independent repositories lose their Git history too. References and running resources are checked again before deletion.",
+                "All source files, local changes, untracked and ignored files will be permanently deleted without a backup or trash. Unused local branches of deleted worktrees and Git history of independent repositories are deleted too. References and running resources are checked again before deletion.",
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <ul className="max-h-64 space-y-2 overflow-y-auto text-xs">
-            {confirmation?.map((row) => (
-              <li key={row.id} className="wrap-anywhere">
-                <code>{row.path}</code>
-                {row.kind === "repository" ? (
-                  <p className="text-destructive">
-                    {t("Independent repository: its Git history will also be deleted.")}
+          <div className="max-h-72 overflow-y-auto px-6 pb-6">
+            <ul className="space-y-2 text-xs">
+              {confirmation?.map((row) => (
+                <li
+                  key={row.id}
+                  className="space-y-1 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 wrap-anywhere"
+                >
+                  <p className="select-text break-all font-mono text-xs text-foreground">
+                    {row.path}
                   </p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+                  {row.threads.length > 0 ? (
+                    <p className="text-muted-foreground">
+                      {row.threads
+                        .map(
+                          (thread) =>
+                            `${thread.title} (${t(thread.deleted ? "Deleted thread" : "Thread still exists")})`,
+                        )
+                        .join(" · ")}
+                    </p>
+                  ) : null}
+                  {row.kind === "repository" ? (
+                    <p className="text-destructive">
+                      {t("Independent repository: its Git history will also be deleted.")}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
           {error ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="px-6 pb-4 text-xs text-destructive">
               {error}
             </p>
           ) : null}
