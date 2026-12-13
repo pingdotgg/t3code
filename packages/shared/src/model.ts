@@ -548,18 +548,18 @@ export function createModelSelection(
 }
 
 // Long-running reasoning is an explicit choice for the current thread.
-export function isPersistentEffort(option: ProviderOptionSelection): boolean {
-  return option.id === "reasoningEffort" && option.value === "persistent";
+export function isStickyModelOption(option: ProviderOptionSelection): boolean {
+  return option.id !== "reasoningEffort" || option.value !== "persistent";
 }
 
 export function modelSelectionForNewThread(
   selection: ModelSelection | null,
 ): ModelSelection | null {
-  if (!selection?.options?.some(isPersistentEffort)) return selection;
+  if (!selection?.options || selection.options.every(isStickyModelOption)) return selection;
   return createModelSelection(
     selection.instanceId,
     selection.model,
-    selection.options.filter((option) => !isPersistentEffort(option)),
+    selection.options.filter(isStickyModelOption),
   );
 }
 

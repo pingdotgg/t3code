@@ -1,5 +1,5 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts";
-import { ZapIcon } from "lucide-react";
+import { InfinityIcon, ZapIcon } from "lucide-react";
 
 import type { ComposerControlSize } from "./ComposerControl";
 
@@ -87,6 +87,16 @@ export function EffortGlyph(props: { count: number; filled: number; size?: Compo
         );
       })}
     </svg>
+  );
+}
+
+export function PersistentIcon() {
+  return (
+    <InfinityIcon
+      aria-hidden="true"
+      data-composer-control-icon
+      className="size-4 shrink-0 text-info-foreground"
+    />
   );
 }
 

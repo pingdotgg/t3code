@@ -28,6 +28,19 @@ export function isReasoningSelect(
   return descriptor.type === "select" && isReasoningControl(descriptor);
 }
 
+// Native menus take plain text, including the composer chip's effort label.
+export function withMobileEffortIcon(
+  descriptor: ProviderOptionDescriptor,
+): ProviderOptionDescriptor {
+  if (descriptor.type !== "select" || descriptor.id !== "reasoningEffort") return descriptor;
+  return {
+    ...descriptor,
+    options: descriptor.options.map((option) =>
+      option.id === "persistent" ? { ...option, label: `${option.label} ∞` } : option,
+    ),
+  };
+}
+
 export function replaceDescriptorCurrentValue(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   descriptorId: string,

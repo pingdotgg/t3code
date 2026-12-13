@@ -1,3 +1,4 @@
+import { withMobileEffortIcon } from "@t3tools/client-runtime/model-traits";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -175,7 +176,10 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
 /** The model's option descriptors (effort, fast mode, ultracode…) with the selection's values. */
 export function optionDescriptors(option: ModelOption | null, selection: ModelSelection | null) {
   return option?.capabilities
-    ? getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options })
+    ? getProviderOptionDescriptors({
+        caps: option.capabilities,
+        selections: selection?.options,
+      }).map(withMobileEffortIcon)
     : [];
 }
 

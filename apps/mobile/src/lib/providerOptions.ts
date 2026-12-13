@@ -1,3 +1,4 @@
+import { withMobileEffortIcon } from "@t3tools/client-runtime/model-traits";
 import type {
   ModelCapabilities,
   ModelSelection,
@@ -22,7 +23,7 @@ export function resolveProviderOptionDescriptors(input: {
   return getProviderOptionDescriptors({
     caps: input.capabilities,
     selections: withImplicitFastModeDefault(input.capabilities, input.selections),
-  });
+  }).map(withMobileEffortIcon);
 }
 
 /** Spells out the Fast off the picker shows, or a provider such as Cursor applies its own default. */
