@@ -11,9 +11,10 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeURL from "node:url";
+import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
-import { isSqlError } from "effect/sql/SqlError";
 
+import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 
@@ -149,14 +150,17 @@ export class DatabaseMaintenance extends Context.Service<
         readonly deletedEventCount: number;
         readonly deletedReceiptCount: number;
       },
-      DatabaseMissingError | DatabaseInUseError | DatabaseCompactError
+      DatabaseMissingError | DatabaseInUseError | DatabaseCompactError | Migrator.MigrationError
     >;
     /** Deletes only the pre-0.1.0 database; earlier versions still use it. */
     readonly removeLegacyDatabase: (
       databasePath: string,
     ) => Effect.Effect<
       void,
-      DatabaseInUseError | LegacyDatabaseRemoveError | LegacyDatabaseHasUnmigratedRecordsError
+      | Migrator.MigrationError
+      | DatabaseInUseError
+      | LegacyDatabaseRemoveError
+      | LegacyDatabaseHasUnmigratedRecordsError
     >;
   }
 >()("t3/persistence/DatabaseMaintenance") {}
@@ -177,6 +181,17 @@ const readStorage = Effect.gen(function* () {
   };
 });
 
+const lockError =
+  (path: string) =>
+  <E>(cause: E) =>
+    isDatabaseBusy(cause) ? new DatabaseInUseError({ path, cause }) : cause;
+
+const checkBeforeMaintenance = Effect.fn("DatabaseMaintenance.checkBeforeMaintenance")(function* (
+  path: string,
+) {
+  yield* checkDatabaseFile(path).pipe(Effect.mapError(lockError(path)));
+});
+
 /**
  * Holds an exclusive lock on the connection's database. In WAL mode this is
  * refused while any other connection has the file open, even an idle one,
@@ -188,14 +203,9 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
   const sql = yield* SqlClient.SqlClient;
   yield* sql`PRAGMA busy_timeout = 0`;
   yield* sql`PRAGMA main.locking_mode = EXCLUSIVE`;
-  yield* sql`BEGIN EXCLUSIVE`.pipe(
-    Effect.mapError((cause) =>
-      isSqlError(cause) && cause.reason._tag === "LockTimeoutError"
-        ? new DatabaseInUseError({ path: databasePath, cause })
-        : cause,
-    ),
-  );
+  yield* sql`BEGIN EXCLUSIVE`.pipe(Effect.mapError(lockError(databasePath)));
   yield* sql`COMMIT`;
+  yield* checkMigrations();
 });
 
 const make = Effect.gen(function* () {
@@ -272,6 +282,7 @@ const make = Effect.gen(function* () {
       onStep: (step: DatabaseCompactStep) => Effect.Effect<void> = () => Effect.void,
     ) {
       yield* locate(databasePath);
+      yield* checkBeforeMaintenance(databasePath);
       const beforeBytes = Number((yield* fs.stat(databasePath)).size);
       const result = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -306,7 +317,9 @@ const make = Effect.gen(function* () {
     (effect, databasePath) =>
       effect.pipe(
         Effect.mapError((cause) =>
-          isDomainError(cause) ? cause : new DatabaseCompactError({ path: databasePath, cause }),
+          isDomainError(cause) || cause._tag === "MigrationError"
+            ? cause
+            : new DatabaseCompactError({ path: databasePath, cause }),
         ),
       ),
   );
@@ -315,6 +328,8 @@ const make = Effect.gen(function* () {
     function* (databasePath: string) {
       const legacy = legacyPath(databasePath);
       if (!(yield* fs.exists(legacy))) return;
+      yield* checkBeforeMaintenance(databasePath);
+      yield* checkBeforeMaintenance(legacy);
       // Delete the database before WAL to preserve commits if unlink fails.
       const removeFiles = Effect.forEach(
         ["", "-wal", "-shm"],
@@ -335,6 +350,7 @@ const make = Effect.gen(function* () {
     (effect, databasePath) =>
       effect.pipe(
         Effect.mapError((cause) =>
+          cause._tag === "MigrationError" ||
           cause._tag === "DatabaseInUseError" ||
           cause._tag === "LegacyDatabaseHasUnmigratedRecordsError"
             ? cause

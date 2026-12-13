@@ -132,9 +132,9 @@ in place.
 ## If the desktop app does not start
 
 If the desktop app's server keeps failing at startup, T3 Code shows a "T3 Code
-could not start" window instead of the app. If a newer version is available,
-choose **Update** to install it. If not, the window links to the last version
-that started on your computer. Download and install it to go back. Use **Copy
+could not start" window instead of the app. If the recovery window reports an
+incompatible migration history, use the build that last wrote to the database or
+install a compatible update. Select **Update** if available, or use **Copy
 details** to include the error in a bug report.
 
 ## Registries and proxies
