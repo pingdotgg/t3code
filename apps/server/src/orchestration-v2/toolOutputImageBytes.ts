@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
@@ -102,11 +103,34 @@ function strip(
   return next ?? record;
 }
 
+const MAX_COMMAND_IMAGE_CHARS = 256 * 1024;
+const COMMAND_WEBP = /(?<![A-Za-z0-9+/])UklGR[A-Za-z0-9+/]*={0,2}/g;
+
+function boundCommandWebp(encoded: string): string {
+  if (encoded.length <= MAX_COMMAND_IMAGE_CHARS) return encoded;
+  const header = Buffer.from(encoded.slice(0, 40), "base64");
+  const dimensions = readImageDimensions(header);
+  if (!dimensions) return encoded;
+
+  // A provider can truncate stdout mid-image, or diagnostics can follow unpadded base64 without a newline.
+  const fileBytes = header.readUInt32LE(4) + 8;
+  let length = Math.min(encoded.length, Math.ceil((fileBytes * 4) / 3));
+  if (length <= MAX_COMMAND_IMAGE_CHARS) return encoded;
+  while (length % 4 !== 0 && encoded[length] === "=") length++;
+  return `[WebP ${dimensions.width}x${dimensions.height}, ${length} base64 characters omitted]${encoded.slice(length)}`;
+}
+
 /** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.
- * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools. */
+ * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools.
+ * Command output serves no previews, so large raw WebP base64 in it becomes a size marker. */
 export function stripUnservedToolOutputImageBytes(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2TurnItem {
+  if (item.type === "command_execution") {
+    if (!item.output || item.output.length <= MAX_COMMAND_IMAGE_CHARS) return item;
+    const output = item.output.replace(COMMAND_WEBP, boundCommandWebp);
+    return output === item.output ? item : { ...item, output };
+  }
   if (item.type !== "dynamic_tool" || typeof item.output !== "object" || item.output === null) {
     return item;
   }
