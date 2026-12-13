@@ -21,9 +21,15 @@ const state = vi.hoisted(() => {
     delegated: new Set<string>(),
     settings: null as Record<string, unknown> | null,
     watchdog: null as unknown,
+    queryError: null as string | null,
+    queryUpdatedAt: 1,
     listeners,
-    setWatchdog(value: unknown) {
+    setWatchdog(value: unknown, options?: { readonly error?: string | null }) {
       this.watchdog = value;
+      if (options !== undefined && "error" in options) {
+        this.queryError = options.error ?? null;
+      }
+      this.queryUpdatedAt += 1;
       for (const listener of listeners) listener();
     },
     commandHandler: null as ((call: unknown) => Promise<unknown>) | null,
@@ -52,17 +58,18 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   // The panel only needs the query shape; the atom registry is not built in this test.
   useEnvironmentQuery: (() => {
-    const data = React.useSyncExternalStore(
+    const version = React.useSyncExternalStore(
       (listener) => {
         state.listeners.add(listener);
         return () => state.listeners.delete(listener);
       },
-      () => state.watchdog,
+      () => state.queryUpdatedAt,
     );
     return {
-      data,
+      data: state.watchdog,
+      dataUpdatedAt: version,
       isPending: false,
-      error: null,
+      error: state.queryError,
       refresh: state.refresh,
     };
   }) as never,
@@ -155,6 +162,8 @@ function setupState(settings: Record<string, unknown>) {
   state.projects = [];
   state.delegated = new Set();
   state.watchdog = null;
+  state.queryError = null;
+  state.queryUpdatedAt = 1;
   state.commandHandler = null;
   state.refresh.mockClear();
   state.navigate.mockClear();
@@ -451,17 +460,34 @@ it("passes expectedRevision when replacing MEMORY.md and surfaces conflict reloa
   await expect.element(page.getByRole("alert")).toBeVisible();
   expect(state.refresh).toHaveBeenCalledTimes(1);
 
+  // If the post-conflict refresh fails, Reload latest surfaces the error and retries refresh instead of clearing conflict.
   await act(async () => {
-    state.setWatchdog({
-      exists: true,
-      content: "- Keep PRs concise\n- Agent added line\n",
-      updatedAt: "2026-08-07T10:05:00Z",
-      revision: "rev-2",
-    });
+    state.setWatchdog(state.watchdog, { error: "Temporary network error" });
+  });
+  await expect.element(page.getByText("Temporary network error")).toBeVisible();
+  await page.getByRole("button", { name: "Reload latest" }).click();
+  expect(state.refresh).toHaveBeenCalledTimes(2);
+  await expect.element(page.getByRole("alert")).toBeVisible();
+
+  await act(async () => {
+    state.setWatchdog(
+      {
+        exists: true,
+        content: "- Keep PRs concise\n- Agent added line\n",
+        updatedAt: "2026-08-07T10:05:00Z",
+        revision: "rev-2",
+      },
+      { error: null },
+    );
   });
   await page.getByRole("button", { name: "Reload latest" }).click();
   expect(page.getByRole("alert").query()).toBeNull();
   await expect
     .element(page.getByRole("textbox", { name: "MEMORY.md contents" }))
     .toHaveValue("- Keep PRs concise\n- Agent added line\n");
+
+  // Successful save relies on botMemoryUpdate's onSuccess refresh rather than calling memoryQuery.refresh() again.
+  state.commandHandler = vi.fn(async () => ({ _tag: "Success" }));
+  await page.getByRole("button", { name: "Save" }).click();
+  expect(state.refresh).toHaveBeenCalledTimes(2);
 });

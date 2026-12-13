@@ -65,6 +65,7 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
   const [editorDraft, setEditorDraft] = useState("");
   const [baseRevision, setBaseRevision] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
+  const [conflictBaseUpdatedAt, setConflictBaseUpdatedAt] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -85,14 +86,23 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
     setEditorDraft(snapshot.content);
     setBaseRevision(snapshot.revision);
     setConflict(false);
+    setConflictBaseUpdatedAt(null);
     setDialogOpen(true);
   };
 
   const reloadLatestIntoEditor = () => {
-    if (snapshot === null) return;
+    const staleAfterConflict =
+      conflictBaseUpdatedAt !== null &&
+      memoryQuery.dataUpdatedAt <= conflictBaseUpdatedAt &&
+      snapshot?.revision === baseRevision;
+    if (memoryQuery.error !== null || snapshot === null || staleAfterConflict) {
+      memoryQuery.refresh();
+      return;
+    }
     setEditorDraft(snapshot.content);
     setBaseRevision(snapshot.revision);
     setConflict(false);
+    setConflictBaseUpdatedAt(null);
   };
 
   const handleQuickAdd = async (event: FormEvent) => {
@@ -108,7 +118,6 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
     if (result._tag === "Success") {
       setQuickEntry("");
       setAdding(false);
-      memoryQuery.refresh();
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
@@ -136,14 +145,15 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
     setSaving(false);
     if (result._tag === "Success") {
       setConflict(false);
+      setConflictBaseUpdatedAt(null);
       setDialogOpen(false);
-      memoryQuery.refresh();
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       if (isMemoryConflictError(failure)) {
         setConflict(true);
+        setConflictBaseUpdatedAt(memoryQuery.dataUpdatedAt);
         memoryQuery.refresh();
         return;
       }
@@ -275,7 +285,10 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
         open={dialogOpen}
         onOpenChange={(open) => {
           setDialogOpen(open);
-          if (!open) setConflict(false);
+          if (!open) {
+            setConflict(false);
+            setConflictBaseUpdatedAt(null);
+          }
         }}
       >
         <DialogPopup>
@@ -292,13 +305,18 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
                   role="alert"
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground"
                 >
-                  <span className="min-w-0 flex-1">
-                    {gt`MEMORY.md changed while you were editing. Reload the latest version before saving.`}
-                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span>
+                      {gt`MEMORY.md changed while you were editing. Reload the latest version before saving.`}
+                    </span>
+                    {memoryQuery.error !== null ? (
+                      <span className="text-destructive">{memoryQuery.error}</span>
+                    ) : null}
+                  </div>
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={saving || memoryQuery.isPending || snapshot === null}
+                    disabled={saving || memoryQuery.isPending}
                     onClick={reloadLatestIntoEditor}
                   >
                     {memoryQuery.isPending ? <Spinner size="xs" /> : null}
@@ -326,6 +344,7 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
               disabled={saving}
               onClick={() => {
                 setConflict(false);
+                setConflictBaseUpdatedAt(null);
                 setDialogOpen(false);
               }}
             >
