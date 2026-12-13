@@ -758,11 +758,16 @@ export const layer: Layer.Layer<
                   : undefined;
               const payload =
                 plan.kind === "todo_list"
-                  ? withPlanStepDurations(
-                      plan,
-                      previous?.kind === "todo_list" ? previous : undefined,
-                      occurredAt,
-                    )
+                  ? {
+                      ...withPlanStepDurations(
+                        plan,
+                        previous?.kind === "todo_list" ? previous : undefined,
+                        occurredAt,
+                      ),
+                      ...(input.runId === undefined || input.runId === plan.runId
+                        ? {}
+                        : { reportedByRunId: input.runId }),
+                    }
                   : plan;
               return [
                 yield* makeDomainEvent(input, {

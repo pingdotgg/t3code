@@ -1704,4 +1704,20 @@ describe("findLatestTaskList", () => {
     expect(statuses("completed")).toEqual(["completed", "pending", "pending"]);
     expect(statuses("interrupted")).toEqual(["completed", "pending", "pending"]);
   });
+
+  it("follows the run that reported the list, not the run that first wrote it", () => {
+    const ended = withRun("completed");
+    const laterRunId = RunId.make("todo-later-run");
+    const [plan] = ended.plans;
+    const projectionWithLaterRun: Parameters<typeof findLatestTaskList>[0] = {
+      ...ended,
+      runs: [...ended.runs, { ...ended.runs[0]!, id: laterRunId, ordinal: 2, status: "running" }],
+      plans: [{ ...plan!, reportedByRunId: laterRunId }],
+    };
+    expect(findLatestTaskList(projectionWithLaterRun)?.steps.map((step) => step.status)).toEqual([
+      "completed",
+      "running",
+      "pending",
+    ]);
+  });
 });

@@ -252,7 +252,7 @@ const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
 
 // Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
 // The server never closes a todo list when its run ends, so a step of an ended run that was
-// still running is shown as not started.
+// still running is shown as not started. A later turn can update a list an earlier run wrote.
 export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
   if (projection === null) return null;
   const runOrdinals = new Map<RunId | null, number>(
@@ -269,7 +269,7 @@ export function findLatestTaskList(projection: ThreadStructure | null): TaskList
     }
   }
   if (latest === null || latest.steps.length === 0) return null;
-  const runId = latest.runId;
+  const runId = latest.reportedByRunId ?? latest.runId;
   const run = projection.runs.find((candidate) => candidate.id === runId);
   if (run === undefined || TASK_LIST_LIVE_RUN_STATUSES.has(run.status)) return latest;
   return {
