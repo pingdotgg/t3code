@@ -96,7 +96,21 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
-vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: ({
+    label,
+    disabled,
+    onPress,
+  }: {
+    label: string;
+    disabled: boolean;
+    onPress: () => void;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
@@ -202,6 +216,27 @@ describe("SettingsServerControlsRouteScreen", () => {
       input: {
         patch: { branchNamingMode: "custom", branchNameInstructions: "Use issue IDs." },
       },
+    });
+  });
+
+  it("only writes smooth streaming when every destination accepts it", async () => {
+    const current = environment("local", "Local");
+    Object.assign(current.serverConfig.environment.capabilities, { smoothResponseStreaming: true });
+    mocks.targets = [current, environment("remote", "Remote")];
+    const choice = (label: string) =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent === label)!;
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    expect(choice("Finished paragraphs").disabled).toBe(false);
+    expect(choice("Stream text").disabled).toBe(true);
+    act(() => choice("Stream text").click());
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+
+    mocks.targets = [current];
+    act(() => root.render(<SettingsThreadsRouteScreen key="local" />));
+    await act(async () => choice("Stream text").click());
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "local",
+      input: { patch: { responseStreamingMode: "smooth" } },
     });
   });
 

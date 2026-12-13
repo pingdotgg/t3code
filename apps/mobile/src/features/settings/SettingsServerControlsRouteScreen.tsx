@@ -206,6 +206,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
   const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
+  const supportsSmoothStreaming = targets.every(
+    ({ environment }) =>
+      environment.serverConfig.environment.capabilities.smoothResponseStreaming === true,
+  );
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId}`)
     .join(",");
@@ -391,10 +395,17 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsChoiceRow
                       key={choice.mode}
                       label={m(choice.label)}
-                      description={m(choice.description)}
+                      description={
+                        choice.mode === "smooth" && !supportsSmoothStreaming
+                          ? gt`Update required`
+                          : m(choice.description)
+                      }
                       selected={uniform("responseStreamingMode") === choice.mode}
                       separated={index > 0}
-                      disabled={disabledFor("responseStreamingMode")}
+                      disabled={
+                        disabledFor("responseStreamingMode") ||
+                        (choice.mode === "smooth" && !supportsSmoothStreaming)
+                      }
                       onPress={() => write({ responseStreamingMode: choice.mode })}
                     />
                   ))}

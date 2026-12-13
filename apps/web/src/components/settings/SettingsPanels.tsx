@@ -2040,6 +2040,11 @@ export function ThreadsSettingsPanel() {
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const supportsSmoothStreaming =
+    hasServerTargets &&
+    connectedEnvironments.every(
+      (target) => target.serverConfig?.environment.capabilities.smoothResponseStreaming === true,
+    );
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
@@ -2428,7 +2433,11 @@ export function ThreadsSettingsPanel() {
               <Select
                 value={mixedResponseStreamingMode ? null : settings.responseStreamingMode}
                 onValueChange={(value) => {
-                  if (value === "turn" || value === "paragraph" || value === "smooth") {
+                  if (
+                    value === "turn" ||
+                    value === "paragraph" ||
+                    (value === "smooth" && supportsSmoothStreaming)
+                  ) {
                     updateSettings({ responseStreamingMode: value });
                   }
                 }}
@@ -2451,8 +2460,11 @@ export function ThreadsSettingsPanel() {
                   <SelectItem hideIndicator value="paragraph">
                     {messages(RESPONSE_STREAMING_MODE_LABELS.paragraph)}
                   </SelectItem>
-                  <SelectItem hideIndicator value="smooth">
+                  <SelectItem hideIndicator value="smooth" disabled={!supportsSmoothStreaming}>
                     {messages(RESPONSE_STREAMING_MODE_LABELS.smooth)}
+                    {!supportsSmoothStreaming && (
+                      <span className="block text-xs">{gt`Update the server to enable it.`}</span>
+                    )}
                   </SelectItem>
                 </SelectPopup>
               </Select>

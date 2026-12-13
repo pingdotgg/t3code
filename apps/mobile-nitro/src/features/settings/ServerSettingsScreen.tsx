@@ -80,6 +80,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
 
 interface Choice<T> {
   readonly value: T;
+  readonly disabled?: boolean;
   readonly title: string | Msg;
   readonly description: string | Msg;
 }
@@ -125,7 +126,7 @@ const RUNTIME_MODE_CHOICES: ReadonlyArray<Choice<RuntimeMode>> = [
   },
 ];
 
-const STREAMING_CHOICES: ReadonlyArray<Choice<ResponseStreamingMode>> = [
+const streamingChoices = (supported: boolean): ReadonlyArray<Choice<ResponseStreamingMode>> => [
   {
     value: "turn",
     title: msg("After the turn"),
@@ -139,7 +140,10 @@ const STREAMING_CHOICES: ReadonlyArray<Choice<ResponseStreamingMode>> = [
   {
     value: "smooth",
     title: msg("Stream text"),
-    description: msg("Show text as it arrives, even within a paragraph or code block."),
+    disabled: !supported,
+    description: supported
+      ? msg("Show text as it arrives, even within a paragraph or code block.")
+      : msg("Update required"),
   },
 ];
 
@@ -444,6 +448,10 @@ export function ServerSettingsScreen() {
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
   const targets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
+  const supportsSmoothStreaming = targets.every(
+    ({ environment }) =>
+      environment.serverConfig.environment.capabilities.smoothResponseStreaming === true,
+  );
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId ?? ""}`)
     .join(",");
@@ -632,7 +640,7 @@ export function ServerSettingsScreen() {
             title={m(option.title)}
             description={m(option.description)}
             selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
-            disabled={disabledFor(key)}
+            disabled={disabledFor(key) || option.disabled === true}
             onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
           />
         ))}
@@ -712,7 +720,11 @@ export function ServerSettingsScreen() {
           <>
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
-            {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
+            {choices(
+              "responseStreamingMode",
+              m(msg("Response streaming")),
+              streamingChoices(supportsSmoothStreaming),
+            )}
             <GroupedSection title={m(msg("Preview browser"))}>
               {toggle(
                 "enableAgentBrowserAccess",
