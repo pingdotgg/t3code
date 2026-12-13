@@ -504,7 +504,11 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    // Data that lands before Legend's initial scroll settles retargets that scroll instead.
+    await vi.waitFor(() => {
+      expect(distanceFromEnd()).toBeLessThan(2);
+      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+    });
 
     const distances: number[] = [];
     const sample = () => distances.push(Math.round(distanceFromEnd()));
