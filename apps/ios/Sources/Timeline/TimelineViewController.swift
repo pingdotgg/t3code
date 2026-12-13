@@ -840,9 +840,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         renderNearby()
     }
 
-    func followAfterSend() {
-        // An acknowledgement can arrive after the reader has moved into history.
-        guard followsEnd, restoring == nil, !list.isTracking, !list.isDecelerating else { return }
+    func followAfterSend(from readingAtSend: Bookmark? = nil) {
+        // Show a new turn sent from history unless the reader moved while the host confirmed it.
+        guard restoring == nil, findSession == nil, !list.isTracking, !list.isDecelerating,
+              followsEnd || (readingAtSend != nil && readingAtSend == bookmark) else { return }
         scrollToBottom()
     }
 

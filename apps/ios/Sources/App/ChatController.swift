@@ -797,6 +797,9 @@ final class ChatController: UIViewController {
         let commands = ChatCommands(rpc: rpc, subscription: activeSubscription)
         let original = thread
         let destination = original?.queueCheckout(in: cwd)
+        let startsTurn = submission.delivery == .auto && original?.isRunning == false
+            && detail?.queuedRuns.isEmpty == true && composer.pendingSend == nil
+        let readingAtSend = startsTurn ? timeline.bookmark : nil
         let attempt: PendingSend
         let created: ThreadSummary?
         if let pending = composer.pendingSend,
@@ -879,7 +882,7 @@ final class ChatController: UIViewController {
             adopt(created, attempt: attempt)
         } else {
             try composer.acknowledge(attempt.message)
-            timeline.followAfterSend()
+            timeline.followAfterSend(from: isChatVisible ? readingAtSend : nil)
         }
     }
 
