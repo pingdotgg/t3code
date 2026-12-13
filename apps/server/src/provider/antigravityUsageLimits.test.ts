@@ -208,6 +208,19 @@ describe("Antigravity usage limits", () => {
         expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
       },
       {
+        name: "an account that needs verification",
+        script: [
+          "echo 'Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.' >&2",
+          "echo 'Please verify your account in your browser to continue:' >&2",
+          "echo 'https://accounts.google.com/v3/signin/continue?plt=test' >&2",
+          "exit 1",
+        ].join("\n"),
+        expected: {
+          reason: "unsupported",
+          message: "Verify your Google account to see Antigravity limits.",
+        },
+      },
+      {
         name: "a failed read",
         script: "echo 'Error: network unreachable' >&2; exit 1",
         expected: { reason: "probeFailed" },
