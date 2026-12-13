@@ -139,7 +139,11 @@ must hold across the workspaces where the instance advertises it.
 A Claude setup token and a browser login may share a configuration folder. The token takes
 precedence even when the CLI omits its source. Only a saved login can inherit account or workspace
 identity from that folder. Verify its payer against the active credential before trusting workspace
-funding. A usage window alone does not prove the payer.
+funding. A usage window alone does not prove the payer. Because setup tokens lack `get_usage`
+scope, Auto verifies them through static workspace/environment checks plus fresh streamed overage
+telemetry confirming paid extra usage is disabled by policy (see
+[claudeFunding.ts](../../apps/server/src/provider/claudeFunding.ts)), and stops an Auto-funded turn
+if paid overage is reported mid-turn.
 
 ## Usage readings for Auto
 

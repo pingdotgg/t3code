@@ -858,6 +858,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
       fundingForWorkspace: Effect.fn("ClaudeDriver.fundingForWorkspace")(
         function* (input) {
+          if (
+            credentialFingerprint !== undefined &&
+            input.provider.usageLimits?.credentialFingerprint !== credentialFingerprint
+          )
+            return "unknown" as const;
           const identity = yield* readIdentity;
           if (
             identity.workspaceId !== input.provider.auth.workspaceId ||

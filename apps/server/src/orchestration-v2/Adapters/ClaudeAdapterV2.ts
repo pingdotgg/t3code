@@ -165,7 +165,16 @@ import {
   windowsTreeStopper,
 } from "@t3tools/shared/windowsProcessTree";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
+import {
+  classifyClaudeStreamedOverageFunding,
+  classifyClaudeUsageFunding,
+  hasConflictingClaudeEnvOverride,
+  hasUnsafeClaudeEnvironment,
+  hasUnsafeClaudeSettingsTier,
+  isClaudeOverageMetered,
+} from "../../provider/claudeFunding.ts";
 import { claudeCredentialPayer, readClaudeCredentials } from "../../provider/claudeLoginExpiry.ts";
+import { claudeOAuthTokenProfileId } from "../../provider/claudeOAuthToken.ts";
 import { CLAUDE_MODEL_FAMILIES, claudeUsageWindowScope } from "@t3tools/shared/usageLimits";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { isProviderOverloadFailure } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -1076,43 +1085,59 @@ export async function readClaudeSessionFunding(
   },
   launchEnv: NodeJS.ProcessEnv,
   expected: ProviderAdapter.ProviderWorkspaceFundingAccount,
-  credential?: {
-    readonly opened: ReturnType<typeof claudeCredentialPayer> | undefined;
-    readonly current: ReturnType<typeof claudeCredentialPayer> | undefined;
-  },
+  credential:
+    | {
+        readonly opened: ReturnType<typeof claudeCredentialPayer> | undefined;
+        readonly current: ReturnType<typeof claudeCredentialPayer> | undefined;
+      }
+    | undefined,
+  nowMs: number,
 ) {
-  if (!expected.auth.email || typeof query.getSettings !== "function") return false;
+  if (typeof query.getSettings !== "function") return false;
+  const tokenProfile = claudeOAuthTokenProfileId(launchEnv);
+  const expectedTokenProfile = expected.auth.profileId?.startsWith("oauth-token:")
+    ? expected.auth.profileId
+    : undefined;
+  const isSetupToken = tokenProfile !== undefined || expectedTokenProfile !== undefined;
+  if (isSetupToken) {
+    if (
+      !tokenProfile ||
+      expectedTokenProfile !== tokenProfile ||
+      expected.auth.workspaceId !== undefined ||
+      expected.usageLimits?.accountKey !== undefined
+    )
+      return false;
+  } else if (!expected.auth.email) {
+    return false;
+  }
   const [init, config] = await Promise.all([query.initializationResult(), query.getSettings()]);
   const account = isClaudeNativeToolInputRecord(init) ? init.account : undefined;
   if (
     !isClaudeNativeToolInputRecord(account) ||
-    account.email !== expected.auth.email ||
     account.apiProvider !== "firstParty" ||
     (account.apiKeySource !== undefined && account.apiKeySource !== "none") ||
-    (account.tokenSource !== "claude.ai" &&
-      account.tokenSource !== "oauth" &&
-      account.tokenSource !== "CLAUDE_CODE_OAUTH_TOKEN") ||
     (expected.usageLimits?.plan && account.subscriptionType !== expected.usageLimits.plan) ||
     !isClaudeNativeToolInputRecord(config) ||
     (Array.isArray(config.errors) && config.errors.length > 0) ||
     !isClaudeNativeToolInputRecord(config.effective)
   )
     return false;
+  if (isSetupToken) {
+    if (
+      (account.tokenSource !== undefined && account.tokenSource !== "CLAUDE_CODE_OAUTH_TOKEN") ||
+      (expected.auth.email && account.email !== expected.auth.email)
+    )
+      return false;
+  } else if (
+    account.email !== expected.auth.email ||
+    (account.tokenSource !== "claude.ai" && account.tokenSource !== "oauth")
+  ) {
+    return false;
+  }
   const settings = config.effective;
-  if (
-    settings.apiKeyHelper ||
-    (settings.forceLoginMethod && settings.forceLoginMethod !== "claudeai")
-  )
-    return false;
+  if (hasUnsafeClaudeSettingsTier(settings, expected.auth.workspaceId)) return false;
   const overrides = isClaudeNativeToolInputRecord(settings.env) ? settings.env : {};
-  if (
-    [
-      "CLAUDE_CONFIG_DIR",
-      "CLAUDE_CODE_OAUTH_TOKEN",
-      "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
-    ].some((key) => overrides[key] !== undefined && overrides[key] !== launchEnv[key])
-  )
-    return false;
+  if (hasConflictingClaudeEnvOverride(launchEnv, overrides)) return false;
   const expectedId = expected.auth.workspaceId;
   const expectedKey = expected.usageLimits?.accountKey;
   if (expectedId || expectedKey) {
@@ -1134,29 +1159,14 @@ export async function readClaudeSessionFunding(
     ...launchEnv,
     ...overrides,
   };
-  if (
-    env.ANTHROPIC_API_KEY ||
-    env.ANTHROPIC_AUTH_TOKEN ||
-    env.ANTHROPIC_CUSTOM_HEADERS ||
-    (env.ANTHROPIC_BASE_URL &&
-      env.ANTHROPIC_BASE_URL !== "https://api.anthropic.com" &&
-      env.ANTHROPIC_BASE_URL !== "https://api.anthropic.com/")
-  )
-    return false;
+  if (hasUnsafeClaudeEnvironment(env)) return false;
+  if (isSetupToken) {
+    return classifyClaudeStreamedOverageFunding(expected.usageLimits, nowMs) === "included";
+  }
   const usage = await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
     skipBehaviors: true,
   });
-  const rates =
-    isClaudeNativeToolInputRecord(usage) && usage.rate_limits_available === true
-      ? usage.rate_limits
-      : undefined;
-  if (!isClaudeNativeToolInputRecord(rates) || !isClaudeNativeToolInputRecord(rates.extra_usage))
-    return false;
-  return (
-    rates.extra_usage.is_enabled === false &&
-    (rates.spend == null ||
-      (isClaudeNativeToolInputRecord(rates.spend) && rates.spend.enabled === false))
-  );
+  return classifyClaudeUsageFunding(usage, expected.usageLimits, nowMs) === "included";
 }
 
 export interface ClaudeAgentSdkQuerySession {
@@ -2722,14 +2732,20 @@ export const layerQueryRunner: Layer.Layer<
             ),
           ),
         readWorkspaceFunding: (expected) =>
-          observePayer.pipe(
-            Effect.flatMap((current) =>
+          Effect.all([observePayer, DateTime.now]).pipe(
+            Effect.flatMap(([current, now]) =>
               Effect.tryPromise({
                 try: () =>
-                  readClaudeSessionFunding(queryRuntime, options.env, expected, {
-                    opened: openedPayer,
-                    current: Option.getOrUndefined(current),
-                  }),
+                  readClaudeSessionFunding(
+                    queryRuntime,
+                    options.env,
+                    expected,
+                    {
+                      opened: openedPayer,
+                      current: Option.getOrUndefined(current),
+                    },
+                    DateTime.toEpochMillis(now),
+                  ),
                 catch: (cause) => queryRunnerError(cause, "getWorkspaceFunding"),
               }),
             ),
@@ -6765,6 +6781,7 @@ function formatClaudeUsageLimitWait(waitMs: number): string {
 
 interface ActiveClaudeTurnContext {
   retryBudgetFailure?: OrchestrationV2ProviderFailure;
+  paidOverageStopRequested?: boolean;
   // Set when the prompt starts or a request goes out; cleared by the turn's next frame.
   unansweredRequestSince?: DateTime.Utc | undefined;
   // Interrupted once the silence clears, so the session scope stops holding this context.
@@ -13750,11 +13767,33 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               return;
             }
+            if (
+              context.input.workspaceFundingAccount !== undefined &&
+              isClaudeOverageMetered(update?.overage) &&
+              !context.paidOverageStopRequested &&
+              context.retryBudgetFailure === undefined &&
+              !(yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
+            ) {
+              context.paidOverageStopRequested = true;
+              const failure = makeProviderFailure({
+                class: "permission_error",
+                code: "claude_paid_overage_detected",
+                message:
+                  "Stopped this Auto turn because Claude reported paid extra usage on this account.",
+                retryable: false,
+              });
+              yield* failStalledTurn(
+                context,
+                failure,
+                Effect.map(Ref.get(activeTurn), (active) => active === context),
+              ).pipe(Effect.forkIn(sessionScope, { startImmediately: true }));
+            }
             const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
+              context.input.workspaceFundingAccount === undefined &&
+              (rateLimitInfo.overageStatus === "allowed" ||
+                rateLimitInfo.overageStatus === "allowed_warning" ||
+                rateLimitInfo.isUsingOverage === true ||
+                rateLimitInfo.overageInUse === true);
             const blocked = rateLimitInfo.status === "rejected" && !overageAllowed;
             const limitType = rateLimitInfo.rateLimitType ?? UNATTRIBUTED_RATE_LIMIT_TYPE;
             if (blocked) {
@@ -14164,10 +14203,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
                 const overageAllowed =
-                  info.overageStatus === "allowed" ||
-                  info.overageStatus === "allowed_warning" ||
-                  info.isUsingOverage === true ||
-                  info.overageInUse === true;
+                  context.input.workspaceFundingAccount === undefined &&
+                  (info.overageStatus === "allowed" ||
+                    info.overageStatus === "allowed_warning" ||
+                    info.isUsingOverage === true ||
+                    info.overageInUse === true);
                 if (!overageAllowed) {
                   context.latestAssistantRateLimit = {
                     type:
@@ -17938,6 +17978,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const included = liveFunding
                 ? yield* liveFunding(account).pipe(
                     Effect.timeout("8 seconds"),
+                    Effect.tapError((cause) =>
+                      Effect.logWarning("orchestration-v2.claude-workspace-funding-check-failed", {
+                        threadId: turnInput.threadId,
+                        runId: turnInput.runId,
+                        causeTag: cause._tag,
+                      }),
+                    ),
                     Effect.orElseSucceed(() => false),
                   )
                 : false;

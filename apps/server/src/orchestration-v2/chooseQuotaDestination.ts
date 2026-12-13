@@ -533,7 +533,11 @@ function fundingIssue(auth: ServerProvider["auth"], source: AutoRouteExclusion["
     !auth.workspaceId
   )
     return "missing_chatgpt_workspace" as const;
-  if (source === "workspace" && auth.type === "oauthToken") return "claude_setup_token" as const;
+  if (
+    source === "workspace" &&
+    (auth.type === "oauthToken" || auth.profileId?.startsWith("oauth-token:"))
+  )
+    return "claude_setup_token" as const;
   return undefined;
 }
 

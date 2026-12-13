@@ -126,7 +126,7 @@ export function describeAutoRouteExclusions(exclusions: readonly AutoRouteExclus
     );
   if (issues.has("claude_setup_token"))
     guidance.push(
-      "A Claude setup token can show remaining quota without confirming that paid extra usage is off. Try a regular Claude sign-in with extra usage disabled.",
+      "A Claude setup token needs a recent turn whose overage status confirms paid extra usage is off before Auto can use it, or a regular Claude sign-in with extra usage disabled.",
     );
   const accounts = exclusions.map(({ instanceId, model, reason, fundingSource }) =>
     [instanceId, model, reason, fundingSource].filter((value) => value !== null).join(" "),

@@ -27,6 +27,7 @@ import {
   probeClaudeWorkspaceSnapshot,
   spawnClaudeProbeThroughEnv,
 } from "./ClaudeProvider.ts";
+import { claudeOAuthTokenProfileId } from "./claudeOAuthToken.ts";
 import { CLAUDE_TERMS_REVIEW_MESSAGE } from "./Drivers/ClaudeHome.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
@@ -250,6 +251,214 @@ it.effect("rejects a saved Claude profile before probing with an injected setup 
     );
     assert.equal(funding, "unknown");
     assert.equal(probes, 0);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "verifies Claude setup-token funding from streamed overage telemetry without spawning",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const homePath = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(cwd, ".claude"));
+      const settings = yield* decodeClaudeSettings({ enabled: true, homePath });
+      const token = "sk-ant-oat01-setup-token-test-fixture";
+      const env = { HOME: homePath, CLAUDE_CODE_OAUTH_TOKEN: token };
+      const profileId = claudeOAuthTokenProfileId(env)!;
+      const observedAt = "1970-01-01T00:00:00.000Z";
+      const makeProvider = (usageLimits: ServerProvider["usageLimits"]): ServerProvider => ({
+        instanceId: ProviderInstanceId.make("setup_token"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: "1",
+        checkedAt: observedAt,
+        auth: { status: "authenticated", profileId, type: "oauthToken", fundingScope: "workspace" },
+        ...(usageLimits ? { usageLimits } : {}),
+        models: [],
+        slashCommands: [],
+        skills: [],
+      });
+      let probes = 0;
+      const check = (provider: ServerProvider) =>
+        claudeWorkspaceFunding(settings, env, { provider, cwd }, () => {
+          probes++;
+          return Effect.fail(
+            new Error("setup tokens must not spawn probeClaudeCapabilities") as never,
+          );
+        });
+
+      // Policy-disabled streamed overage admits setup token as included without spawning.
+      const attested = makeProvider({
+        checkedAt: observedAt,
+        windows: [],
+        overage: { status: "rejected", disabledReason: "org_level_disabled", inUse: false },
+        overageObservedAt: observedAt,
+      });
+      assert.equal(yield* check(attested), "included");
+      assert.equal(
+        yield* check(
+          makeProvider({
+            checkedAt: observedAt,
+            windows: [],
+            overage: {
+              enabled: true,
+              status: "rejected",
+              disabledReason: "member_zero_credit_limit",
+              inUse: false,
+            },
+            overageObservedAt: observedAt,
+          }),
+        ),
+        "included",
+      );
+
+      // Missing, transient, or ambiguous reasons stay unknown; paid overage is metered.
+      assert.equal(yield* check(makeProvider({ checkedAt: observedAt, windows: [] })), "unknown");
+      for (const disabledReason of [
+        "out_of_credits",
+        "org_level_disabled_until",
+        "no_limits_configured",
+        "fetch_error",
+        "unknown",
+      ]) {
+        assert.equal(
+          yield* check(
+            makeProvider({
+              checkedAt: observedAt,
+              windows: [],
+              overage: { status: "rejected", disabledReason, inUse: false },
+              overageObservedAt: observedAt,
+            }),
+          ),
+          "unknown",
+        );
+      }
+      assert.equal(
+        yield* check(
+          makeProvider({
+            checkedAt: observedAt,
+            windows: [],
+            overage: { status: "allowed", inUse: false },
+            overageObservedAt: observedAt,
+          }),
+        ),
+        "metered",
+      );
+      assert.equal(
+        yield* check(
+          makeProvider({
+            checkedAt: observedAt,
+            windows: [],
+            overage: { enabled: true, status: "rejected", disabledReason: "org_level_disabled" },
+            overageObservedAt: observedAt,
+          }),
+        ),
+        "metered",
+      );
+
+      // Alternate backends and forceLoginOrgUUID reject setup tokens fail-closed.
+      const localSettingsPath = path.join(cwd, ".claude", "settings.local.json");
+      for (const local of [
+        { env: { CLAUDE_CODE_USE_BEDROCK: "1" } },
+        { env: { CLAUDE_CODE_USE_VERTEX: "true" } },
+        { env: { CLAUDE_CODE_USE_FOUNDRY: "1" } },
+        { forceLoginOrgUUID: "org-only" },
+      ]) {
+        yield* fs.writeFileString(localSettingsPath, JSON.stringify(local));
+        assert.equal(yield* check(attested), "unknown");
+      }
+      yield* fs.remove(localSettingsPath);
+
+      // Expired attestation fails closed after the 7-day window.
+      yield* TestClock.adjust("7 days");
+      assert.equal(yield* check(attested), "included");
+      yield* TestClock.adjust("1 second");
+      assert.equal(yield* check(attested), "unknown");
+      assert.equal(probes, 0);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("admits a regular Claude login with a $0 monthly spend cap when spend is off", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const homePath = yield* fs.makeTempDirectoryScoped();
+    const settings = yield* decodeClaudeSettings({ enabled: true, homePath });
+    const provider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("zero_cap"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      version: "1",
+      checkedAt: "2026-11-26T12:00:00Z",
+      auth: { status: "authenticated", email: "zero@example.test" },
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    const check = (
+      spendEnabled: boolean | undefined,
+      usageLimits?: ServerProvider["usageLimits"],
+    ) =>
+      claudeWorkspaceFunding(
+        settings,
+        { HOME: homePath },
+        { provider: usageLimits ? { ...provider, usageLimits } : provider, cwd },
+        () =>
+          Effect.succeed({
+            email: "zero@example.test",
+            subscriptionType: "enterprise",
+            tokenSource: "claude.ai",
+            apiKeySource: undefined,
+            apiProvider: "firstParty",
+            slashCommands: [],
+            usage: {
+              rate_limits_available: true,
+              rate_limits: {
+                ...(spendEnabled === undefined ? {} : { spend: { enabled: spendEnabled } }),
+                extra_usage: {
+                  is_enabled: true,
+                  monthly_limit: 0,
+                  used_credits: 0,
+                  utilization: null,
+                },
+              },
+            },
+          }),
+      );
+    assert.equal(yield* check(undefined), "included");
+    assert.equal(yield* check(false), "included");
+    assert.equal(yield* check(true), "metered");
+    const observedAt = "1970-01-01T00:00:00.000Z";
+    // A $0-cap login that just streamed metered overage must not be re-selected into a stop loop.
+    assert.equal(
+      yield* check(false, {
+        checkedAt: observedAt,
+        windows: [],
+        overage: { enabled: true, status: "rejected", disabledReason: "out_of_credits" },
+        overageObservedAt: observedAt,
+      }),
+      "metered",
+    );
+    assert.equal(
+      yield* check(false, {
+        checkedAt: observedAt,
+        windows: [],
+        overage: {
+          enabled: true,
+          status: "rejected",
+          disabledReason: "member_zero_credit_limit",
+          inUse: false,
+        },
+        overageObservedAt: observedAt,
+      }),
+      "included",
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

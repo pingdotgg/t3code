@@ -43,6 +43,7 @@ import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
 import * as ApiCreditBalance from "../../provider/ApiCreditBalance.ts";
+import { claudeOAuthTokenProfileId } from "../../provider/claudeOAuthToken.ts";
 import { ClaudeBillingConfigurationError } from "../../provider/Drivers/ClaudeHome.ts";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 
@@ -10976,34 +10977,43 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ...("livePayer" in row
             ? {
                 readWorkspaceFunding: (expected) =>
-                  Effect.promise(() =>
-                    ClaudeAdapterV2.readClaudeSessionFunding(
-                      {
-                        initializationResult: async () => ({
-                          account: {
-                            email: row.livePayer,
-                            apiProvider: "firstParty",
-                            organization: "Shared display name",
-                            tokenSource: "claude.ai",
+                  DateTime.now.pipe(
+                    Effect.flatMap((now) =>
+                      Effect.promise(() =>
+                        ClaudeAdapterV2.readClaudeSessionFunding(
+                          {
+                            initializationResult: async () => ({
+                              account: {
+                                email: row.livePayer,
+                                apiProvider: "firstParty",
+                                organization: "Shared display name",
+                                tokenSource: "claude.ai",
+                              },
+                            }),
+                            getSettings: async () => ({ effective: {}, sources: [] }),
+                            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+                              async () => ({
+                                rate_limits_available: true,
+                                rate_limits: { extra_usage: { is_enabled: "extraUsage" in row } },
+                              }),
                           },
-                        }),
-                        getSettings: async () => ({ effective: {}, sources: [] }),
-                        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
-                          rate_limits_available: true,
-                          rate_limits: { extra_usage: { is_enabled: "extraUsage" in row } },
-                        }),
-                      },
-                      {},
-                      expected,
-                      "openedOrganization" in row
-                        ? {
-                            opened: { workspaceId: row.openedOrganization, accountKey: undefined },
-                            current: {
-                              workspaceId: row.currentOrganization,
-                              accountKey: undefined,
-                            },
-                          }
-                        : undefined,
+                          {},
+                          expected,
+                          "openedOrganization" in row
+                            ? {
+                                opened: {
+                                  workspaceId: row.openedOrganization,
+                                  accountKey: undefined,
+                                },
+                                current: {
+                                  workspaceId: row.currentOrganization,
+                                  accountKey: undefined,
+                                },
+                              }
+                            : undefined,
+                          DateTime.toEpochMillis(now),
+                        ),
+                      ),
                     ),
                   ),
               }
@@ -11057,6 +11067,284 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
+  );
+
+  it("verifies Claude setup-token session funding from streamed policy-disabled overage", async () => {
+    const token = "sk-ant-oat01-session-funding-fixture";
+    const launchEnv = { CLAUDE_CODE_OAUTH_TOKEN: token };
+    const profileId = claudeOAuthTokenProfileId(launchEnv)!;
+    const nowIso = "2026-12-13T12:00:00.000Z";
+    const nowMs = Date.parse(nowIso);
+    const makeExpected = (
+      overage?: NonNullable<
+        NonNullable<ProviderAdapter.ProviderWorkspaceFundingAccount["usageLimits"]>["overage"]
+      >,
+      overageObservedAt: string | undefined = nowIso,
+    ): ProviderAdapter.ProviderWorkspaceFundingAccount => ({
+      auth: { status: "authenticated", profileId, type: "oauthToken", fundingScope: "workspace" },
+      checkedAt: nowIso,
+      usageLimits: {
+        checkedAt: nowIso,
+        windows: [],
+        ...(overage ? { overage } : {}),
+        ...(overageObservedAt ? { overageObservedAt } : {}),
+      },
+    });
+    const makeQuery = (
+      overrides: {
+        readonly account?: Record<string, unknown>;
+        readonly effective?: Record<string, unknown>;
+      } = {},
+    ) => ({
+      initializationResult: async () => ({
+        account: {
+          apiProvider: "firstParty",
+          ...overrides.account,
+        },
+      }),
+      getSettings: async () => ({ effective: overrides.effective ?? {}, sources: [] }),
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+        rate_limits_available: false,
+        rate_limits: null,
+      }),
+    });
+
+    const attested = makeExpected({
+      status: "rejected",
+      disabledReason: "org_level_disabled",
+      inUse: false,
+    });
+    // Real Claude CLI omits tokenSource or reports CLAUDE_CODE_OAUTH_TOKEN for setup tokens.
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery(),
+        launchEnv,
+        attested,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery({ account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" } }),
+        launchEnv,
+        attested,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(true);
+
+    // Rejects mismatched token, browser tokenSource, missing/transient/metered/stale overage, alternate backend, and forceLoginOrgUUID.
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery(),
+        { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-different" },
+        attested,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery({ account: { tokenSource: "claude.ai" } }),
+        launchEnv,
+        attested,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery(),
+        launchEnv,
+        makeExpected(undefined),
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery(),
+        launchEnv,
+        makeExpected({ status: "rejected", disabledReason: "out_of_credits", inUse: false }),
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery(),
+        launchEnv,
+        makeExpected({ status: "allowed", inUse: false }),
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery(),
+        launchEnv,
+        makeExpected(
+          { status: "rejected", disabledReason: "org_level_disabled", inUse: false },
+          "2026-12-01T00:00:00.000Z",
+        ),
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery({ effective: { env: { CLAUDE_CODE_USE_BEDROCK: "1" } } }),
+        launchEnv,
+        attested,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        makeQuery({ effective: { forceLoginOrgUUID: "org-only" } }),
+        launchEnv,
+        attested,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+
+    // Regular logins with a $0 monthly spend cap are included only when spend is off or absent.
+    const regularExpected: ProviderAdapter.ProviderWorkspaceFundingAccount = {
+      auth: { status: "authenticated", email: "zero@example.test", fundingScope: "workspace" },
+      checkedAt: nowIso,
+    };
+    const regularQuery = (spendEnabled?: boolean) => ({
+      initializationResult: async () => ({
+        account: {
+          email: "zero@example.test",
+          apiProvider: "firstParty",
+          tokenSource: "claude.ai",
+        },
+      }),
+      getSettings: async () => ({ effective: {}, sources: [] }),
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+        rate_limits_available: true,
+        rate_limits: {
+          ...(spendEnabled === undefined ? {} : { spend: { enabled: spendEnabled } }),
+          extra_usage: { is_enabled: true, monthly_limit: 0 },
+        },
+      }),
+    });
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        regularQuery(undefined),
+        {},
+        regularExpected,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        regularQuery(false),
+        {},
+        regularExpected,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        regularQuery(true),
+        {},
+        regularExpected,
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      await ClaudeAdapterV2.readClaudeSessionFunding(
+        regularQuery(false),
+        {},
+        {
+          ...regularExpected,
+          usageLimits: {
+            checkedAt: nowIso,
+            windows: [],
+            overage: { enabled: true, status: "rejected", disabledReason: "out_of_credits" },
+            overageObservedAt: nowIso,
+          },
+        },
+        undefined,
+        nowMs,
+      ),
+    ).toBe(false);
+  });
+
+  it.effect("stops an Auto-funded Claude turn when mid-turn telemetry reports paid overage", () =>
+    Effect.gen(function* () {
+      const interrupted = yield* Deferred.make<void>();
+      const harness = yield* makeWakeHarnessWithOptions({
+        readWorkspaceFunding: () => Effect.succeed(true),
+        interrupt: Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
+        close: (messages) => Queue.shutdown(messages),
+      });
+      const nowIso = "2026-12-13T12:00:00.000Z";
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: DateTime.makeUnsafe(nowIso),
+          attemptId: RunAttemptId.make("attempt-midturn-overage"),
+          text: "Work.",
+          attachments: [],
+        }),
+        workspaceFundingAccount: {
+          auth: {
+            status: "authenticated",
+            profileId: "oauth-token:0123456789abcdef",
+            type: "oauthToken",
+            fundingScope: "workspace",
+          },
+          checkedAt: nowIso,
+          usageLimits: {
+            checkedAt: nowIso,
+            windows: [],
+            overage: {
+              status: "rejected",
+              disabledReason: "org_level_disabled",
+              inUse: false,
+            },
+            overageObservedAt: nowIso,
+          },
+        },
+      });
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "rate_limit_event",
+          rate_limit_info: {
+            status: "allowed",
+            rateLimitType: "seven_day",
+            overageStatus: "allowed",
+            isUsingOverage: true,
+          },
+          uuid: "overage-midturn-1",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* Deferred.await(interrupted);
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.code, "claude_paid_overage_detected");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("refuses app requests Claude Code could route to an overlapping server", () =>

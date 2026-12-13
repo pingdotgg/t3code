@@ -998,6 +998,28 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(funding).toBe("unknown");
       expect(spans).toContain("ClaudeDriver.fundingForWorkspace");
       expect(spans).not.toContain("ClaudeProvider.workspaceFunding");
+
+      // A mismatched credential fingerprint fails closed before workspace verification.
+      const wrongFingerprint = yield* instance.fundingForWorkspace!({
+        cwd: homePath,
+        model: "claude-sonnet-4-6",
+        provider: {
+          ...streamed,
+          usageLimits: {
+            ...streamed.usageLimits!,
+            credentialFingerprint: "provisional:" + "0".repeat(64),
+          },
+        },
+      });
+      expect(wrongFingerprint).toBe("unknown");
+
+      // Once streamed overage confirms org_level_disabled for this token, Auto admits it without spawning.
+      const verified = yield* instance.fundingForWorkspace!({
+        cwd: homePath,
+        model: "claude-sonnet-4-6",
+        provider: streamed,
+      });
+      expect(verified).toBe("included");
     }).pipe(Effect.provide(layerTest)),
   );
 

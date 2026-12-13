@@ -93,9 +93,11 @@ year ends. Choose **One-year token** again to replace it. Sessions using this to
 use Remote Control or claude.ai connectors; MCP servers configured on the environment's
 machine still work.
 
-**Auto** may skip a token even when the usage meter shows room. The meter can reflect
-earlier turns, and Auto needs to verify that the current login won't use paid extra
-usage. For Auto, use a regular Claude sign-in with extra usage disabled.
+**Auto** verifies that a one-year token will not spill into paid extra usage before selecting it.
+Once a recent turn on that token reports that paid extra usage is disabled (or capped at `$0`),
+Auto can select it without needing a browser sign-in. Before that first turn, or whenever extra
+usage is enabled, Auto skips the token until confirmed or switched to a regular Claude sign-in
+with extra usage disabled.
 
 Choose **Use regular sign-in instead** and complete the browser sign-in to remove the
 saved token and its secret. If sign-in fails or is cancelled, the existing token stays in

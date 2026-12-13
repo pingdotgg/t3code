@@ -57,6 +57,13 @@ import {
   withProviderFailureReason,
 } from "@t3tools/provider-core/server/providerOutput";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
+import {
+  classifyClaudeStreamedOverageFunding,
+  classifyClaudeUsageFunding,
+  hasConflictingClaudeEnvOverride,
+  hasUnsafeClaudeEnvironment,
+  hasUnsafeClaudeSettingsTier,
+} from "./claudeFunding.ts";
 import { claudeCredentialPayer, readClaudeCredentials } from "./claudeLoginExpiry.ts";
 import { claudeOAuthTokenProfileId } from "./claudeOAuthToken.ts";
 import {
@@ -1216,6 +1223,7 @@ export const claudeWorkspaceFunding = Effect.fn("ClaudeProvider.workspaceFunding
     probe: typeof probeClaudeCapabilities = probeClaudeCapabilities,
   ) {
     const { cwd, provider } = input;
+    if (settings.billingKind === "payPerUse") return "metered" as const;
     if (
       !settings.enabled ||
       provider.status !== "ready" ||
@@ -1247,25 +1255,10 @@ export const claudeWorkspaceFunding = Effect.fn("ClaudeProvider.workspaceFunding
     if (Option.isNone(tiers)) return "unknown" as const;
     const settingsEnv = claudeSettingsEnvironment(tiers.value);
     const effective = { ...environment, ...settingsEnv };
-    const url = effective.ANTHROPIC_BASE_URL?.trim();
     if (
-      (url && URL.parse(url)?.href !== "https://api.anthropic.com/") ||
-      effective.ANTHROPIC_API_KEY ||
-      effective.ANTHROPIC_AUTH_TOKEN ||
-      effective.ANTHROPIC_CUSTOM_HEADERS ||
-      effective.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR ||
-      tiers.value.some(
-        ({ settings: tier }) =>
-          tier.apiKeyHelper ||
-          (tier.forceLoginMethod && tier.forceLoginMethod !== "claudeai") ||
-          (tier.forceLoginOrgUUID &&
-            (!provider.auth.workspaceId ||
-              ![tier.forceLoginOrgUUID].flat().includes(provider.auth.workspaceId))),
-      ) ||
-      (settingsEnv.CLAUDE_CONFIG_DIR !== undefined &&
-        settingsEnv.CLAUDE_CONFIG_DIR !== environment.CLAUDE_CONFIG_DIR) ||
-      (settingsEnv.CLAUDE_CODE_OAUTH_TOKEN !== undefined &&
-        settingsEnv.CLAUDE_CODE_OAUTH_TOKEN !== environment.CLAUDE_CODE_OAUTH_TOKEN)
+      hasUnsafeClaudeEnvironment(effective) ||
+      hasConflictingClaudeEnvOverride(environment, settingsEnv) ||
+      tiers.value.some(({ settings: tier }) => hasUnsafeClaudeSettingsTier(tier, workspaceId))
     )
       return "unknown" as const;
     const { flags, positionals } = parseCliArgs(settings.launchArgs);
@@ -1288,6 +1281,18 @@ export const claudeWorkspaceFunding = Effect.fn("ClaudeProvider.workspaceFunding
       )
     )
       return "unknown" as const;
+    // Setup tokens lack get_usage scope; use their streamed overage attestation without spawning.
+    if (tokenProfile) {
+      if (provider.auth.type === "customEndpoint") return "unknown" as const;
+      if (
+        provider.auth.funding === "metered" ||
+        provider.auth.type === "apiKey" ||
+        provider.auth.type === "bedrock"
+      )
+        return "metered" as const;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      return classifyClaudeStreamedOverageFunding(provider.usageLimits, nowMs);
+    }
     // The snapshot's IDs come from .claude.json, which can outlive the credential that pays.
     const matchesCredential =
       workspaceId || accountKey
@@ -1337,14 +1342,11 @@ export const claudeWorkspaceFunding = Effect.fn("ClaudeProvider.workspaceFunding
           (yield* claudeLoginProfileId(settings, capabilities, environment)))
     )
       return "unknown" as const;
-    const limits = capabilities.usage?.rate_limits;
-    if (!capabilities.usage?.rate_limits_available || !limits) return "unknown" as const;
-    const spend = (limits as { readonly spend?: { readonly enabled?: unknown } | null }).spend;
-    if (limits.extra_usage?.is_enabled === true || spend?.enabled === true)
-      return "metered" as const;
-    return limits.extra_usage?.is_enabled === false && (spend == null || spend.enabled === false)
-      ? ("included" as const)
-      : ("unknown" as const);
+    return classifyClaudeUsageFunding(
+      capabilities.usage,
+      provider.usageLimits,
+      DateTime.toEpochMillis(yield* DateTime.now),
+    );
   },
   Effect.catchCause(() => Effect.succeed("unknown" as const)),
 );
