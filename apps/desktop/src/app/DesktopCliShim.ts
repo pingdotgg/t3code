@@ -130,16 +130,18 @@ export const renderCliShim = (input: {
     "  mount=",
     "  sleep 0.05",
     "done",
+    // Hold the directory lock without replacing a descriptor inherited by the CLI.
+    "runFromWork() {",
+    '  if [ -z "$mounter" ] && command -v flock >/dev/null 2>&1; then',
+    '    exec flock -n -F "$work" "$@"',
+    "  fi",
+    '  exec "$@"',
+    "}",
     // Without FUSE the runtime cannot mount (it prints why and exits); extracting the image still works.
     'if [ -z "$mount" ]; then',
     '  wait "$mounter" 2>/dev/null',
     "  mounter=",
-    // systemd-tmpfiles skips a locked directory. Keep the lock open through the CLI's lifetime.
-    "  if command -v flock >/dev/null 2>&1; then",
-    '    exec 8<"$work"',
-    "    flock -n 8 || exit 1",
-    "  fi",
-    '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
+    '  (cd "$work" && runFromWork "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',
     "fi",
     // The runtime sets this when it launches the app; the CLI skips its path-keyed compile cache on it.
@@ -153,7 +155,7 @@ export const renderCliShim = (input: {
     `trap 'if [ -n "$cli" ]; then kill -TERM "$cli" 2>/dev/null; else pending=TERM; fi' TERM`,
     `trap 'if [ -n "$cli" ]; then kill -HUP "$cli" 2>/dev/null; else pending=HUP; fi' HUP`,
     "trap '' INT",
-    `${run("$mount")} <&9 9<&- &`,
+    `runFromWork ${run("$mount")} <&9 9<&- &`,
     "cli=$!",
     '[ -z "$pending" ] || kill -"$pending" "$cli" 2>/dev/null',
     "exec 9<&-",

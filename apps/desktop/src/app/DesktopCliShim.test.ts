@@ -104,6 +104,24 @@ describe("renderCliShim", () => {
     expect(NodeFS.readdirSync(scratch)).toEqual([]);
   });
 
+  it("preserves an inherited bootstrap descriptor during fallback extraction", () => {
+    const { root, shim } = fakeAppImage(false, "#!/bin/sh\ncat <&8\n");
+    const bootstrap = NodePath.join(root, "bootstrap");
+    NodeFS.writeFileSync(bootstrap, "fixture\n");
+    const fd = NodeFS.openSync(bootstrap, "r");
+    try {
+      const result = NodeChildProcess.spawnSync(shim, ["--bootstrap-fd", "8"], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH },
+        stdio: ["ignore", "pipe", "pipe", "ignore", "ignore", "ignore", "ignore", "ignore", fd],
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe("fixture\n");
+    } finally {
+      NodeFS.closeSync(fd);
+    }
+  });
+
   // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
   // leaves both ignoring it on top of the TERM the shim ignores.
   it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
