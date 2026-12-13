@@ -1183,6 +1183,8 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
     mergedBy: toActor(pr.mergedBy),
     viewerAccess: {
       canWrite: toCanWrite(repository.viewerPermission),
+      approvalAdvisory:
+        repository.viewerPermission === "READ" || repository.viewerPermission === "TRIAGE",
       canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
       canTriage: toCanTriage(repository.viewerPermission),
       ...toPullRequestViewerFields(pr),
@@ -1850,6 +1852,7 @@ export interface GitHubViewerAccess {
   readonly canUpdateBranch?: boolean;
   /** Detail-only readiness; omitted by the lightweight action permission read. */
   readonly canMergeNow?: boolean;
+  readonly approvalAdvisory?: boolean;
 }
 
 export function toViewerPermissions(
