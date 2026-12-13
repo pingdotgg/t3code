@@ -1,4 +1,12 @@
 {
+  "a2ce230e42295b00": [
+    "L’environnement met à jour sa base de données (",
+    ["current"],
+    " sur ",
+    ["total"],
+    ")."
+  ],
+  "81ec0f3ed7231e82": "L’environnement démarre.",
   "58340a699c9ec941": "Discussion annexe",
   "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
   "ee478f4526b4ca8f": "Fil",

@@ -775,6 +775,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       if (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor) {
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
+      // A host that answered while starting accepted the route; its token is still good.
+      if (cachedSocket.failure._tag === "RemoteEnvironmentStartingError") {
+        return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
+      }
       // An unreachable direct address says nothing about the token, so keep
       // it for the T3 Connect route rather than forcing a relay round trip.
       if (endpoint !== undefined && cachedSocket.failure._tag !== "EnvironmentAuthInvalidError") {

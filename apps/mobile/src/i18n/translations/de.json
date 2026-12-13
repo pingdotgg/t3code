@@ -1,4 +1,12 @@
 {
+  "a2ce230e42295b00": [
+    "Die Umgebung aktualisiert ihre Datenbank (",
+    ["current"],
+    " von ",
+    ["total"],
+    ")."
+  ],
+  "81ec0f3ed7231e82": "Die Umgebung startet.",
   "20bcb51b72f81d18": "Trotzdem laden",
   "ff043b6f11a3c75e": "Diese Datei ist zu groß für die Vorschau.",
   "1cddd78588e82fc5": "Chats",

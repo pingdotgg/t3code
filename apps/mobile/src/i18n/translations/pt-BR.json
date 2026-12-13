@@ -1,4 +1,12 @@
 {
+  "a2ce230e42295b00": [
+    "O ambiente está atualizando o banco de dados (",
+    ["current"],
+    " de ",
+    ["total"],
+    ")."
+  ],
+  "81ec0f3ed7231e82": "O ambiente está iniciando.",
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
   "1cddd78588e82fc5": "Chats",

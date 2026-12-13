@@ -1,4 +1,12 @@
 {
+  "a2ce230e42295b00": [
+    "L’environnement met à jour sa base de données (",
+    ["current"],
+    " sur ",
+    ["total"],
+    ")."
+  ],
+  "81ec0f3ed7231e82": "L’environnement démarre.",
   "20bcb51b72f81d18": "Charger quand même",
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour être prévisualisé.",
   "1cddd78588e82fc5": "Discussions",

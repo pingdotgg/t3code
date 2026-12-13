@@ -647,6 +647,30 @@ const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   ),
 );
 
+// The update handoff stopped the old connector with the old server. Starting the confirmed one
+// once this listener is bound lets remote clients read the startup status through the tunnel
+// during migrations instead of a Cloudflare 530; recovery and relinking still wait for activation.
+const layerUpdateHandoffTunnel = Layer.effectDiscard(
+  Effect.gen(function* () {
+    if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) return;
+    if (!(yield* pendingServiceUpdateExists)) return;
+    if ((yield* CloudCliState.readCliDesiredLinkMode) === "publish_only") return;
+    const address = (yield* HttpServer.HttpServer).address;
+    if (typeof address === "string" || !("port" in address)) return;
+    yield* CloudLink.startConfirmedManagedTunnel(
+      `http://${loopbackUrlHostForAddress(address)}:${address.port}`,
+    );
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to start the T3 Connect tunnel before migrations", { cause }),
+    ),
+  ),
+).pipe(
+  Layer.provide(layerCloudManagedEndpointRuntime),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ManagedPolicy.layer),
+);
+
 const layerScheduledTaskWebhookOrigin = Layer.effect(
   ScheduledTaskWebhookOrigin,
   Effect.gen(function* () {
@@ -1445,6 +1469,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
       ),
+      Layer.provide(layerUpdateHandoffTunnel),
       Layer.provideMerge(layerHttpServer),
       Layer.provide(DatabaseMigrationProgress.layer),
       Layer.provide(layerApplicationObservability),

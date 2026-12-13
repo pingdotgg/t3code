@@ -10,6 +10,7 @@ import {
   type EnvironmentRequestInvalidError,
   type EnvironmentResourceNotFoundError,
   type EnvironmentScopeRequiredError,
+  ServerStartupStatus,
 } from "@t3tools/contracts";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as Duration from "effect/Duration";
@@ -59,6 +60,30 @@ export class RemoteEnvironmentAuthUndeclaredStatusError extends Schema.TaggedErr
   }
 }
 
+/** The host answered while it was still starting, as an update restart does during migrations. */
+export class RemoteEnvironmentStartingError extends Schema.TaggedError<RemoteEnvironmentStartingError>()(
+  "RemoteEnvironmentStartingError",
+  {
+    requestUrl: Schema.String,
+    startup: ServerStartupStatus,
+  },
+) {
+  override get message(): string {
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    const migration = this.startup.migration;
+    return [
+      migration
+        ? msg`The environment is upgrading its database (${{ current: String(migration.current) }} of ${{ total: String(migration.total) }}).`
+        : msg("The environment is starting."),
+    ];
+  }
+}
+
+const decodeServerStartupStatus = Schema.decodeUnknownOption(ServerStartupStatus);
+
 export class RemoteEnvironmentAuthTimeoutError extends Schema.TaggedError<RemoteEnvironmentAuthTimeoutError>()(
   "RemoteEnvironmentAuthTimeoutError",
   {
@@ -90,6 +115,7 @@ export type RemoteEnvironmentRequestError =
   | RemoteEnvironmentAuthFetchError
   | RemoteEnvironmentAuthInvalidJsonError
   | RemoteEnvironmentAuthUndeclaredStatusError
+  | RemoteEnvironmentStartingError
   | RemoteEnvironmentAuthTimeoutError;
 
 export const layerRemoteHttpClient = (
@@ -183,6 +209,20 @@ const failRemoteRequest = (
   }
   if (HttpClientError.isHttpClientError(cause) && cause.response !== undefined) {
     const response = cause.response;
+    if (response.status === 503) {
+      return response.json.pipe(
+        Effect.option,
+        Effect.flatMap((body) =>
+          Effect.fail(
+            Option.match(Option.flatMap(body, decodeServerStartupStatus), {
+              onNone: () =>
+                new RemoteEnvironmentAuthUndeclaredStatusError({ requestUrl, status: 503 }),
+              onSome: (startup) => new RemoteEnvironmentStartingError({ requestUrl, startup }),
+            }),
+          ),
+        ),
+      );
+    }
     if (response.status < 200 || response.status >= 300) {
       return Effect.fail(
         new RemoteEnvironmentAuthUndeclaredStatusError({ requestUrl, status: response.status }),

@@ -366,6 +366,7 @@ export function mapRemoteEnvironmentError(
         hop: "server",
         via,
       });
+    case "RemoteEnvironmentStartingError":
     case "RemoteEnvironmentAuthInvalidJsonError":
     case "RemoteEnvironmentAuthUndeclaredStatusError":
       return new ConnectionTransientError({

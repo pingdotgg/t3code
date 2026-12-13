@@ -1,4 +1,12 @@
 {
+  "a2ce230e42295b00": [
+    "Die Umgebung aktualisiert ihre Datenbank (",
+    ["current"],
+    " von ",
+    ["total"],
+    ")."
+  ],
+  "81ec0f3ed7231e82": "Die Umgebung startet.",
   "58340a699c9ec941": "Nebenchat",
   "80b5e637e4e2b99b": "Kommentare müssen an einer Zeile innerhalb des Diffs verankert sein.",
   "ee478f4526b4ca8f": "Thread",

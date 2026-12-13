@@ -1,4 +1,12 @@
 {
+  "a2ce230e42295b00": [
+    "The environment is upgrading its database (",
+    ["current"],
+    " of ",
+    ["total"],
+    ")."
+  ],
+  "81ec0f3ed7231e82": "The environment is starting.",
   "58340a699c9ec941": "Side chat",
   "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
   "ee478f4526b4ca8f": "Thread",

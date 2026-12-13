@@ -2,7 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { makeEnvironmentHttpApiGroupClient, makeEnvironmentHttpApiUrlBuilder } from "./http.ts";
+import {
+  executeEnvironmentHttpRequest,
+  makeEnvironmentHttpApiGroupClient,
+  makeEnvironmentHttpApiUrlBuilder,
+} from "./http.ts";
 
 const recordingClient = (requested: Array<string>) =>
   HttpClient.make((request, url) => {
@@ -37,6 +41,38 @@ describe("environment HTTP API clients", () => {
       expect(makeEnvironmentHttpApiUrlBuilder("https://b.test/").metadata.descriptor()).toBe(
         "https://b.test/.well-known/t3/environment",
       );
+    }),
+  );
+
+  it.effect("reads the startup status a starting host answers with", () =>
+    Effect.gen(function* () {
+      const starting = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              { status: "starting", migration: { current: 3, total: 5 } },
+              { status: 503, headers: { "retry-after": "1" } },
+            ),
+          ),
+        ),
+      );
+      const client = yield* metadataClient(starting, "https://a.test/");
+      const error = yield* executeEnvironmentHttpRequest(
+        "https://a.test/.well-known/t3/environment",
+        1_000,
+        client.descriptor(),
+      ).pipe(Effect.flip);
+      expect(error._tag).toBe("RemoteEnvironmentStartingError");
+      expect(error.message).toBe("The environment is upgrading its database (3 of 5).");
+
+      const unavailable = yield* metadataClient(recordingClient([]), "https://c.test/");
+      const plain = yield* executeEnvironmentHttpRequest(
+        "https://c.test/.well-known/t3/environment",
+        1_000,
+        unavailable.descriptor(),
+      ).pipe(Effect.flip);
+      expect(plain._tag).toBe("RemoteEnvironmentAuthUndeclaredStatusError");
     }),
   );
 });
