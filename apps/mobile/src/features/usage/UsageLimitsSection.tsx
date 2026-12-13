@@ -365,8 +365,13 @@ export function useRefreshLimits(
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );
+  // The warning says last known values are showing, which holds only for environments on screen.
   const failedLabels = selected
-    .filter(([environmentId]) => failedIds.has(environmentId))
+    .filter(
+      ([environmentId]) =>
+        failedIds.has(environmentId) &&
+        (connectedIds.length === 0 || connectedIds.includes(environmentId)),
+    )
     .map(([, presentation]) => presentation.entry.target.label);
 
   const refresh = () =>

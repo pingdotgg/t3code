@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type UsageLimitSourceAccount,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -532,6 +533,56 @@ describe("pools", () => {
     ]);
   });
 
+  it("names accounts from the whole selection when only part of it is shown", () => {
+    const login = (workspaceId: string, usageLimits: ServerProvider["usageLimits"]) =>
+      provider({
+        driver: claude,
+        auth: { status: "authenticated", email: "same@example.com", workspaceId },
+        usageLimits,
+      });
+    const environment = (
+      providers: ServerProvider[],
+      accounts: UsageLimitSourceAccount[] = [],
+    ) => ({
+      ...laptop,
+      serverConfig: { providers, usageLimitSources: [{ ...source, accounts }] },
+    });
+    const reading = { checkedAt, windows: [window] };
+    const shown = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        environment(
+          [login("org-a", reading)],
+          [{ id: "claude.json", driver: claude, email: "same@example.com", usageLimits: reading }],
+        ),
+      ],
+    ]);
+    const selection = new Map([
+      ...shown,
+      [
+        EnvironmentId.make("env-b"),
+        environment([
+          login("org-b", { checkedAt, windows: [], unavailable: { reason: "probeFailed" } }),
+        ]),
+      ],
+    ]);
+    // Shown alone, the hub report would join org-a: env-b's login is what makes it ambiguous.
+    expect(collectLimitAccounts(shown)).toHaveLength(1);
+    expect(collectLimitAccounts(shown, selection).map((account) => account.key)).toEqual([
+      "env-a:codex",
+      "env-a:hub:claude.json",
+    ]);
+
+    const both = new Map([
+      ...shown,
+      [EnvironmentId.make("env-b"), environment([login("org-a", reading)])],
+    ]);
+    const onlyB = new Map([...both].slice(1));
+    expect(collectLimitAccounts(onlyB, both).map((account) => account.identity)).toEqual(
+      collectLimitAccounts(both).map((account) => account.identity),
+    );
+  });
+
   it.each([
     [
       "one remote hub under environment-local ids",
@@ -828,6 +879,7 @@ describe("pools", () => {
         ...collectLimitAccounts(input),
         {
           key: "go",
+          identity: "go",
           driver: claude,
           displayName: "Go",
           email: undefined,
@@ -877,6 +929,7 @@ describe("pools", () => {
         const [pooled] = collectLimitPools(
           readings.map((usedPercent, index) => ({
             key: `pooled-${index}`,
+            identity: `pooled-${index}`,
             driver: claude,
             displayName: `Pooled ${index}`,
             email: undefined,
@@ -905,6 +958,7 @@ describe("pooled account columns", () => {
   } as const;
   const account = (key: string, windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
     key,
+    identity: key,
     driver: ProviderDriverKind.make("claudeAgent"),
     displayName: key,
     email: undefined,
@@ -1013,6 +1067,7 @@ describe("pooled account columns", () => {
       [
         {
           key: "antigravity:a@example.com",
+          identity: "antigravity:a@example.com",
           driver: antigravity,
           displayName: "Antigravity",
           email: "a@example.com",

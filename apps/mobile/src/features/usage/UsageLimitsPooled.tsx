@@ -3,6 +3,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import {
+  limitAccountRouteKey,
+  liveUsageLimitEnvironments,
+} from "@t3tools/client-runtime/state/usage";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectHttpQuotaSources,
@@ -216,7 +220,7 @@ function PoolWindowRow({
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
-      accountKey: account.key,
+      accountKey: limitAccountRouteKey(account),
       windowId: pool.id,
       windowKind: pool.kind,
       environmentIds,
@@ -556,11 +560,12 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const quotaSources = collectHttpQuotaSources(selected);
+  const live = liveUsageLimitEnvironments(selected);
+  const pools = collectLimitPools(collectLimitAccounts(live, selected), now);
+  const quotaSources = collectHttpQuotaSources(live);
   const m = useMessages();
-  const notices = collectLimitNotices(selected, m);
-  const externalLinks = collectExternalUsageLinks(selected, m);
+  const notices = collectLimitNotices(live, m);
+  const externalLinks = collectExternalUsageLinks(live, m);
   const colors = useProviderColors();
   const gt = useGT();
   return (
@@ -737,14 +742,18 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
-  const accounts = collectLimitAccounts(selected);
-  const account = accounts.find((candidate) => candidate.key === accountKey);
+  const accounts = collectLimitAccounts(liveUsageLimitEnvironments(selected), selected);
+  const account = accounts.find((candidate) => limitAccountRouteKey(candidate) === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
-  const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const window = pool?.members.find(
+    (member) => member.account.identity === account?.identity,
+  )?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
-  const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
+  const reset = pool?.resets.find(
+    (candidate) => candidate.member.account.identity === account?.identity,
+  );
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
   return (

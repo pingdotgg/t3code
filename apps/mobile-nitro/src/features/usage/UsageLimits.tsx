@@ -2,6 +2,10 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  limitAccountRouteKey,
+  liveUsageLimitEnvironments,
+} from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
@@ -93,8 +97,13 @@ export function useRefreshLimits(
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );
+  // The warning says last known values are showing, which holds only for environments on screen.
   const failedLabels = selected
-    .filter(([environmentId]) => failedIds.has(environmentId))
+    .filter(
+      ([environmentId]) =>
+        failedIds.has(environmentId) &&
+        (connectedIds.length === 0 || connectedIds.includes(environmentId)),
+    )
     .map(([, presentation]) => presentation.entry.target.label);
 
   const refresh = async () => {
@@ -191,7 +200,7 @@ function PoolWindowRow(props: {
     : null;
   const openAccount = (account: LimitAccount) =>
     navigation.push("UsageAccount", {
-      accountKey: account.key,
+      accountKey: limitAccountRouteKey(account),
       windowId: pool.id,
       windowKind: pool.kind,
       environmentIds: props.environmentIds,
@@ -396,10 +405,11 @@ export function UsageLimitsSection(props: {
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const selected = selectPresentations(presentations, selectedEnvironmentIds);
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const quotaSources = collectHttpQuotaSources(selected);
-  const notices = collectLimitNotices(selected, m);
-  const externalLinks = collectExternalUsageLinks(selected, m);
+  const live = liveUsageLimitEnvironments(selected);
+  const pools = collectLimitPools(collectLimitAccounts(live, selected), now);
+  const quotaSources = collectHttpQuotaSources(live);
+  const notices = collectLimitNotices(live, m);
+  const externalLinks = collectExternalUsageLinks(live, m);
   const empty =
     pools.length === 0 &&
     notices.length === 0 &&

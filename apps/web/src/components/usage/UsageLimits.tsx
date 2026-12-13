@@ -10,7 +10,10 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import {
+  liveUsageLimitEnvironments,
+  resetCreditFailureText,
+} from "@t3tools/client-runtime/state/usage";
 import {
   type LimitPace,
   paceOf,
@@ -433,5 +436,11 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return (
+    <UsageLimitsPooled
+      presentations={liveUsageLimitEnvironments(selected)}
+      identityContext={selected}
+      now={now}
+    />
+  );
 }

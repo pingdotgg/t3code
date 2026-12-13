@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { liveUsageLimitEnvironments } from "@t3tools/client-runtime/state/usage";
 import { Atom } from "effect/reactivity";
 import { useLocale, useMessages } from "gt-react-native";
 import * as Linking from "expo-linking";
@@ -19,14 +20,16 @@ import type { MessageResolver } from "../i18n/messages";
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
 function makeSnapshotAtom(resolve: MessageResolver) {
-  return Atom.make((get) =>
-    buildSubscriptionUsageSnapshot(
-      get(environmentPresentations.presentationsWithProvidersAtom),
+  return Atom.make((get) => {
+    const presentations = get(environmentPresentations.presentationsWithProvidersAtom);
+    return buildSubscriptionUsageSnapshot(
+      liveUsageLimitEnvironments(presentations),
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
       Platform.OS === "android" ? Infinity : 6,
       resolve,
-    ),
-  ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
+      presentations,
+    );
+  }).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
 
 function snapshotAtom(locale: string, resolve: MessageResolver) {

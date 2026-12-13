@@ -309,6 +309,8 @@ function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnaps
 
 export interface LimitAccount {
   readonly key: string;
+  /** What reports are merged by. Unlike `key`, it does not depend on which environment reported. */
+  readonly identity: string;
   readonly driver: ServerProvider["driver"];
   readonly displayName: string | null;
   readonly email: string | undefined;
@@ -355,12 +357,20 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+/**
+ * `identityContext` is every environment whose logins tell accounts apart. Pass the whole selection
+ * when `presentations` is only part of it, so a login known elsewhere still keeps workspaces apart.
+ */
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  identityContext: LimitPresentations = presentations,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
-  const merge = (key: string, next: LimitAccount) => {
+  const merge = (next: LimitAccount) => {
+    const key = next.identity;
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -428,12 +438,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       },
     });
   };
-  const resolveKey = limitAccountKeyResolver(presentations);
+  const resolveKey = limitAccountKeyResolver(identityContext);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(nativeRowKey(resolveKey, environmentId, provider), {
+      merge({
+        identity: nativeRowKey(resolveKey, environmentId, provider),
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
@@ -459,7 +470,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-        merge(hubRowKey(resolveKey, environmentId, source, account), {
+        merge({
+          identity: hubRowKey(resolveKey, environmentId, source, account),
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),

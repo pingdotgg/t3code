@@ -5,6 +5,8 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import type { LimitAccount } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { AtomRegistry } from "effect/reactivity";
@@ -78,6 +80,26 @@ export function resetCreditFailureText(
 export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): string {
   const sorted = [...environmentIds].sort();
   return sorted.length === 0 ? "" : JSON.stringify(sorted);
+}
+
+/**
+ * The environments whose limit readings are shown: the connected ones, or every saved reading when
+ * none is connected. A saved reading from an offline environment must not pool with live ones.
+ */
+export function liveUsageLimitEnvironments<
+  Presentation extends { readonly connection: { readonly phase: string } },
+>(selected: ReadonlyMap<EnvironmentId, Presentation>): ReadonlyMap<EnvironmentId, Presentation> {
+  const connected = [...selected].filter(
+    ([, presentation]) => presentation.connection.phase === "connected",
+  );
+  return connected.length === 0 || connected.length === selected.size
+    ? selected
+    : new Map(connected);
+}
+
+/** Names a limit account in a route, hashed so its e-mail stays out of navigation state. */
+export function limitAccountRouteKey(account: LimitAccount): string {
+  return hashTelemetryId(account.identity);
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();

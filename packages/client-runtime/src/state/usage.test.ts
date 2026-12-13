@@ -11,7 +11,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import { liveUsageLimitEnvironments, refreshUsage, refreshUsageLimits } from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -94,6 +94,26 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
   } satisfies Parameters<typeof refreshUsage>[0];
   return { registry, environments, requested, refresh: () => refreshUsage(options) };
 }
+
+describe("environments shown in limits", () => {
+  const environments = (phases: Record<string, string>) =>
+    new Map(
+      Object.entries(phases).map(([id, phase]) => [
+        EnvironmentId.make(id),
+        { connection: { phase } },
+      ]),
+    );
+
+  it("drops offline environments while another is connected", () => {
+    const selected = environments({ a: "connected", b: "reconnecting", c: "connected" });
+    expect([...liveUsageLimitEnvironments(selected).keys()]).toEqual(["a", "c"]);
+  });
+
+  it("keeps saved readings when nothing is connected", () => {
+    const selected = environments({ a: "reconnecting", b: "error" });
+    expect(liveUsageLimitEnvironments(selected)).toBe(selected);
+  });
+});
 
 describe("manual usage refresh", () => {
   it.each(["success"])("waits for the rescan after a pricing %s", async (result) => {
