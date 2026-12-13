@@ -1680,11 +1680,15 @@ const make = Effect.gen(function* () {
               },
             )
           : input.workspaceStrategy;
-      const initialBranch = yield* Effect.interruptible(
-        launchBranch(workspaceStrategy, project.workspaceRoot),
-      );
       const initialWorktreePath =
         workspaceStrategy.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
+      const initialBranch = yield* Effect.interruptible(
+        input.initialMessage === undefined &&
+          initialWorktreePath !== null &&
+          workspaceStrategy.branch === undefined
+          ? git.currentBranch(initialWorktreePath).pipe(Effect.orElseSucceed(() => null))
+          : launchBranch(workspaceStrategy, project.workspaceRoot),
+      );
       const initialMessage =
         input.initialMessage === undefined
           ? undefined
@@ -1721,6 +1725,11 @@ const make = Effect.gen(function* () {
               commandId: input.commandId,
               threadId: candidateThreadId,
               expectedEmpty: true,
+              // Claim the requested workspace just as thread.create does. A new
+              // worktree has no binding until this launch creates its checkout.
+              ...(initialMessage === undefined
+                ? { branch: initialBranch, worktreePath: initialWorktreePath }
+                : {}),
               ...emptyLaunch,
             })
           : threads.dispatch({
@@ -1867,7 +1876,10 @@ const make = Effect.gen(function* () {
             ? setup.setupOwner.startedAt !== setupOwner.startedAt
             : !(yield* processOwnerIsLive(processRunner, setup.setupOwner)))) &&
         (workspaceStrategy.type !== "root" || committedThread.worktreePath !== null);
-      const shouldSchedule = runId !== null || !claimed.replayed || resumeSetup;
+      // Empty root launches already committed their binding. A later background
+      // write could undo a different launch's worktree on this draft.
+      const shouldSchedule =
+        runId !== null || (setup !== undefined && (!claimed.replayed || resumeSetup));
       if (shouldSchedule && (yield* reservePreparation(input.commandId))) {
         let ownsSetup = false;
         yield* Effect.gen(function* () {
