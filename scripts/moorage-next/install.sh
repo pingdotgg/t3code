@@ -35,12 +35,17 @@ else
   git -C "$repo" worktree add --detach "$build" "$sha"
   trap 'git -C "$repo" worktree remove --force "$build"' EXIT
   cd "$build"
+  # Packages without their own engines.node would otherwise run vp's newest Node, which build-exe refuses.
+  VP_NODE_VERSION="$(node -p 'require("./package.json").engines.node')"
+  export VP_NODE_VERSION
   vp i --frozen-lockfile
   vp run --filter t3 build
   node scripts/apply-web-brand-assets.ts production apps/server/dist/client
-  cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+  # An explicit target folder: a CARGO_TARGET_DIR from the environment would put the build elsewhere.
+  cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml \
+    --target-dir "$build/.moorage-next/cargo-target"
   mkdir -p "$build/.moorage-next/resource-monitor/linux-x64"
-  cp native/resource-monitor/target/release/t3-resource-monitor \
+  cp "$build/.moorage-next/cargo-target/release/t3-resource-monitor" \
     "$build/.moorage-next/resource-monitor/linux-x64/"
   node apps/server/scripts/cli.ts build-exe
   version="$(node -p 'require("./apps/server/package.json").version')"
