@@ -397,6 +397,53 @@ export function makeProviderEventRoutingState(input: {
   };
 }
 
+// The pump can run ahead of ingestion. Keep every possible child from the point it is
+// announced, even across handoffs. The ordered router still checks ownership at consumption.
+export function makeProviderSnapshotFilter(
+  identity: ProviderEventRouteIdentity,
+  relatedThreadIds: ReadonlyArray<ThreadId> = [],
+  initialTurnId: ProviderTurnId | null = null,
+) {
+  const threads = new Set([identity.threadId, ...relatedThreadIds]);
+  let rootTurnId = initialTurnId;
+  let ended = false;
+  const possibleOwner = (item: {
+    readonly threadId: ThreadId;
+    readonly runId: OrchestrationV2Run["id"] | null;
+  }) => item.runId === identity.runId || threads.has(item.threadId);
+  return (event: ProviderAdapter.ProviderAdapterV2Event) => {
+    // Once the root ends, even a rejected event can wake a pending background-work check.
+    if (ended) return true;
+    switch (event.type) {
+      case "app_thread.created": {
+        const parent = event.appThread.lineage.parentThreadId;
+        if (parent !== null && threads.has(parent)) threads.add(event.appThread.id);
+        break;
+      }
+      case "subagent.updated":
+        if (event.subagent.runId === identity.runId && event.subagent.childThreadId !== null)
+          threads.add(event.subagent.childThreadId);
+        break;
+      case "provider_turn.updated":
+        if (event.providerTurn.runAttemptId === identity.attemptId)
+          rootTurnId = event.providerTurn.id;
+        break;
+      case "turn.terminal":
+        if (event.providerTurnId === rootTurnId) ended = true;
+        break;
+      case "message.updated":
+        return possibleOwner(event.message);
+      case "turn_item.updated":
+        return possibleOwner(event.turnItem);
+      case "node.updated":
+        return possibleOwner(event.node);
+      case "plan.updated":
+        return possibleOwner(event.plan);
+    }
+    return true;
+  };
+}
+
 export function routeProviderEvent(
   event: ProviderAdapter.ProviderAdapterV2Event,
   input: ProviderEventRouteIdentity,
@@ -1229,7 +1276,16 @@ export const layer: Layer.Layer<
         const eventSubscription =
           input.session.subscribeEvents === undefined
             ? { events: input.session.events, close: Effect.void }
-            : yield* input.session.subscribeEvents;
+            : yield* input.session.subscribeEvents(
+                input.session.providerSession?.capabilities.sessions
+                  .supportsMultipleProviderThreadsPerSession
+                  ? makeProviderSnapshotFilter(
+                      routeIdentity,
+                      input.relatedThreadIds,
+                      input.attempt.providerTurnId,
+                    )
+                  : undefined,
+              );
         const inheritedBackgroundTurnItems = yield* (
           input.loadInheritedBackgroundTurnItems?.() ?? Effect.succeed([])
         ).pipe(
