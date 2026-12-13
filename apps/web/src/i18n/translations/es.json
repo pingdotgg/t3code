@@ -23436,5 +23436,27 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " usa HTTP sin cifrar en un rango IPv4 compartido que utilizan Tailscale y otras redes, por lo que este entorno no puede saber si está cifrado. Para proteger las credenciales del enlace, usa el nombre MagicDNS (*.ts.net) o la dirección HTTPS del equipo."
+  ],
+  "d91fd51ca67c2b66": [
+    "Este entorno no pudo comunicarse con ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " usa HTTP sin cifrar en un rango IPv4 compartido que utilizan Tailscale y otras redes, por lo que este entorno no puede saber si está cifrado. Para proteger las credenciales del enlace, usa el nombre MagicDNS (*.ts.net) o la dirección HTTPS del equipo."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " usa HTTP sin cifrar, lo que enviaría las credenciales del enlace sin cifrar. Usa su dirección HTTPS o su dirección de Tailscale."
+  ],
+  "d650a61c941d3db2": [
+    "Este entorno no pudo comunicarse con ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " usa HTTP sin cifrar, lo que enviaría las credenciales del enlace sin cifrar. Usa su dirección HTTPS o su dirección de Tailscale."
+  ]
 }

@@ -420,6 +420,20 @@ describe("linkRequestFailureMessage", () => {
         message: unreachable,
       }),
     ).toBe(unreachable);
+    expect(
+      linkRequestFailureMessage({
+        _tag: "PeerLinkError",
+        reason: "unreachable",
+        message: "English server fallback",
+        plainHttp: {
+          origin: "http://100.64.0.1:3773",
+          sharedAddressSpace: true,
+          targetName: "Box",
+        },
+      }),
+    ).toBe(
+      "This environment could not reach Box: http://100.64.0.1:3773 is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address.",
+    );
     // The other environment writes a refusal's text; it never reaches the card.
     expect(
       linkRequestFailureMessage({

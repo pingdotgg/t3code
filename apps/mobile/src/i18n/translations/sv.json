@@ -14023,5 +14023,27 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " använder okrypterad HTTP i ett delat IPv4-intervall som Tailscale och andra nätverk använder, så den här miljön kan inte avgöra om anslutningen är krypterad. Använd datorns MagicDNS-namn (*.ts.net) eller dess HTTPS-adress för att skydda länkens inloggningsuppgifter."
+  ],
+  "d91fd51ca67c2b66": [
+    "Den här miljön kunde inte nå ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " använder okrypterad HTTP i ett delat IPv4-intervall som Tailscale och andra nätverk använder, så den här miljön kan inte avgöra om anslutningen är krypterad. Använd datorns MagicDNS-namn (*.ts.net) eller dess HTTPS-adress för att skydda länkens inloggningsuppgifter."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " använder okrypterad HTTP, vilket skulle skicka länkens inloggningsuppgifter okrypterat. Använd dess HTTPS-adress eller dess Tailscale-adress."
+  ],
+  "d650a61c941d3db2": [
+    "Den här miljön kunde inte nå ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " använder okrypterad HTTP, vilket skulle skicka länkens inloggningsuppgifter okrypterat. Använd dess HTTPS-adress eller dess Tailscale-adress."
+  ]
 }

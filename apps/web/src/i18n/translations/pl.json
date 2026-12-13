@@ -25084,5 +25084,27 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " używa zwykłego HTTP we współdzielonym zakresie IPv4 używanym przez Tailscale i inne sieci, więc to środowisko nie może stwierdzić, czy połączenie jest szyfrowane. Aby chronić dane uwierzytelniające połączenia, użyj nazwy MagicDNS (*.ts.net) lub adresu HTTPS tej maszyny."
+  ],
+  "d91fd51ca67c2b66": [
+    "To środowisko nie mogło połączyć się z ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " używa zwykłego HTTP we współdzielonym zakresie IPv4 używanym przez Tailscale i inne sieci, więc to środowisko nie może stwierdzić, czy połączenie jest szyfrowane. Aby chronić dane uwierzytelniające połączenia, użyj nazwy MagicDNS (*.ts.net) lub adresu HTTPS tej maszyny."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " używa zwykłego HTTP, co spowodowałoby wysłanie danych uwierzytelniających połączenia bez szyfrowania. Użyj jego adresu HTTPS lub adresu Tailscale."
+  ],
+  "d650a61c941d3db2": [
+    "To środowisko nie mogło połączyć się z ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " używa zwykłego HTTP, co spowodowałoby wysłanie danych uwierzytelniających połączenia bez szyfrowania. Użyj jego adresu HTTPS lub adresu Tailscale."
+  ]
 }

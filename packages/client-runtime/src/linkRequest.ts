@@ -556,6 +556,45 @@ const isUserFacingFailure = (tag: string, failure: object) =>
       USER_FACING_PEER_LINK_REASONS[failure.reason as PeerLinkError["reason"]]
     : USER_FACING_FAILURE_TAGS.has(tag);
 
+const plainHttpFailureMessage = (failure: object, resolve: M): string | null => {
+  if (!("plainHttp" in failure)) return null;
+  const detail = failure.plainHttp;
+  if (
+    typeof detail !== "object" ||
+    detail === null ||
+    !("origin" in detail) ||
+    typeof detail.origin !== "string" ||
+    detail.origin.trim().length === 0 ||
+    !("sharedAddressSpace" in detail) ||
+    typeof detail.sharedAddressSpace !== "boolean"
+  ) {
+    return null;
+  }
+  const origin = detail.origin;
+  const name =
+    "targetName" in detail &&
+    typeof detail.targetName === "string" &&
+    detail.targetName.trim().length > 0
+      ? detail.targetName
+      : undefined;
+  if (detail.sharedAddressSpace) {
+    return name === undefined
+      ? resolve(
+          msg`${{ origin }} is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address.`,
+        )
+      : resolve(
+          msg`This environment could not reach ${{ name }}: ${{ origin }} is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address.`,
+        );
+  }
+  return name === undefined
+    ? resolve(
+        msg`${{ origin }} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+      )
+    : resolve(
+        msg`This environment could not reach ${{ name }}: ${{ origin }} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+      );
+};
+
 /**
  * Inline error copy for a failed answer. Only known errors pass their message
  * through: anything else (transport or encoding failures) gets the generic
@@ -567,12 +606,19 @@ export function linkRequestFailureMessage(failure: unknown, resolve: M = mFallba
     failure !== null &&
     "_tag" in failure &&
     typeof failure._tag === "string" &&
-    isUserFacingFailure(failure._tag, failure) &&
-    "message" in failure &&
-    typeof failure.message === "string" &&
-    failure.message.trim().length > 0
+    isUserFacingFailure(failure._tag, failure)
   ) {
-    return errorDisplayMessage(failure, resolve) ?? failure.message;
+    if (failure._tag === "PeerLinkError") {
+      const plainHttp = plainHttpFailureMessage(failure, resolve);
+      if (plainHttp !== null) return plainHttp;
+    }
+    if (
+      "message" in failure &&
+      typeof failure.message === "string" &&
+      failure.message.trim().length > 0
+    ) {
+      return errorDisplayMessage(failure, resolve) ?? failure.message;
+    }
   }
   return resolve(msg("Could not answer the request. Try again."));
 }

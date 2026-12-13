@@ -195,14 +195,16 @@ const peerOrigin = (url: string) => {
     !isLocalLoopbackHost(parsed.hostname) &&
     !isTailnetHost(parsed.hostname)
   ) {
+    const sharedAddressSpace = isSharedAddressSpaceHost(parsed.hostname);
     return Effect.fail(
       new PeerLinkError({
         reason: "unreachable",
         // isTailnetHost explains why 100.64.0.0/10 is not trusted; say so instead of
         // suggesting "its Tailscale address" for what may already be one.
-        message: isSharedAddressSpaceHost(parsed.hostname)
+        message: sharedAddressSpace
           ? `${parsed.origin} is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address.`
           : `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+        plainHttp: { origin: parsed.origin, sharedAddressSpace },
       }),
     );
   }
@@ -500,7 +502,7 @@ const make = Effect.gen(function* () {
           if (descriptor.environmentId !== environmentId) {
             return yield* new PeerLinkError({
               reason: "unreachable",
-              message: `${origin} answered as another environment, ${descriptor.label}.`,
+              message: `${origin} answered as another environment.`,
               answeredAs: descriptor.label,
             });
           }
@@ -517,10 +519,18 @@ const make = Effect.gen(function* () {
         Result.isFailure(result) ? [result.failure] : [],
       );
       const answeredAs = failures.find((failure) => failure.answeredAs !== undefined)?.answeredAs;
+      const plainHttpSource =
+        failures.length > 0 && failures.every((failure) => failure.plainHttp !== undefined)
+          ? (failures.find((failure) => failure.plainHttp?.sharedAddressSpace)?.plainHttp ??
+            failures[0]?.plainHttp)
+          : undefined;
       return yield* new PeerLinkError({
         reason: "unreachable",
         message: `This environment could not reach ${name}: ${failures.map((failure) => failure.message).join(" ")}`,
         ...(answeredAs === undefined ? {} : { answeredAs }),
+        ...(plainHttpSource === undefined
+          ? {}
+          : { plainHttp: { ...plainHttpSource, targetName: name } }),
       });
     }
     // Each address is kept once, even when two spellings share an origin.
@@ -582,7 +592,7 @@ const make = Effect.gen(function* () {
     if (!linkLimitsHold(peer)) {
       return yield* new PeerLinkError({
         reason: "incompatible",
-        message: `${peer.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
+        message: `${primary} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
     const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);

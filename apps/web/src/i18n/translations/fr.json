@@ -23543,5 +23543,27 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " utilise HTTP en clair dans une plage IPv4 partagée employée par Tailscale et d'autres réseaux, si bien que cet environnement ne peut pas vérifier que la connexion est chiffrée. Pour protéger les identifiants du lien, utilisez le nom MagicDNS (*.ts.net) ou l'adresse HTTPS de la machine."
+  ],
+  "d91fd51ca67c2b66": [
+    "Cet environnement n'a pas pu joindre ",
+    ["name"],
+    " : ",
+    ["origin"],
+    " utilise HTTP en clair dans une plage IPv4 partagée employée par Tailscale et d'autres réseaux, si bien que cet environnement ne peut pas vérifier que la connexion est chiffrée. Pour protéger les identifiants du lien, utilisez le nom MagicDNS (*.ts.net) ou l'adresse HTTPS de la machine."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " utilise HTTP en clair, ce qui enverrait les identifiants du lien sans chiffrement. Utilisez son adresse HTTPS ou son adresse Tailscale."
+  ],
+  "d650a61c941d3db2": [
+    "Cet environnement n'a pas pu joindre ",
+    ["name"],
+    " : ",
+    ["origin"],
+    " utilise HTTP en clair, ce qui enverrait les identifiants du lien sans chiffrement. Utilisez son adresse HTTPS ou son adresse Tailscale."
+  ]
 }

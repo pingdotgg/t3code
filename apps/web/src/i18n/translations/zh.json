@@ -21852,5 +21852,27 @@
   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
   "4dfea773d58f15a8": ["输入：", ["tokens"]],
   "a9de1f058a7e1f55": ["输出：", ["tokens"]],
-  "eaf3beb8101eccd9": "未选择任何选项"
+  "eaf3beb8101eccd9": "未选择任何选项",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " 使用的是 Tailscale 和其他网络共用的共享 IPv4 网段上的明文 HTTP，因此此环境无法判断连接是否已加密。为保护关联凭据，请使用该机器的 MagicDNS 名称 (*.ts.net) 或其 HTTPS 地址。"
+  ],
+  "d91fd51ca67c2b66": [
+    "此环境无法连接到 ",
+    ["name"],
+    "：",
+    ["origin"],
+    " 使用的是 Tailscale 和其他网络共用的共享 IPv4 网段上的明文 HTTP，因此此环境无法判断连接是否已加密。为保护关联凭据，请使用该机器的 MagicDNS 名称 (*.ts.net) 或其 HTTPS 地址。"
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " 使用明文 HTTP，会导致关联凭据以未加密方式发送。请改用其 HTTPS 地址或 Tailscale 地址。"
+  ],
+  "d650a61c941d3db2": [
+    "此环境无法连接到 ",
+    ["name"],
+    "：",
+    ["origin"],
+    " 使用明文 HTTP，会导致关联凭据以未加密方式发送。请改用其 HTTPS 地址或 Tailscale 地址。"
+  ]
 }
