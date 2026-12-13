@@ -100,6 +100,7 @@ import {
   flatToPm,
   markdownToFlat,
   pmToFlat,
+  renumberFollowingItems,
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
@@ -1510,23 +1511,22 @@ function ComposerPromptEditorTiptapInner(
       const nested = ["listItem", "taskItem", "blockquote"].some((name) =>
         hasAncestor($paste, name),
       );
-      // A list pasted at the start of an item of the same kind of list continues that list.
-      const listAtCaret =
+      const options = { styling: richText, literalText, literalLength, isKnownModel };
+      const pastedList =
         !onNewLine &&
         $paste.parentOffset === 0 &&
         $paste.depth >= 3 &&
         ["listItem", "taskItem"].includes($paste.node(-1).type.name)
-          ? $paste.node(-2).type.name
+          ? listToPaste(
+              buildTiptapContent(text, skillLabelFor, options) as JSONContent[],
+              $paste.node(-2),
+              $paste.node(-1),
+            )
           : undefined;
-      const options = { styling: richText, literalText, literalLength, isKnownModel };
-      const parsedBlocks =
-        listAtCaret === undefined ? [] : buildTiptapContent(text, skillLabelFor, options);
-      const pastedList = parsedBlocks.length === 1 && parsedBlocks[0]?.type === listAtCaret;
-      const listIndent = pastedList ? String($paste.node(-1).attrs.indent ?? "") : "";
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { ...options, blocks: !nested || pastedList },
+        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
         (content) => {
           editorInstance
             .chain()
@@ -1541,18 +1541,28 @@ function ComposerPromptEditorTiptapInner(
             // Pasted chips and lines would split shown Markdown, so parse it first.
             .command(collapseShownMarkdownSource)
             .command(({ tr, commands }) => {
-              const nodes = Array.isArray(content)
-                ? content.map((json) =>
-                    tr.doc.type.schema.nodeFromJSON(
-                      pastedList ? indentListItems(json, listIndent) : json,
-                    ),
-                  )
-                : [];
               if (pastedList) {
                 // Open edges join the first item to the caret's item and the last to the rest of it.
-                tr.replaceSelection(Slice.maxOpen(Fragment.from(nodes)));
+                const $at = tr.selection.$from;
+                const listPos = $at.before(-2);
+                const list = tr.doc.type.schema.nodeFromJSON(pastedList);
+                tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
+                const target = tr.doc.nodeAt(listPos);
+                if (target?.type.name === "orderedList") {
+                  // Pasted items keep their own markers, so number on from the item before them.
+                  const from = Math.max($at.index(-2) - 1, 0);
+                  renumberFollowingItems(
+                    tr,
+                    listPos,
+                    from,
+                    String(target.child(from).attrs.marker),
+                  );
+                }
                 return true;
               }
+              const nodes = Array.isArray(content)
+                ? content.map((json) => tr.doc.type.schema.nodeFromJSON(json))
+                : [];
               if (nodes.length < 2 || !nodes.every((node) => node.isBlock)) {
                 return commands.insertContent(content);
               }
@@ -2578,6 +2588,30 @@ function insertMarkdownParagraphs(
     return;
   }
   insertContent(blocks as JSONContent[]);
+}
+
+/**
+ * Lines pasted at the start of a list item continue its list: a pasted list of the same kind
+ * gives its items, and several plain lines become one item each.
+ */
+function listToPaste(
+  blocks: JSONContent[],
+  list: ProseMirrorNode,
+  item: ProseMirrorNode,
+): JSONContent | undefined {
+  if (blocks.length === 1 && blocks[0]?.type === list.type.name) {
+    return indentListItems(blocks[0], String(item.attrs.indent ?? ""));
+  }
+  if (blocks.length < 2 || !blocks.every((block) => block.type === "paragraph")) return undefined;
+  return {
+    type: list.type.name,
+    content: blocks.map((paragraph, index) => ({
+      type: item.type.name,
+      attrs:
+        index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
+      content: [paragraph],
+    })),
+  };
 }
 
 /** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */

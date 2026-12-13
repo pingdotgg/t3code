@@ -885,8 +885,14 @@ it.each([true])(
   },
 );
 
-// regression: #55105 pasting a list into an empty item kept only the first pasted item in the list
-it("pastes a Markdown list into an empty list item as separate items", async () => {
+// regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
+it.each([
+  ["- a\n- b\n- c", "- a\n- b\n- c"],
+  [
+    "First example line.\nSecond example line.\nThird example line.\nFourth example line.",
+    "- First example line.\n- Second example line.\n- Third example line.\n- Fourth example line.",
+  ],
+])("pastes %j into an empty list item as separate items", async (pasted, items) => {
   await using screen = await mountEditor("- test\n- test\n- \n- test");
   const { editor } = screen;
   let emptyItemAt = -1;
@@ -899,8 +905,8 @@ it("pastes a Markdown list into an empty list item as separate items", async () 
   await act(async () => {
     editor.commands.setTextSelection(emptyItemAt);
     const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "- a\n- b\n- c");
+    clipboardData.setData("text/plain", pasted);
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("- test\n- test\n- a\n- b\n- c\n- test");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(`- test\n- test\n${items}\n- test`);
 });
