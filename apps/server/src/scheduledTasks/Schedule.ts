@@ -38,8 +38,9 @@ export function nextScheduledRunAt(
   const fromWeekday = DateTime.toParts(from).weekDay;
   for (let offset = -1; offset <= 7; offset += 1) {
     if (weekdays !== null && !weekdays.has((fromWeekday + offset + 7) % 7)) continue;
-    // Set the calendar day and time together before resolving the zone. Resolving an
-    // intermediate time in a DST gap can move it to the wrong weekday.
+    // Set day and time together so the zone resolves once, for the final wall time: an
+    // intermediate time in a DST gap could shift the weekday, and keeping the offset of
+    // `from` would pick the repeated fall-back hour twice.
     const candidate = DateTime.mutate(from, (date) => {
       date.setUTCDate(date.getUTCDate() + offset);
       date.setUTCHours(time.hour, time.minute, 0, 0);
