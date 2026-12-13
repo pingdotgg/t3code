@@ -47,6 +47,7 @@ const ProfileSettingsFile = Schema.Struct({
       location: Schema.optional(Schema.String),
     }),
   ),
+  permissions: Schema.optional(Schema.Struct({ allow: Schema.Array(Schema.String) })),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
@@ -142,7 +143,10 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(
+  auth: AntigravityAuthConfig,
+  allow: ReadonlyArray<string>,
+): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
@@ -150,8 +154,32 @@ function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
   return `${encodeProfileSettings({
     auth: { type: auth.authMethod },
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
+    ...(allow.length > 0 ? { permissions: { allow } } : {}),
   })}\n`;
 }
+
+/**
+ * agy denies a read that enters --gemini-dir and resolves outside it, so the profile's skill links
+ * need read rules on their resolved folders, including skills that are links themselves.
+ */
+const linkedSkillReadRules = Effect.fn("linkedSkillReadRules")(function* (userHome: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const folders = new Set<string>();
+  for (const directory of antigravityUserSkillDirectories(path, path.join(userHome, ".gemini"))) {
+    const root = yield* fs.realPath(directory).pipe(Effect.option);
+    if (Option.isNone(root)) continue;
+    folders.add(root.value);
+    const entries = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+    for (const entry of entries) {
+      const resolved = yield* fs.realPath(path.join(directory, entry)).pipe(Effect.option);
+      if (Option.isSome(resolved) && path.dirname(resolved.value) !== root.value) {
+        folders.add(resolved.value);
+      }
+    }
+  }
+  return [...folders].map((folder) => `read_file(${folder})`);
+});
 
 export interface AntigravityAuthorizationUrl {
   readonly authorizationUrl: string;
@@ -563,7 +591,10 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     }
   }
   yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+    .writeFileString(
+      path.join(acpDirectory, "settings.json"),
+      antigravityProfileSettings(auth, yield* linkedSkillReadRules(userHome)),
+    )
     .pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),
