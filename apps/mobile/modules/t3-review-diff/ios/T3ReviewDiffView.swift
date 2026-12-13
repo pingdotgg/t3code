@@ -381,7 +381,6 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
     scrollView.contentInsetAdjustmentBehavior = .never
     scrollView.delegate = self
     scrollView.clipsToBounds = true
-    scrollView.alwaysBounceVertical = true
     scrollView.alwaysBounceHorizontal = false
     scrollView.showsVerticalScrollIndicator = true
     scrollView.showsHorizontalScrollIndicator = false
@@ -932,11 +931,11 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
 
   func setBounces(_ bounces: Bool) {
     scrollView.bounces = bounces
-    scrollView.alwaysBounceVertical = bounces
   }
 
   func setRefreshEnabled(_ enabled: Bool) {
     if !enabled { pullRefreshControl.endRefreshing() }
+    scrollView.alwaysBounceVertical = enabled
     scrollView.refreshControl = enabled ? pullRefreshControl : nil
   }
 

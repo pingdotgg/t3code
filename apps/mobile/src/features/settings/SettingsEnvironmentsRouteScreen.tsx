@@ -127,7 +127,6 @@ export function SettingsEnvironmentsRouteScreen() {
       ]}
     >
       <ScrollView
-        alwaysBounceVertical
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"

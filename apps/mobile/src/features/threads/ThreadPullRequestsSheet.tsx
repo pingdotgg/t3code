@@ -70,7 +70,6 @@ export function ThreadPullRequestsSheet(
         )}
         estimatedItemSize={88}
         recycleItems
-        alwaysBounceVertical
         style={{ flex: 1 }}
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}

@@ -492,6 +492,7 @@ export interface ThreadFeedProps {
   readonly resumePosition?: ThreadWorkGroupScrollPosition;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
+  readonly isKeyboardVisible?: boolean;
   readonly sendingWithKeyboard?: boolean;
   readonly fitShortFeedToViewport?: boolean;
   readonly contentBottomInset?: number;
@@ -5157,6 +5158,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ? { estimatedListSize: { height: viewportHeight, width: viewportWidth } }
               : {})}
             scrollToOverflowEnabled
+            // A short feed still pulls past its top to load earlier history or drop the keyboard.
+            alwaysBounceVertical={props.isKeyboardVisible || historyHasMore}
             estimatedItemSize={180}
             alignItemsAtEnd
             {...(resumeScroll

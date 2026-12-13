@@ -1745,6 +1745,7 @@ function ThreadDetailBody(
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
+                    isKeyboardVisible={isKeyboardVisible}
                     sendingWithKeyboard={sendingWithKeyboard}
                     fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
                     contentBottomInset={

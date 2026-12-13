@@ -1,0 +1,25 @@
+diff --git a/Libraries/Components/ScrollView/ScrollView.js b/Libraries/Components/ScrollView/ScrollView.js
+index 5c7974f..a8e174a 100644
+--- a/Libraries/Components/ScrollView/ScrollView.js
++++ b/Libraries/Components/ScrollView/ScrollView.js
+@@ -1846,15 +1846,13 @@ class ScrollView extends React.Component<ScrollViewProps, ScrollViewState> {
+       </NativeScrollContentView>
+     );
+ 
+-    const alwaysBounceHorizontal =
+-      this.props.alwaysBounceHorizontal !== undefined
+-        ? this.props.alwaysBounceHorizontal
+-        : this.props.horizontal;
++    // Content that fits only bounces to reveal a pull-to-refresh; longer content still bounces
++    // at its ends through `bounces`.
++    const alwaysBounceHorizontal = this.props.alwaysBounceHorizontal ?? false;
+ 
+     const alwaysBounceVertical =
+-      this.props.alwaysBounceVertical !== undefined
+-        ? this.props.alwaysBounceVertical
+-        : !this.props.horizontal;
++      this.props.alwaysBounceVertical ??
++      (!this.props.horizontal && this.props.refreshControl != null);
+ 
+     const baseStyle = horizontal ? styles.baseHorizontal : styles.baseVertical;
+ 

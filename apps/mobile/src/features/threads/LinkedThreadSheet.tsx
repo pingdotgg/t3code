@@ -445,6 +445,7 @@ export function LinkedThreadView(props: {
         <ScrollView
           ref={scroll}
           nestedScrollEnabled
+          alwaysBounceVertical={historyHasMore}
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
           contentContainerClassName="gap-3 px-5 pb-3 pt-3"
