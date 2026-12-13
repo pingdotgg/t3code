@@ -1057,8 +1057,7 @@ function colourLabels(
 
 /** GitLab keeps one message per commit, so the title is its first line and the body follows a blank line. */
 function joinCommitMessage(message: PullRequestCommitMessage): string {
-  const body = message.body.trim();
-  return body === "" ? message.title : `${message.title}\n\n${message.body.replace(/^\s*\n/, "")}`;
+  return message.body === "" ? message.title : `${message.title}\n\n${message.body}`;
 }
 
 function splitCommitMessage(text: string): PullRequestCommitMessage {
@@ -3077,7 +3076,9 @@ export const make = Effect.gen(function* () {
                 : messages.merge === null || input.removeAgentCreditsOnMerge !== true
                   ? null
                   : clean(messages.merge);
-            if (merge !== null && merge !== messages.merge) flags.push("--message", merge);
+            // An edited message is sent even when it matches: the default can change before the merge.
+            if (merge !== null && ((custom !== null && !squashes) || merge !== messages.merge))
+              flags.push("--message", merge);
             const squash = !squashes
               ? null
               : custom !== null
@@ -3085,7 +3086,7 @@ export const make = Effect.gen(function* () {
                 : messages.squash === null || input.removeAgentCreditsOnMerge !== true
                   ? null
                   : clean(messages.squash);
-            if (squash !== null && squash !== messages.squash) {
+            if (squash !== null && ((custom !== null && squashes) || squash !== messages.squash)) {
               // glab takes a squash message only alongside --squash, which changes nothing here.
               if (!flags.includes("--squash")) flags.push("--squash");
               flags.push("--squash-message", squash);

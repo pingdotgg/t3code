@@ -1,8 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestMergeMessage } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -27,27 +27,38 @@ export function PullRequestMergeMessageScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestMergeMessage"];
   const target = pullRequestTarget(params);
-  const result = useAtomValue(
-    pullRequests.mergeMessage({
-      environmentId: target.environmentId,
-      input: { ...target.input, mergeMethod: params.mergeMethod },
-    }),
-  );
+  const messageAtom = pullRequests.mergeMessage({
+    environmentId: target.environmentId,
+    input: { ...target.input, mergeMethod: params.mergeMethod },
+  });
+  const result = useAtomValue(messageAtom);
+  const refresh = useAtomRefresh(messageAtom);
+  const [openedAt] = useState(Date.now);
+  const refreshOnOpen = useEffectEvent(() => refresh());
+  // Each opening asks the host again, even while another editor holds an older answer.
+  useEffect(() => refreshOnOpen(), []);
   const [draft, setDraft] = useState<PullRequestMergeMessage | null>(null);
-  if (draft === null && result._tag === "Success" && !result.waiting) setDraft(result.value);
-  const [busy, setBusy] = useState(false);
+  if (
+    draft === null &&
+    result._tag === "Success" &&
+    !result.waiting &&
+    result.timestamp >= openedAt
+  )
+    setDraft(result.value);
+  const [sending, setSending] = useState<"merge" | "enable-auto-merge" | null>(null);
+  const busy = sending !== null;
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const title = draft?.title.trim() ?? "";
   const newerHead =
     draft !== null && params.shownHeadSha !== undefined && draft.headSha !== params.shownHeadSha;
   const canSubmit = draft !== null && title !== "" && !newerHead && !busy;
-  const autoMerge = params.action === "enable-auto-merge";
-  const submit = () => {
+  const autoMergeOnly = !params.actions.includes("merge");
+  const submit = (action: "merge" | "enable-auto-merge") => {
     if (draft === null || !canSubmit || inFlight.current) return;
     inFlight.current = true;
     dismissKeyboard();
-    setBusy(true);
+    setSending(action);
     setError(null);
     void runAtomCommand(
       appAtomRegistry,
@@ -56,7 +67,7 @@ export function PullRequestMergeMessageScreen() {
         ...target,
         input: {
           ...target.input,
-          action: params.action,
+          action,
           mergeMethod: params.mergeMethod,
           expectedHeadSha: draft.headSha,
           commitMessage: { title, body: draft.body },
@@ -65,14 +76,14 @@ export function PullRequestMergeMessageScreen() {
       { reportFailure: false },
     ).then((response) => {
       inFlight.current = false;
-      setBusy(false);
+      setSending(null);
       refreshPullRequest(params);
       const failure = commandError(response);
       if (failure !== null) {
         setError(failure);
         return;
       }
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
     });
   };
   const loadError =
@@ -93,7 +104,7 @@ export function PullRequestMergeMessageScreen() {
         background={theme.screen}
       >
         <Text key="description" fontSize={14} color={theme.secondary} numberOfLines={0}>
-          {autoMerge
+          {autoMergeOnly
             ? m(msg("Auto-merge writes this message when the checks pass."))
             : m(msg("The merge writes this message in place of the host's default."))}
         </Text>
@@ -158,20 +169,23 @@ export function PullRequestMergeMessageScreen() {
             </View>
           </View>
         )}
-        <PrimaryButton
-          key="submit"
-          label={
-            busy
-              ? autoMerge
-                ? m(msg("Enabling…"))
-                : m(msg("Merging…"))
-              : autoMerge
-                ? m(msg("Enable auto-merge"))
-                : m(MERGE_METHOD_LABELS[params.mergeMethod])
-          }
-          enabled={canSubmit}
-          onPress={submit}
-        />
+        {params.actions.map((action, index) => (
+          <PrimaryButton
+            key={action}
+            tone={index === 0 ? "contrast" : "secondary"}
+            label={
+              action === "enable-auto-merge"
+                ? sending === action
+                  ? m(msg("Enabling…"))
+                  : m(msg("Enable auto-merge"))
+                : sending === action
+                  ? m(msg("Merging…"))
+                  : m(MERGE_METHOD_LABELS[params.mergeMethod])
+            }
+            enabled={canSubmit}
+            onPress={() => submit(action)}
+          />
+        ))}
         <ErrorText key="error" message={error ?? loadError} />
       </ScrollPage>
     </View>

@@ -749,14 +749,15 @@ layer("GitLabPullRequestCli.layer", (it) => {
             action: "merge",
             mergeMethod: "merge",
             expectedHeadSha: "head",
-            commitMessage: { title: "Ship it", body: "" },
+            // Equal to GitLab's default, which could still change before the merge.
+            commitMessage: { title: "Merge branch 'feature' into 'main'", body: "" },
           })
           .pipe(Effect.result);
 
         const merges = mockedExecute.mock.calls.filter(([call]) => call.args[1] === "merge");
         expect(Result.isSuccess(result)).toBe(sent);
         expect(merges.map(([call]) => call.args.slice(-2))).toEqual(
-          sent ? [["--message", "Ship it"]] : [],
+          sent ? [["--message", "Merge branch 'feature' into 'main'"]] : [],
         );
       }),
   );

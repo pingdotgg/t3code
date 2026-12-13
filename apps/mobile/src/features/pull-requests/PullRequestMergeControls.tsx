@@ -185,17 +185,18 @@ export function PullRequestMergeControls(props: {
     canPerformPullRequestAction(pr, autoAction);
 
   const messageMethod = method === "merge" || method === "squash" ? method : null;
-  const messageAction =
+  const messageActions =
     pr.capabilities.mergeMessage !== true ||
     pr.mergeQueue ||
     stack.stack !== null ||
     messageMethod === null
-      ? null
-      : canMerge
-        ? "merge"
-        : canAutoMerge && autoAction === "enable-auto-merge"
-          ? "enable-auto-merge"
-          : null;
+      ? []
+      : [
+          ...(canMerge ? (["merge"] as const) : []),
+          ...(canAutoMerge && autoAction === "enable-auto-merge"
+            ? (["enable-auto-merge"] as const)
+            : []),
+        ];
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -400,7 +401,7 @@ export function PullRequestMergeControls(props: {
                   state: id === method ? ("on" as const) : ("off" as const),
                   attributes: { disabled: !canMerge && !canAutoMerge },
                 })),
-                ...(messageAction
+                ...(messageActions.length > 0
                   ? [
                       {
                         id: "edit-commit-message",
@@ -425,10 +426,10 @@ export function PullRequestMergeControls(props: {
           if (selected) {
             setSelectedMethod(selected);
             void savePreferences({ pullRequestMergeMethod: selected });
-          } else if (id === "edit-commit-message" && messageAction && messageMethod) {
+          } else if (id === "edit-commit-message" && messageActions.length > 0 && messageMethod) {
             navigation.navigate("PullRequestMergeMessage", {
               ...props.params,
-              action: messageAction,
+              actions: messageActions,
               mergeMethod: messageMethod,
               ...(pr.headSha ? { shownHeadSha: pr.headSha } : {}),
             });
