@@ -35,6 +35,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelManifest from "../ModelManifest.ts";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
   createProviderVersionAdvisory,
   resolveLatestProviderVersion,
@@ -197,6 +198,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           version: "0.156.1",
         };
         const installation = yield* CodexInstallation.CodexInstallation;
+        const modelCatalog = yield* ModelCatalog.ModelCatalog;
         const serverConfig = yield* ServerConfig.ServerConfig;
         const sharedHome = NodePath.join(serverConfig.stateDir, "shared-codex-home");
         const launches: Array<
@@ -249,6 +251,26 @@ it.layer(layerTest)("CodexDriver", (it) => {
             }),
           ),
           Effect.provideService(
+            ModelCatalog.ModelCatalog,
+            ModelCatalog.ModelCatalog.of({
+              ...modelCatalog,
+              current: () =>
+                Effect.succeed({
+                  defaultChatModel: undefined,
+                  models: [
+                    {
+                      slug: "gpt-next",
+                      name: "GPT Next",
+                      status: "current",
+                      capabilities: null,
+                      adapter: { codex: { minVersion: "0.157.0" } },
+                      profileAdapter: undefined,
+                    },
+                  ],
+                }),
+            }),
+          ),
+          Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make(() =>
               Effect.gen(function* () {
@@ -294,14 +316,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
         expect(restored.models.map((model) => model.slug)).toEqual(["gpt-account-only"]);
-        expect(restored.updateRequiredModels).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              slug: "gpt-6.3-astra",
-              minVersion: "0.177.3",
-            }),
-          ]),
-        );
+        expect(restored.updateRequiredModels).toEqual([
+          { slug: "gpt-next", name: "GPT Next", minVersion: "0.157.0" },
+        ]);
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
           NodePath.join("providers", "codex", instanceId, "shadow"),
@@ -366,11 +383,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   request,
                   Response.json({
                     models: [
-                      {
-                        slug: "gpt-6.3-astra",
-                        display_name: "GPT-6.3 Astra",
-                        visibility: "list",
-                      },
+                      { slug: "gpt-next", display_name: "GPT Next", visibility: "list" },
                       {
                         slug: "gpt-account-only",
                         display_name: "Account only",

@@ -49,22 +49,6 @@ const draft = (version: string | null, models: ReadonlyArray<ServerProviderModel
   skills: [],
 });
 
-const astraCatalog: ModelCatalog.ProviderCatalog = {
-  defaultChatModel: "gpt-6.3-astra",
-  models: [
-    entry({
-      slug: "gpt-6.3-astra",
-      name: "GPT-6.3 Astra",
-      adapter: { codex: { minVersion: "0.177.3" } },
-    }),
-    entry({
-      slug: "gpt-6-luna",
-      name: "GPT-6 Luna",
-      adapter: { codex: { minVersion: "0.155.0" } },
-    }),
-  ],
-};
-
 describe("applyCodexModelCatalog", () => {
   it("names current models the installed Codex is too old to run", () => {
     assert.deepStrictEqual(applyCodexModelCatalog(draft("1.1.9"), catalog).updateRequiredModels, [
@@ -98,45 +82,21 @@ describe("applyCodexModelCatalog", () => {
     }
   });
 
-  it("holds back a model account discovery listed when the installed Codex is older than minVersion", () => {
+  it("withholds a discovered built-in the installed Codex is too old to run but keeps custom models", () => {
     const discovered = [
-      model({ slug: "gpt-6.3-astra", name: "GPT-6.3 Astra" }),
-      model({ slug: "gpt-6-luna", name: "GPT-6 Luna" }),
+      model({ slug: "gpt-next", name: "GPT Next" }),
+      model({ slug: "gpt-next", name: "Custom Next", isCustom: true }),
+      model({ slug: "gpt-unversioned" }),
     ];
-    const held = applyCodexModelCatalog(draft("0.174.0", discovered), astraCatalog);
+    const held = applyCodexModelCatalog(draft("1.1.9", discovered), catalog);
     assert.deepStrictEqual(held.updateRequiredModels, [
-      { slug: "gpt-6.3-astra", name: "GPT-6.3 Astra", minVersion: "0.177.3" },
-    ]);
-    assert.deepStrictEqual(
-      held.models.map((item) => item.slug),
-      ["gpt-6-luna"],
-    );
-
-    const ready = applyCodexModelCatalog(draft("0.177.3", discovered), astraCatalog);
-    assert.isUndefined(ready.updateRequiredModels);
-    assert.deepStrictEqual(
-      ready.models.map((item) => item.slug),
-      ["gpt-6.3-astra", "gpt-6-luna"],
-    );
-  });
-
-  it("keeps a custom model when its family needs a newer Codex", () => {
-    const held = applyCodexModelCatalog(
-      draft("0.174.0", [
-        model({ slug: "gpt-6.3-astra", name: "GPT-6.3 Astra" }),
-        model({ slug: "gpt-6.3-astra", name: "Custom Astra", isCustom: true }),
-        model({ slug: "gpt-6-luna", name: "GPT-6 Luna" }),
-      ]),
-      astraCatalog,
-    );
-    assert.deepStrictEqual(held.updateRequiredModels, [
-      { slug: "gpt-6.3-astra", name: "GPT-6.3 Astra", minVersion: "0.177.3" },
+      { slug: "gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
     ]);
     assert.deepStrictEqual(
       held.models.map((item) => ({ slug: item.slug, isCustom: item.isCustom })),
       [
-        { slug: "gpt-6.3-astra", isCustom: true },
-        { slug: "gpt-6-luna", isCustom: false },
+        { slug: "gpt-next", isCustom: true },
+        { slug: "gpt-unversioned", isCustom: false },
       ],
     );
   });
