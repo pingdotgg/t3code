@@ -31,6 +31,7 @@ import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts"
 import {
   CODEX_CATALOG_REFRESH_TIMEOUT_MS,
   buildCodexInitializeParams,
+  codexAccountChanged,
   codexAppServerEnvironment,
   codexCustomEndpoint,
   codexDefaultReasoningEffortOverride,
@@ -8845,17 +8846,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         // A successful listing is valid for this process and this provider catalog only.
         let verified:
-          | { source: ServerProvider["models"]; models: ServerProvider["models"] }
+          | { source: Pick<ServerProvider, "auth" | "models">; models: ServerProvider["models"] }
           | undefined;
         const turnModels = Effect.fn("CodexAdapterV2.turnModels")(
           function* (requested: string, config: unknown) {
             let provider = yield* snapshot;
-            if (!provider) return [];
+            if (!provider) return { models: [], source: undefined };
             if (
-              verified?.source === provider.models &&
+              verified?.source.models === provider.models &&
+              !codexAccountChanged(verified.source.auth, provider.auth) &&
               verified.models.some((model) => model.slug === requested)
             ) {
-              return verified.models;
+              return verified;
             }
             const managed = resolvedRuntime !== undefined;
             const selected = (provider.lastCatalog ?? provider.models).find(
@@ -8865,13 +8867,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               selected?.isCustom ||
               (!selected && customModels.some((entry) => entry.slug === requested))
             ) {
-              return provider.models;
+              return { models: provider.models, source: undefined };
             }
             // Managed Codex has a separate account catalog. The CLI alone cannot confirm access.
             if (managed && codexModelsIncomplete(provider) && adapterOptions.refreshSnapshot) {
-              provider = yield* adapterOptions.refreshSnapshot;
+              const refreshed = yield* adapterOptions.refreshSnapshot;
+              if (codexAccountChanged(provider.auth, refreshed.auth)) return yield* checkFailed();
+              provider = refreshed;
             }
-            const { auth, models } = provider;
+            const { models } = provider;
+            let { auth } = provider;
             const incomplete = codexModelsIncomplete(provider);
             const catalog = provider.lastCatalog ?? models;
             const offered = catalog.some((model) => model.slug === requested && !model.isCustom);
@@ -8884,18 +8889,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (incomplete) return yield* checkFailed();
             } else {
               const customEndpoint = auth.endpoint || codexCustomEndpoint(config);
-              let accountType = auth.type;
               // A failed probe can lose the login type. Ask the running session without
               // starting another CLI or waiting for version advisories.
-              if (!customEndpoint && incomplete && !accountType) {
+              if (!customEndpoint && incomplete && !auth.type) {
                 const live = yield* client
                   .request("account/read", { refreshToken: false })
                   .pipe(Effect.mapError(checkFailed));
                 if (!live.account && live.requiresOpenaiAuth) return yield* checkFailed();
-                accountType = live.account?.type;
+                if (live.account) {
+                  auth = {
+                    ...auth,
+                    type: live.account.type,
+                    ...(live.account.type === "chatgpt" && live.account.email
+                      ? { email: live.account.email }
+                      : {}),
+                  };
+                }
               }
-              if (customEndpoint || accountType !== "chatgpt") {
-                if (!updating) return models;
+              if (customEndpoint || auth.type !== "chatgpt") {
+                if (!updating) return { models, source: { auth, models: undefined } };
                 checkLive = true;
               }
             }
@@ -8904,10 +8916,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const live = yield* requestAllCodexModels(client).pipe(Effect.mapError(checkFailed));
               const slugs = new Set(live.map((model) => model.slug));
               verified = {
-                source: models,
+                source: { auth, models },
                 models: offered ? catalog.filter((model) => slugs.has(model.slug)) : live,
               };
-              if (slugs.has(requested)) return verified.models;
+              if (slugs.has(requested)) return verified;
             }
             return yield* new ProviderSetupError({
               instanceId: adapterOptions.instanceId,
@@ -8945,7 +8957,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 withAppServerDeadline("config/read"),
               );
-            const models = yield* turnModels(turnInput.modelSelection.model, config);
+            const { models, source } = yield* turnModels(turnInput.modelSelection.model, config);
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames =
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
@@ -9006,7 +9018,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(yield* Ref.get(settledTurns)),
               ...(yield* Ref.get(activeTurns)),
             ]);
-            return { pendingTurn, turnStartParams, previousTurns };
+            return { pendingTurn, turnStartParams, previousTurns, source };
           },
           (effect, threadId) => withRetryDeadline(effect, threadId),
         );
@@ -9019,11 +9031,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             continuesRestartGoal = false,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
-            const { pendingTurn, turnStartParams, previousTurns } = yield* prepareNativeTurn(
-              threadId,
-              turnInput,
-              codexInput,
-            );
+            const { pendingTurn, turnStartParams, previousTurns, source } =
+              yield* prepareNativeTurn(threadId, turnInput, codexInput);
             const retry = turnContinuations.get(threadId)?.retry;
             // An orphan turn can start, and the goal can end or change, at any point before the
             // request. So this reads both again after each wait and marks the request sent in the
@@ -9031,6 +9040,29 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             let input = codexInput;
             let restartObjective: string | undefined;
             while (true) {
+              // Discovery, thread reloads and the wait for an orphan can outlive the account
+              // or catalog that authorized the turn. Recheck local state before dispatch.
+              if (source) {
+                const current = yield* snapshot;
+                if (
+                  !current ||
+                  current.status === "disabled" ||
+                  current.auth.status === "unauthenticated" ||
+                  codexAccountChanged(source.auth, current.auth) ||
+                  (source.models &&
+                    source.models !== current.models &&
+                    !(current.lastCatalog ?? current.models).some(
+                      (model) => model.slug === turnInput.modelSelection.model && !model.isCustom,
+                    ))
+                ) {
+                  return yield* new ProviderSetupError({
+                    instanceId: adapterOptions.instanceId,
+                    operation: "models",
+                    detail:
+                      "The Codex account or model list changed. Check your selection and retry.",
+                  });
+                }
+              }
               if (retry !== undefined && retryRemainingMs(retry, yield* DateTime.now) === 0)
                 return yield* retryExpired();
               const orphan = orphanTurns.get(threadId);

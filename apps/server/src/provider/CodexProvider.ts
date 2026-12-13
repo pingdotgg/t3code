@@ -1183,6 +1183,13 @@ export const codexModelsIncomplete = (
   provider: Pick<ServerProvider, "status" | "modelsIncomplete">,
 ) => provider.status !== "ready" && provider.modelsIncomplete !== false;
 
+const accountFields = ["profileId", "email", "workspaceId"] as const;
+
+// A usage timeout can omit the workspace. Only a known change invalidates a removal.
+export const codexAccountChanged = (prior: ServerProvider["auth"], auth: ServerProvider["auth"]) =>
+  (auth.type !== undefined && prior.type !== undefined && auth.type !== prior.type) ||
+  accountFields.some((key) => auth[key] && prior[key] && auth[key] !== prior[key]);
+
 // A session can miss a successful refresh between turns. Preserve the last confirmed list
 // on transient failures here, where every probe runs, so a removed model stays removed.
 export function makeCodexCatalog() {
@@ -1195,14 +1202,12 @@ export function makeCodexCatalog() {
       previous = { auth, models };
     } else if (previous && auth.status === "authenticated") {
       const prior = previous.auth;
-      const fields = ["profileId", "email", "workspaceId"] as const;
-      // A usage timeout can omit the workspace. Only a known change invalidates a removal.
-      if (
-        (auth.type && prior.type && auth.type !== prior.type) ||
-        fields.some((key) => auth[key] && prior[key] && auth[key] !== prior[key])
-      ) {
+      if (codexAccountChanged(prior, auth)) {
         previous = undefined;
-      } else if (prior.status === auth.status && fields.every((key) => auth[key] === prior[key])) {
+      } else if (
+        prior.status === auth.status &&
+        accountFields.every((key) => auth[key] === prior[key])
+      ) {
         return { ...provider, models: previous.models };
       }
     }
