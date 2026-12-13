@@ -353,14 +353,20 @@ function editSelectedLines(
       editAt(child.index);
       return;
     }
-    shifts.set(child.index, shift);
-    if (shift === 0) return;
+    if (shift === 0) {
+      shifts.set(child.index, 0);
+      return;
+    }
     const lineStart = lineStartAt(next, child.index);
+    const before = contentColumnAt(lineStart);
     const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
     next =
       next.slice(0, lineStart) +
       " ".repeat(Math.max(0, child.width + shift)) +
       next.slice(indentEnd);
+    // Tab padding after the marker can widen or narrow as the line moves, so descendants
+    // follow this line's own content column rather than its parent's shift.
+    shifts.set(child.index, contentColumnAt(lineStart) - before);
   };
   // Children follow a root moved deeper at once, so a later sibling does not take one for
   // its previous sibling; after a root moves shallower they wait, so none looks like a parent.
