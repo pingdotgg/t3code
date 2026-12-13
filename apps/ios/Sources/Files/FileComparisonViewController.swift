@@ -282,7 +282,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
         tableView.sectionHeaderTopPadding = 0
-        tableView.estimatedRowHeight = 36
+        tableView.estimatedRowHeight = fonts.estimatedHeight
         tableView.register(GitLineCell.self, forCellReuseIdentifier: "line")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "label")
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateFont() }
@@ -295,6 +295,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
 
     @objc private func updateFont() {
         fonts = GitLineCell.Fonts(traitCollection.preferredContentSizeCategory)
+        tableView.estimatedRowHeight = fonts.estimatedHeight
         columns.reloadStyle()
     }
 

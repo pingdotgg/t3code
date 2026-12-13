@@ -295,27 +295,45 @@ extension ChatController {
             let position = String(location.line) + (location.column.map { ":\($0.number)" } ?? "")
             let label = "\(file) · \(position)"
             func open(_ path: String, title: String, subtitle: String) -> UIAction {
-                UIAction(title: title, subtitle: subtitle, image: UIImage(systemName: "doc")) { _ in
-                    current()?.files(path: path, line: location.line, column: location.column)
+                UIAction(title: title, subtitle: subtitle, image: UIImage(systemName: "doc")) { [weak page] _ in
+                    guard let chat = current() else { return }
+                    page?.viewIfLoaded?.endEditing(true)
+                    chat.files(path: path, line: location.line, column: location.column)
                 }
             }
             if location.absolute {
                 return open(location.path, title: file, subtitle: folder.isEmpty ? position : "\(position) · \(folder)")
             }
 
-            let subtitle = locations.count > 1 && !folder.isEmpty ? "\(label)\n\(folder)" : label
-            return UIAction(title: String(localized: "Choose file"), subtitle: subtitle,
+            return UIAction(title: String(localized: "Open \(label)"), subtitle: folder.isEmpty ? nil : folder,
                             image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak page] _ in
                 guard let page, page.presentedViewController == nil, current() != nil else { return }
+                page.viewIfLoaded?.endEditing(true)
                 let picker = FileActionList(title: label)
-                picker.contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
-                page.presentWorkspaceSheet(picker)
-                Task { @MainActor [weak picker] in
+                // Give a slow host a cancellable search. A fast exact match needs no sheet.
+                let loading = Task { @MainActor [weak page] in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled, let page, page.presentedViewController == nil, current() != nil else { return false }
+                    picker.contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
+                    page.presentWorkspaceSheet(picker)
+                    return true
+                }
+                Task { @MainActor [weak page] in
                     let result = try? await files.list(directory: "", query: location.path, contents: false)
-                    guard let picker else { return }
-                    guard current() != nil else { picker.dismiss(animated: true); return }
+                    loading.cancel()
+                    let presented = await loading.value
+                    guard let page, let chat = current() else {
+                        if presented { picker.dismiss(animated: true) }
+                        return
+                    }
+                    guard presented || page.presentedViewController == nil else { return }
                     let paths = (result?.entries ?? []).compactMap { entry in
                         !entry.folder && location.matches(entry.path) ? entry.path : nil
+                    }
+                    if !presented, result?.truncated == false, paths.count == 1,
+                       paths[0].utf8.elementsEqual(location.path.utf8) {
+                        chat.files(path: paths[0], line: location.line, column: location.column)
+                        return
                     }
                     // Keep the first differing folder visible even when paths share a long prefix.
                     var shared = ""
@@ -340,6 +358,7 @@ extension ChatController {
                     }
                     let heading = shared.isEmpty ? destination : "\(destination) / \(shared.dropLast())"
                     picker.show(actions, in: heading) { current() != nil }
+                    if !presented { page.presentWorkspaceSheet(picker) }
                 }
             }
         }

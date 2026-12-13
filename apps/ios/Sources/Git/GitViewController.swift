@@ -13,10 +13,10 @@ final class GitViewController: UITableViewController {
     private var showAllTurns = false
     private var visibleTurns: [GitTurn] { showAllTurns ? turns : changedTurns }
     private var local: JSON = .null {
-        willSet {
-            guard let sheet = actionSheet, !sheet.isBeingDismissed else { return }
-            if local["refName"] != newValue["refName"]
-                || local["workingTree"]["detachedAt"] != newValue["workingTree"]["detachedAt"] {
+        didSet {
+            guard let sheet = sourceSheet ?? actionSheet, !sheet.isBeingDismissed else { return }
+            if oldValue["refName"] != local["refName"]
+                || oldValue["workingTree"]["detachedAt"] != local["workingTree"]["detachedAt"] {
                 sheet.dismiss(animated: true)
             }
         }
@@ -295,6 +295,9 @@ final class GitViewController: UITableViewController {
 
     private var displayedAccess = BranchAccess.unavailable
     private weak var actionSheet: UIAlertController?
+    private weak var workingAction: UIAlertAction?
+    private weak var stagedAction: UIAlertAction?
+    private weak var sourceSheet: UIAlertController?
     private weak var branchAction: UIAlertAction?
     private weak var requestAction: UIAlertAction?
 
@@ -303,17 +306,27 @@ final class GitViewController: UITableViewController {
     }
 
     private func updateActions(_ access: BranchAccess) {
+        if let sourceSheet, !sourceSheet.isBeingDismissed, !hasStagedChanges || onlyStagedChanges || statusError != nil {
+            sourceSheet.dismiss(animated: true)
+        }
         guard let sheet = actionSheet, !sheet.isBeingDismissed else { return }
+        let hasFiles = local["workingTree"]["files"].array?.isEmpty == false
+        guard statusError == nil, hasFiles == (workingAction != nil) else {
+            sheet.dismiss(animated: true)
+            return
+        }
+        workingAction?.isEnabled = !onlyStagedChanges
+        stagedAction?.isEnabled = hasStagedChanges
         let canSwitch = access.socket != nil
         branchAction?.isEnabled = canSwitch
         requestAction?.isEnabled = local["isDefaultRef"].bool != true || canSwitch
         // Adding lines to an open popover clips the last action on iPhone.
         let state = switch access {
-        case .allowed: String(localized: "Idle")
-        case .working: String(localized: "Working")
-        case .unavailable: String(localized: "Unavailable")
+        case .allowed: String(localized: "No active agents")
+        case .working: String(localized: "Agent") + " · " + String(localized: "Working")
+        case .unavailable: String(localized: "Branch") + " · " + String(localized: "Unavailable")
         }
-        let agent = branchAction == nil ? nil : String(localized: "Agent") + " · " + state
+        let agent = branchAction == nil ? nil : state
         let ref = branch.map(visibleApprovalText) ?? String(localized: "Detached HEAD")
         let heading = [ref, destination, agent].compactMap { $0 }.joined(separator: "\n")
         if sheet.title != heading { sheet.title = heading }
@@ -806,9 +819,9 @@ extension GitViewController {
                     page.navigationController?.isModalInPresentation = false
                     return
                 }
-                page.dismiss(animated: true) {
-                    self.finishStaging(change.stage, target: target, from: diff)
-                }
+                // Unstaging the last file empties the live diff behind this sheet.
+                self.finishStaging(change.stage, target: target, from: diff)
+                page.dismiss(animated: true)
             }
         }
         diff.presentWorkspaceSheet(page)
@@ -821,8 +834,8 @@ extension GitViewController {
         let title = staged ? String(localized: "Staged \(path)") : String(localized: "Unstaged \(path)")
         result = nil
         success = Row(title: title, symbol: "checkmark.circle")
+        nav.popToViewController(self, animated: false)
         render()
-        nav.popToViewController(self, animated: true)
         focusResult()
     }
 
@@ -847,6 +860,8 @@ extension GitViewController {
         let access = branchAccess
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         actionSheet = sheet
+        workingAction = nil
+        stagedAction = nil
         branchAction = nil
         requestAction = nil
         @discardableResult
@@ -858,8 +873,8 @@ extension GitViewController {
             return action
         }
         if !(local["workingTree"]["files"].array ?? []).isEmpty {
-            if !onlyStagedChanges { add(GitCommitAction.commit.title + "…") { self.chooseFiles(.commit) } }
-            if hasStagedChanges { add(GitCommitAction.staged.title + "…") { self.chooseFiles(.staged) } }
+            workingAction = add(GitCommitAction.commit.title + "…") { self.chooseFiles(.commit) }
+            stagedAction = add(GitCommitAction.staged.title + "…") { self.chooseFiles(.staged) }
             if branch != nil, local["hasPrimaryRemote"].bool == true {
                 @discardableResult
                 func addCommit(_ operation: GitCommitAction.Operation) -> UIAlertAction {
@@ -979,7 +994,7 @@ extension GitViewController {
     }
 
     private func confirm(_ title: String, _ message: String, button: String = String(localized: "Continue"), action: @escaping () -> Void) {
-        let alert = paneConfirmation(title: title, message: destination + "\n" + message)
+        let alert = paneConfirmation(title: [title, destination, visibleApprovalText(message)].joined(separator: "\n"))
         alert.addAction(
             UIAlertAction(title: button, style: .default) { [weak self, cwd] _ in
                 if self?.cwd == cwd { action() }
@@ -1063,7 +1078,8 @@ extension GitViewController {
     private func chooseCommitSource(_ operation: GitCommitAction.Operation) {
         let action = GitCommitAction(operation: operation, stagedOnly: onlyStagedChanges)
         guard hasStagedChanges, !onlyStagedChanges else { chooseFiles(action); return }
-        let source = paneConfirmation(title: action.title, message: destination)
+        let source = paneConfirmation(title: action.title + "\n" + destination)
+        sourceSheet = source
         for staged in [false, true] {
             let choice = GitCommitAction(operation: operation, stagedOnly: staged)
             source.addAction(UIAlertAction(title: choice.fileHeading, style: .default) { [weak self, cwd, commitTarget] _ in
@@ -1075,6 +1091,10 @@ extension GitViewController {
     }
 
     private func chooseFiles(_ action: GitCommitAction) {
+        guard action.stagedOnly ? hasStagedChanges : !onlyStagedChanges else {
+            reportFailure(RPCError(Self.stagingChanged))
+            return
+        }
         let paths = (local["workingTree"]["files"].array ?? []).compactMap { $0["path"].string }
         guard !paths.isEmpty else { return }
         guard commitTarget != .null else {

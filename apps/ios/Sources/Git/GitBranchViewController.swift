@@ -184,9 +184,8 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     }
 
     private func confirmMove(_ choice: GitBranchChoice, path: String) {
-        let alert = paneConfirmation(
-            title: String(localized: "Move this thread?") + "\n" + destination,
-            message: String(localized: "Future messages will use \(visibleApprovalText(path)). Uncommitted files stay in their current folder."))
+        let message = String(localized: "Future messages will use \(visibleApprovalText(path)). Uncommitted files stay in their current folder.")
+        let alert = paneConfirmation(title: [String(localized: "Move this thread?"), destination, message].joined(separator: "\n"))
         alert.addAction(UIAlertAction(title: String(localized: "Move"), style: .default) { [weak self] _ in self?.finish(choice) })
         present(alert, animated: true)
     }

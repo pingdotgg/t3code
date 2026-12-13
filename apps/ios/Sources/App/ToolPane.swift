@@ -89,6 +89,15 @@ final class ToolReturnGesture: UIPanGestureRecognizer, UIGestureRecognizerDelega
 // UIKit can put a nested navigation toolbar across both columns. Keep the
 // switcher in the same pane as the tools and give them the remaining space.
 final class ToolPane: UIViewController {
+    private final class PaneView: UIView {
+        weak var tools: ThreadTools?
+
+        override var accessibilityElementsHidden: Bool {
+            get { super.accessibilityElementsHidden || tools?.topViewController?.presentedViewController is UIAlertController }
+            set { super.accessibilityElementsHidden = newValue }
+        }
+    }
+
     private let tools: ThreadTools
     private let switcher = ToolSwitcher()
     private var displayedTools: [WorkspaceAction]?
@@ -107,6 +116,12 @@ final class ToolPane: UIViewController {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let pane = PaneView()
+        pane.tools = tools
+        view = pane
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
