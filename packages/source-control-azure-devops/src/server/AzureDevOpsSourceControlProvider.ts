@@ -47,7 +47,9 @@ export const discovery = {
   kind: SourceControlProviderKind.make("azure-devops"),
   label: "Azure DevOps",
   executable: "az",
-  versionArgs: ["--version"],
+  // `az --version` asks the network whether a newer CLI exists (~2 s); `az version` stays local
+  // (~0.25 s), and its YAML starts with the `azure-cli: <version>` line discovery shows.
+  versionArgs: ["version", "--output", "yaml"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
   // `az --version` starts Python and takes ~6s on Windows, exceeding the default probe timeout.
   probeTimeoutMs: 20_000,
