@@ -331,8 +331,14 @@ async function deliver(chat: QueuedNewChat) {
     }
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments);
     if (uploaded._tag === "Failed") {
-      if (readEnvironmentReady(chat.environmentId)) await fail(chat, uploaded.message);
-      else scheduleRetry(chat);
+      if (
+        shouldRetryThreadOutboxDelivery(uploaded.error) ||
+        !readEnvironmentReady(chat.environmentId)
+      ) {
+        scheduleRetry(chat);
+      } else {
+        await fail(chat, uploaded.message);
+      }
       return;
     }
     const workspace = await pullRequestWorkspace(chat);

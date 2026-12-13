@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
   attachmentUploadError,
@@ -137,6 +138,7 @@ function attachmentReference(
 }
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
+const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
@@ -184,7 +186,14 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
-    throw new Error(`Upload failed for '${attachment.name}' (${status}).`);
+    const detail = `Upload failed for '${attachment.name}' (${status}).`;
+    throw RETRYABLE_UPLOAD_STATUSES.has(status)
+      ? new ConnectionTransientError({
+          reason: "remote-unavailable",
+          httpStatus: status,
+          detail,
+        })
+      : new Error(detail);
   }
 }
 
@@ -433,7 +442,7 @@ export async function uploadAttachmentsForSend(
       readonly _tag: "Ready";
       readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
     }
-  | { readonly _tag: "Failed"; readonly message: string }
+  | { readonly _tag: "Failed"; readonly message: string; readonly error?: unknown }
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [] };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
@@ -455,7 +464,11 @@ export async function uploadAttachmentsForSend(
     ).pipe(
       Effect.match({
         onSuccess: (references) => ({ _tag: "Ready" as const, references }),
-        onFailure: (error) => ({ _tag: "Failed" as const, message: error.message }),
+        onFailure: (error) => ({
+          _tag: "Failed" as const,
+          message: error.message,
+          error,
+        }),
       }),
     ),
   );
