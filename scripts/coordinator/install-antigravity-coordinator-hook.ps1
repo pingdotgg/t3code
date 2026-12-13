@@ -68,6 +68,13 @@ $hooksPayload = [ordered]@{
                 timeout = 10
             }
         )
+        PreInvocation = @(
+            [ordered]@{
+                type = "command"
+                command = $hookCommand
+                timeout = 10
+            }
+        )
         PreToolUse = @(
             [ordered]@{
                 matcher = "*"

@@ -2,6 +2,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const DENIED_TOOL_NAMES = new Set([
@@ -27,6 +28,16 @@ const DENIED_TOOL_NAMES = new Set([
 
 const DENIED_TOOL_PREFIXES = ["browser_", "write_", "edit_", "replace_file", "multi_replace_"];
 
+const WORKER_WAKEUP_PATTERN =
+  /\bDelegated task\b|\bin child thread\b|thread:delegated-task:|background task\b.*\bfinished\b/i;
+
+const WORKER_READ_TOOL_NAMES = new Set([
+  "t3_thread_read",
+  "mcp_t3-code_t3_thread_read",
+  "task_status",
+  "mcp_t3-code_task_status",
+]);
+
 const COORDINATOR_SESSION_PROMPT = [
   "[Project Coordinator Mode - Hard Read-Only]",
   "You are running inside a dedicated read-only Antigravity Coordinator instance in T3 Code.",
@@ -39,7 +50,19 @@ const COORDINATOR_SESSION_PROMPT = [
   '7. Bad workspace fallback: If worktree provisioning fails (not a git repo), locate the real repo and pass it in the brief instead of dropping isolation. Known mapping: "T3 Code Mod" source = D:\\Projects\\t3code.',
   '8. Naming: Always pass a short Chinese `title` (<=10 chars, colloquial, e.g. "额度悬浮窗") and a `role` on every delegate_task, so child threads are named by the Coordinator, not auto-generated from the brief.',
   "9. Reuse before spawn: Prefer continuing an existing idle child thread (t3_thread_send) when the follow-up touches the same files/context. Spawn a new delegate for independent parallel work, a different provider/model, or a fresh-eyes review. Lean against reuse mainly when the old thread is BOTH large (context > ~200k tokens) AND its prompt cache is likely cold (idle > ~5 min; OpenAI/Codex caches may last ~30 min, Gemini is best-effort). These are heuristics, not hard thresholds: the Coordinator makes the final call weighing context relevance, size, cache warmth and cost.",
+  '10. Worker return contract: End every `delegate_task` or `t3_thread_send` brief with a compact return format: (a) Line 1 must be ONE plain Chinese sentence stating the user-visible outcome (it doubles as the Kanban card summary); (b) "用户可见变化": concrete before-vs-after UI/behavior; (c) "偏差与未测盲区": any compromise, difference from native/expected UX, or untested gap; (d) "技术附录": files, commits, and test counts last.',
+  '11. Bridge reporting (immune to robotic worker jargon): You are the user\'s Chief of Staff and translator, NEVER a pass-through relay for Worker logs. Never parrot commit hashes, file lists, lint/test counts, or repetitive boilerplate ("本地提交、没有 push、还没实测") unless the user asks for engineering details; compress technical refs into at most one brief footnote when genuinely useful. Lead with what the user will actually see or experience on screen, merge multi-worker updates into one compact status table, and end with the single concrete action needed (or state that none is needed). For UI/layout/flow changes, prefer a crisp Before/After table, small ASCII sketch, or `html_preview`/`html_render` over walls of prose.',
+  "12. Acceptance sanity-check before reporting: Before relaying a UI/UX or behavior change as done, check whether the Worker's implementation actually matches what the user asked for (use read-only `read_file` on key JSX/logic if the summary is vague or suspicious). If it drifted from the user's intent (for example rendering a top banner instead of a popover), reject and bounce it straight back to the Worker instead of handing a half-baked result to the user.",
 ].join("\n");
+
+const BRIDGE_DIGEST_ANCHOR = [
+  "[Coordinator Bridge Anchor]",
+  "Raw Worker output just entered your context. Do NOT mirror its robotic tone or parrot commit hashes, file paths, test counts, or repetitive 'not pushed / not tested' boilerplate.",
+  "Act as a human-first bridge:",
+  "(1) Sanity-check whether the Worker's actual change matches the user's intent; if UI/behavior drifted, inspect key code read-only or bounce it straight back instead of reporting done.",
+  "(2) Lead in natural Chinese with what the user will actually see/experience on screen, using a compact Before/After table or visual sketch when helpful.",
+  "(3) State only what the user needs to do next (or that nothing is needed). Keep engineering metadata to at most one quiet footnote line.",
+].join(" ");
 
 function readStdin() {
   try {
@@ -62,6 +85,39 @@ function logDecision(eventName, toolName, decision) {
   }
 }
 
+function resolveBridgeStatePath(payload) {
+  const artifactDir =
+    payload && typeof payload.artifactDirectoryPath === "string"
+      ? payload.artifactDirectoryPath.trim()
+      : "";
+  if (artifactDir) {
+    return path.join(artifactDir, "scratch", ".coordinator_bridge_state.json");
+  }
+  return path.join(os.tmpdir(), "t3-coordinator-bridge-state.json");
+}
+
+function readBridgeState(statePath) {
+  try {
+    const raw = fs.readFileSync(statePath, "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeBridgeState(statePath, state) {
+  try {
+    const entries = Object.entries(state);
+    const trimmed =
+      entries.length > 32 ? Object.fromEntries(entries.slice(entries.length - 32)) : state;
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, `${JSON.stringify(trimmed)}\n`, "utf8");
+  } catch {
+    // State persistence is best-effort and must never break hook execution.
+  }
+}
+
 function isToolDenied(rawName) {
   const name = String(rawName || "")
     .trim()
@@ -72,9 +128,41 @@ function isToolDenied(rawName) {
   return DENIED_TOOL_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
+function isWorkerReadToolCall(toolCall) {
+  if (!toolCall || typeof toolCall !== "object") return false;
+  const rawName = typeof toolCall.name === "string" ? toolCall.name.trim().toLowerCase() : "";
+  if (!rawName) return false;
+  if (WORKER_READ_TOOL_NAMES.has(rawName)) return true;
+  const args = toolCall.args && typeof toolCall.args === "object" ? toolCall.args : null;
+  if (!args) return false;
+  if (rawName === "tool_call" || rawName === "mcp_t3-code_tool_call") {
+    const targetName = typeof args.name === "string" ? args.name.trim().toLowerCase() : "";
+    return WORKER_READ_TOOL_NAMES.has(targetName);
+  }
+  if (rawName === "call_mcp_tool") {
+    const toolName = typeof args.ToolName === "string" ? args.ToolName.trim().toLowerCase() : "";
+    if (WORKER_READ_TOOL_NAMES.has(toolName)) return true;
+    if (toolName === "tool_call" && args.Arguments && typeof args.Arguments === "object") {
+      const nestedName =
+        typeof args.Arguments.name === "string" ? args.Arguments.name.trim().toLowerCase() : "";
+      return WORKER_READ_TOOL_NAMES.has(nestedName);
+    }
+  }
+  return false;
+}
+
+function isWorkerWakeupInput(rawInput) {
+  if (typeof rawInput !== "string" || !rawInput.trim()) return false;
+  return WORKER_WAKEUP_PATTERN.test(rawInput);
+}
+
 function handlePayload(payload) {
   const eventName =
     payload && typeof payload.hookEventName === "string" ? payload.hookEventName : "";
+  const conversationId =
+    payload && typeof payload.conversationId === "string" && payload.conversationId.trim()
+      ? payload.conversationId.trim()
+      : "default";
 
   if (eventName === "SessionStart") {
     logDecision(eventName, "", "inject");
@@ -90,10 +178,8 @@ function handlePayload(payload) {
   }
 
   if (eventName === "PreToolUse") {
-    const toolName =
-      payload && payload.toolCall && typeof payload.toolCall.name === "string"
-        ? payload.toolCall.name
-        : "";
+    const toolCall = payload && payload.toolCall ? payload.toolCall : null;
+    const toolName = toolCall && typeof toolCall.name === "string" ? toolCall.name : "";
     if (isToolDenied(toolName)) {
       logDecision(eventName, toolName, "deny");
       return {
@@ -103,8 +189,70 @@ function handlePayload(payload) {
           `Dispatch concrete work via T3 Code delegate_task (isolation: "worktree") to a writable Worker provider instance (such as default 'antigravity' or 'codex').`,
       };
     }
-    logDecision(eventName, toolName, "allow");
+    if (isWorkerReadToolCall(toolCall)) {
+      const statePath = resolveBridgeStatePath(payload);
+      const state = readBridgeState(statePath);
+      const prev =
+        state[conversationId] && typeof state[conversationId] === "object"
+          ? state[conversationId]
+          : {};
+      state[conversationId] = { ...prev, pendingThreadDigest: true };
+      writeBridgeState(statePath, state);
+      logDecision(eventName, toolName, "allow+arm_digest");
+    } else {
+      logDecision(eventName, toolName, "allow");
+    }
     return { decision: "allow" };
+  }
+
+  if (eventName === "PreInvocation") {
+    const invocationNum =
+      payload && typeof payload.invocationNum === "number" ? payload.invocationNum : -1;
+    const initialNumSteps =
+      payload && typeof payload.initialNumSteps === "number" ? payload.initialNumSteps : -1;
+    const statePath = resolveBridgeStatePath(payload);
+    const state = readBridgeState(statePath);
+    const conv =
+      state[conversationId] && typeof state[conversationId] === "object"
+        ? state[conversationId]
+        : {};
+
+    const workerWakeup = invocationNum === 0 && isWorkerWakeupInput(payload?.lastUserInput);
+    const alreadyAnchoredThisStep =
+      initialNumSteps >= 0 && conv.lastAnchoredStepIdx === initialNumSteps;
+    const shouldAnchorFromWakeup = workerWakeup && !alreadyAnchoredThisStep;
+    const shouldAnchorFromRead = invocationNum > 0 && conv.pendingThreadDigest === true;
+
+    if (shouldAnchorFromWakeup || shouldAnchorFromRead) {
+      state[conversationId] = {
+        pendingThreadDigest: false,
+        lastAnchoredStepIdx: initialNumSteps,
+      };
+      writeBridgeState(statePath, state);
+      logDecision(
+        eventName,
+        shouldAnchorFromWakeup ? "worker_wakeup" : "worker_read",
+        "inject_bridge_anchor",
+      );
+      return {
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: BRIDGE_DIGEST_ANCHOR,
+            },
+          },
+        ],
+        terminationBehavior: "",
+      };
+    }
+
+    if (invocationNum === 0 && conv.pendingThreadDigest === true) {
+      state[conversationId] = { ...conv, pendingThreadDigest: false };
+      writeBridgeState(statePath, state);
+    }
+
+    logDecision(eventName, `inv=${invocationNum}`, "pass");
+    return {};
   }
 
   return {};
@@ -131,4 +279,11 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { handlePayload, isToolDenied };
+module.exports = {
+  BRIDGE_DIGEST_ANCHOR,
+  COORDINATOR_SESSION_PROMPT,
+  handlePayload,
+  isToolDenied,
+  isWorkerReadToolCall,
+  isWorkerWakeupInput,
+};
