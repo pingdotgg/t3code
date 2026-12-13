@@ -444,7 +444,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     Schema.Struct({ browserContextId: Schema.String }),
   );
 
-  const openPage = Effect.fnUntraced(function* (width: number, appearance: ThemeAppearance) {
+  const openPage = Effect.fnUntraced(function* (
+    width: number,
+    appearance: ThemeAppearance,
+    trackRequests = false,
+  ) {
     const { targetId } = yield* send(
       "Target.createTarget",
       { url: "about:blank", browserContextId },
@@ -469,13 +473,15 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     yield* send("Page.enable", {}, Ignored, sessionId);
     yield* send("Runtime.enable", {}, Ignored, sessionId);
     yield* send("Log.enable", {}, Ignored, sessionId);
-    // Counts requests only; buffering no bodies keeps a 25 MiB page out of memory twice.
-    yield* send(
-      "Network.enable",
-      { maxTotalBufferSize: 0, maxResourceBufferSize: 0 },
-      Ignored,
-      sessionId,
-    );
+    if (trackRequests) {
+      // Count requests without buffering a second copy of a page up to 25 MiB.
+      yield* send(
+        "Network.enable",
+        { maxTotalBufferSize: 0, maxResourceBufferSize: 0 },
+        Ignored,
+        sessionId,
+      );
+    }
     yield* send(
       "Emulation.setEmulatedMedia",
       { features: [{ name: "prefers-color-scheme", value: appearance }] },
@@ -562,7 +568,8 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         Ignored,
         sessionId,
       );
-      return events.requests === requests ? yield* height : undefined;
+      const measured = yield* height;
+      return events.requests === requests ? measured : undefined;
     });
 
     const screenshot = (height: number) =>
@@ -661,14 +668,14 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
 );
 
 /**
- * Resizing is exact for CSS layout and far cheaper than reloading. Pages may lay
- * out only at load, so each resized run ends on a width another lane loads fresh;
- * a mismatch, or a resize that makes the page fetch, reloads that run fresh.
+ * Each resized run ends on a width another lane loads fresh. A mismatch
+ * or a resize that makes the page fetch reloads the run's interior widths.
  */
 export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")(function* (input: {
   readonly executable: string;
   readonly noSandbox: boolean;
   readonly html: string;
+  readonly allowResize: boolean;
   readonly widths: ReadonlyArray<number>;
   readonly urlFragment: string;
 }) {
@@ -682,7 +689,7 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
   const body = pageBody(input.html);
   // Each run shrinks from a fresh load: some pages, such as Chart.js charts, never grow back.
   const run = (widths: ReadonlyArray<number>) =>
-    browser.openPage(widths[0]!, "dark").pipe(
+    browser.openPage(widths[0]!, "dark", widths.length > 1).pipe(
       Effect.flatMap((page) =>
         Effect.gen(function* () {
           const heights: Array<readonly [number, number]> = [
@@ -697,6 +704,13 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
         }).pipe(Effect.ensuring(page.close)),
       ),
     );
+  const loadFresh = (widths: ReadonlyArray<number>) =>
+    Effect.forEach(widths, (width) => run([width]), {
+      concurrency: MEASURE_CONCURRENCY,
+    }).pipe(Effect.map((results) => results.flat()));
+  if (!input.allowResize || input.widths.length <= MEASURE_CONCURRENCY) {
+    return yield* loadFresh(input.widths);
+  }
   const widths = input.widths.toSorted((left, right) => right - left);
   // Runs share their end widths; the last lane loads the narrowest width fresh.
   const step = Math.max(1, Math.ceil((widths.length - 1) / (MEASURE_CONCURRENCY - 1)));
@@ -704,7 +718,7 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
     widths.slice(index * step, index * step + step + 1),
   );
   const measured = yield* Effect.forEach([...runs, widths.slice(-1)], run, {
-    concurrency: "unbounded",
+    concurrency: MEASURE_CONCURRENCY,
   });
   const fresh = new Map(measured.map((heights) => heights[0]!));
   const heights = new Map(fresh);
@@ -717,9 +731,6 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
       reload.push(...runs[index]!.slice(1, -1));
     }
   }
-  const reloaded = yield* Effect.forEach(reload, (width) => run([width]), {
-    concurrency: MEASURE_CONCURRENCY,
-  });
-  for (const [width, height] of reloaded.flat()) heights.set(width, height);
-  return [...heights];
+  for (const [width, height] of yield* loadFresh(reload)) heights.set(width, height);
+  return input.widths.map((width) => [width, heights.get(width)!] as const);
 }, Effect.scoped);

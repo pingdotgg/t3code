@@ -495,6 +495,10 @@ const MIN_PREVIEW_WIDTH = 240;
 const MAX_PREVIEW_WIDTH = 1_600;
 const MAX_CONCURRENT_BROWSERS = 2;
 const MEASURE_TIMEOUT = "6 seconds";
+// Load-time breakpoints can change twice between matching endpoints. Look for common
+// layout reads before injecting our bootstrap, which also reads layout dimensions.
+const LAYOUT_READ =
+  /\b(?:innerWidth|matchMedia|visualViewport|clientWidth|offsetWidth|getBoundingClientRect)\b/;
 
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
   htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
@@ -543,7 +547,7 @@ const make = Effect.gen(function* () {
     );
 
   const measure = Effect.fn("HtmlRender.measure")(
-    function* (html: string) {
+    function* (html: string, source: string) {
       const executable = yield* previewBrowser.installed;
       if (Option.isNone(executable)) return undefined;
       const heights = yield* launching(executable.value, (noSandbox) =>
@@ -551,6 +555,7 @@ const make = Effect.gen(function* () {
           executable: executable.value,
           noSandbox,
           html,
+          allowResize: !LAYOUT_READ.test(source),
           widths: HTML_RENDER_MEASURE_WIDTHS,
           urlFragment: MEASURE_FRAGMENT,
         }).pipe(Effect.provideContext(services)),
@@ -666,7 +671,7 @@ const make = Effect.gen(function* () {
     return yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.uninterruptible,
-      Effect.andThen(measure(html)),
+      Effect.andThen(measure(html, source)),
       Effect.andThen((heights) => {
         const reference: HtmlRenderReference = {
           ...baseReference,
