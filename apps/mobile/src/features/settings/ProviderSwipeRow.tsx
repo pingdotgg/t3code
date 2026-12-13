@@ -24,6 +24,7 @@ export function ProviderSwipeRow({
   onEdit,
   onSwipeableClose,
   onSwipeableWillOpen,
+  swipeEnabled = true,
   children,
 }: {
   readonly environment: SettingsTarget;
@@ -33,6 +34,7 @@ export function ProviderSwipeRow({
   readonly onEdit?: () => void;
   readonly onSwipeableClose?: (methods: SwipeableMethods) => void;
   readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
+  readonly swipeEnabled?: boolean;
   readonly children: ReactNode;
 }) {
   const t = useUiTranslation();
@@ -148,7 +150,7 @@ export function ProviderSwipeRow({
   return (
     <ThreadSwipeable
       backgroundColor="transparent"
-      enabled={allowed && !pending}
+      enabled={swipeEnabled && allowed && !pending}
       fullSwipeAction="delete"
       fullSwipeWidth={width - 40}
       onDelete={() => (beforeMutation ? beforeMutation(remove) : remove())}

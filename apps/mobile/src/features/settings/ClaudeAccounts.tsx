@@ -76,14 +76,20 @@ export function ClaudeAccount({
   environment,
   provider,
   renderRow,
+  onExpandedChange,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
   readonly renderRow: ProviderRowRenderer;
+  readonly onExpandedChange?: (expanded: boolean) => void;
 }) {
   const t = useUiTranslation();
   const [editing, setEditing] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const updateExpanded = (next: boolean) => {
+    setExpanded(next);
+    onExpandedChange?.(next);
+  };
   const { run, pending, error } = useProviderInstanceMutation(environment);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
@@ -97,6 +103,16 @@ export function ClaudeAccount({
         : !provider.installed
           ? t("Not installed")
           : null;
+  const collapsedSubtitle = [name === "Claude" ? null : "Claude", status]
+    .filter(Boolean)
+    .join(" · ");
+  const expandedSubtitle = [
+    name === "Claude" ? null : "Claude",
+    status,
+    configDir || t("Default config folder"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const supportsDeletion =
     environment.serverConfig.environment.capabilities.providerInstanceDeletion === true;
   const removable =
@@ -149,11 +165,11 @@ export function ClaudeAccount({
           leading={<ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={22} />}
           label={name}
           labelNumberOfLines={2}
-          description={status ?? undefined}
+          description={collapsedSubtitle || undefined}
           descriptionNumberOfLines={2}
           disclosure="expand"
           expanded={expanded}
-          onPress={() => setExpanded(true)}
+          onPress={() => updateExpanded(true)}
         />
       ) : null}
       <View className={showDetails ? undefined : "hidden"}>
@@ -170,7 +186,7 @@ export function ClaudeAccount({
               {name}
             </Text>
             <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
-              {[status, configDir || t("Default config folder")].filter(Boolean).join(" · ")}
+              {expandedSubtitle}
             </Text>
           </View>
           {editing ? null : (
@@ -196,7 +212,7 @@ export function ClaudeAccount({
           <ControlPill
             label={t("Done")}
             disabled={editing || pending}
-            onPress={() => setExpanded(false)}
+            onPress={() => updateExpanded(false)}
           />
         </View>
         <ClaudeInstallationControls
@@ -219,7 +235,7 @@ export function ClaudeAccount({
       </View>
     </View>
   );
-  return renderRow(content, () => setExpanded(true));
+  return renderRow(content, () => updateExpanded(true));
 }
 
 export function AddClaudeAccount({

@@ -1,6 +1,7 @@
 import { Chart, Host, type ChartDataPoint } from "@expo/ui/swift-ui";
 import { frame } from "@expo/ui/swift-ui/modifiers";
 
+import type { UsageProviderKind } from "@t3tools/contracts";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
 import { buildChartDays, type UsageChartMetric } from "./usageChartData";
@@ -11,12 +12,19 @@ export interface UsageDailyChartProps {
   readonly daily: readonly DailyTotals[];
   readonly metric: UsageChartMetric;
   readonly height: number;
+  readonly providerOrder?: readonly UsageProviderKind[];
 }
 
-export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChartProps) {
+export function UsageDailyChart({
+  days,
+  daily,
+  metric,
+  height,
+  providerOrder,
+}: UsageDailyChartProps) {
   const colors = useProviderColors();
 
-  const data: ChartDataPoint[] = buildChartDays(days, daily, metric).flatMap((day) =>
+  const data: ChartDataPoint[] = buildChartDays(days, daily, metric, providerOrder).flatMap((day) =>
     day.values.map((entry) => ({
       x: day.day,
       y: entry.value,
@@ -25,7 +33,8 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
   );
 
   return (
-    <Host style={{ height, width: "100%" }}>
+    // SwiftUI would push the fixed-height chart down by any safe area the host overlaps (the header).
+    <Host ignoreSafeArea="all" style={{ height, width: "100%" }}>
       <Chart
         type="bar"
         data={data}

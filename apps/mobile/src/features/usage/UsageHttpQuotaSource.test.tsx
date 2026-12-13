@@ -177,3 +177,23 @@ it("keeps last known windows and the sign-in notice when the account needs auth"
   expect(text).toContain("60% left");
   await rendered.unmount();
 });
+
+it("shows used percent and fills the bar by used amount when showUsed is enabled", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const rendered = await render(
+    <UsageHttpQuotaSource
+      source={source(
+        account({
+          windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 40 }],
+        }),
+      )}
+      now={now}
+      showUsed
+    />,
+  );
+
+  expect(rendered.container.textContent).toContain("40% used");
+  const fill = rendered.container.querySelector(".overflow-hidden [style]");
+  expect(fill?.getAttribute("style")).toContain("width: 40%");
+  await rendered.unmount();
+});

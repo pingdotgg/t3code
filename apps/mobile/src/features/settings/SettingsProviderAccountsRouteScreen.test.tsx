@@ -32,7 +32,32 @@ const { mutate, confirm, alert, Children, harness } = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
-  View: Children,
+  Platform: { OS: "ios" },
+  ActivityIndicator: () => null,
+  Linking: { openURL: vi.fn() },
+  View: ({
+    children,
+    accessibilityActions,
+    onAccessibilityAction,
+  }: {
+    children?: ReactNode;
+    accessibilityActions?: ReadonlyArray<{ name: string; label: string }>;
+    onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
+  }) =>
+    accessibilityActions?.length ? (
+      <>
+        {children}
+        {accessibilityActions.map((action) => (
+          <button
+            key={action.name}
+            aria-label={action.label}
+            onClick={() => onAccessibilityAction?.({ nativeEvent: { actionName: action.name } })}
+          />
+        ))}
+      </>
+    ) : (
+      children
+    ),
   ScrollView: Children,
   useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
   Switch: () => null,
@@ -67,6 +92,30 @@ vi.mock("react-native", () => ({
       readOnly
     />
   ),
+}));
+vi.mock("expo-haptics", () => ({
+  impactAsync: vi.fn(),
+  ImpactFeedbackStyle: { Medium: "medium" },
+}));
+vi.mock("react-native-gesture-handler", () => {
+  const builder = () => {
+    const gesture: object = new Proxy(
+      {},
+      {
+        get: () => () => gesture,
+      },
+    );
+    return gesture;
+  };
+  return {
+    Gesture: { Pan: builder },
+    GestureDetector: ({ children }: { children?: ReactNode }) => children,
+  };
+});
+vi.mock("react-native-reanimated", () => ({
+  default: { View: Children },
+  useAnimatedStyle: () => ({}),
+  useSharedValue: (initial: number) => ({ value: initial, get: () => initial, set: () => {} }),
 }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: unknown) => (atom === "providers" ? harness.providers : true),
@@ -133,7 +182,6 @@ vi.mock("../../components/ui/ListRow", () => ({
     </button>
   ),
 }));
-vi.mock("../../components/ui/ListToggleRow", () => ({ ListToggleRow: () => null }));
 vi.mock("../../components/ui/ListActionRow", () => ({
   ListActionRow: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button onClick={onPress}>{label}</button>
@@ -169,6 +217,7 @@ vi.mock("../../lib/useUiTranslation", () => ({
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
+    updateSettings: { permissionAtom: () => null },
     mutateProviderInstance: { permissionAtom: () => null },
     refreshProviders: { permissionAtom: () => null },
     validateProviderEndpoint: { permissionAtom: () => null },
@@ -278,8 +327,6 @@ vi.mock("../home/thread-swipe-actions", () => ({
     </div>
   ),
 }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
 
 import { SettingsProviderAccountsRouteScreen } from "./SettingsProviderAccountsRouteScreen";
 
@@ -545,6 +592,71 @@ it("guards the real provider page navigation, filter and segment until the draft
     press("Disable: API");
     expect(confirm).toHaveBeenCalledOnce();
     expect(alert).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("orders providers by providerInstanceOrder and persists reorder moves", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  mutate.mockReset().mockResolvedValue({ _tag: "Success", value: DEFAULT_SERVER_SETTINGS });
+  const firstId = ProviderInstanceId.make("first");
+  const secondId = ProviderInstanceId.make("second");
+  const byokInstance = {
+    driver: ProviderDriverKind.make("codex"),
+    config: { connectionMode: "byok", customModels: ["one"] },
+    environment: [
+      { name: "T3_CODEX_BASE_URL", value: "https://example.com", sensitive: false },
+      { name: "T3_CODEX_API_KEY", value: "key", sensitive: true },
+    ],
+  };
+  const environment = {
+    environmentId: EnvironmentId.make("local"),
+    label: "Local",
+    serverConfig: {
+      managedPolicy: undefined,
+      environment: { capabilities: { codexByok: true } },
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstanceOrder: [secondId, firstId],
+        providerInstances: {
+          [firstId]: { ...byokInstance, displayName: "First API" },
+          [secondId]: { ...byokInstance, displayName: "Second API" },
+        },
+      },
+    },
+  };
+  harness.targets = [environment];
+  harness.providers = new Map([
+    [
+      environment.environmentId,
+      [
+        { instanceId: firstId, driver: "codex", displayName: "First API", enabled: true },
+        { instanceId: secondId, driver: "codex", displayName: "Second API", enabled: true },
+      ],
+    ],
+  ]);
+  harness.menu = [];
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<SettingsProviderAccountsRouteScreen />));
+    const labels = [...container.querySelectorAll("button")]
+      .map((b) => b.textContent)
+      .filter((text) => text === "First API" || text === "Second API");
+    expect(labels).toEqual(["Second API", "First API"]);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Move First API up"]')!.click();
+    });
+    expect(mutate).toHaveBeenCalledWith({
+      environmentId: environment.environmentId,
+      input: { patch: { providerInstanceOrder: [firstId, secondId] } },
+    });
+    const reorderedLabels = [...container.querySelectorAll("button")]
+      .map((b) => b.textContent)
+      .filter((text) => text === "First API" || text === "Second API");
+    expect(reorderedLabels).toEqual(["First API", "Second API"]);
   } finally {
     act(() => root.unmount());
   }
