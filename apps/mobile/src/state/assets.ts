@@ -8,6 +8,8 @@ import {
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
   makeRevisionedAssetUrlFamily,
+  retainShownAssetUrl,
+  type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useMessages } from "gt-react-native";
@@ -22,12 +24,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
-import {
-  type AssetUrlState,
-  deriveAssetUrlState,
-  retainShownAssetUrl,
-  type ShownAssetUrl,
-} from "./asset-url-state";
+import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentProjectCloneListAtom } from "./projectClones";
 import { environmentSession, usePreparedConnection } from "./session";
@@ -72,7 +69,12 @@ export function useImageAssetUrlState(
   const state = useDerivedAssetUrlState(environmentId, resource, revision, false);
   const key = JSON.stringify([environmentId, resource]);
   const [shown, setShown] = useState<ShownAssetUrl | null>(null);
-  const next = retainShownAssetUrl(shown, key, state);
+  const next = retainShownAssetUrl(
+    shown,
+    key,
+    state,
+    state._tag === "Failure" && state.reason !== "disconnected",
+  );
   if (next !== shown) setShown(next);
   return state._tag === "Success" ? state : (next?.state ?? state);
 }

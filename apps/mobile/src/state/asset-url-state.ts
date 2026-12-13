@@ -45,30 +45,3 @@ export function deriveAssetUrlState(input: {
         : { _tag: "Loading" };
   }
 }
-
-export interface ShownAssetUrl {
-  readonly key: string;
-  readonly state: Extract<AssetUrlState, { readonly _tag: "Success" }>;
-}
-
-/**
- * The URL an image keeps showing. A dropped connection clears the route and fails the query, and
- * neither says anything about the file, so only an answer from the host replaces or removes it.
- */
-export function retainShownAssetUrl(
-  shown: ShownAssetUrl | null,
-  key: string,
-  state: AssetUrlState,
-): ShownAssetUrl | null {
-  const kept = shown?.key === key ? shown : null;
-  if (state._tag === "Success") {
-    return kept !== null &&
-      kept.state.url === state.url &&
-      kept.state.expiresAt === state.expiresAt &&
-      kept.state.fileRevision === state.fileRevision &&
-      kept.state.imageDimensions === state.imageDimensions
-      ? kept
-      : { key, state };
-  }
-  return state._tag === "Failure" && state.reason !== "disconnected" ? null : kept;
-}
