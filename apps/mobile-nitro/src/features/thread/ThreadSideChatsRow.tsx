@@ -1,3 +1,4 @@
+import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -11,11 +12,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmDeleteThread } from "../home/threadListActions.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-
-export function sideChatRequest(chat: EnvironmentThreadShell) {
-  if (chat.hasPendingApprovals || chat.pendingSubagentRequest === "approval") return "approval";
-  return chat.hasPendingUserInput || chat.pendingSubagentRequest ? "input" : null;
-}
 
 /**
  * apps/mobile's ThreadSideChatsRow: the parent thread's side chats. Each opens as a normal thread
@@ -61,7 +57,7 @@ export function ThreadSideChatsRow(props: {
           }}
         >
           {sideChats.map((sideChat) => {
-            const needs = sideChatRequest(sideChat);
+            const needs = resolveThreadRequest(sideChat);
             return (
               <ContextMenu
                 key={sideChat.id}

@@ -93,6 +93,7 @@ describe("composer list indentation", () => {
   it.each([
     ["- a\n- b\n  - c\n- d", "- a\n  - b\n    - c\n- d"],
     ["1. a\n2. b\n3. c\n4. d", "1. a\n   1. b\n   2. c\n2. d"],
+    ["1. a\n2. b\n   1. x\n   2. y\n3. c", "1. a\n   1. b\n      1. x\n      2. y\n   2. c"],
   ])("nests the selected lines of %j and undoes it with Shift+Tab", (value, expected) => {
     const start = value.indexOf("b");
     const end = value.indexOf("c") + 1;
