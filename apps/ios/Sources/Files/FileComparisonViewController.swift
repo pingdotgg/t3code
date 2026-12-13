@@ -184,7 +184,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
     private let columns = DiffColumns()
     fileprivate var tableView: UITableView { columns.table }
     private let action = UIButton(configuration: .plain())
-    private lazy var codeFont = currentFont()
+    private lazy var fonts = GitLineCell.Fonts(traitCollection.preferredContentSizeCategory)
 
     init(path: String, folder: String, checkout: String, server: String, draft: String, writes: FileWriteOptions, mode: Mode) {
         self.path = path
@@ -286,18 +286,15 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         tableView.register(GitLineCell.self, forCellReuseIdentifier: "line")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "label")
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateFont() }
-        NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingSizes.didChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingPreferences.wrappingChanged, object: nil)
+        for name in GitLineCell.styleChanges {
+            NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: name, object: nil)
+        }
         if task == nil { display() }
         else { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
     }
 
-    private func currentFont() -> UIFont {
-        ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory, base: 13, style: .footnote)
-    }
-
     @objc private func updateFont() {
-        codeFont = currentFont()
+        fonts = GitLineCell.Fonts(traitCollection.preferredContentSizeCategory)
         columns.reloadStyle()
     }
 
@@ -525,7 +522,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
             }
             let position = number + offset + 1
             cell.display(.init(kind: kind, text: text[...], oldPosition: position, newPosition: position),
-                         fonts: (codeFont, codeFont.withSize(codeFont.pointSize * 11 / 13)), columns: columns)
+                         fonts: fonts, columns: columns)
             if side != nil && selected == side { cell.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.16) }
             cell.selectionStyle = .none
             if cell.needsHighlight {

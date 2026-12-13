@@ -127,10 +127,10 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private var reviewTask: Task<Void, Never>?
     private var files: [GitPatch] = [] {
         willSet { columns.search?.invalidateFoundResults() }
-        didSet { columns.usesReadingWindow = files.reduce(0) { $0 + $1.lines.count } > 256 }
+        didSet { columns.usesReadingWindow = !files.isEmpty }
     }
     private var revision = 0
-    private lazy var fonts = lineFonts()
+    private lazy var fonts = GitLineCell.Fonts(traitCollection.preferredContentSizeCategory)
     private var selectionPrompt: String?
     private var selectingLines: Bool { selectionPrompt != nil }
     private var rangeStart: IndexPath?
@@ -181,7 +181,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         setContentScrollView(tableView)
         tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
-        tableView.estimatedRowHeight = ceil(fonts.code.lineHeight) + 4
+        tableView.estimatedRowHeight = fonts.estimatedHeight
         tableView.sectionHeaderTopPadding = 0
         tableView.estimatedSectionHeaderHeight = 44
         tableView.register(GitFileHeader.self, forHeaderFooterViewReuseIdentifier: "file")
@@ -189,10 +189,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: GitDiffViewController, _) in
             self.updateFonts()
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(updateFonts),
-                                               name: ReadingSizes.didChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(updateFonts),
-                                               name: ReadingPreferences.wrappingChanged, object: nil)
+        for name in GitLineCell.styleChanges {
+            NotificationCenter.default.addObserver(self, selector: #selector(updateFonts), name: name, object: nil)
+        }
         if liveSource != nil {
             tableView.refreshControl = UIRefreshControl()
             tableView.refreshControl?.addTarget(self, action: #selector(fetch), for: .valueChanged)
@@ -296,17 +295,12 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         loadPatch(automatic: true)
     }
 
-    private func lineFonts() -> (code: UIFont, gutter: UIFont) {
-        let code = ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory, base: 13, style: .footnote)
-        return (code, code.withSize(code.pointSize * 11 / 13))
-    }
-
     @objc private func updateFonts() {
-        let next = lineFonts()
-        guard next.code != fonts.code || columns.wraps != ReadingPreferences().wrapsCode else { return }
+        let next = GitLineCell.Fonts(traitCollection.preferredContentSizeCategory)
+        guard next != fonts || columns.wraps != ReadingPreferences().wrapsCode else { return }
         highlights?.cancel()
         fonts = next
-        tableView.estimatedRowHeight = ceil(fonts.code.lineHeight) + 4
+        tableView.estimatedRowHeight = fonts.estimatedHeight
         columns.reloadStyle()
     }
 
@@ -1085,8 +1079,8 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
 final class DiffColumns: CodeColumns {
     var usesReadingWindow = false
 
-    // UIKit can create a cell for every row when a client requests the accessibility
-    // tree. A single generated patch can contain over 80,000 lines.
+    // UIKit exposes pinned file actions twice on small patches and can create
+    // all 80,000 cells of a large one. Keep the system's empty and error views.
     override var accessibilityElements: [Any]? {
         get {
             guard usesReadingWindow else { return super.accessibilityElements }
@@ -1295,9 +1289,27 @@ final class DiffColumns: CodeColumns {
 }
 
 final class GitLineCell: UITableViewCell {
+    static let styleChanges = [ReadingSizes.didChange, ReadingPreferences.wrappingChanged,
+                               UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification]
+
+    struct Fonts: Equatable {
+        let code: UIFont
+        let gutter: UIFont
+        let minimumHeight: CGFloat
+        var estimatedHeight: CGFloat { max(minimumHeight, ceil(code.lineHeight) + 4) }
+
+        @MainActor init(_ category: UIContentSizeCategory) {
+            let sizes = ReadingSizes.forTimeline
+            code = sizes.codeFont(for: category, base: 13, style: .footnote)
+            gutter = code.withSize(code.pointSize * 11 / 13)
+            minimumHeight = sizes.minimumCodeLineHeight(for: category)
+        }
+    }
+
     private let gutter = UILabel()
     private let code = UILabel()
     private let clip = UIView()
+    private lazy var minimumHeight = contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
     private lazy var fit = code.trailingAnchor.constraint(equalTo: clip.trailingAnchor)
     private weak var columns: DiffColumns?
     private var revision = 0
@@ -1371,9 +1383,11 @@ final class GitLineCell: UITableViewCell {
         return (source, source.prefix { $0 == " " }.count, clipped)
     }
 
-    func display(_ line: GitPatch.Line, fonts: (code: UIFont, gutter: UIFont), columns: DiffColumns) {
+    func display(_ line: GitPatch.Line, fonts: Fonts, columns: DiffColumns) {
         self.columns = columns
         fit.isActive = columns.wraps
+        minimumHeight.constant = fonts.minimumHeight
+        minimumHeight.isActive = fonts.minimumHeight > 0
         alignCode()
         revision &+= 1
         let color: UIColor
