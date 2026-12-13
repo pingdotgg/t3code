@@ -39,6 +39,14 @@ function wordDirection(word: string): TextDirection | undefined {
   return RTL_LETTER.test(letter) ? "rtl" : "ltr";
 }
 
+// A parenthetical is an aside, so `حساب العمل (Pro Plus Team)` follows the words outside it.
+const PARENTHETICAL = /\([^()]*\)/g;
+
+function wordMajority(text: string): TextDirection | undefined {
+  const vote = (words: string) => majority(words.split(WORD_SEPARATOR).map(wordDirection));
+  return vote(text.replace(PARENTHETICAL, " ")) ?? vote(text);
+}
+
 /**
  * `dir="auto"` misreads Arabic prose that opens with an English term.
  * Each sentence follows its main language by word count, and the text follows most of its
@@ -47,12 +55,7 @@ function wordDirection(word: string): TextDirection | undefined {
  */
 export function textDirection(text: string): TextDirection | undefined {
   if (!RTL_LETTER.test(text)) return LETTER.test(text) ? "ltr" : undefined;
-  return majority(
-    text
-      .split(SENTENCE_END)
-      .map((sentence) => majority(sentence.split(WORD_SEPARATOR).map(wordDirection))),
-    () => majority(text.split(WORD_SEPARATOR).map(wordDirection)),
-  );
+  return majority(text.split(SENTENCE_END).map(wordMajority), () => wordMajority(text));
 }
 
 const MARKDOWN_CODE_OR_URL =
