@@ -57,6 +57,12 @@ describe("theme files", () => {
     expect(themeIdFromName("\u30c6\u3099\u30de")).toBe(themeIdFromName("\u30c7\u30de"));
   });
 
+  it("keeps names that differ only outside Latin script apart", () => {
+    expect(themeIdFromName("قمر (Pro)")).not.toBe(themeIdFromName("شمس (Pro)"));
+    expect(themeIdFromName("Tokyo 夜")).not.toBe(themeIdFromName("Tokyo 朝"));
+    expect(themeIdFromName("Café Noir")).toBe("caf-noir");
+  });
+
   it("derives readable, distinctive vivid palettes from exact seeds", () => {
     const seeds: ReadonlyArray<["light" | "dark", string, string]> = [
       ["light", "#f4f9f2", "#1d8a4e"],

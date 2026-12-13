@@ -1326,15 +1326,17 @@ export function themeIdFromName(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
-  if (normalized || !label) return normalized || "custom-theme";
+  if (!label) return "custom-theme";
+  if (normalized && !/(?![\p{Script=Latin}0-9])[\p{L}\p{N}]/u.test(label)) return normalized;
 
-  // Names without ASCII letters or digits still need independent, stable ids.
+  // The slug drops non-Latin scripts, so those names hash to stay apart. The slug stays last for numbered copies.
   let hash = 2_166_136_261;
   for (let index = 0; index < label.length; index += 1) {
     hash ^= label.charCodeAt(index);
     hash = Math.imul(hash, 16_777_619);
   }
-  return `theme-${(hash >>> 0).toString(36)}`;
+  const hashed = `theme-${(hash >>> 0).toString(36)}`;
+  return normalized ? `${hashed}-${normalized}`.slice(0, 48).replace(/-+$/, "") : hashed;
 }
 
 export class ThemeLibraryStorageError extends Schema.TaggedError<ThemeLibraryStorageError>()(
