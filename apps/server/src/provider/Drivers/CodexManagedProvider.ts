@@ -38,10 +38,7 @@ import {
   type ProviderDriverCreateInput,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
-import {
-  codexContinuationIdentity,
-  CodexShadowHomeSqliteConflictError,
-} from "./CodexHomeLayout.ts";
+import { codexContinuationIdentity, CodexShadowHomeError } from "./CodexHomeLayout.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { HttpClient } from "effect/http";
 const DRIVER = ProviderDriverKind.make("codex");
@@ -54,7 +51,7 @@ const manualMaintenance = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER,
   packageName: null,
 });
-const isSqliteConflict = Schema.is(CodexShadowHomeSqliteConflictError);
+const isShadowHomeError = Schema.is(CodexShadowHomeError);
 
 export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(function* (
   input: ProviderDriverCreateInput<CodexSettings>,
@@ -293,7 +290,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             ...(Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
               ? { usageLimits }
               : {}),
-            ...(error._tag === "ProviderSetupError" && isSqliteConflict(error.cause)
+            ...(error._tag === "ProviderSetupError" && isShadowHomeError(error.cause)
               ? { status: "error" as const, modelsIncomplete: false, message: error.cause.message }
               : {
                   message:
@@ -352,19 +349,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
     models,
     resolveRuntime: runtime.resolve,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderDriverError({
-          driver: DRIVER,
-          instanceId,
-          detail: isSqliteConflict(cause.cause)
-            ? cause.cause.message
-            : "Failed to build Codex orchestration adapter.",
-          cause,
-        }),
-    ),
-  );
+  });
   const nativeGeneration = yield* makeCodexTextGeneration(
     config,
     undefined,

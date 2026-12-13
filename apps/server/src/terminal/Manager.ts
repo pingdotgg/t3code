@@ -85,7 +85,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveManagedCodexHomeLayout } from "../provider/CodexManagedHome.ts";
 import {
-  inspectCodexShadowHome,
+  materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
@@ -2091,27 +2091,44 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isSome(config)) {
       vendorCli = config.value.setupMode !== "managed";
-      const environmentHome =
-        vendorCli && config.value.shadowHomePath.trim() && !config.value.homePath.trim()
-          ? (yield* mergeProviderInstanceEnvironment(
-              instance.environment,
-              yield* HostProcess.Environment,
-            )).CODEX_HOME
-          : undefined;
+      let settings = config.value;
+      if (vendorCli && settings.shadowHomePath.trim() && !settings.homePath.trim()) {
+        // Terminals do not resolve secrets. Never link an account to the default home by mistake.
+        const windows = yield* HostProcess.isWindows;
+        if (
+          instance.environment?.some(
+            ({ name, value }) =>
+              (windows ? name.toUpperCase() : name) === "CODEX_HOME" && typeof value !== "string",
+          )
+        ) {
+          return yield* new TerminalProviderEnvironmentError({
+            providerInstanceId,
+            detail:
+              "Set the shared Codex home path in provider settings. Terminals cannot read CODEX_HOME from a secret.",
+            cause: undefined,
+          });
+        }
+        const { CODEX_HOME } = yield* mergeProviderInstanceEnvironment(
+          instance.environment,
+          yield* HostProcess.Environment,
+        );
+        if (CODEX_HOME?.trim()) settings = { ...settings, homePath: CODEX_HOME };
+      }
       const layout = yield* (
         vendorCli
-          ? resolveCodexHomeLayout(
-              environmentHome?.trim()
-                ? { ...config.value, homePath: environmentHome }
-                : config.value,
-            )
-          : resolveManagedCodexHomeLayout(input.stateDir, providerInstanceId, config.value)
+          ? resolveCodexHomeLayout(settings)
+          : resolveManagedCodexHomeLayout(input.stateDir, providerInstanceId, settings)
       ).pipe(
-        Effect.tap(inspectCodexShadowHome),
+        Effect.tap(materializeCodexShadowHome),
         Effect.provideService(Path.Path, input.path),
         Effect.provideService(FileSystem.FileSystem, input.fileSystem),
         Effect.mapError(
-          (cause) => new TerminalProviderEnvironmentError({ providerInstanceId, cause }),
+          (cause) =>
+            new TerminalProviderEnvironmentError({
+              providerInstanceId,
+              cause,
+              detail: cause.message,
+            }),
         ),
       );
       if (layout.effectiveHomePath)

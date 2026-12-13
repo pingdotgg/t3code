@@ -101,6 +101,8 @@ export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, la
   return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
 }
 
+type ShadowHomes = { readonly sharedHomePath: string; readonly effectiveHomePath: string };
+
 const CodexShadowHomeContext = {
   sharedHomePath: Schema.String,
   effectiveHomePath: Schema.String,
@@ -136,8 +138,12 @@ export class CodexShadowHomePathConflictError extends Schema.TaggedError<CodexSh
   CodexShadowHomeContext,
 ) {
   override get message(): string {
-    return `Codex shadow home path '${this.effectiveHomePath}' must be different from the shared home path '${this.sharedHomePath}'.`;
+    return `Codex shadow home path '${this.effectiveHomePath}' must be separate from and cannot contain the shared home path '${this.sharedHomePath}'.`;
   }
+}
+
+function shadowHomeRecovery({ sharedHomePath, effectiveHomePath }: ShadowHomes): string {
+  return `Stop T3 Code and Codex. Back up the shared home '${sharedHomePath}' and the shadow home '${effectiveHomePath}'. Keep each database with its WAL, SHM and journal. To start fresh, rename only the shadow folder to an unused name and restart T3 Code.`;
 }
 
 export class CodexShadowHomeEntryConflictError extends Schema.TaggedError<CodexShadowHomeEntryConflictError>()(
@@ -150,21 +156,21 @@ export class CodexShadowHomeEntryConflictError extends Schema.TaggedError<CodexS
   },
 ) {
   override get message(): string {
-    return `Cannot create Codex shadow home entry '${this.entryName}' because '${this.linkPath}' already exists and is not a symlink.`;
+    return `Cannot create Codex shadow home entry '${this.entryName}' because '${this.linkPath}' already exists and is not a symlink. ${shadowHomeRecovery(this)}`;
   }
 }
 
 export class CodexShadowHomeSqliteConflictError extends Schema.TaggedError<CodexShadowHomeSqliteConflictError>()(
   "CodexShadowHomeSqliteConflictError",
-  { ...CodexShadowHomeContext, entryName: Schema.String },
+  { ...CodexShadowHomeContext, entryName: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
-    return `Codex cannot safely open '${this.entryName}' in the shadow home '${this.effectiveHomePath}'. Stop T3 Code and Codex. Back up both homes, including '${this.sharedHomePath}'. Keep each database with its WAL, SHM and journal for recovery. To start fresh, rename only the shadow folder and restart T3 Code. T3 left the SQLite files unchanged.`;
+    return `Codex cannot safely open '${this.entryName}' in the shadow home. T3 left the SQLite files unchanged. ${shadowHomeRecovery(this)}`;
   }
 }
 
-export class CodexShadowHomePrivateEntrySymlinkError extends Schema.TaggedError<CodexShadowHomePrivateEntrySymlinkError>()(
-  "CodexShadowHomePrivateEntrySymlinkError",
+export class CodexShadowHomePrivateEntryConflictError extends Schema.TaggedError<CodexShadowHomePrivateEntryConflictError>()(
+  "CodexShadowHomePrivateEntryConflictError",
   {
     ...CodexShadowHomeContext,
     entryName: Schema.String,
@@ -172,7 +178,7 @@ export class CodexShadowHomePrivateEntrySymlinkError extends Schema.TaggedError<
   },
 ) {
   override get message(): string {
-    return `Codex shadow home private entry '${this.entryName}' at '${this.path}' must be a real file, not a symlink.`;
+    return `Codex shadow home private entry '${this.entryName}' at '${this.path}' must be a private file. ${shadowHomeRecovery(this)}`;
   }
 }
 
@@ -181,7 +187,7 @@ export const CodexShadowHomeError = Schema.Union([
   CodexShadowHomePathConflictError,
   CodexShadowHomeEntryConflictError,
   CodexShadowHomeSqliteConflictError,
-  CodexShadowHomePrivateEntrySymlinkError,
+  CodexShadowHomePrivateEntryConflictError,
 ]);
 export type CodexShadowHomeError = typeof CodexShadowHomeError.Type;
 
@@ -238,81 +244,65 @@ const readLinkState = Effect.fn("CodexHomeLayout.readLinkState")(function* (inpu
   );
 });
 
-export const inspectCodexShadowHome = Effect.fn("CodexHomeLayout.inspectCodexShadowHome")(
-  function* (layout: CodexHomeLayout) {
-    const { sharedHomePath, effectiveHomePath } = layout;
-    if (layout.mode !== "authOverlay" || !effectiveHomePath) return [];
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const windows = yield* HostProcess.isWindows;
-    const homes = { sharedHomePath, effectiveHomePath };
-    // A provider terminal can precede setup, and SQLite can remove sidecars at any time.
-    const inspect = <A>(
-      operation: "readDirectory" | "lstat" | "realPath" | "readLink",
-      filePath: string,
-      read: Effect.Effect<A, PlatformError.PlatformError>,
-    ) =>
+function isSingleFile(info: FileSystem.File.Info): boolean {
+  return info.type === "File" && Option.getOrElse(info.nlink, () => 1n) === 1n;
+}
+
+const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function* (
+  homes: ShadowHomes,
+  entries: ReadonlyArray<string>,
+  sharedDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const windows = yield* HostProcess.isWindows;
+  const databases = new Map<string, boolean>();
+  const sidecars = [];
+  for (const entryName of entries) {
+    const database = SQLITE_ENTRY.exec(entryName)?.[1];
+    if (!database) continue;
+    const conflict = (cause?: PlatformError.PlatformError) =>
+      new CodexShadowHomeSqliteConflictError({ ...homes, entryName, cause });
+    // SQLite can remove a sidecar between any two reads.
+    const inspect = <A>(read: Effect.Effect<A, PlatformError.PlatformError>) =>
       read.pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-        Effect.mapError(
-          (cause) =>
-            new CodexShadowHomeFileSystemError({ ...homes, operation, path: filePath, cause }),
-        ),
+        Effect.mapError(conflict),
       );
-    const entries = yield* inspect(
-      "readDirectory",
-      effectiveHomePath,
-      fileSystem.readDirectory(effectiveHomePath),
-    );
-    if (!entries) return [];
-
-    // POSIX SQLite resolves an existing database link before opening its sidecars. Windows
-    // derives them from the supplied path, so even a lone legacy database link is unsafe.
-    let sharedDirectory: string | undefined;
-    const databases = new Map<string, boolean>();
-    const sidecars = [];
-    for (const entryName of entries) {
-      const database = SQLITE_ENTRY.exec(entryName)?.[1];
-      if (!database) continue;
-      const entryPath = path.join(effectiveHomePath, entryName);
-      const info = yield* inspect("lstat", entryPath, fileSystem.lstat(entryPath));
-      if (!info) continue;
-      const linked = info.type === "SymbolicLink";
-      if ((linked && windows) || Option.getOrElse(info.nlink, () => 1n) > 1n) {
-        return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
+    const entryPath = path.join(homes.effectiveHomePath, entryName);
+    let info = yield* inspect(fs.lstat(entryPath));
+    if (!info) continue;
+    const linked = info.type === "SymbolicLink";
+    if (linked) {
+      // POSIX SQLite resolves the database link before opening its logs. Windows uses
+      // the supplied path, so even a lone legacy database link can split the WAL.
+      if (windows) return yield* conflict();
+      let target = yield* inspect(fs.realPath(entryPath));
+      if (!target && entryName !== database) {
+        // A checkpoint can leave a dangling sidecar link. Check where it would reappear.
+        const link = yield* inspect(fs.readLink(entryPath));
+        if (!link) continue;
+        const destination = path.resolve(homes.effectiveHomePath, link);
+        const parent = yield* inspect(fs.realPath(path.dirname(destination)));
+        if (parent) target = path.join(parent, path.basename(destination));
       }
-      if (linked) {
-        sharedDirectory ??= yield* inspect(
-          "realPath",
-          sharedHomePath,
-          fileSystem.realPath(sharedHomePath),
-        );
-        let target = yield* inspect("realPath", entryPath, fileSystem.realPath(entryPath));
-        if (target === undefined && database !== entryName) {
-          // A checkpoint can remove the WAL while its link remains. Verify where it would reappear.
-          const link = yield* inspect("readLink", entryPath, fileSystem.readLink(entryPath));
-          if (link === undefined) continue;
-          const destination = path.resolve(effectiveHomePath, link);
-          const parent = path.dirname(destination);
-          const directory = yield* inspect("realPath", parent, fileSystem.realPath(parent));
-          if (directory) target = path.join(directory, path.basename(destination));
-        }
-        if (!sharedDirectory || target !== path.join(sharedDirectory, entryName)) {
-          return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
-        }
-      }
-      const key = windows ? database.toLowerCase() : database;
-      if (entryName === database) databases.set(key, linked);
-      else sidecars.push({ entryName, key, linked });
+      if (target !== path.join(sharedDirectory, entryName)) return yield* conflict();
+      info = yield* inspect(fs.lstat(target));
+      if (!info && entryName === database) return yield* conflict();
     }
-    for (const { entryName, key, linked } of sidecars) {
-      if (databases.get(key) !== linked) {
-        return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
-      }
+    if (info && !isSingleFile(info)) {
+      return yield* conflict();
     }
-    return entries;
-  },
-);
+    const key = windows ? database.toLowerCase() : database;
+    if (entryName === database) databases.set(key, linked);
+    else sidecars.push({ entryName, key, linked });
+  }
+  for (const { entryName, key, linked } of sidecars) {
+    if (databases.get(key) !== linked) {
+      return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
+    }
+  }
+});
 
 const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
@@ -358,6 +348,12 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   });
 
   const createLink = input.fileSystem.symlink(target, link).pipe(
+    // A terminal and a provider check can initialize the same account concurrently.
+    Effect.catchReason("PlatformError", "AlreadyExists", (_reason, error) =>
+      input.fileSystem
+        .readLink(link)
+        .pipe(Effect.flatMap((current) => (current === target ? Effect.void : Effect.fail(error)))),
+    ),
     Effect.catchTags({
       PlatformError: (cause) =>
         new CodexShadowHomeFileSystemError({
@@ -446,31 +442,6 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   }
 });
 
-const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsPrivate")(
-  function* (input: {
-    readonly fileSystem: FileSystem.FileSystem;
-    readonly sharedHomePath: string;
-    readonly effectiveHomePath: string;
-  }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
-    const path = yield* Path.Path;
-    const entryName = "auth.json";
-    const authPath = path.join(input.effectiveHomePath, entryName);
-    const state = yield* readLinkState({
-      ...input,
-      entryName,
-      linkPath: authPath,
-    });
-    if (state._tag === "Symlink") {
-      return yield* new CodexShadowHomePrivateEntrySymlinkError({
-        sharedHomePath: input.sharedHomePath,
-        effectiveHomePath: input.effectiveHomePath,
-        entryName,
-        path: authPath,
-      });
-    }
-  },
-);
-
 export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
   layout: CodexHomeLayout,
 ) {
@@ -487,19 +458,23 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  const makeDirectory = (directoryPath: string) =>
-    fileSystem.makeDirectory(directoryPath, { recursive: true }).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          new CodexShadowHomeFileSystemError({
-            sharedHomePath: layout.sharedHomePath,
-            effectiveHomePath,
-            operation: "makeDirectory",
-            path: directoryPath,
-            cause,
-          }),
-      }),
+  const homes = { sharedHomePath: layout.sharedHomePath, effectiveHomePath };
+  const inspect = <A>(
+    operation: "makeDirectory" | "readDirectory" | "realPath" | "lstat",
+    filePath: string,
+    read: Effect.Effect<A, PlatformError.PlatformError>,
+  ) =>
+    read.pipe(
+      Effect.mapError(
+        (cause) =>
+          new CodexShadowHomeFileSystemError({ ...homes, operation, path: filePath, cause }),
+      ),
     );
+  const makeDirectory = (dir: string) =>
+    inspect("makeDirectory", dir, fileSystem.makeDirectory(dir, { recursive: true }));
+  const readDirectory = (dir: string) =>
+    inspect("readDirectory", dir, fileSystem.readDirectory(dir));
+  const realPath = (dir: string) => inspect("realPath", dir, fileSystem.realPath(dir));
 
   yield* Effect.all(
     [
@@ -512,23 +487,37 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { concurrency: "unbounded" },
   );
 
-  const sharedEntries = fileSystem.readDirectory(layout.sharedHomePath).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: layout.sharedHomePath,
-          effectiveHomePath,
-          operation: "readDirectory",
-          path: layout.sharedHomePath,
-          cause,
-        }),
-    }),
-  );
-
-  const [sharedEntryNames, shadowEntryNames] = yield* Effect.all(
-    [sharedEntries, inspectCodexShadowHome(layout)],
+  const [sharedEntryNames, shadowEntryNames, sharedDirectory, shadowDirectory] = yield* Effect.all(
+    [
+      readDirectory(layout.sharedHomePath),
+      readDirectory(effectiveHomePath),
+      realPath(layout.sharedHomePath),
+      realPath(effectiveHomePath),
+    ],
     { concurrency: "unbounded" },
   );
+  // Renaming a shadow home during recovery must leave the shared home in place.
+  const relative = path.relative(shadowDirectory, sharedDirectory);
+  if (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)) {
+    return yield* new CodexShadowHomePathConflictError(homes);
+  }
+  yield* checkSqliteFiles(homes, shadowEntryNames, sharedDirectory);
+  const authPath = path.join(effectiveHomePath, "auth.json");
+  const auth = yield* inspect(
+    "lstat",
+    authPath,
+    fileSystem
+      .lstat(authPath)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined)),
+  );
+  if (auth && !isSingleFile(auth)) {
+    return yield* new CodexShadowHomePrivateEntryConflictError({
+      ...homes,
+      entryName: "auth.json",
+      path: authPath,
+    });
+  }
+
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
     if (
@@ -544,37 +533,16 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     shadowEntryNames,
     (entryName) =>
       entryName !== "auth.json" && isPrivateEntryName(entryName)
-        ? removePrivateSymlink({
-            fileSystem,
-            sharedHomePath: layout.sharedHomePath,
-            effectiveHomePath,
-            entryName,
-          })
+        ? removePrivateSymlink({ fileSystem, ...homes, entryName })
         : Effect.void,
     { discard: true },
   );
 
   yield* Effect.forEach(
     entries,
-    (entryName) => {
-      if (isPrivateEntryName(entryName)) {
-        return Effect.void;
-      }
-      return ensureSymlink({
-        fileSystem,
-        sharedHomePath: layout.sharedHomePath,
-        effectiveHomePath,
-        entryName,
-      });
-    },
+    (entryName) => ensureSymlink({ fileSystem, ...homes, entryName }),
     { discard: true },
   );
-
-  yield* ensureShadowAuthIsPrivate({
-    fileSystem,
-    sharedHomePath: layout.sharedHomePath,
-    effectiveHomePath,
-  });
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {

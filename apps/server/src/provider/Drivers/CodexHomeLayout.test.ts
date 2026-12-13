@@ -212,6 +212,31 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    it.effect("preserves a rollback journal when the shadow database is missing", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* makeTempDir("t3code-codex-shared-");
+        const shadowHomePath = yield* makeTempDir("t3code-codex-shadow-");
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath, shadowHomePath }),
+        );
+        const name = "state_5.sqlite";
+        using db = new NodeSqlite.DatabaseSync(path.join(homePath, name));
+        db.exec(
+          "PRAGMA journal_mode=DELETE; CREATE TABLE turns (id INTEGER); BEGIN; INSERT INTO turns VALUES (1)",
+        );
+        const journal = yield* fs.readFile(path.join(homePath, name + "-journal"));
+        const orphan = path.join(shadowHomePath, name + "-journal");
+        yield* fs.writeFile(orphan, journal);
+
+        const error = yield* materializeCodexShadowHome(layout).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(CodexShadowHomeSqliteConflictError);
+        expect(yield* fs.exists(path.join(shadowHomePath, name))).toBe(false);
+        expect(yield* fs.readFile(orphan)).toEqual(journal);
+      }),
+    );
+
     it.effect.skipIf(!symlinksSupported)(
       "accepts Codex-created shadow-local runtime directories",
       () =>
@@ -276,7 +301,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           effectiveHomePath: sharedHome,
         });
         expect(error.message).toBe(
-          `Codex shadow home path '${sharedHome}' must be different from the shared home path '${sharedHome}'.`,
+          `Codex shadow home path '${sharedHome}' must be separate from and cannot contain the shared home path '${sharedHome}'.`,
         );
       }),
     );
@@ -309,7 +334,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             linkPath: path.join(shadowHome, "config.toml"),
             targetPath: path.join(sharedHome, "config.toml"),
           });
-          expect(error.message).toBe(
+          expect(error.message).toContain(
             `Cannot create Codex shadow home entry 'config.toml' because '${path.join(shadowHome, "config.toml")}' already exists and is not a symlink.`,
           );
         }),

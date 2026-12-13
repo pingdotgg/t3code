@@ -284,16 +284,6 @@ export const CodexDriver: ProviderDriver<
         ),
         compatibility: installation.compatibility,
       },
-    ).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build Codex orchestration adapter.",
-            cause,
-          }),
-      ),
     );
 
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
