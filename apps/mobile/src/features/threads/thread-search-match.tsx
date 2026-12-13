@@ -1,4 +1,5 @@
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 
 import { useGT } from "gt-react-native";
@@ -47,6 +48,7 @@ export function ThreadSearchMatchExcerpt(props: {
           ? gt("You:", { $context: "label before a search snippet the user wrote" })
           : gt("Agent:", { $context: "label before a search snippet the agent wrote" })}{" "}
       </Text>
+      {textDirectionIsolate(props.match.snippet)}
       {parts.map((part) => (
         <Text
           className={cn(
@@ -67,6 +69,7 @@ export function ThreadSearchMatchExcerpt(props: {
           {part.text}
         </Text>
       ))}
+      {POP_DIRECTIONAL_ISOLATE}
     </Text>
   );
 }
