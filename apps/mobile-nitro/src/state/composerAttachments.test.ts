@@ -2,7 +2,6 @@ import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import { expect, it, vi } from "vite-plus/test";
 
 const { registry, phaseAtom, configAtom, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
@@ -170,13 +169,12 @@ it("keeps a new chat queued when its upload hits a temporary server error", asyn
     ]);
 
   uploadCacheFile.mockResolvedValueOnce(503);
-  const unavailable = await send();
-  expect(unavailable._tag === "Failed" && shouldRetryThreadOutboxDelivery(unavailable.error)).toBe(
-    true,
-  );
+  expect(await send()).toMatchObject({ _tag: "Failed", temporary: true });
 
   uploadCacheFile.mockResolvedValueOnce(413);
-  const tooLarge = await send();
-  expect(tooLarge._tag === "Failed" && shouldRetryThreadOutboxDelivery(tooLarge.error)).toBe(false);
-  expect(tooLarge._tag === "Failed" && tooLarge.message).toContain("RpcClientError.log' (413)");
+  expect(await send()).toMatchObject({ _tag: "Failed", temporary: false });
+
+  // A missing cached file fails the same way on every attempt, whatever its name says.
+  uploadCacheFile.mockRejectedValueOnce(new Error("file not found"));
+  expect(await send()).toMatchObject({ _tag: "Failed", temporary: false });
 });
