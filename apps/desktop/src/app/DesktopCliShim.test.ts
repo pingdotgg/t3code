@@ -4,9 +4,15 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
-import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
+import { type CliShimTarget, install, renderCliShim } from "./DesktopCliShim.ts";
+import * as DesktopConfig from "./DesktopConfig.ts";
+import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -15,8 +21,8 @@ afterEach(() => {
   }
 });
 
-const tempRoot = () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-shim-"));
+const tempRoot = (parent = NodeOS.tmpdir()) => {
+  const root = NodeFS.mkdtempSync(NodePath.join(parent, "t3-cli-shim-"));
   directories.push(root);
   return root;
 };
@@ -26,14 +32,23 @@ const writeExecutable = (path: string, content: string) => {
   NodeFS.writeFileSync(path, content, { mode: 0o755 });
 };
 
-const writeShim = (root: string, target: CliShimTarget, t3Home = `${root}/home`) => {
+const writeShim = (root: string, target: CliShimTarget) => {
   const shim = NodePath.join(root, "bin", "t3");
-  writeExecutable(shim, renderCliShim({ target, shimPath: shim, t3Home }));
+  writeExecutable(
+    shim,
+    renderCliShim({ target, shimPath: shim, t3Home: NodePath.join(root, "home") }),
+  );
   return shim;
 };
 
-const run = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
+const run = (
+  shim: string,
+  args: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv = {},
+  cwd?: string,
+) =>
   NodeChildProcess.spawnSync(shim, args, {
+    cwd,
     encoding: "utf8",
     env: { PATH: process.env.PATH, ...env },
   });
@@ -41,10 +56,10 @@ const run = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv =
 const REPORTER =
   '#!/bin/sh\necho "node=$ELECTRON_RUN_AS_NODE cli=$T3CODE_CLI_PATH home=$T3CODE_HOME appimage=$APPIMAGE"\nprintf "%s\\n" "$@"\nexit 3\n';
 
-const fakeAppImage = (canMount = true, app = REPORTER) => {
+const fakeAppImage = (canMount = true, app = REPORTER, executableName = "t3code") => {
   const root = tempRoot();
   const image = NodePath.join(root, "image");
-  writeExecutable(NodePath.join(image, "t3code"), app);
+  writeExecutable(NodePath.join(image, executableName), app);
   const appImage = NodePath.join(root, "T3 Code.AppImage");
   writeExecutable(
     appImage,
@@ -63,7 +78,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
       "",
     ].join("\n"),
   );
-  const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
+  const shim = writeShim(root, { kind: "appimage", appImage, executableName });
   return { root, image, appImage, shim };
 };
 
@@ -89,32 +104,53 @@ describe("renderCliShim", () => {
     expect(closedStdin.status).toBe(3);
   });
 
-  it.each(["absolute", "relative"])(
-    "keeps fallback extraction in scratch with a %s path",
-    (kind) => {
-      const { root, appImage } = fakeAppImage(false);
-      const home = NodePath.join(root, "home");
-      const shim = writeShim(
-        root,
-        { kind: "appimage", appImage, executableName: "t3code" },
-        kind === "relative" ? "home" : home,
-      );
-      const callerTemp = NodePath.join(root, "caller-tmp");
-      const scratch = NodePath.join(home, "scratch", "tmp");
-      NodeFS.mkdirSync(callerTemp);
+  it.live.each(["absolute", "relative"])(
+    "keeps fallback extraction in the installed scratch directory with a %s home",
+    (kind) =>
+      Effect.gen(function* () {
+        const { root, appImage } = fakeAppImage(
+          false,
+          REPORTER,
+          NodePath.basename(process.execPath),
+        );
+        const home = NodePath.join(tempRoot(process.cwd()), "home");
+        const configuredHome = kind === "relative" ? NodePath.relative(process.cwd(), home) : home;
+        const environment = DesktopEnvironment.layer({
+          dirname: root,
+          homeDirectory: root,
+          platform: "linux",
+          processArch: "x64",
+          appVersion: "0.1.0",
+          appPath: root,
+          isPackaged: true,
+          resourcesPath: root,
+          runningUnderArm64Translation: false,
+        }).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              NodeServices.layer,
+              DesktopConfig.layerTest({ T3CODE_HOME: configuredHome, APPIMAGE: appImage }),
+            ),
+          ),
+        );
+        const installed = yield* install.pipe(Effect.provide(environment));
+        const shim = NodePath.join(home, "bin", "t3");
+        const callerTemp = NodePath.join(root, "caller-tmp");
+        const scratch = NodePath.join(home, "scratch", "tmp");
+        NodeFS.mkdirSync(callerTemp);
 
-      const result = NodeChildProcess.spawnSync(shim, ["--version"], {
-        cwd: root,
-        encoding: "utf8",
-        env: { PATH: process.env.PATH, TMPDIR: callerTemp },
-      });
+        const result = run(shim, ["--version"], { TMPDIR: callerTemp }, root);
 
-      expect(result.status).toBe(3);
-      expect(result.stdout).toContain(NodeFS.realpathSync(scratch) + NodePath.sep);
-      expect(result.stdout).toContain("squashfs-root/resources/app.asar/apps/server/dist/bin.mjs");
-      expect(NodeFS.readdirSync(callerTemp)).toEqual([]);
-      expect(NodeFS.readdirSync(scratch)).toEqual([]);
-    },
+        expect(result.status).toBe(3);
+        expect(result.stdout).toContain(`cli=${shim} home=${home} `);
+        expect(result.stdout).toContain(NodeFS.realpathSync(scratch) + NodePath.sep);
+        expect(result.stdout).toContain(
+          "squashfs-root/resources/app.asar/apps/server/dist/bin.mjs",
+        );
+        expect(NodeFS.readdirSync(callerTemp)).toEqual([]);
+        expect(NodeFS.readdirSync(scratch)).toEqual([]);
+        expect(Option.getOrNull(installed)).toBe(shim);
+      }),
   );
 
   it("runs fallback extraction when the scratch directory cannot be locked", () => {
