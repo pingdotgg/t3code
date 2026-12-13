@@ -1159,6 +1159,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt?: DateTime.Utc;
         recoveredRunId?: RunId | null;
         published?: boolean;
+        outputPublished?: boolean;
       }
     >();
 
@@ -2051,6 +2052,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       settled = false,
     ) {
       let { cursor, output } = snapshot;
+      let delta = "";
+      // The delta restarts the live tail when it does not continue what earlier reads delivered.
+      let replace = snapshot.cursor === 0;
       // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
       for (let page = 0; page < (settled ? 5 : 4); page++) {
         const { data } = yield* client.shell.output({
@@ -2060,6 +2064,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           limit: 65536,
         });
         output += data.output;
+        delta += data.output;
         const start = Math.max(0, output.length - 262144);
         output = output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
         const previous = cursor;
@@ -2068,18 +2073,63 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (settled && data.size - data.cursor > 262144) {
           cursor = data.size - 262144;
           output = "";
+          delta = "";
+          replace = true;
         }
       }
-      return { cursor, output };
+      return { cursor, output, delta, replace };
     }, Effect.timeout(INVENTORY_TIMEOUT));
+
+    type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
+
+    const shellItem = (id: string, shell: TrackedShell) =>
+      shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined
+        ? {
+            threadId: shell.state.providerThread.appThreadId ?? input.threadId,
+            itemId: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId: id }),
+          }
+        : {
+            threadId: shell.turn.input.threadId,
+            itemId: idAllocator.derive.turnItemFromProviderItem({
+              driver,
+              nativeItemId: `${shell.turn.scope}${shell.toolId}`,
+            }),
+          };
+
+    // New output goes to the live tail, never to a row: a row per read stored the whole tail each time.
+    // `live` is false for the read that settles a shell, whose final row carries the output.
+    const commitShellOutput = (
+      id: string,
+      shell: TrackedShell,
+      next: {
+        readonly cursor: number;
+        readonly output: string;
+        readonly delta: string;
+        readonly replace: boolean;
+      },
+      live = true,
+    ) => {
+      if (next.cursor <= shell.cursor) return Effect.void;
+      shell.cursor = next.cursor;
+      shell.output = next.output;
+      if (!live || next.delta.length === 0) return Effect.void;
+      return emit({
+        type: "command_output.delta",
+        driver,
+        ...shellItem(id, shell),
+        chunk: next.delta,
+        ...(next.replace ? { replace: true } : {}),
+      });
+    };
 
     const readShellOutput = Effect.fn("OpenCode2Adapter.readShellOutput")(function* (
       id: string,
       settled = false,
+      live = !settled,
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return;
-      const output = yield* fetchShellOutput(
+      const next = yield* fetchShellOutput(
         id,
         {
           directory: shell.state.directory,
@@ -2088,8 +2138,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         },
         settled,
       );
-      Object.assign(shell, output);
+      yield* commitShellOutput(id, shell, next, live);
     });
+
+    // The wire flags a row's output as fetchable by this same test, and views without the live
+    // stream read output only from a flagged row. So a running shell stores output on one row.
+    const needsOutputRow = (shell: TrackedShell) =>
+      shell.outputPublished !== true && shell.output.trim().length > 0;
 
     const emitShell = Effect.fnUntraced(function* (
       id: string,
@@ -2098,15 +2153,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return;
+      const storesOutput = status !== "running" || needsOutputRow(shell);
+      // Rows replace each other, so a later running row without output would unflag the stored one.
+      if (!storesOutput && shell.published === true) return;
+      const output = storesOutput ? shell.output : undefined;
+      if (storesOutput) shell.outputPublished = true;
       if (shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined) {
         const updatedAt = yield* DateTime.now;
+        const { threadId, itemId } = shellItem(id, shell);
         yield* emit({
           type: "turn_item.updated",
           driver,
           sessionScoped: true,
           turnItem: {
-            id: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId: id }),
-            threadId: shell.state.providerThread.appThreadId ?? input.threadId,
+            id: itemId,
+            threadId,
             runId: shell.recoveredRunId ?? null,
             nodeId: null,
             providerThreadId: shell.state.providerThread.id,
@@ -2121,7 +2182,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             updatedAt,
             type: "command_execution",
             input: shell.command,
-            output: shell.output,
+            ...(output === undefined ? {} : { output }),
             ...(exit === undefined ? {} : { exitCode: exit }),
           },
         });
@@ -2130,7 +2191,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       shell.turn.tools.set(shell.toolId, shell.tool);
       yield* emitTool(shell.state, shell.turn, shell.toolId, status, {
-        output: shell.output,
+        output,
         nativeTaskId: id,
         metadata: { shellID: id, exit },
       });
@@ -2141,7 +2202,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
       const shell = shells.get(id);
       if (shell === undefined || !shell.running) return;
-      yield* readShellOutput(id, true).pipe(Effect.ignore({ log: true }));
+      // The shell keeps running if the removal below fails, so this read still feeds the live tail.
+      yield* readShellOutput(id, true, true).pipe(Effect.ignore({ log: true }));
       shell.stopping = true;
       yield* client.shell
         .remove({
@@ -3912,6 +3974,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               if (part.type !== "tool") continue;
               turn.closingText = undefined;
+              // History records a background shell's launch as completed while the shell still runs,
+              // and no later read would put its row back to running.
+              if (
+                [...shells.values()].some(
+                  (shell) => shell.running && shell.turn === turn && shell.toolId === part.id,
+                )
+              ) {
+                continue;
+              }
               if (!turn.tools.has(part.id)) {
                 turn.tools.set(part.id, { name: part.name, input: {} });
                 turn.startedAt.set(part.id, yield* DateTime.now);
@@ -4255,8 +4326,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     shell.cursor !== snapshot.cursor
                   )
                     return;
-                  if (next.cursor <= shell.cursor) return;
-                  Object.assign(shell, next);
+                  yield* commitShellOutput(snapshot.id, shell, next);
                   yield* emitShell(snapshot.id, "running");
                 }),
               ),

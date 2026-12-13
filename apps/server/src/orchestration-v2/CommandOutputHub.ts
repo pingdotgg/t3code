@@ -14,6 +14,7 @@ import {
   TERMINAL_OUTPUT_TAIL_CHARS,
   terminalOutputResumeText,
 } from "@t3tools/shared/terminalOutput";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -40,6 +41,15 @@ const MAX_LIVE_COMMANDS = 64;
 /** Retain finished tails for settlements that omit output. */
 const MAX_FINISHED_COMMANDS = 16;
 const MAX_FINAL_SOURCE_CHARS = TERMINAL_OUTPUT_TAIL_CHARS * 4;
+/** Raw text a live command may gather past MAX_FINAL_SOURCE_CHARS before it is cut back, so appends stay cheap. */
+const RAW_TAIL_SLACK_CHARS = TERMINAL_OUTPUT_TAIL_CHARS;
+
+interface LiveTail {
+  /** What subscribers render. */
+  readonly screen: TerminalOutputScreenState;
+  /** Unformatted output for reads of the row; the screen keeps a quarter as much. */
+  readonly raw: string;
+}
 
 interface Subscriber {
   pendingAppend: string;
@@ -52,9 +62,16 @@ interface Subscriber {
 export type CommandOutputTarget = OrchestrationV2SubscribeCommandOutputInput;
 
 export interface CommandOutputHubShape {
-  readonly append: (input: CommandOutputTarget & { readonly chunk: string }) => Effect.Effect<void>;
+  /** `replace` drops the tail kept so far, for a provider that reads a command's output again from its start. */
+  readonly append: (
+    input: CommandOutputTarget & { readonly chunk: string; readonly replace?: boolean | undefined },
+  ) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
+  /** A running command's row need not store its output, so reads of the row take the raw live tail. */
+  readonly withLiveOutput: (
+    item: OrchestrationV2TurnItem,
+  ) => Effect.Effect<OrchestrationV2TurnItem>;
   readonly subscribe: (
     input: CommandOutputTarget,
   ) => Stream.Stream<OrchestrationV2CommandOutputFrame, OrchestrationV2CommandOutputError>;
@@ -91,6 +108,12 @@ function persistedCommandOutput(output: string | undefined): {
   };
 }
 
+function rawTail(raw: string): string {
+  if (raw.length <= MAX_FINAL_SOURCE_CHARS) return raw;
+  const start = raw.length - MAX_FINAL_SOURCE_CHARS;
+  return raw.slice(splitsSurrogatePair(raw, start) ? start + 1 : start);
+}
+
 function setBounded<V>(
   map: Map<string, V>,
   key: string,
@@ -109,15 +132,19 @@ function setBounded<V>(
 export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const tails = new Map<string, TerminalOutputScreenState>();
+  const tails = new Map<string, LiveTail>();
   const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
 
-  const wakeAll = (key: string, chunk: string) =>
+  const wakeAll = (key: string, chunk: string, replace: boolean) =>
     Effect.forEach(
       subscribers.get(key) ?? [],
       (subscriber) => {
-        if (!subscriber.needsReplace) {
+        if (replace) {
+          subscriber.needsReplace = true;
+          subscriber.overflowed = false;
+          subscriber.pendingAppend = "";
+        } else if (!subscriber.needsReplace) {
           subscriber.pendingAppend += chunk;
           if (subscriber.pendingAppend.length > COMMAND_OUTPUT_MAX_APPEND_CHARS) {
             subscriber.needsReplace = true;
@@ -130,14 +157,16 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
 
-  const append: CommandOutputHubShape["append"] = ({ chunk, ...target }) =>
+  const append: CommandOutputHubShape["append"] = ({ chunk, replace = false, ...target }) =>
     Effect.suspend(() => {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
-      const tail = appendTerminalOutputScreen(
-        tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN,
-        chunk,
-      );
+      const previous = replace ? undefined : tails.get(key);
+      const raw = (previous?.raw ?? "") + chunk;
+      const tail: LiveTail = {
+        screen: appendTerminalOutputScreen(previous?.screen ?? EMPTY_TERMINAL_OUTPUT_SCREEN, chunk),
+        raw: raw.length > MAX_FINAL_SOURCE_CHARS + RAW_TAIL_SLACK_CHARS ? rawTail(raw) : raw,
+      };
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
@@ -145,7 +174,7 @@ export const make = Effect.gen(function* () {
           subscriber.pendingAppend = "";
         }
       });
-      return wakeAll(key, chunk);
+      return wakeAll(key, chunk, replace);
     });
 
   const finish: CommandOutputHubShape["finish"] = (target) =>
@@ -154,7 +183,7 @@ export const make = Effect.gen(function* () {
       const tail = tails.get(key);
       if (tail === undefined) return;
       tails.delete(key);
-      setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+      setBounded(finished, key, tail.screen, MAX_FINISHED_COMMANDS);
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
@@ -255,7 +284,7 @@ export const make = Effect.gen(function* () {
           }
           lastFrameAt = yield* Clock.currentTimeMillis;
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
-          const tail = tails.get(key) ?? finished.get(key);
+          const tail = tails.get(key)?.screen ?? finished.get(key);
           if (settled !== undefined) {
             if (settled.output === undefined && tail !== undefined) {
               const formatted = formatTerminalOutput(tail);
@@ -309,7 +338,16 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  return CommandOutputHub.of({ append, finish, subscribe });
+  const withLiveOutput: CommandOutputHubShape["withLiveOutput"] = (item) =>
+    Effect.sync(() => {
+      if (item.type !== "command_execution" || !isOrchestrationV2WorkActive(item.status)) {
+        return item;
+      }
+      const tail = tails.get(commandKey({ threadId: item.threadId, itemId: item.id }));
+      return tail === undefined ? item : { ...item, output: rawTail(tail.raw) };
+    });
+
+  return CommandOutputHub.of({ append, finish, subscribe, withLiveOutput });
 });
 
 export const layer: Layer.Layer<

@@ -820,7 +820,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       );
       return { attached: Deferred.await(attached), terminal: Fiber.join(terminal) };
     });
-  it.effect.each([false, true, "thread", "failed", "burst", "unicode", "poll"] as const)(
+  it.effect.each([false, true, "thread", "failed", "burst", "unicode", "poll", "stream"] as const)(
     "tracks native background shells through launch, retained output, stop=%s",
     (stop) =>
       Effect.gen(function* () {
@@ -833,6 +833,16 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           id: "call-shell",
         };
         const gate = makeProviderReplayGate(["shell-exit"]);
+        const streamShellInfo = {
+          id: shellID,
+          command: "echo retained",
+          status: "running",
+          cwd: WORK,
+          shell: "/bin/sh",
+          file: "/remote/output",
+          metadata: { sessionID: SESSION },
+          time: { started: 1 },
+        };
         const { runtime, thread } = yield* resumed(
           [
             out("session.prompt", { sessionID: SESSION, text: "<any>" }),
@@ -864,7 +874,69 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
             ...(stop === "poll"
               ? [out("shell.output", "<any>"), reply("shell.output", "<hang>")]
               : []),
+            ...(stop === "stream"
+              ? [
+                  { type: "runtime_exit", status: "success" } as const,
+                  out("event.subscribe"),
+                  out("shell.list", "<any>"),
+                  reply("shell.list", { location: { directory: WORK }, data: [streamShellInfo] }),
+                  out("shell.get", { id: shellID }),
+                  reply("shell.get", { location: { directory: WORK }, data: streamShellInfo }),
+                  out("shell.output", { id: shellID, cursor: "9" }),
+                  reply("shell.output", {
+                    location: { directory: WORK },
+                    data: { output: "reconnected\n", cursor: 21, size: 21, truncated: false },
+                  }),
+                  out("session.active"),
+                  replyData("session.active", { [SESSION]: { type: "running" } }),
+                  out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
+                  reply("message.list", {
+                    data: [
+                      {
+                        id: "msg_assistant",
+                        time: { created: 2 },
+                        type: "assistant",
+                        agent: "build",
+                        model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+                        content: [
+                          {
+                            type: "tool",
+                            id: tool.id,
+                            name: "shell",
+                            executed: false,
+                            state: {
+                              status: "completed",
+                              input: { command: "echo retained", background: true },
+                              content: [{ type: "text", text: "Launched" }],
+                              metadata: { shellID },
+                            },
+                            time: { created: 2, ran: 2, completed: 2 },
+                          },
+                        ],
+                        finish: "stop",
+                      },
+                      {
+                        id: `msg_t3_turn_${SESSION}:attempt:opencode2-adapter`,
+                        time: { created: 1 },
+                        text: "hi",
+                        type: "user",
+                      },
+                    ],
+                    cursor: {},
+                  }),
+                  ...noOpenRequests,
+                ]
+              : []),
             event("session.execution.succeeded", { sessionID: SESSION }),
+            ...(stop === "stream"
+              ? [
+                  out("shell.output", { id: shellID, cursor: "21" }),
+                  reply("shell.output", {
+                    location: { directory: WORK },
+                    data: { output: "polled\n", cursor: 28, size: 28, truncated: false },
+                  }),
+                ]
+              : []),
             ...(stopped
               ? []
               : [
@@ -903,13 +975,21 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
                       }),
                     ],
                   )
-                : [
-                    out("shell.output", "<any>"),
-                    reply("shell.output", {
-                      location: { directory: WORK },
-                      data: { output: "", cursor: 9, size: 9, truncated: false },
-                    }),
-                  ]),
+                : stop === "stream"
+                  ? [
+                      out("shell.output", { id: shellID, cursor: "28" }),
+                      reply("shell.output", {
+                        location: { directory: WORK },
+                        data: { output: "done\n", cursor: 33, size: 33, truncated: false },
+                      }),
+                    ]
+                  : [
+                      out("shell.output", "<any>"),
+                      reply("shell.output", {
+                        location: { directory: WORK },
+                        data: { output: "", cursor: 9, size: 9, truncated: false },
+                      }),
+                    ]),
             ...(stopped
               ? [
                   out("shell.remove", { id: shellID, "location[directory]": WORK }),
@@ -918,10 +998,16 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
                 ]
               : []),
           ],
-          { replayGate: gate },
+          { ...(stop === "stream" ? { version: "2.2.1" as const } : {}), replayGate: gate },
         );
         const items: Array<import("@t3tools/contracts").OrchestrationV2TurnItem> = [];
+        const deltas: Array<
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "command_output.delta" }>
+        > = [];
         const shellStarted = yield* Deferred.make<void>();
+        let commandCountAtFirstOutput = 0;
+        let sawTurnTerminal = false;
+        let sawReconnected = false;
         const terminal = yield* runtime.events.pipe(
           Stream.tap((e) =>
             Effect.gen(function* () {
@@ -929,13 +1015,26 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
                 for (const task of e.providerThread.pendingBackgroundTasks ?? [])
                   assert.isUndefined(task.awaited);
               }
-              if (e.type !== "turn_item.updated") return;
-              items.push(e.turnItem);
-              if (e.turnItem.type === "command_execution" && e.turnItem.output === "retained\n")
-                yield* Deferred.succeed(shellStarted, undefined);
+              if (e.type === "turn.terminal") sawTurnTerminal = true;
+              if (e.type === "command_output.delta") {
+                deltas.push(e);
+                if (e.chunk === "reconnected\n") sawReconnected = true;
+              } else if (e.type === "turn_item.updated") {
+                items.push(e.turnItem);
+                if (
+                  e.turnItem.type === "command_execution" &&
+                  e.turnItem.output === "retained\n" &&
+                  commandCountAtFirstOutput === 0
+                ) {
+                  commandCountAtFirstOutput = items.filter(
+                    (i) => i.type === "command_execution",
+                  ).length;
+                  yield* Deferred.succeed(shellStarted, undefined);
+                }
+              }
             }),
           ),
-          Stream.filter((e) => e.type === "turn.terminal"),
+          Stream.filter(() => sawTurnTerminal && (stop !== "stream" || sawReconnected)),
           Stream.runHead,
           Effect.forkScoped,
         );
@@ -983,12 +1082,19 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           }),
           { matched: [] },
         );
+        const polledDeltas = yield* Queue.unbounded<string>();
         const settled = yield* runtime.events.pipe(
-          Stream.tap((e) =>
-            Effect.sync(() => {
-              if (e.type === "turn_item.updated") items.push(e.turnItem);
-            }),
-          ),
+          Stream.tap((e) => {
+            if (e.type === "turn_item.updated") {
+              items.push(e.turnItem);
+              return Effect.void;
+            }
+            if (e.type === "command_output.delta") {
+              deltas.push(e);
+              return Queue.offer(polledDeltas, e.chunk).pipe(Effect.asVoid);
+            }
+            return Effect.void;
+          }),
           Stream.filter(
             (e) =>
               e.type === "provider_thread.updated" &&
@@ -997,7 +1103,11 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           Stream.runHead,
           Effect.forkScoped,
         );
-        if (stop === "thread")
+        if (stop === "stream") {
+          yield* TestClock.adjust("2 seconds");
+          assert.equal(yield* Queue.take(polledDeltas), "polled\n");
+          gate.release("shell-exit");
+        } else if (stop === "thread")
           yield* runtime.interruptTurn({
             providerThread: thread,
             providerTurnId: yield* providerTurnId,
@@ -1015,7 +1125,32 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           }),
           { matched: [] },
         );
-        assert.deepInclude(items.filter((i) => i.type === "command_execution").at(-1), {
+        const commandItems = items.filter((i) => i.type === "command_execution");
+        const finalCommand = commandItems.at(-1);
+        // Polling and reconnect add no running rows; only settlement writes another.
+        assert.equal(commandItems.length, commandCountAtFirstOutput + 1);
+        // One running row stores output, so views without the live stream know to fetch it.
+        assert.lengthOf(
+          commandItems.filter((i) => i.status === "running" && i.output !== undefined),
+          1,
+        );
+        assert.deepEqual(
+          deltas.map((d) => ({
+            threadId: d.threadId,
+            itemId: d.itemId,
+            chunk: d.chunk,
+            replace: d.replace,
+          })),
+          (stop === "stream" ? ["retained\n", "reconnected\n", "polled\n"] : ["retained\n"]).map(
+            (chunk, index) => ({
+              threadId,
+              itemId: finalCommand?.id,
+              chunk,
+              replace: index === 0 ? true : undefined,
+            }),
+          ),
+        );
+        assert.deepInclude(finalCommand, {
           type: "command_execution",
           status: stopped ? "interrupted" : stop === "failed" ? "failed" : "completed",
           ...(stop === "failed" ? { exitCode: 7 } : {}),
@@ -1024,7 +1159,9 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
               ? "x".repeat(262127) + "FINAL DIAGNOSTIC\n"
               : stop === "unicode"
                 ? "a".repeat(262143)
-                : "retained\n",
+                : stop === "stream"
+                  ? "retained\nreconnected\npolled\ndone\n"
+                  : "retained\n",
         });
         assert.isFalse(items.some((i) => i.type === "subagent"));
       }),
@@ -1138,6 +1275,9 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         },
       );
       const items: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const deltas: Array<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "command_output.delta" }>
+      > = [];
       const shellEnded = yield* Deferred.make<void>();
       const rosterEnded = yield* Deferred.make<void>();
       yield* runtime.events.pipe(
@@ -1149,6 +1289,10 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
               event.providerThread.pendingBackgroundTasks?.length === 0
             )
               yield* Deferred.succeed(rosterEnded, undefined);
+            if (event.type === "command_output.delta") {
+              deltas.push(event);
+              return;
+            }
             if (event.type !== "turn_item.updated" || event.turnItem.type !== "command_execution")
               return;
             items.push(event);
@@ -1210,7 +1354,10 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         );
       }
       assert.equal(projected?.type, "turn_item.updated");
-      if (projected?.type === "turn_item.updated") {
+      if (
+        projected?.type === "turn_item.updated" &&
+        projected.turnItem.type === "command_execution"
+      ) {
         assert.isTrue(
           item.every(
             (event) =>
@@ -1224,8 +1371,28 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         assert.deepInclude(projected.turnItem, {
           type: "command_execution",
           input: info.command,
-          output: "retained",
         });
+        assert.equal(projected.turnItem.output, "retained");
+        if (discovery === "settled") {
+          assert.deepEqual(deltas, []);
+        } else {
+          assert.deepEqual(
+            deltas.map((d) => ({
+              threadId: d.threadId,
+              itemId: d.itemId,
+              chunk: d.chunk,
+              replace: d.replace,
+            })),
+            [
+              {
+                threadId: projected.turnItem.threadId,
+                itemId: projected.turnItem.id,
+                chunk: "retained",
+                replace: true,
+              },
+            ],
+          );
+        }
       }
     }),
   );

@@ -152,6 +152,7 @@ const writeCommandItem = (
         },
       ],
     });
+    return item;
   });
 
 const subscribeFrames = (threadId: ThreadId) =>
@@ -283,5 +284,55 @@ layer("CommandOutputHub", (it) => {
       });
       assert.equal(yield* Queue.take(frames), "ended");
     }),
+  );
+
+  it.effect("a replacing chunk restarts the tail for current and late subscribers", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "retained\n" });
+      const existing = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(existing)).text, "retained\n");
+      // The pending append must not reach the subscriber after the tail it extended is gone.
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "stale\n" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "retained\nmore\n", replace: true });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* takeFrame(existing), {
+        kind: "replace",
+        text: "retained\nmore\n",
+        truncated: false,
+        running: true,
+      });
+      const late = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
+    }),
+  );
+
+  it.effect(
+    "a read of a running command's row gets the raw live tail, past what the screen keeps",
+    () =>
+      Effect.gen(function* () {
+        const hub = yield* CommandOutputHub.CommandOutputHub;
+        const threadId = yield* seedThread;
+        const running = yield* writeCommandItem(threadId, { status: "running", output: "first\n" });
+        const log = "FIRST ERROR\n" + "building module\n".repeat(6400);
+        assert.isAbove(log.length, TERMINAL_OUTPUT_TAIL_CHARS);
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: log.slice(0, 4096) });
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: log.slice(4096) });
+        assert.deepInclude(yield* hub.withLiveOutput(running), { output: log });
+
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "x".repeat(400_000) });
+        const bounded = yield* hub.withLiveOutput(running);
+        assert.equal(
+          bounded.type === "command_execution" ? bounded.output?.length : undefined,
+          TERMINAL_OUTPUT_TAIL_CHARS * 4,
+        );
+
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "restarted\n", replace: true });
+        assert.deepInclude(yield* hub.withLiveOutput(running), { output: "restarted\n" });
+        const settled = { ...running, status: "completed" as const, output: "done\n" };
+        assert.equal(yield* hub.withLiveOutput(settled), settled);
+      }),
   );
 });

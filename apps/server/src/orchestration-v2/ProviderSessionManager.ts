@@ -3231,6 +3231,16 @@ export const layerWithOptions = (
         };
       };
 
+      // Output deltas skip the activity path, so printing work restarts its pin budget here. Clearing
+      // the pin alone leaves the idle timer be, and a flood of deltas costs one update per idle check.
+      const restartPinBudget = (entry: LiveSessionEntry) =>
+        Ref.update(sessions, (current) => {
+          const key = sessionKey(entry.runtime.providerSessionId);
+          const latest = current.get(key);
+          if (latest?.runtime !== entry.runtime || latest.pinnedSinceMs === null) return current;
+          return new Map(current).set(key, { ...latest, pinnedSinceMs: null });
+        });
+
       const startEventPump = (entry: LiveSessionEntry, sessionClosed: Deferred.Deferred<void>) => {
         let stoppedByProvider = false;
         let lastSessionStatus = entry.runtime.providerSession.status;
@@ -3242,7 +3252,9 @@ export const layerWithOptions = (
             if (shutdownSignal.received) return Effect.void;
             // Live output bypasses persistence and subscribers so floods cannot delay domain events.
             if (nativeEvent.type === "command_output.delta") {
-              return commandOutput.append(nativeEvent);
+              return restartPinBudget(entry).pipe(
+                Effect.andThen(commandOutput.append(nativeEvent)),
+              );
             }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {

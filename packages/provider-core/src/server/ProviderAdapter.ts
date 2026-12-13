@@ -195,6 +195,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    /** The chunk restarts the output: drop the tail kept so far (a shell read again from its start). */
+    replace: Schema.optional(Schema.Boolean),
   }),
   /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
   Schema.Struct({
