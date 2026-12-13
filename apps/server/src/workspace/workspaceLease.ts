@@ -60,13 +60,13 @@ export const withTerminalLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => terminalLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, effect));
 
-// A restore rewrites files under its directory, so it must exclude provider
-// startup in any overlapping workspace: symlink aliases, parents, and children.
+// Restoring files or switching branches must exclude provider startup in any
+// overlapping workspace: symlink aliases, parents, and children.
 // Kept apart from withWorkspaceLease because that lease is non-reentrant and
 // restores call Git work that leases the project root.
 interface Reservation {
   readonly cwd: string;
-  readonly kind: "restore" | "turn-start";
+  readonly kind: "rewrite" | "turn-start";
 }
 
 const reservations = new Set<Reservation>();
@@ -83,19 +83,23 @@ const contains = (path: Path.Path, parent: string, child: string) => {
 };
 
 const conflicts = (path: Path.Path, a: Reservation, b: Reservation) =>
-  (a.kind === "restore" || b.kind === "restore") &&
+  (a.kind === "rewrite" || b.kind === "rewrite") &&
   (contains(path, a.cwd, b.cwd) || contains(path, b.cwd, a.cwd));
 
+const tryReserve = (path: Path.Path, reservation: Reservation) => {
+  for (const held of reservations) {
+    if (conflicts(path, held, reservation)) return false;
+  }
+  reservations.add(reservation);
+  return true;
+};
+
 const reserve = (path: Path.Path, reservation: Reservation): Effect.Effect<void> =>
-  Effect.suspend(() => {
-    for (const held of reservations) {
-      if (conflicts(path, held, reservation)) {
-        return Deferred.await(reservationReleased).pipe(Effect.andThen(reserve(path, reservation)));
-      }
-    }
-    reservations.add(reservation);
-    return Effect.void;
-  });
+  Effect.suspend(() =>
+    tryReserve(path, reservation)
+      ? Effect.void
+      : Deferred.await(reservationReleased).pipe(Effect.andThen(reserve(path, reservation))),
+  );
 
 const release = (reservation: Reservation) =>
   Effect.sync(() => {
@@ -144,7 +148,17 @@ const withReservation =
     );
 
 /** Exclusive over every overlapping workspace while checkpoint files are restored. */
-export const withCheckpointRestoreReservation = withReservation("restore");
+export const withCheckpointRestoreReservation = withReservation("rewrite");
 
-/** Waits out overlapping restores; turn startups never wait on each other. */
+/** Waits out overlapping rewrites. Turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");
+
+// Checkout already holds a Git lease that a restore or startup may need.
+// Waiting on their reservation here would reverse the acquisition order.
+export const tryReserveCheckout = (path: Path.Path, canonicalRoot: string) => {
+  const reservation: Reservation = { cwd: canonicalRoot, kind: "rewrite" };
+  return Effect.acquireRelease(
+    Effect.sync(() => tryReserve(path, reservation)),
+    (acquired) => (acquired ? release(reservation) : Effect.void),
+  );
+};

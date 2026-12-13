@@ -19,6 +19,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
@@ -73,6 +74,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitManager from "./GitManager.ts";
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
@@ -4915,18 +4917,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           ),
         );
         const preparing = yield* Effect.forkChild(
-          workflows[0]!.preparePullRequestThread({ cwd: repoDir, reference: "91", mode: "local" }),
+          workflows[0]!.preparePullRequestThread(
+            { cwd: repoDir, reference: "91", mode: "local" },
+            Effect.void,
+          ),
         );
         yield* Deferred.await(gate.reached);
+        const checkIdle = Effect.sync(() => {
+          events.push("check-idle");
+        });
         const switching = yield* Effect.forkChild(
           operation === "switch"
-            ? workflows[1]!.switchRef({ cwd: nestedCwd, refName: "main" })
+            ? workflows[1]!.switchRef({ cwd: nestedCwd, refName: "main" }, checkIdle)
             : operation === "create-and-switch"
-              ? workflows[1]!.createRef({
-                  cwd: nestedCwd,
-                  refName: "second-client",
-                  switchRef: true,
-                })
+              ? workflows[1]!.createRef(
+                  {
+                    cwd: nestedCwd,
+                    refName: "second-client",
+                    switchRef: true,
+                  },
+                  checkIdle,
+                )
               : workflows[1]!.runStackedAction({
                   cwd: nestedCwd,
                   actionId: `second-client-${operation}`,
@@ -4941,7 +4952,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* Deferred.succeed(gate.release, undefined);
         const prepared = yield* Fiber.join(preparing);
         const switched = yield* Fiber.join(switching);
-        expect(events).toEqual([operation]);
+        expect(events).toEqual(
+          operation === "switch" || operation === "create-and-switch"
+            ? ["check-idle", operation]
+            : [operation],
+        );
         expect(prepared).toMatchObject({ branch: "feature/pr-safe", isOnPullRequestHead: true });
         expect((yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim()).toBe(mainCommit);
         const pullBranch = operation === "commit" ? "feature/pr-safe^" : "feature/pr-safe";
@@ -4958,6 +4973,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         if ("commit" in switched) {
           expect(switched.commit.status).toBe("created");
           expect((yield* runGit(repoDir, ["rev-parse", "HEAD^"])).stdout.trim()).toBe(pullHead);
+        }
+        if (operation === "switch") {
+          // A provider can own the nested folder before its running state reaches the shell.
+          const refused = yield* withTurnStartReservation(
+            fileSystem,
+            yield* Path.Path,
+            nestedCwd,
+            workflows[0]!.switchRef({ cwd: repoDir, refName: "feature/pr-safe" }, Effect.void),
+          ).pipe(Effect.flip);
+          expect(refused.detail).toContain("agent");
+          expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe("main");
         }
       }),
   );

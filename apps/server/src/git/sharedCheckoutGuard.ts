@@ -57,16 +57,25 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const projectService = yield* ProjectService.ProjectService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const unavailable = (cause: unknown) =>
+    new GitCommandError({
+      operation,
+      command: "git checkout",
+      cwd,
+      detail: "Could not check whether an agent is working in this checkout. Try again.",
+      cause,
+    });
   // `git checkout` from a subdirectory moves the whole checkout; records may hold either spelling.
-  const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
-  const checkoutPaths = [...new Set([cwd, ...(root === null ? [] : [root])])];
+  const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.mapError(unavailable));
+  if (root === null) return yield* unavailable("Repository root unavailable");
+  const checkoutPaths = [...new Set([cwd, root])];
   // A thread in a task folder records its project folder, which sits beside or above each checkout.
   const taskProjectPaths = yield* Effect.forEach(
     checkoutPaths,
     (checkoutPath) =>
       taskFolders.find(checkoutPath).pipe(
         Effect.map((taskFolder) => (taskFolder === null ? [] : [taskFolder.projectPath])),
-        Effect.orElseSucceed(() => []),
+        Effect.mapError(unavailable),
       ),
     { concurrency: "unbounded" },
   );
@@ -75,7 +84,7 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     checkoutPaths.some((checkoutPath) => samePath(folderPath, checkoutPath));
   const projects = yield* projectService.snapshot.pipe(
     Effect.map((snapshot) => snapshot.projects),
-    Effect.orElseSucceed(() => []),
+    Effect.mapError(unavailable),
   );
   const matchedProjectIds = yield* Effect.forEach(
     projects,
@@ -83,7 +92,6 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     Effect.fnUntraced(function* ({ id, workspaceRoot, trackedFolders = [] }) {
       const paths = [workspaceRoot, ...trackedFolders.map(({ path }) => path)];
       if (paths.some(matchesCheckout)) return [id];
-      if (root === null) return [];
       if (isStrictlyInside(root, workspaceRoot)) {
         // Snapshot trackedFolders sync asynchronously; check disk for freshly cloned child repos.
         const liveFolders = yield* projectFolders({ workspaceRoot, trackedFolders });
@@ -102,14 +110,13 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     { concurrency: "unbounded" },
   );
   const projectIds = new Set(matchedProjectIds.flat());
-  // Archiving does not stop a run, so archived threads can still be working. Each lookup fails
-  // open on its own, so one failure keeps what the others found.
+  // Archiving a thread does not stop its run.
   const snapshots = yield* Effect.forEach(
     [
       ...threadPaths.map((worktreePath) => threadManagement.getShellSnapshot({ worktreePath })),
       ...[...projectIds].map((projectId) => threadManagement.getShellSnapshot({ projectId })),
     ],
-    (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),
+    (snapshot) => snapshot.pipe(Effect.mapError(unavailable)),
     { concurrency: "unbounded" },
   );
   const busy = busyThreadsInCheckout({

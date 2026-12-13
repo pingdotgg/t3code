@@ -113,7 +113,7 @@ export interface GitRunStackedActionOptions {
   readonly actionId?: string;
   readonly progressReporter?: GitActionProgressReporter;
   /** Runs right before a feature branch is checked out, after its name is prepared. */
-  readonly beforeCheckout?: Effect.Effect<void, GitManagerServiceError>;
+  readonly beforeCheckout?: Effect.Effect<void, GitManagerServiceError, Scope.Scope>;
 }
 
 export interface GitLocalStatusOptions {
@@ -264,6 +264,7 @@ export class GitManager extends Context.Service<
     ) => Effect.Effect<GitResolvePullRequestResult, GitManagerServiceError>;
     readonly preparePullRequestThread: (
       input: GitPreparePullRequestThreadInput,
+      beforeCheckout?: Effect.Effect<void, GitCommandError, Scope.Scope>,
     ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
     readonly previewPush: (
       input: GitPreviewPushInput,
@@ -4191,7 +4192,7 @@ export const make = Effect.gen(function* () {
 
   const preparePullRequestThread: GitManager["Service"]["preparePullRequestThread"] = Effect.fn(
     "preparePullRequestThread",
-  )(function* (input) {
+  )(function* (input, beforeCheckout) {
     const maybeRunSetupScript = (worktreePath: string) => {
       if (!input.threadId) {
         return Effect.void;
@@ -4222,6 +4223,7 @@ export const make = Effect.gen(function* () {
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
 
       if (input.mode === "local") {
+        if (beforeCheckout) yield* beforeCheckout;
         yield* ensureNoTrackedChanges(input.cwd, pullRequest.number);
         yield* provider.checkoutChangeRequest({
           cwd: input.cwd,
@@ -4631,6 +4633,7 @@ export const make = Effect.gen(function* () {
           )),
       };
     }).pipe(
+      Effect.scoped,
       Effect.tap((result) =>
         gitCore
           .writeConfigValue({
@@ -4656,7 +4659,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     recordCheckout: (branch: string) => Effect.Effect<void>,
-    beforeCheckout: Effect.Effect<void, GitManagerServiceError>,
+    beforeCheckout: Effect.Effect<void, GitManagerServiceError, Scope.Scope>,
     selection: CommitSelection,
     commitMessage?: string,
     expectedBranch?: GitRunStackedActionInput["expectedBranch"],
@@ -4742,7 +4745,7 @@ export const make = Effect.gen(function* () {
       resolvedCommitMessage: suggestion.commitMessage,
       resolvedCommitSuggestion: suggestion,
     };
-  });
+  }, Effect.scoped);
 
   const writerSettings = Effect.fn("GitManager.writerSettings")(function* (input: {
     cwd: string;
