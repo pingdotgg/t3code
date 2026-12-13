@@ -25,7 +25,7 @@ export function ThreadDetailsSection({
       // A row can still render nothing (a fresh draft quiets Git actions), so an empty section
       // collapses, and a divider only follows a section that has content.
       className={cn(
-        "px-(--details-gutter) pt-2 pb-2.5 pointer-coarse:px-2 has-[>div:last-child:empty]:hidden",
+        "px-2 pt-2 pb-2.5 has-[>div:last-child:empty]:hidden",
         separated && "border-border/65 [section:not(:has(>div:last-child:empty))~&]:border-t",
       )}
     >

@@ -331,7 +331,6 @@ const RunContextSelector = memo(function RunContextSelector({
             : undefined
         }
         data-composer-context-control
-        data-thread-details-plain-row={isPanel || undefined}
       >
         {triggerContent}
       </span>
