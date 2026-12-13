@@ -89,7 +89,7 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsCon
 
 function setup() {
   state.workflow = null;
-  state.commandResult = undefined;
+  state.commandResult = { _tag: "Success" };
   state.commandCalls = 0;
   state.commandInputs = [];
 }

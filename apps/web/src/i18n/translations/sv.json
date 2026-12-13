@@ -22914,6 +22914,7 @@
     ["host"],
     " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
   ],
+  "32f0cde520fa2f89": "Öppna automatisering",
   "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
   "4e35f20768655e8d": "Miljösessionen har gått ut.",
   "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
@@ -23295,6 +23296,5 @@
   "a1cf50ddc345b7f3": "Sök arkiverade trådar",
   "7396d44bd1e6a2d7": "Rensa sökning",
   "17465962a6b31078": "Inga matchande arkiverade trådar",
-  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
-  "32f0cde520fa2f89": "Öppna automatisering"
+  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö."
 }

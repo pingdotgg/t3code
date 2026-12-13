@@ -24753,6 +24753,7 @@
     ["host"],
     " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
   ],
+  "32f0cde520fa2f89": "Otwórz automatyzację",
   "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
   "4e35f20768655e8d": "Sesja środowiska wygasła.",
   "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
@@ -25137,6 +25138,5 @@
   "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
   "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
-  "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska.",
-  "32f0cde520fa2f89": "Otwórz automatyzację"
+  "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska."
 }

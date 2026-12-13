@@ -372,12 +372,11 @@ export function QueuedRunsControl({
         }
       }}
       onDrop={(event) => {
+        if (!drag) return;
         event.preventDefault();
-        if (drag && drag.runId !== drag.beforeRunId)
-          void reorder({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: drag.runId, beforeRunId: drag.beforeRunId },
-          });
+        if (props.canOperateThread && drag.runId !== drag.beforeRunId) {
+          void move(drag.runId, drag.beforeRunId, false);
+        }
         setDrag(null);
       }}
     >
@@ -405,6 +404,11 @@ export function QueuedRunsControl({
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
+          const moves =
+            props.canOperateThread && item.serverIndex !== null && !isEditing
+              ? queuedRunMoves(queued, item.serverIndex, messages)
+              : [];
+          const canDrag = moves.length > 0 && busyRunId === null;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
@@ -444,10 +448,10 @@ export function QueuedRunsControl({
                   // Puts the grip's ink, not its padding, on the composer's text line.
                   className="-ms-2 sm:-ms-1.5"
                   aria-label={gt`Reorder queued message ${{ position: position + 1 }}`}
-                  disabled={item.runId === null || busyRunId !== null}
-                  draggable={item.runId !== null}
+                  disabled={!canDrag}
+                  draggable={canDrag}
                   onDragStart={(event) => {
-                    if (!item.runId) return;
+                    if (!canDrag || !item.runId) return;
                     event.dataTransfer.setData("text/plain", item.runId);
                     event.dataTransfer.effectAllowed = "move";
                     setShowAll(true);
@@ -458,17 +462,11 @@ export function QueuedRunsControl({
                     if (!item.runId || (event.key !== "ArrowUp" && event.key !== "ArrowDown"))
                       return;
                     event.preventDefault();
-                    const next = position + (event.key === "ArrowUp" ? -1 : 2);
-                    if (next < 0 || (position === items.length - 1 && event.key === "ArrowDown"))
-                      return;
-                    void reorder({
-                      environmentId: props.environmentId,
-                      input: {
-                        threadId: props.threadId,
-                        runId: item.runId,
-                        beforeRunId: items[next]?.runId ?? null,
-                      },
-                    });
+                    const down = event.key === "ArrowDown";
+                    const beforeRunId = moves[down ? 1 : 0]?.beforeRunId;
+                    if (beforeRunId !== undefined) {
+                      void move(item.runId, beforeRunId, down && lastCollapsedRow);
+                    }
                   }}
                 >
                   <GripVerticalIcon />
@@ -484,37 +482,32 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
-                {props.canOperateThread &&
-                item.serverIndex !== null &&
-                queued.length > 1 &&
-                !isEditing ? (
+                {moves.length > 0 ? (
                   <span className="flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
-                    {queuedRunMoves(queued, item.serverIndex, messages).map(
-                      ({ id, title, beforeRunId }) => (
-                        <SharedTooltipTrigger
-                          key={id}
-                          render={
-                            <Button
-                              size="icon-xs"
-                              variant="ghost-muted"
-                              aria-label={title}
-                              disabled={busyRunId !== null || beforeRunId === undefined}
-                              onClick={() => {
-                                if (item.runId === null || beforeRunId === undefined) return;
-                                void move(
-                                  item.runId,
-                                  beforeRunId,
-                                  id === "moveDown" && lastCollapsedRow,
-                                );
-                              }}
-                            />
-                          }
-                          label={title}
-                        >
-                          {id === "moveUp" ? <ChevronUpIcon /> : <ChevronDownIcon />}
-                        </SharedTooltipTrigger>
-                      ),
-                    )}
+                    {moves.map(({ id, title, beforeRunId }) => (
+                      <SharedTooltipTrigger
+                        key={id}
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            aria-label={title}
+                            disabled={busyRunId !== null || beforeRunId === undefined}
+                            onClick={() => {
+                              if (item.runId === null || beforeRunId === undefined) return;
+                              void move(
+                                item.runId,
+                                beforeRunId,
+                                id === "moveDown" && lastCollapsedRow,
+                              );
+                            }}
+                          />
+                        }
+                        label={title}
+                      >
+                        {id === "moveUp" ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                      </SharedTooltipTrigger>
+                    ))}
                   </span>
                 ) : null}
                 {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (

@@ -23082,6 +23082,7 @@
     ["host"],
     " não aceitou o login deste dispositivo. Tente novamente ou saia do T3 Connect e faça login novamente."
   ],
+  "32f0cde520fa2f89": "Abrir automação",
   "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
   "4e35f20768655e8d": "A sessão do ambiente expirou.",
   "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
@@ -23463,6 +23464,5 @@
   "a1cf50ddc345b7f3": "Pesquisar threads arquivadas",
   "7396d44bd1e6a2d7": "Limpar pesquisa",
   "17465962a6b31078": "Nenhuma thread arquivada correspondente",
-  "bf48d23c0e9359d6": "Tente outro título, projeto ou ambiente.",
-  "32f0cde520fa2f89": "Abrir automação"
+  "bf48d23c0e9359d6": "Tente outro título, projeto ou ambiente."
 }

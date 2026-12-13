@@ -22775,6 +22775,7 @@
     ["host"],
     " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
   ],
+  "32f0cde520fa2f89": "Open automation",
   "57b997ea239b01eb": "The environment did not receive credentials for this request.",
   "4e35f20768655e8d": "The environment session has expired.",
   "3db2fe8775c0c11c": "The environment session was revoked.",
@@ -23154,6 +23155,5 @@
   "a1cf50ddc345b7f3": "Search archived threads",
   "7396d44bd1e6a2d7": "Clear search",
   "17465962a6b31078": "No matching archived threads",
-  "bf48d23c0e9359d6": "Try another title, project, or environment.",
-  "32f0cde520fa2f89": "Open automation"
+  "bf48d23c0e9359d6": "Try another title, project, or environment."
 }
