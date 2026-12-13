@@ -125,12 +125,17 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         incomingChat = nil
         if shellReady, environment.permissions.contains("orchestration:read"),
            let thread = sidebar.displayedShell.threads.first(where: { $0.id == destination.id }),
-           !sidebar.visibleThreads([thread]).isEmpty, let project = project(thread.projectId),
-           !openChats.contains(where: { $0.threadID == thread.id }) {
-            incomingChat = makeChat(thread, in: project)
-            incomingChat?.prepareThread()
+           !sidebar.visibleThreads([thread]).isEmpty, let project = project(thread.projectId) {
+            incomingChat = prepareChat(thread, in: project)
         }
         if isViewLoaded { UIView.performWithoutAnimation { show(.primary) } }
+    }
+
+    func prepareChat(_ thread: ThreadSummary, in project: Project) -> ChatController? {
+        guard !openChats.contains(where: { $0.threadID == thread.id }) else { return nil }
+        let page = makeChat(thread, in: project)
+        page.prepareThread()
+        return page
     }
 
     func setInbox(_ inbox: MachinesViewController?) {
@@ -253,6 +258,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if !canShowInspector, waitingTools != nil {
             closeInspector(keepingBookmark: true)
             return
+        }
+        // The cover can lay out before the hinge callback. Rotating the
+        // inner screen keeps both dimensions wide enough for two columns.
+        if hasHinge, !canShowInspector, min(view.bounds.width, view.bounds.height) < 600,
+           let composer = chat?.composer, composer.hasFocus {
+            columns?.rememberPane(composer.viewIfLoaded)
         }
         columns?.display(trailingWidth: canShowInspector ? geometry?.inspector : nil)
         // A cold launch on the cover can finish syncing before the first wide layout.
@@ -445,8 +456,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if #available(iOS 27.1, *) {
             view.addInteraction(UIHingeInteraction { [weak self] _, update in
                 guard let self, let hinge = update.hinge else { return }
-                // A rotation can restore draft focus while the file is still open.
-                // Only a real close should carry that insertion point to the cover.
+                // Handle the close before UIKit can move keyboard focus.
                 if hinge.status == .closed, let composer = chat?.composer, composer.hasFocus {
                     columns?.rememberPane(composer.viewIfLoaded)
                 }
@@ -715,11 +725,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func project(_ id: String) -> Project? { snapshot.projects.first { $0.id == id } }
 
     @discardableResult
-    func open(_ thread: ThreadSummary, linked: Bool = false) -> ChatController? {
+    func open(_ thread: ThreadSummary, linked: Bool = false, prepared: ChatController? = nil) -> ChatController? {
         cancelOpening()
         guard let project = project(thread.projectId) else { reportFailure(WorkspaceError.unavailable); return nil }
+        let incoming = prepared ?? incomingChat
         let existing = openChats.first { $0.threadID == thread.id }
-            ?? (incomingChat?.threadID == thread.id ? incomingChat : nil)
+            ?? (incoming?.workspace === self && incoming?.threadID == thread.id ? incoming : nil)
         let directory = thread.worktreePath ?? project.workspaceRoot
         if let existing, existing.project.id == project.id, existing.cwd.utf8.elementsEqual(directory.utf8),
            existing.thread?.archivedAt == thread.archivedAt {

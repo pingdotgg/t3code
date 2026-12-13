@@ -22,10 +22,11 @@ import Foundation
     private var online = false
     private var tags: SidebarTags
     private var matches: [ThreadSummary] = []
-    private(set) var inbox = MachineInbox()
+    // An unbuilt list must not briefly replace the inbox with an empty machine.
+    private(set) var inbox: MachineInbox?
     var isRendering: Bool { render != nil }
     var loadingOlder: Bool { page != nil && !filter.archived }
-    private(set) var changingFilter = false
+    var changingFilter: Bool { inbox == nil && isRendering }
 
     init(workspace: WorkspaceController, identity: (name: String, suffix: String?), changed: @escaping () -> Void) {
         self.workspace = workspace
@@ -54,7 +55,7 @@ import Foundation
     }
 
     func thread(_ id: String) -> ThreadSummary? {
-        guard let workspace, inbox.entries.contains(where: { $0.id.thread == id }),
+        guard let workspace, let inbox, inbox.entries.contains(where: { $0.id.thread == id }),
               let thread = workspace.sidebar.displayedShell.threads.first(where: { $0.id == id })
                 ?? matches.first(where: { $0.id == id }), (thread.archivedAt != nil) == filter.archived else { return nil }
         return workspace.sidebar.visibleThreads([thread]).first
@@ -62,7 +63,7 @@ import Foundation
 
     // Select all can include thousands of matches. Scan each source once, with the live shell winning.
     func threads(_ ids: Set<String>) -> [ThreadSummary] {
-        guard let workspace, !changingFilter, ids.isSubset(of: inbox.entries.lazy.map(\.id.thread)) else { return [] }
+        guard let workspace, let inbox, ids.isSubset(of: inbox.entries.lazy.map(\.id.thread)) else { return [] }
         let shell = workspace.sidebar.displayedShell
         let projects = filter.projectIDs(in: shell.projects)
         var pending = ids
@@ -102,7 +103,7 @@ import Foundation
     }
 
     func loadPage() {
-        guard online, !paused, page == nil, filter.archived || inbox.olderMachine != nil,
+        guard online, !paused, page == nil, filter.archived || inbox?.olderMachine != nil,
               let data = workspace?.data else { return }
         pageFailed = false
         page = Task { [weak self, archived = filter.archived] in
@@ -149,16 +150,15 @@ import Foundation
         }
         if self.filter != filter || projectsChanged {
             self.filter = filter
-            changingFilter = true
             render?.cancel()
             render = nil
-            inbox = MachineInbox()
+            inbox = nil
         }
         if queryChanged || projectsChanged || revisionChanged || archiveChanged || connectionChanged || visibilityChanged || resumeSearch {
             resumeSearch = false
             searchRevision = shell.searchRevision
             searchProjects = projects
-            if visibilityChanged { inbox = MachineInbox() }
+            if visibilityChanged { inbox = nil }
             self.online = online
             self.tags = tags
             render?.cancel()
@@ -208,7 +208,6 @@ import Foundation
                                                 name: name, drafts: drafts, scratchRoot: scratchRoot, filter: filter)
             guard !Task.isCancelled, let self else { return }
             render = nil
-            changingFilter = false
             inbox = next
             if let date = next.nextWake {
                 wake = Task { [weak self] in

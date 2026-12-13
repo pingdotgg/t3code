@@ -317,17 +317,35 @@ extension WorkspaceController {
     }
 
     private func switchToRecent(_ row: RecentChat) {
-        guard let sessions else { return }
-        sessions.select(row.id.machine) { machine in
-            guard sessions.active === machine, sessions.machine(row.id.machine) === machine,
-                  let latest = machine.currentRecent(row) else { return }
-            machine.showRecent(latest.content)
+        guard let sessions, let target = sessions.machine(row.id.machine) else { return }
+        // Start the selected reply while UIKit moves the inbox between machines.
+        let incoming: ChatController?
+        if case .thread(let thread) = row.content, target.shellReady {
+            incoming = target.prepareChat(thread, in: row.project)
+        } else { incoming = nil }
+        let show = {
+            sessions.select(row.id.machine) { machine in
+                guard machine === target, sessions.active === machine, sessions.machine(row.id.machine) === machine,
+                      let latest = machine.currentRecent(row) else { return }
+                machine.showRecent(latest.content, prepared: incoming)
+            }
+        }
+        // A switch across machines replaces the window root, including the inbox.
+        if let window = viewIfLoaded?.window, window.rootViewController === self, presentedViewController == nil {
+            UIView.transition(with: window, duration: 0.18, options: [.transitionCrossDissolve, .allowAnimatedContent]) {
+                UIView.performWithoutAnimation {
+                    show()
+                    window.layoutIfNeeded()
+                }
+            }
+        } else {
+            show()
         }
     }
 
-    private func showRecent(_ content: RecentChat.Content) {
+    private func showRecent(_ content: RecentChat.Content, prepared: ChatController? = nil) {
         switch content {
-        case .thread(let thread): guard let page = open(thread), page === chat else { return }
+        case .thread(let thread): guard let page = open(thread, prepared: prepared), page === chat else { return }
         case .draft(let preview, _):
             // The clock can beat the debounced update to the sidebar's draft index.
             ComposerDrafts.persist()
