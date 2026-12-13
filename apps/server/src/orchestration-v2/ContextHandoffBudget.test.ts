@@ -250,6 +250,47 @@ describe("handoff budget", () => {
       assert.deepEqual(conversationIds(selected.messages), conversationIds(candidates));
       assert.include(ids, TurnItemId.make("c6-1"));
     });
+
+    const fileChange = (run: number, path: string) =>
+      historicalMessage({
+        ...item(`f${run}`, run),
+        type: "file_change",
+        fileName: path,
+        changes: [{ operation: "update", path }],
+      })!;
+
+    it("keeps an earlier file change when long conversation fills the budget", () => {
+      const candidates = [
+        user(1, "Refactor the parser."),
+        fileChange(1, "src/parser.ts"),
+        ...Array.from({ length: 400 }, (_, i) => assistant(i + 2, "ok")),
+        command(402, 1, "ok"),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-402", budget });
+      assert.include(
+        selected.messages.map((m) => m.itemId),
+        TurnItemId.make("f1"),
+      );
+    });
+
+    it("does not let repeated transient provider errors outrank a file change", () => {
+      const limitError = (run: number): OrchestrationV2HistoricalMessage => ({
+        ...turn(`e${run}`, run, "assistant", "You've hit your usage limit. Try again later."),
+        kind: "error",
+        status: "failed",
+      });
+      const candidates = [
+        user(1, "Refactor the parser."),
+        fileChange(1, "src/parser.ts"),
+        assistant(1, "word ".repeat(10_000)),
+        ...Array.from({ length: 11 }, (_, i) => limitError(i + 2)),
+        command(13, 1, "ok"),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-13", budget });
+      const ids = selected.messages.map((m) => m.itemId);
+      assert.include(ids, TurnItemId.make("f1"));
+      assert.isAtMost(selected.messages.filter((m) => m.kind === "error").length, 1);
+    });
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
