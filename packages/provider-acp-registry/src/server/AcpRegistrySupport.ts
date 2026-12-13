@@ -587,6 +587,7 @@ const INSTALL_LOCK_RETRY_COUNT = 300;
 const INSTALL_LOCK_RETRY_DELAY = "100 millis";
 const INSTALL_LOCK_STALE_MS = 5 * 60 * 1_000;
 const PREPARED_BINARY_RESERVATION_MS = 30 * 1_000;
+const MANAGED_BINARY_TARGET_DIRECTORY = /^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u;
 
 function registryLaunchIdentity(input: {
   readonly version: string | null;
@@ -776,6 +777,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     return permit.withPermits(1);
   };
   const preparedBinaryReservations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  const binaryVersionLeases = new Map<string, number>();
+  const leaseBinaryVersion = (versionRoot: string) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        binaryVersionLeases.set(versionRoot, (binaryVersionLeases.get(versionRoot) ?? 0) + 1);
+      }),
+      () =>
+        Effect.sync(() => {
+          const remaining = (binaryVersionLeases.get(versionRoot) ?? 1) - 1;
+          if (remaining > 0) binaryVersionLeases.set(versionRoot, remaining);
+          else binaryVersionLeases.delete(versionRoot);
+        }),
+    );
 
   const runtimeTempDir = input.runtimeTempDir;
   if (runtimeTempDir !== undefined) {
@@ -1734,6 +1748,30 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  // Each version installs beside the last. Best effort: a file another process holds open
+  // stays until the next launch of this agent retries.
+  const pruneInactiveBinaryVersions = (agent: AcpRegistryAgent) => {
+    const agentRoot = path.join(installsDirectory, agent.id);
+    const activeRoot = agentInstallRoot(agent);
+    return Effect.gen(function* () {
+      for (const version of yield* fileSystem.readDirectory(agentRoot)) {
+        const versionRoot = path.join(agentRoot, version);
+        if (versionRoot === activeRoot || binaryVersionLeases.has(versionRoot)) continue;
+        yield* Effect.gen(function* () {
+          for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
+            if (!MANAGED_BINARY_TARGET_DIRECTORY.test(entry)) continue;
+            yield* fileSystem.remove(path.join(versionRoot, entry), {
+              recursive: true,
+              force: true,
+            });
+          }
+          if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
+            yield* fileSystem.remove(versionRoot, { recursive: true });
+        }).pipe(Effect.ignore);
+      }
+    }).pipe(Effect.ignore, Effect.withSpan("AcpRegistryCatalog.pruneInactiveBinaryVersions"));
+  };
+
   const installBinary = Effect.fn("AcpRegistryCatalog.installBinary")(function* (
     agent: AcpRegistryAgent,
     target: typeof AcpRegistryBinaryTarget.Type,
@@ -2029,6 +2067,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         yield* withInstallPermit(agent.id)(
           installBinary(agent, distribution.binaryTarget!).pipe(
             Effect.tap(() => reservePreparedBinary(agent.id)),
+            Effect.tap(() => pruneInactiveBinaryVersions(agent)),
           ),
         );
       } else {
@@ -2233,6 +2272,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       command = yield* withInstallPermit(agent.id)(
         installBinary(agent, target).pipe(
           Effect.tap(() => consumePreparedBinaryReservation(agent.id)),
+          Effect.tap(() => leaseBinaryVersion(agentInstallRoot(agent))),
+          Effect.tap(() => pruneInactiveBinaryVersions(agent)),
         ),
       );
       args = distribution.args;
@@ -2381,7 +2422,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               for (const version of yield* fileSystem.readDirectory(agentRoot)) {
                 const versionRoot = path.join(agentRoot, version);
                 for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
-                  if (!/^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u.test(entry)) continue;
+                  if (!MANAGED_BINARY_TARGET_DIRECTORY.test(entry)) continue;
                   yield* fileSystem.remove(path.join(versionRoot, entry), {
                     recursive: true,
                     force: true,

@@ -12,11 +12,13 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -627,6 +629,64 @@ describe("AcpRegistrySupport", () => {
         removed: true,
       });
       expect(yield* resolver.inspect(settings())).toMatchObject({ status: "unprepared" });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                request.url === registryUrl
+                  ? makeRegistry(agent)
+                  : `#!/bin/sh\necho ${agent.version}\n`,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect("removes a replaced binary version once no session runs it", () => {
+    const makeBinaryAgent = (version: string) => ({
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": {
+            archive: `https://registry.test/example-agent-${version}.bin`,
+            cmd: "./bin/example-agent",
+          },
+        },
+      }),
+      version,
+    });
+    let agent = makeBinaryAgent("1.2.3");
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-prune-",
+      });
+      const toolsDir = path.join(cacheDir, "tools");
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      });
+      const versionRoot = (version: string) => path.join(toolsDir, "example-agent", version);
+      const oldSession = yield* Scope.make();
+      yield* resolver.resolve(settings(), "/workspace", {}).pipe(Scope.provide(oldSession));
+
+      agent = makeBinaryAgent("1.2.4");
+      yield* resolver.refreshIndex();
+      yield* resolver.resolve(settings(), "/workspace", {});
+      expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
+
+      yield* Scope.close(oldSession, Exit.void);
+      yield* resolver.resolve(settings(), "/workspace", {});
+      expect(yield* fileSystem.readDirectory(path.join(toolsDir, "example-agent"))).toEqual([
+        "1.2.4",
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(
