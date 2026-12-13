@@ -894,6 +894,33 @@ it.live("removes what it created when one repository fails", () =>
   ),
 );
 
+it.live("keeps a branch another process made while a cancelled checkout waited", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { tmp, path, run, repository } = yield* fixture;
+      const api = yield* repository("shop/api");
+      const app = yield* repository("shop/app");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(api, app);
+      const waiting = yield* Deferred.make<void>();
+      state.onCreateWorktree = (cwd) =>
+        cwd === app
+          ? Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.void;
+
+      const fiber = yield* create("feature", [{ path: api }, { path: app }]).pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      yield* run(app, "branch", "feature", "HEAD");
+      yield* Fiber.interrupt(fiber);
+
+      assert.equal(
+        yield* run(app, "branch", "--list", "feature", "--format=%(refname:short)"),
+        "feature",
+      );
+    }),
+  ),
+);
+
 it.live("stops a multi-repository folder when interrupted while a submodule clones", () =>
   withState((state) =>
     Effect.gen(function* () {

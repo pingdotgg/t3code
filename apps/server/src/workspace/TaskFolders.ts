@@ -1227,6 +1227,7 @@ const make = Effect.gen(function* () {
       return null;
     yield* fileSystem.makeDirectory(path.dirname(worktreePath), { recursive: true });
     const start = yield* repositoryStart(repository.path, startFromOrigin, baseBranch);
+    let claimed = false;
     yield* git
       .createWorktree(
         {
@@ -1236,10 +1237,27 @@ const make = Effect.gen(function* () {
           baseRefName: start.baseRefName,
           path: worktreePath,
         },
-        { progress: { onWorktreeClaimed: () => onClaimed(created) } },
+        {
+          progress: {
+            onWorktreeClaimed: () =>
+              onClaimed(created).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    claimed = true;
+                  }),
+                ),
+              ),
+          },
+        },
       )
       .pipe(
-        Effect.onExit(recordBranch),
+        // A cancel before the claim may land before Git tried the branch, which another process
+        // could have made meanwhile; createWorktree deletes one it made itself.
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !claimed
+            ? Effect.void
+            : recordBranch(exit),
+        ),
         // Git keeps a worktree whose post-checkout hook failed. Remove that one by its path: the
         // rollback no longer prunes, since a prune can break a concurrent `git worktree add`.
         Effect.onError(() =>
