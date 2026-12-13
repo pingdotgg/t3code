@@ -1237,6 +1237,83 @@ const program = Effect.gen(function* () {
             terminalId: "standalone-terminal",
             exitStatus: { exitCode: 0 },
           },
+          // A terminal announced after its tool call opened but before the call references it.
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "terminal-after-open",
+            title: "Bash",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "printf 'line-1\\nline-2'" },
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "terminal-after-open",
+            output: { data: "" },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "terminal-after-open",
+            content: [{ type: "terminal", terminalId: "terminal-after-open" }],
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "terminal-after-open",
+            output: { data: Buffer.from("line-1\n").toString("base64") },
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "terminal-after-open",
+            output: { data: Buffer.from("line-1\nline-2").toString("base64") },
+            exitStatus: { exitCode: 0 },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "terminal-after-open",
+            status: "completed",
+          },
+          // A terminal that ran to completion before its tool call was first reported.
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "early-terminal",
+            command: "printf early",
+            output: { data: Buffer.from("early-output\n").toString("base64") },
+            exitStatus: { exitCode: 0 },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "terminal-before-open",
+            title: "Bash",
+            kind: "execute",
+            status: "completed",
+            content: [{ type: "terminal", terminalId: "early-terminal" }],
+          },
+          // A terminal no tool call references, streaming while an unrelated tool call is open.
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "overlap-read",
+            title: "Read `src/overlap.ts`",
+            kind: "read",
+            status: "in_progress",
+            rawInput: { path: "src/overlap.ts" },
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "overlap-terminal",
+            command: "printf live",
+            output: { data: Buffer.from("live-1\n").toString("base64") },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "overlap-read",
+            status: "completed",
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "overlap-terminal",
+            output: { data: Buffer.from("live-1\nlive-2\n").toString("base64") },
+            exitStatus: { exitCode: 0 },
+          },
           { sessionUpdate: "state_update", state: "requires_action" },
           { sessionUpdate: "state_update", state: "running" },
           {

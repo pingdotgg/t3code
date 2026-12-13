@@ -4641,6 +4641,65 @@ describe("AcpAdapterV2", () => {
         ),
         { input: "cat probe.txt", output: "after\n" },
       );
+      const commandUpdates = events.flatMap((event, index) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+          ? [{ index, item: event.turnItem }]
+          : [],
+      );
+      const commandRows = [
+        ...new Map(commandUpdates.map(({ item }) => [item.id, item])).values(),
+      ].map((item) => ({
+        nativeId: item.nativeItemRef?.nativeId,
+        input: item.input,
+        output: item.output,
+        status: item.status,
+      }));
+      assert.deepEqual(
+        commandRows.filter((row) => row.nativeId?.includes("terminal-after-open")),
+        [
+          {
+            nativeId: "terminal-after-open",
+            input: "printf 'line-1\\nline-2'",
+            output: "line-1\nline-2",
+            status: "completed",
+          },
+        ],
+        "an empty terminal update before the tool call's reference adds no second row",
+      );
+      assert.deepEqual(
+        commandRows.filter(
+          (row) => row.nativeId === "terminal-before-open" || row.nativeId?.includes("early"),
+        ),
+        [
+          {
+            nativeId: "terminal-before-open",
+            input: "printf early",
+            output: "early-output\n",
+            status: "completed",
+          },
+        ],
+        "a tool call takes over the row of the terminal it references",
+      );
+      const liveTerminal = commandUpdates.find(
+        ({ item }) => item.nativeItemRef?.nativeId === "acp-agent-terminal:overlap-terminal",
+      );
+      assert.equal(liveTerminal?.item.output, "live-1\n");
+      assert.isBelow(
+        liveTerminal?.index ?? Number.POSITIVE_INFINITY,
+        events.findIndex(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "overlap-read" &&
+            event.turnItem.status === "completed",
+        ),
+        "an unreferenced terminal streams while an unrelated tool call is still open",
+      );
+      assert.deepInclude(commandRows, {
+        nativeId: "acp-agent-terminal:overlap-terminal",
+        input: "printf live",
+        output: "live-1\nlive-2\n",
+        status: "completed",
+      });
       assert.isTrue(
         items.some((item) => item.title === "Action required" && item.status === "waiting"),
       );
