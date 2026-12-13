@@ -292,7 +292,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .filter(Boolean)
     .join(" · ");
 
-  const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  // The composer has room for the full name ("Claude Opus 5.5"); compact pickers keep the short one.
+  const composerTitle =
+    props.isComposerOwned && selectedModel ? getDisplayModelName(selectedModel) : triggerTitle;
+  const triggerText = props.triggerLabel ?? multipleLabel ?? composerTitle;
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",

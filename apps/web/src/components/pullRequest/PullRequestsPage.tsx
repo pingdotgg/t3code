@@ -25,8 +25,19 @@ import type {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import {
+  CircleCheckIcon,
+  EyeIcon,
+  FolderGit2Icon,
+  LayersIcon,
+  Plug2Icon,
+  ServerIcon,
+  SlidersVerticalIcon,
+  TagIcon,
+  UserRoundIcon,
+  UsersIcon,
+} from "lucide-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
@@ -72,7 +83,6 @@ import {
   pullRequestProjectKey,
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
-import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
 import {
   INVOLVEMENT_TABS,
   resolveFilterOptions,
@@ -91,9 +101,18 @@ import {
 } from "./usePullRequestListView";
 import { pullRequestGroups, pullRequestListEntryId } from "./pullRequestListGroups.logic";
 import { PullRequestListEmptyState } from "./PullRequestListEmptyState";
-import { PullRequestListGhost } from "./PullRequestGhosts";
 import { type PullRequestRowTarget } from "./PullRequestRow";
-import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
+import { PullRequestGlyph } from "./pullRequestIcons";
+import { CapyFilterChip, CapySegmented } from "../capy/CapyPage";
+import {
+  CapyChipRow,
+  CapyEmptyState,
+  CapyListSkeleton,
+  CapyNotice,
+  CapyRadioMenu,
+  CapyTextButton,
+  useCapyFindShortcut,
+} from "../capy/CapyListKit";
 import { RightPanelTabs, type RightPanelTabsHandle } from "../RightPanelTabs";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -102,8 +121,7 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
-import { Button } from "../ui/button";
-import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
+import { SidebarInset } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
@@ -129,7 +147,6 @@ import {
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import {
@@ -321,6 +338,13 @@ export function PullRequestsPage() {
 
   const typedQuery = (search.q ?? "").trim();
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [searchToggled, setSearchToggled] = useState(false);
+  const [searchFocusKey, setSearchFocusKey] = useState(0);
+  const searchOpen = searchToggled || (search.q ?? "").length > 0;
+  const openSearch = () => {
+    setSearchToggled(true);
+    setSearchFocusKey((key) => key + 1);
+  };
   const {
     sentQuery,
     submitQuery,
@@ -1154,7 +1178,6 @@ export function PullRequestsPage() {
     },
   );
   const rightPanelAvailable = selectedPullRequestSurface !== null;
-  const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const [maximized, setMaximized] = useState(false);
   const rightPanelMaximized = rightPanelState.isOpen && maximized;
   if (!rightPanelState.isOpen && maximized) setMaximized(false);
@@ -1277,21 +1300,14 @@ export function PullRequestsPage() {
       onToggleRightPanel={toggleRightPanel}
     />
   );
+  // While the panel is open its tab strip carries these, so a maximized panel can come back.
   const openPanelControls = (
-    <div
-      className={cn(
-        "absolute top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
-        mobileSidebarSheetMounted && "hidden",
-      )}
-      data-workspace-titlebar-controls
-    >
-      {rightPanelState.isOpen ? (
-        <RightPanelMaximizeControl
-          maximized={rightPanelMaximized}
-          onToggle={toggleRightPanelMaximized}
-          shortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized")}
-        />
-      ) : null}
+    <div className="mr-px flex items-center gap-1">
+      <RightPanelMaximizeControl
+        maximized={rightPanelMaximized}
+        onToggle={toggleRightPanelMaximized}
+        shortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized")}
+      />
       {panelToggleControls}
     </div>
   );
@@ -1302,47 +1318,93 @@ export function PullRequestsPage() {
     shownCount === 0 &&
     typedQuery.length === 0 &&
     (!querySettled || (showingCarried && listQuery.isPending));
+  const stateOptions = resolveFilterOptions(STATE_TABS, resolve);
+  const involvementOptions = resolveFilterOptions(INVOLVEMENT_TABS, resolve);
+  const stateLabel = stateOptions.find((option) => option.value === search.state)?.label;
+  const involvementLabel = involvementOptions.find(
+    (option) => option.value === search.involvement,
+  )?.label;
+  // Capy's "Ready to merge" pill is an open list narrowed to approved pull requests whose checks pass.
+  const readyToMerge =
+    search.state === "open" && search.review === "approved" && search.checks === "passing";
+  type StatePill = PullRequestListState | "ready";
+  const statePill: StatePill = readyToMerge ? "ready" : search.state;
+  const selectStatePill = (pill: StatePill) => {
+    const leaveReady = readyToMerge ? { review: undefined, checks: undefined } : {};
+    if (pill === "ready") {
+      updateListScope({ state: "open", review: "approved", checks: "passing" });
+      return;
+    }
+    updateListScope({ state: pill, ...leaveReady });
+  };
+  const listTitle = readyToMerge
+    ? gt`Ready to merge`
+    : search.involvement !== "all" && involvementLabel
+      ? involvementLabel
+      : search.state === "all"
+        ? gt`Pull requests`
+        : (stateLabel ?? gt`Pull requests`);
+  const filtered =
+    menuFiltered ||
+    search.state !== "open" ||
+    search.involvement !== "all" ||
+    scopedProjectId !== undefined ||
+    search.host !== undefined;
+  const clearFilters = () =>
+    updateListScope({
+      state: "open",
+      involvement: "all",
+      draft: undefined,
+      review: undefined,
+      checks: undefined,
+      author: undefined,
+      labels: undefined,
+      host: undefined,
+      projectId: undefined,
+      environmentId: undefined,
+    });
   const listBody = (
-    <>
+    <div className="flex flex-col gap-1.5">
       {!capabilityKnown ? (
-        <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
+        <CapyListSkeleton caption={gt`Loading pull requests…`} />
       ) : !pullRequestsSupported ? (
-        <PullRequestsUnavailableState
+        <CapyEmptyState
+          icon={<PullRequestGlyph.pullRequest aria-hidden className="size-4" />}
           title={gt`Pull requests unavailable`}
-          error={gt`Update your T3 Code servers to browse pull requests.`}
+          description={gt`Update your T3 Code servers to browse pull requests.`}
         />
       ) : firstLoad ? (
-        <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
+        <CapyListSkeleton caption={gt`Loading pull requests…`} />
       ) : listError && shownCount === 0 ? (
-        <PullRequestsUnavailableState
-          error={listError}
-          refreshing={listQuery.isPending}
-          onRetry={listQuery.retry}
-        />
+        <CapyEmptyState
+          icon={<PullRequestGlyph.pullRequest aria-hidden className="size-4" />}
+          title={gt`Could not load pull requests`}
+          description={listError}
+        >
+          <CapyTextButton disabled={listQuery.isPending} onClick={listQuery.retry}>
+            <T>Retry</T>
+          </CapyTextButton>
+        </CapyEmptyState>
       ) : carriedToNothing ? (
-        <PullRequestListGhost rows={7} />
+        <CapyListSkeleton />
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
           hasProjects={!projectsKnown || projects.length > 0}
           refreshing={refreshing}
           onRefresh={() => void refreshFromHost()}
           query={typedQuery}
-          filtered={
-            menuFiltered ||
-            search.state !== "open" ||
-            search.involvement !== "all" ||
-            scopedProjectId !== undefined ||
-            search.host !== undefined
-          }
+          filtered={filtered}
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
           canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}
+          onClearFilters={clearFilters}
           onLoadMore={loadMore}
         />
       ) : (
         <PullRequestListGroups
           groups={displayGroups}
+          fallbackTitle={listTitle}
           environmentLabels={capableEnvironments.length > 1 ? environmentLabels : null}
           query={typedParsed.text}
           selected={selected}
@@ -1359,12 +1421,16 @@ export function PullRequestsPage() {
       )}
 
       {listError && shownCount > 0 ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
-          <span>{gt`${{ error: listError }} Showing the last pull requests loaded.`}</span>
-          <Button size="xs" variant="outline" onClick={listQuery.retry}>
-            <T>Retry</T>
-          </Button>
-        </div>
+        <CapyNotice
+          tone="warning"
+          action={
+            <CapyTextButton onClick={listQuery.retry}>
+              <T>Retry</T>
+            </CapyTextButton>
+          }
+        >
+          {gt`${{ error: listError }} Showing the last pull requests loaded.`}
+        </CapyNotice>
       ) : null}
       {listData?.truncated && entries.length > 0 ? (
         <div className="flex justify-center py-3 text-xs text-muted-foreground">
@@ -1374,14 +1440,9 @@ export function PullRequestsPage() {
               {sentCursors === null ? gt`Updating pull requests` : gt`Loading more`}
             </span>
           ) : canContinue || pageSize < MAX_PAGE_SIZE ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={loadMore}
-              disabled={listQuery.isPending || showingCarried}
-            >
+            <CapyTextButton onClick={loadMore} disabled={listQuery.isPending || showingCarried}>
               <T>Load more pull requests</T>
-            </Button>
+            </CapyTextButton>
           ) : (
             <span>
               <T>Narrow your search to find more pull requests.</T>
@@ -1389,7 +1450,7 @@ export function PullRequestsPage() {
           )}
         </div>
       ) : null}
-    </>
+    </div>
   );
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: "", label: gt({ context: "all hosts" })`All`, Icon: Plug2Icon },
@@ -1414,11 +1475,10 @@ export function PullRequestsPage() {
     })),
   ];
   const sortMenu = (
-    <PullRequestCompactFilterMenu
-      label={gt`Sort pull requests`}
-      triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-      triggerLabel={gt({ context: "verb, sort a list" })`Sort`}
-      outlined
+    <CapyRadioMenu
+      label={gt`Display options`}
+      icon={SlidersVerticalIcon}
+      heading={<T>Order by</T>}
       value={sort}
       options={resolveFilterOptions(SORT_OPTIONS, resolve)}
       onChange={(next) => updateListScope({ sort: next })}
@@ -1428,10 +1488,10 @@ export function PullRequestsPage() {
     <PullRequestFiltersMenuInSidebarOrder
       onOpenChange={setFiltersOpen}
       state={search.state}
-      stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
+      stateOptions={stateOptions}
       onState={(state) => updateListScope({ state })}
       involvement={search.involvement}
-      involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
+      involvementOptions={involvementOptions}
       onInvolvement={(involvement) => updateListScope({ involvement })}
       filters={pullRequestMenuFilters(typedParsed.filters, menuFilters)}
       onFilters={(value) => {
@@ -1467,56 +1527,187 @@ export function PullRequestsPage() {
       }
     />
   );
+  const reviewLabel =
+    search.review === "approved"
+      ? gt`Approved`
+      : search.review === "changes-requested"
+        ? gt`Changes requested`
+        : search.review === "review-required"
+          ? gt`Review required`
+          : gt({ context: "no review" })`None`;
+  const labels = search.labels ?? [];
+  const serverLabel =
+    scopedEnvironmentId && capableEnvironments.length > 1
+      ? environmentLabels.get(scopedEnvironmentId)
+      : undefined;
+  const chips = [
+    search.state === "all" || readyToMerge ? null : (
+      <CapyFilterChip
+        key="state"
+        icon={PullRequestGlyph.pullRequest}
+        field={gt({ context: "pull request filter" })`State`}
+        operator={gt`is`}
+        value={stateLabel}
+        onRemove={() => updateListScope({ state: "all" })}
+      />
+    ),
+    readyToMerge ? (
+      <CapyFilterChip
+        key="ready"
+        icon={PullRequestGlyph.merged}
+        field={gt({ context: "pull request filter" })`State`}
+        operator={gt`is`}
+        value={gt`Ready to merge`}
+        onRemove={() => updateListScope({ review: undefined, checks: undefined })}
+      />
+    ) : null,
+    search.involvement === "all" ? null : (
+      <CapyFilterChip
+        key="involvement"
+        icon={UsersIcon}
+        field={gt`Involvement`}
+        operator={gt`is`}
+        value={involvementLabel}
+        onRemove={() => updateListScope({ involvement: "all" })}
+      />
+    ),
+    search.draft === undefined ? null : (
+      <CapyFilterChip
+        key="draft"
+        icon={PullRequestGlyph.draft}
+        field={gt`Drafts`}
+        operator={gt`are`}
+        value={search.draft === "only" ? gt`Only drafts` : gt`Hidden`}
+        onRemove={() => updateListScope({ draft: undefined })}
+      />
+    ),
+    search.review === undefined || readyToMerge ? null : (
+      <CapyFilterChip
+        key="review"
+        icon={EyeIcon}
+        field={gt`Review`}
+        operator={gt`is`}
+        value={reviewLabel}
+        onRemove={() => updateListScope({ review: undefined })}
+      />
+    ),
+    search.checks === undefined || readyToMerge ? null : (
+      <CapyFilterChip
+        key="checks"
+        icon={CircleCheckIcon}
+        field={gt`Checks`}
+        operator={gt`are`}
+        value={search.checks === "passing" ? gt`Passing` : gt`Failing`}
+        onRemove={() => updateListScope({ checks: undefined })}
+      />
+    ),
+    search.author === undefined ? null : (
+      <CapyFilterChip
+        key="author"
+        icon={UserRoundIcon}
+        field={gt`Author`}
+        operator={gt`is`}
+        value={search.author}
+        onRemove={() => updateListScope({ author: undefined })}
+      />
+    ),
+    labels.length === 0 ? null : (
+      <CapyFilterChip
+        key="labels"
+        icon={TagIcon}
+        field={gt`Label`}
+        operator={labels.length === 1 ? gt`is` : gt`includes all of`}
+        value={
+          labels.length === 1
+            ? labels[0]
+            : gt`${plural(
+                { count: labels.length },
+                {
+                  one: part`${{ count: labels.length }} label`,
+                  other: part`${{ count: labels.length }} labels`,
+                },
+              )}`
+        }
+        onRemove={() => updateListScope({ labels: undefined })}
+      />
+    ),
+    search.host === undefined ? null : (
+      <CapyFilterChip
+        key="host"
+        icon={Plug2Icon}
+        field={gt`Host`}
+        operator={gt`is`}
+        value={search.host}
+        onRemove={() => updateListScope({ host: undefined })}
+      />
+    ),
+    scopedProject === undefined && scopedProjectId === undefined ? null : (
+      <CapyFilterChip
+        key="project"
+        icon={FolderGit2Icon}
+        field={gt`Project`}
+        operator={gt`is`}
+        value={scopedProject?.title ?? scopedProjectId}
+        onRemove={() => updateListScope({ projectId: undefined })}
+      />
+    ),
+    serverLabel === undefined ? null : (
+      <CapyFilterChip
+        key="server"
+        icon={ServerIcon}
+        field={gt`Server`}
+        operator={gt`is`}
+        value={serverLabel}
+        onRemove={() => updateListScope({ environmentId: undefined, projectId: undefined })}
+      />
+    ),
+  ].filter((chip) => chip !== null);
+  const toolbar = (
+    <>
+      <CapySegmented<StatePill>
+        value={statePill}
+        onChange={selectStatePill}
+        options={[
+          { value: "open", label: gt({ context: "pull request state" })`Open` },
+          { value: "ready", label: gt`Ready to merge` },
+          { value: "merged", label: gt({ context: "pull request state" })`Merged` },
+          { value: "all", label: gt({ context: "pull request filter" })`All` },
+        ]}
+        trailing={
+          <>
+            {filtersMenu}
+            {sortMenu}
+            <SavedViewsMenu
+              compact
+              kind={PULL_REQUEST_SAVED_VIEWS}
+              preferences={search}
+              onApply={(preferences) => updateListScope(pullRequestSavedViewPatch(preferences))}
+            />
+          </>
+        }
+      />
+      {chips.length > 0 ? (
+        <CapyChipRow onClear={filtered ? clearFilters : undefined}>{chips}</CapyChipRow>
+      ) : null}
+    </>
+  );
+  useCapyFindShortcut(openSearch, !rightPanelMaximized);
   const columnProps = {
     refreshing,
     onRefresh: () => void refreshFromHost(),
-    searchValue: search.q ?? "",
-    involvement: search.involvement,
-    state: search.state,
-    host: search.host,
-    hostMenuOptions,
-    onInvolvement: (involvement: PullRequestInvolvement) => updateListScope({ involvement }),
-    onState: (state: PullRequestListState) => updateListScope({ state }),
-    onHost: (host: string | undefined) => updateListScope({ host }),
+    searchOpen,
+    searchFocusKey,
+    onSearchOpenChange: (open: boolean) => {
+      if (open) {
+        openSearch();
+        return;
+      }
+      setSearchToggled(false);
+      if (search.q) updateListScope({ q: undefined });
+    },
     searchInput,
-    sortMenu,
-    filtersMenu,
-    savedViewsMenu: (
-      <SavedViewsMenu
-        kind={PULL_REQUEST_SAVED_VIEWS}
-        preferences={search}
-        onApply={(preferences) => updateListScope(pullRequestSavedViewPatch(preferences))}
-      />
-    ),
-    rightPanelControl: !pullRequestsSupported ? null : (
-      <span
-        aria-hidden
-        className={cn(
-          "shrink-0",
-          rightPanelState.isOpen ? "-ml-3 w-0" : "w-7 sm:w-5",
-          panelAnimationsActive && "transition-[width,margin] ease-out",
-        )}
-        style={
-          panelAnimationsActive
-            ? { transitionDuration: `${panelAnimationDurationMs}ms` }
-            : undefined
-        }
-      />
-    ),
-    titlebarControls:
-      // While the panel is closed the strip lives inside the header: a no-drag
-      // descendant beats the header's desktop drag-region, where a floating
-      // sibling loses (app-region hit-testing ignores z-index).
-      pullRequestsSupported ? (
-        rightPanelPresent ? (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 left-full w-7 [-webkit-app-region:no-drag]"
-          />
-        ) : (
-          openPanelControls
-        )
-      ) : null,
+    toolbar,
+    titlebarControls: rightPanelState.isOpen || !pullRequestsSupported ? null : panelToggleControls,
     rightPanelOpen: rightPanelState.isOpen,
     maximizedAway: rightPanelMaximized,
     listBody,
@@ -1610,7 +1801,6 @@ export function PullRequestsPage() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="relative flex min-h-0 flex-1">
-        {pullRequestsSupported && rightPanelPresent ? openPanelControls : null}
         <PullRequestsColumn {...columnProps} />
 
         {rightPanelPresent && renderedPullRequestSurface && panelEnvironmentId !== null ? (
@@ -1619,6 +1809,7 @@ export function PullRequestsPage() {
             mode="inline"
             open={rightPanelState.isOpen}
             maximized={rightPanelMaximized}
+            layoutControls={rightPanelState.isOpen ? openPanelControls : null}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:pull-request-panel-width"

@@ -11,7 +11,13 @@ import {
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  FolderIcon,
+  FolderOpenDotIcon,
+  FolderPlusIcon,
+  ListTreeIcon,
+} from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -56,11 +62,13 @@ import {
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
+import { ComposerControl } from "./ComposerControl";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
 const ADD_PROJECT_VALUE = "add-project";
+const NO_PROJECT_VALUE = "no-project";
 
 const EMPTY_STRING_LIST: readonly string[] = [];
 const EMPTY_PICKER_ENTRY_MAP: ReadonlyMap<string, SidebarProjectPickerEntry> = new Map();
@@ -73,12 +81,15 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  /** `chip` renders only the project picker, as a small chip in the row above the composer. */
+  readonly layout?: "headline" | "chip";
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  layout = "headline",
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -199,7 +210,29 @@ export function DraftHeroHeadline({
       scratchWorkspaceRootFor={scratchWorkspaceRootFor}
       onSelectProject={selectProject}
       onOpenAddProject={openAddProject}
+      variant={layout === "chip" ? "chip" : "inline"}
+      // The chip has no line under it for "or start without a project", so the list offers it.
+      {...(layout === "chip" && scratchWorkspaceRoot !== null && !isScratchDraft
+        ? {
+            onStartWithoutProject: () =>
+              void startScratch().then((started) => {
+                if (started) {
+                  document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+                }
+              }),
+          }
+        : {})}
     />
+  ) : layout === "chip" ? (
+    <ComposerControl
+      size="xs"
+      onClick={openAddProject}
+      className="pointer-events-auto min-w-0 shrink-0"
+      data-composer-context-control
+    >
+      <FolderPlusIcon className="size-3.5" />
+      <T>Add a project</T>
+    </ComposerControl>
   ) : (
     <button
       type="button"
@@ -209,6 +242,8 @@ export function DraftHeroHeadline({
       <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
     </button>
   );
+
+  if (layout === "chip") return projectSelector;
 
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
@@ -294,7 +329,11 @@ function DraftHeroProjectPicker({
   scratchWorkspaceRootFor,
   onSelectProject,
   onOpenAddProject,
+  onStartWithoutProject,
+  variant,
 }: {
+  readonly variant: "inline" | "chip";
+  readonly onStartWithoutProject?: (() => void) | undefined;
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectKey: string;
@@ -338,7 +377,11 @@ function DraftHeroProjectPicker({
   // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
   // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
-    ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]
+    ? [
+        ...menuEntries.map(({ group }) => group.projectKey),
+        ...(onStartWithoutProject ? [NO_PROJECT_VALUE] : []),
+        ADD_PROJECT_VALUE,
+      ]
     : activeProjectKey.length > 0
       ? [activeProjectKey]
       : EMPTY_STRING_LIST;
@@ -351,7 +394,7 @@ function DraftHeroProjectPicker({
     !hasPopupContent || pickerSearch.length === 0
       ? orderedKeys
       : orderedKeys.filter((key) => {
-          if (key === ADD_PROJECT_VALUE) return false;
+          if (key === ADD_PROJECT_VALUE || key === NO_PROJECT_VALUE) return false;
           const entry = projectEntryByKey.get(key);
           return (
             entry !== undefined &&
@@ -361,7 +404,9 @@ function DraftHeroProjectPicker({
   const labelForKey = (key: string) =>
     key === ADD_PROJECT_VALUE
       ? gt`Add project`
-      : (projectEntryByKey.get(key)?.group.displayName ?? key);
+      : key === NO_PROJECT_VALUE
+        ? gt`Start without a project`
+        : (projectEntryByKey.get(key)?.group.displayName ?? key);
   const selectedKey =
     activeProjectKey.length > 0 && orderedKeys.includes(activeProjectKey) ? activeProjectKey : null;
   const initialSelectedIndex =
@@ -376,6 +421,10 @@ function DraftHeroProjectPicker({
     combobox.clearHighlight();
     if (key === ADD_PROJECT_VALUE) {
       onOpenAddProject();
+      return;
+    }
+    if (key === NO_PROJECT_VALUE) {
+      onStartWithoutProject?.();
       return;
     }
     const entry = projectEntryByKey.get(key);
@@ -423,22 +472,40 @@ function DraftHeroProjectPicker({
         <TooltipTrigger
           render={
             <ComboboxTrigger
-              render={<InlineButton tone="picker" />}
+              render={
+                variant === "chip" ? (
+                  <ComposerControl size="xs" data-composer-context-control />
+                ) : (
+                  <InlineButton tone="picker" />
+                )
+              }
               // A combobox is named only by attributes, never by the project name inside it.
               aria-label={triggerLabel}
               data-draft-project-trigger=""
-              className="pointer-events-auto min-w-0 max-w-full align-baseline"
+              className={
+                variant === "chip"
+                  ? "pointer-events-auto min-w-0 max-w-56 shrink-0"
+                  : "pointer-events-auto min-w-0 max-w-full align-baseline"
+              }
             />
           }
         >
-          <DraftProjectName value={triggerLabel} singleLine />
+          {variant === "chip" ? (
+            <>
+              <FolderIcon className="size-3.5" />
+              <span className="min-w-0 truncate">{triggerLabel}</span>
+              <ChevronDownIcon className="size-3 opacity-60" />
+            </>
+          ) : (
+            <DraftProjectName value={triggerLabel} singleLine />
+          )}
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top">{resolvedProjectTitle}</TooltipPopup>
         ) : null}
       </Tooltip>
       <ComboboxPopup
-        align="center"
+        align={variant === "chip" ? "start" : "center"}
         className="w-72 overflow-hidden"
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
@@ -481,6 +548,8 @@ function DraftHeroProjectPicker({
               >
                 {key === ADD_PROJECT_VALUE ? (
                   <FolderPlusIcon className="size-4 shrink-0" />
+                ) : key === NO_PROJECT_VALUE ? (
+                  <FolderOpenDotIcon className="size-4 shrink-0" />
                 ) : entry ? (
                   <ProjectFavicon
                     project={entry.group}

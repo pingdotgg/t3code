@@ -170,7 +170,8 @@ export function ChatCanvas({
     measureDetailsCard: store.getState().measureDetailsCard,
     detailsCardTopInset: model.detailsCardTopInset,
     preferredDetailsCard: model.preferredDetailsCard,
-    detailsCardPlacement: model.detailsCardPlacement,
+    // Without a thread the card has no inline place, so it opens as a popover.
+    detailsCardPlacement: threadRef === null ? null : model.detailsCardPlacement,
   };
   const { layout } = context;
   const frame = layout.overlapsChat ? layout.frame : null;

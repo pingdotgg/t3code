@@ -17,7 +17,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
-import { GitBranchIcon } from "lucide-react";
+import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -1004,6 +1004,13 @@ export function BranchToolbarBranchSelector({
                 aria-hidden
               />
             </ComposerContextLabel>
+            {displayMode === "panel" ? null : (
+              <ChevronDownIcon
+                aria-hidden
+                data-composer-control-chevron
+                className="size-3 opacity-60"
+              />
+            )}
           </ComboboxTrigger>
         </span>
         {displayMode === "panel" ? (

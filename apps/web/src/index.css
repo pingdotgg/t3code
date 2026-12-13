@@ -214,6 +214,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-capy-tab-hover-foreground: var(--capy-tab-hover-foreground);
   --color-capy-raised: var(--surface-raised);
   --shadow-capy-card: var(--capy-shadow-card);
+  --shadow-capy-composer: var(--capy-shadow-composer);
   /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
      (composer context, pills). */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);

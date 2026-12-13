@@ -140,6 +140,19 @@ import {
   AgentSessionScanError,
 } from "./agentSessions.ts";
 import {
+  DriveDeleteFileInput,
+  DriveDeleteFileResult,
+  DriveError,
+  DriveListFilesInput,
+  DriveListFilesResult,
+  DriveReadFileInput,
+  DriveReadFileResult,
+  DriveSummaryInput,
+  DriveSummaryResult,
+  DriveWriteFileInput,
+  DriveWriteFileResult,
+} from "./drive.ts";
+import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -540,6 +553,11 @@ export const WS_METHODS = {
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
+  driveSummary: "drive.summary",
+  driveListFiles: "drive.listFiles",
+  driveReadFile: "drive.readFile",
+  driveWriteFile: "drive.writeFile",
+  driveDeleteFile: "drive.deleteFile",
   agentSessionsImport: "agentSessions.import",
   assetsCreateUrl: "assets.createUrl",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
@@ -1896,6 +1914,36 @@ const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApprove
   error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
 });
 
+const WsDriveSummaryRpc = Rpc.make(WS_METHODS.driveSummary, {
+  payload: DriveSummaryInput,
+  success: DriveSummaryResult,
+  error: Schema.Union([DriveError, EnvironmentAuthorizationError]),
+});
+
+const WsDriveListFilesRpc = Rpc.make(WS_METHODS.driveListFiles, {
+  payload: DriveListFilesInput,
+  success: DriveListFilesResult,
+  error: Schema.Union([DriveError, EnvironmentAuthorizationError]),
+});
+
+const WsDriveReadFileRpc = Rpc.make(WS_METHODS.driveReadFile, {
+  payload: DriveReadFileInput,
+  success: DriveReadFileResult,
+  error: Schema.Union([DriveError, EnvironmentAuthorizationError]),
+});
+
+const WsDriveWriteFileRpc = Rpc.make(WS_METHODS.driveWriteFile, {
+  payload: DriveWriteFileInput,
+  success: DriveWriteFileResult,
+  error: Schema.Union([DriveError, EnvironmentAuthorizationError]),
+});
+
+const WsDriveDeleteFileRpc = Rpc.make(WS_METHODS.driveDeleteFile, {
+  payload: DriveDeleteFileInput,
+  success: DriveDeleteFileResult,
+  error: Schema.Union([DriveError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   payload: AgentSessionScanInput,
   success: AgentSessionScanResult,
@@ -2877,6 +2925,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
+  WsDriveSummaryRpc,
+  WsDriveListFilesRpc,
+  WsDriveReadFileRpc,
+  WsDriveWriteFileRpc,
+  WsDriveDeleteFileRpc,
   WsAssetsCreateUrlRpc,
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,

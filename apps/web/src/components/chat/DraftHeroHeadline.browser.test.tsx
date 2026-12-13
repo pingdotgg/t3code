@@ -40,7 +40,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("starting without a project moves focus to the newly mounted No project trigger", async () => {
+it("starting without a project from the project chip focuses the No project chip", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {
     extraProjects: [{ id: scratchProjectId, title: "scratch" }],
@@ -66,14 +66,14 @@ it("starting without a project moves focus to the newly mounted No project trigg
     router: false,
   });
 
-  const startScratchButton = page.getByRole("button", { name: "or start without a project" });
-  await expect.element(startScratchButton).toBeVisible();
-  startScratchButton.element().focus();
-  await userEvent.keyboard("{Enter}");
+  const projectChip = await vi.waitFor(() => {
+    const chip = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
+    if (chip === null) throw new Error("project chip not mounted");
+    return chip;
+  });
+  await userEvent.click(projectChip);
+  await userEvent.click(page.getByRole("option", { name: "Start without a project" }));
 
-  await expect
-    .element(page.getByRole("heading", { name: "What should we work on?" }))
-    .toBeVisible();
   await vi.waitFor(() => {
     const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
     expect(trigger?.textContent).toBe("No project");

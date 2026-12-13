@@ -2210,15 +2210,15 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
-      <div className="relative flex items-center gap-1">
+    <div className="group/timeline-row pb-2 pe-0.5 pt-1">
+      <div className="relative flex items-center justify-center gap-1">
         <button
           type="button"
           aria-expanded={row.expanded}
           data-scroll-anchor-ignore
           onClick={toggle}
           aria-busy={loading}
-          className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="group/turn-fold flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-muted-foreground text-ui leading-relaxed tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <span>
             {row.label}
@@ -2227,13 +2227,14 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           {row.expanded ? (
             <ChevronDownIcon className="size-3.5" />
           ) : (
-            <ChevronRightIcon className="size-3.5" />
+            <ChevronRightIcon className="size-3.5 opacity-0 transition-opacity group-hover/turn-fold:opacity-100 group-focus-visible/turn-fold:opacity-100" />
           )}
         </button>
         <TimelineRowTimestamp
           createdAt={row.createdAt}
           timestampFormat={ctx.timestampFormat}
-          className="ms-auto"
+          // Pinned to the end at rest and on hover, so the centered label never shifts.
+          className="absolute end-0 group-focus-within/timeline-row:absolute group-hover/timeline-row:absolute"
         />
       </div>
       {loading ? <WorkHistorySkeleton /> : null}

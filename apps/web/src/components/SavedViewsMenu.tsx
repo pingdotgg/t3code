@@ -24,6 +24,7 @@ import { Label } from "./ui/label";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "./ui/menu";
 import { toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { CapyMenuIconButton } from "./capy/CapyListKit";
 import { textDirection } from "../textDirection";
 
 export interface SavedView<Preferences> {
@@ -55,10 +56,13 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
   kind,
   preferences,
   onApply,
+  compact = false,
 }: {
   kind: SavedViewsKind<Preferences, Stored, Encoded>;
   preferences: Preferences;
   onApply: (preferences: Preferences) => void;
+  /** A bordered 28px icon button, for Capy list toolbars. */
+  compact?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -147,22 +151,30 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
   return (
     <>
       <Menu>
-        <SharedTooltipTrigger
-          render={
-            <MenuTrigger render={<Button variant="outline" />} aria-label={savedViewsLabel} />
-          }
-          label={selectedView?.name ?? savedViewsLabel}
-        >
-          <BookmarkIcon aria-hidden className="size-4" />
-          <span
-            className="max-w-40 truncate"
-            dir={selectedView ? textDirection(selectedView.name) : undefined}
+        {compact ? (
+          <CapyMenuIconButton
+            label={selectedView?.name ?? savedViewsLabel}
+            icon={BookmarkIcon}
+            active={selectedView !== undefined}
+          />
+        ) : (
+          <SharedTooltipTrigger
+            render={
+              <MenuTrigger render={<Button variant="outline" />} aria-label={savedViewsLabel} />
+            }
+            label={selectedView?.name ?? savedViewsLabel}
           >
-            {selectedView?.name ?? gt({ context: "saved filter views menu" })`Views`}
-          </span>
-          {modified ? <span aria-label={gt`Modified view`}>*</span> : null}
-          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
-        </SharedTooltipTrigger>
+            <BookmarkIcon aria-hidden className="size-4" />
+            <span
+              className="max-w-40 truncate"
+              dir={selectedView ? textDirection(selectedView.name) : undefined}
+            >
+              {selectedView?.name ?? gt({ context: "saved filter views menu" })`Views`}
+            </span>
+            {modified ? <span aria-label={gt`Modified view`}>*</span> : null}
+            <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+          </SharedTooltipTrigger>
+        )}
         <MenuPopup align="start">
           {views.map((view) => (
             <SharedTooltipTrigger

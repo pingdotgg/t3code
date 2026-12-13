@@ -1271,11 +1271,11 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-7 max-w-40 shrink-0 items-center gap-1 rounded-md pr-2.5 pl-1.5 font-medium text-xs",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          ? "bg-secondary text-foreground"
+          : "text-muted-foreground hover:bg-accent hover:text-foreground",
         props.selected &&
           "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",
         props.selected &&
@@ -1831,7 +1831,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                           <Button
                             aria-label={gt`Add panel surface`}
                             className="shrink-0"
-                            size="icon-xs"
+                            size="icon-sm"
                             variant="ghost-muted"
                           />
                         }

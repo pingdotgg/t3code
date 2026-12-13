@@ -266,7 +266,14 @@ it.each(["new", "existing"] as const)(
     using _uploads = acceptAttachmentUploads();
     const editor = page.getByTestId("composer-editor");
     await expect.element(editor).toBeVisible();
-    await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+    // A started thread names its project only in the header's new-thread button.
+    await expect
+      .element(
+        kind === "existing"
+          ? page.getByRole("button", { name: "New thread in render" })
+          : page.getByText("render", { exact: true }).first(),
+      )
+      .toBeVisible();
 
     await userEvent.click(editor);
     const clipboardData = new DataTransfer();

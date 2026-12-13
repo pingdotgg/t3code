@@ -77,7 +77,7 @@ it("the empty thread the server made on Codex uses the agent that is set up", as
   // The first message goes to the agent the composer shows.
   const editor = page.getByTestId("composer-editor");
   // The send needs the project, which arrives with the shell snapshot.
-  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "New thread in render" })).toBeVisible();
   await userEvent.click(editor);
   await userEvent.keyboard("hello{Enter}");
   await vi.waitFor(() =>

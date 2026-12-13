@@ -1,10 +1,9 @@
 import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
-import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";
 import { useDeferredValue, type RefCallback } from "react";
 
 import { cn } from "~/lib/utils";
-import { Separator } from "../ui/separator";
+import { CapyGroup } from "../capy/CapyPage";
 import {
   pullRequestEntryKey,
   scorePullRequestMatch,
@@ -16,12 +15,6 @@ import {
   PullRequestSpeedModeProvider,
   type PullRequestSpeedActionResult,
 } from "./PullRequestSpeedActions";
-
-const GROUP_ICONS: Record<string, LucideIcon> = {
-  authored: PenLineIcon,
-  reviewRequested: EyeIcon,
-  others: UsersIcon,
-};
 
 const MATCHED_ELSEWHERE_SCORE = 10;
 const FIRST_PAINT_ROWS = 24;
@@ -37,27 +30,9 @@ function firstPaintGroups<Group extends { entries: ReadonlyArray<unknown> }>(
   });
 }
 
-function PullRequestGroupHeader({
-  group,
-  count,
-}: {
-  group: { key: string; label: string };
-  count: number;
-}) {
-  const resolve = useMessages();
-  const Icon = GROUP_ICONS[group.key] ?? LayersIcon;
-  return (
-    <div className="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70">
-      <Icon aria-hidden className="size-3.5 shrink-0" />
-      <h2 className="shrink-0">{resolve(group.label)}</h2>
-      <span className="shrink-0 tabular-nums text-muted-foreground/50">{count}</span>
-      <Separator className="min-w-2 flex-1" />
-    </div>
-  );
-}
-
 export function PullRequestListGroups({
   groups,
+  fallbackTitle,
   environmentLabels,
   query,
   selected,
@@ -72,6 +47,8 @@ export function PullRequestListGroups({
   onCloseSweepStart,
 }: {
   groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>>;
+  /** Names a lone or unlabelled group after what is listed, such as the state. */
+  fallbackTitle: string;
   /** Only when rows come from more than one server, so each says which. */
   environmentLabels: ReadonlyMap<EnvironmentId, string> | null;
   query: string;
@@ -94,18 +71,26 @@ export function PullRequestListGroups({
   // Every row mounts tooltips and actions; painting a first screenful before the rest keeps
   // opening the page from blocking on the whole list.
   const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
+  const resolve = useMessages();
   const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
+  // The repository only tells rows apart when the list spans more than one.
+  const showRepository =
+    new Set(groups.flatMap((group) => group.entries.map((entry) => entry.repository))).size > 1;
   return (
     <PullRequestSpeedModeProvider>
-      <div className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}>
+      <div
+        className={cn("flex flex-col gap-1.5", sweepingKeys.size > 0 && "**:pointer-events-none")}
+      >
         {shownGroups.map((group) => (
-          <div key={group.key} className="space-y-0.5">
-            {group.label ? (
-              <PullRequestGroupHeader
-                group={group}
-                count={counts.get(group.key) ?? group.entries.length}
-              />
-            ) : null}
+          <CapyGroup
+            key={group.key}
+            title={
+              group.label && !(groups.length === 1 && group.key === "others")
+                ? resolve(group.label)
+                : fallbackTitle
+            }
+            count={counts.get(group.key) ?? group.entries.length}
+          >
             {group.entries.map((entry) => {
               const entryKey = pullRequestEntryKey(entry);
               const environmentLabel = environmentLabels?.get(entry.environmentId);
@@ -115,7 +100,7 @@ export function PullRequestListGroups({
                   statsKey={entryKey}
                   statsRef={statsRef}
                   entry={entry}
-                  showProjectTitle
+                  showProjectTitle={showRepository}
                   showProvider={showProvider}
                   {...(environmentLabel !== undefined ? { environmentLabel } : {})}
                   matchedElsewhere={
@@ -138,7 +123,7 @@ export function PullRequestListGroups({
                 />
               );
             })}
-          </div>
+          </CapyGroup>
         ))}
       </div>
     </PullRequestSpeedModeProvider>

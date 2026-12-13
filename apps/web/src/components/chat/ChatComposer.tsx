@@ -265,6 +265,7 @@ import {
   ComposerPrimaryActions,
 } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+import { CapyComposerSettingsButton } from "../capy/thread/CapyComposerSettingsButton";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -3175,7 +3176,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         handleRuntimeModeChange={handleRuntimeModeChange}
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
-        permissionsShownInStrip={props.permissionsShownInStrip}
+        // The settings button beside Attach holds permissions, so the row never repeats them.
+        permissionsShownInStrip
         composerControlsHidden={composerMenusClosed}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
@@ -4564,7 +4566,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
-              "rounded-2xl transition-[background-color] duration-200",
+              "rounded-lg transition-[background-color] duration-200",
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
@@ -4898,7 +4900,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                <div className="me-1 flex shrink-0 items-center gap-0.5">
+                  {composerAttachButton}
+                  {showProviderUnavailable ? null : (
+                    <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
+                      <CapyComposerSettingsButton
+                        runtimeMode={compatibleRuntimeMode}
+                        runtimeModeOptions={compatibleRuntimeModeOptions}
+                        matchesDefault={compatibleRuntimeMode === props.defaultRuntimeMode}
+                        hidden={composerMenusClosed}
+                        onRuntimeModeChange={handleRuntimeModeChange}
+                      />
+                    </RuntimeModeLimitsTargetContext>
+                  )}
+                </div>
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -4911,7 +4926,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
+                    className={cn(
+                      "relative flex min-w-0 flex-1 items-center justify-start gap-0.5",
+                    )}
                   >
                     {composerControls}
                   </div>

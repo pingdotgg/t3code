@@ -19,7 +19,7 @@ import {
   EyeOffIcon,
   FolderGit2Icon,
   LayersIcon,
-  ListFilterIcon,
+  FunnelIcon,
   SearchIcon,
   TagIcon,
   UserRoundIcon,
@@ -32,7 +32,7 @@ import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { Button } from "../ui/button";
+import { CapyMenuIconButton } from "../capy/CapyListKit";
 
 import {
   Menu,
@@ -48,7 +48,6 @@ import {
   MenuSub,
   MenuSubPopup,
   MenuSubTrigger,
-  MenuTrigger,
 } from "../ui/menu";
 import {
   pullRequestAuthorChoices,
@@ -648,17 +647,7 @@ export function PullRequestFiltersMenu({
   ];
   return (
     <Menu onOpenChange={onOpenChange}>
-      <MenuTrigger render={<Button variant="outline" />}>
-        <ListFilterIcon className="size-4" />
-        <span>
-          <T>Filters</T>
-        </span>
-        {filterCount > 0 ? (
-          <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
-            {filterCount}
-          </span>
-        ) : null}
-      </MenuTrigger>
+      <CapyMenuIconButton label={gt`Filters`} icon={FunnelIcon} count={filterCount} />
       <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
           label={gt({ context: "pull request filter" })`State`}
