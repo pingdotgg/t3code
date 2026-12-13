@@ -4494,7 +4494,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Refreshes that skip totals still see the roots change, so a returning root is scanned again.
     const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
     const untrackedRootsKey = untrackedRoots.join("\0");
-    if (untrackedTotalsFailures.get(totalsCwd)?.roots !== untrackedRootsKey) {
+    const failedListing = untrackedTotalsFailures.get(totalsCwd);
+    if (failedListing && failedListing.roots !== untrackedRootsKey) {
       untrackedTotalsFailures.delete(totalsCwd);
     }
     let rootsGeneration = untrackedRootsGenerations.get(totalsCwd);
@@ -4540,7 +4541,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
-        options?.includeBranchChanges
+        // Skip base resolution during backoff. The check before listing still covers concurrent polls.
+        options?.includeBranchChanges &&
+        (failedListing?.roots !== untrackedRootsKey ||
+          (yield* Clock.currentTimeMillis) >= failedListing.retryAt)
           ? readBranchChangeTotals(totalsCwd, refName, {
               untrackedRoots,
               untrackedRootsGeneration: rootsGeneration.generation,
