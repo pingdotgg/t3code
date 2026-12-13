@@ -5,6 +5,7 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
+  type ProjectLibraryItem,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -45,8 +46,9 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "~/state/entities";
-import { useEnvironmentProviders } from "~/state/environments";
+import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { useProjectContextSnapshot } from "~/state/projectContext";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -144,6 +146,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     ) ?? null;
 
   const allThreads = useQuietThreadShells();
+  const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   const serverConfigs = useServerConfigs();
 
@@ -319,6 +322,60 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
     }
     setRightPaneMode({ kind: "thread", workerRef: threadRef });
+  };
+
+  const libraryEnvironments = environments.map((env) => ({
+    id: env.environmentId,
+    label: env.label,
+  }));
+
+  const handleOpenLibraryThread = (item: ProjectLibraryItem) => {
+    const envId = item.environmentId ?? targetEnvironmentId;
+    if (envId === null || item.threadId === null) return;
+    const ref = scopeThreadRef(envId, item.threadId);
+    if (coordinatorRef !== null && envId === coordinatorRef.environmentId) {
+      setRightPaneMode({ kind: "thread", workerRef: ref });
+      return;
+    }
+    openThreadInMainView(ref);
+  };
+
+  const handleOpenLibraryFile = (item: ProjectLibraryItem) => {
+    if (item.filePath === null) return;
+    const itemEnvId = item.environmentId ?? targetEnvironmentId;
+    if (
+      coordinatorRef !== null &&
+      (itemEnvId === null || itemEnvId === coordinatorRef.environmentId)
+    ) {
+      useRightPanelStore.getState().openFile(coordinatorRef, item.filePath);
+      return;
+    }
+    if (itemEnvId !== null && item.threadId !== null) {
+      const ref = scopeThreadRef(itemEnvId, item.threadId);
+      useRightPanelStore.getState().openFile(ref, item.filePath);
+      openThreadInMainView(ref);
+      return;
+    }
+    if (itemEnvId !== null) {
+      const envThread = projectThreads.find(
+        (thread) =>
+          thread.environmentId === itemEnvId &&
+          thread.deletedAt === null &&
+          thread.archivedAt === null,
+      );
+      if (envThread !== undefined) {
+        const ref = scopeThreadRef(envThread.environmentId, envThread.id);
+        useRightPanelStore.getState().openFile(ref, item.filePath);
+        openThreadInMainView(ref);
+        return;
+      }
+    }
+    void navigator.clipboard?.writeText(item.filePath);
+    toastManager.add({
+      type: "info",
+      title: gt`Copied remote file path`,
+      description: item.filePath,
+    });
   };
 
   const extraBubbledThreads: ReadonlyArray<ChildPendingThreadSource> = projectThreads
@@ -1041,10 +1098,13 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               parentPanel={hubParentPanel}
               contextEnvironmentId={targetEnvironmentId}
               contextProjectId={targetProjectId}
+              environments={libraryEnvironments}
               projectContextSnapshot={projectContextQuery.data}
               projectContextPending={projectContextQuery.isPending}
               projectContextError={projectContextQuery.error}
               onRefreshProjectContext={projectContextQuery.refresh}
+              onOpenLibraryFile={handleOpenLibraryFile}
+              onOpenLibraryThread={handleOpenLibraryThread}
               onScopeChange={(scope) =>
                 useCoordinatorHubStore.getState().setBoardScope(projectGroup.projectKey, scope)
               }

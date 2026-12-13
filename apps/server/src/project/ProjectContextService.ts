@@ -1,15 +1,21 @@
 import {
+  EnvironmentId,
   formatProjectContextForPrompt,
   IsoDateTime,
   PositiveInt,
   ProjectId,
+  ProjectLibraryItemId,
+  ProjectLibraryItemKind,
+  ProjectLibraryItemOrigin,
   ProjectMemoryCategory,
   ProjectMemoryId,
   ProjectMemorySource,
   ProjectMemoryStatus,
+  ThreadId,
   type ProjectContextInstructions,
   type ProjectContextPromptHome,
   type ProjectContextSnapshot,
+  type ProjectLibraryItem,
   type ProjectMemoryEntry,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -45,6 +51,22 @@ const MemoryRow = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 
+const LibraryItemRow = Schema.Struct({
+  id: ProjectLibraryItemId,
+  projectId: ProjectId,
+  kind: ProjectLibraryItemKind,
+  origin: ProjectLibraryItemOrigin,
+  title: Schema.String,
+  summary: Schema.NullOr(Schema.String),
+  filePath: Schema.NullOr(Schema.String),
+  url: Schema.NullOr(Schema.String),
+  environmentId: Schema.NullOr(EnvironmentId),
+  threadId: Schema.NullOr(ThreadId),
+  archivedAt: Schema.NullOr(IsoDateTime),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+
 export class ProjectContextStorageError extends Schema.TaggedError<ProjectContextStorageError>()(
   "ProjectContextStorageError",
   {
@@ -61,7 +83,7 @@ export class ProjectContextStorageError extends Schema.TaggedError<ProjectContex
 export class ProjectContextNotFoundError extends Schema.TaggedError<ProjectContextNotFoundError>()(
   "ProjectContextNotFoundError",
   {
-    entity: Schema.Literals(["memory"]),
+    entity: Schema.Literals(["memory", "library_item"]),
     projectId: ProjectId,
     id: Schema.String,
   },
@@ -72,6 +94,12 @@ export class ProjectContextNotFoundError extends Schema.TaggedError<ProjectConte
 }
 
 export type ProjectContextServiceError = ProjectContextStorageError | ProjectContextNotFoundError;
+
+function normalizeOptionalText(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 export class ProjectContextService extends Context.Service<
   ProjectContextService,
@@ -102,6 +130,32 @@ export class ProjectContextService extends Context.Service<
       readonly status: ProjectMemoryStatus;
       readonly actor: ProjectMemorySource;
     }) => Effect.Effect<ProjectMemoryEntry, ProjectContextServiceError>;
+    readonly listLibraryItems: (input: {
+      readonly projectId: ProjectId;
+      readonly kind?: ProjectLibraryItemKind | undefined;
+      readonly origin?: ProjectLibraryItemOrigin | undefined;
+      readonly includeArchived?: boolean | undefined;
+    }) => Effect.Effect<ReadonlyArray<ProjectLibraryItem>, ProjectContextStorageError>;
+    readonly addLibraryItem: (input: {
+      readonly projectId: ProjectId;
+      readonly kind: ProjectLibraryItemKind;
+      readonly origin: ProjectLibraryItemOrigin;
+      readonly title: string;
+      readonly summary?: string | null | undefined;
+      readonly filePath?: string | null | undefined;
+      readonly url?: string | null | undefined;
+      readonly environmentId?: EnvironmentId | null | undefined;
+      readonly threadId?: ThreadId | null | undefined;
+    }) => Effect.Effect<ProjectLibraryItem, ProjectContextStorageError>;
+    readonly setLibraryItemArchived: (input: {
+      readonly projectId: ProjectId;
+      readonly itemId: ProjectLibraryItemId;
+      readonly archived: boolean;
+    }) => Effect.Effect<ProjectLibraryItem, ProjectContextServiceError>;
+    readonly removeLibraryItem: (input: {
+      readonly projectId: ProjectId;
+      readonly itemId: ProjectLibraryItemId;
+    }) => Effect.Effect<boolean, ProjectContextStorageError>;
     readonly formatPromptContext: (input: {
       readonly projectId: ProjectId;
       readonly sinceIso?: string | null | undefined;
@@ -170,6 +224,53 @@ const make = Effect.gen(function* () {
     `,
   });
 
+  const listAllLibraryRows = SqlSchema.findAll({
+    Request: ProjectId,
+    Result: LibraryItemRow,
+    execute: (projectId) => sql`
+      SELECT
+        id AS "id",
+        project_id AS "projectId",
+        kind AS "kind",
+        origin AS "origin",
+        title AS "title",
+        summary AS "summary",
+        file_path AS "filePath",
+        url AS "url",
+        environment_id AS "environmentId",
+        thread_id AS "threadId",
+        archived_at AS "archivedAt",
+        created_at AS "createdAt",
+        updated_at AS "updatedAt"
+      FROM project_library_items
+      WHERE project_id = ${projectId}
+      ORDER BY updated_at DESC, id ASC
+    `,
+  });
+
+  const findLibraryRow = SqlSchema.findOneOption({
+    Request: Schema.Struct({ projectId: ProjectId, itemId: ProjectLibraryItemId }),
+    Result: LibraryItemRow,
+    execute: ({ projectId, itemId }) => sql`
+      SELECT
+        id AS "id",
+        project_id AS "projectId",
+        kind AS "kind",
+        origin AS "origin",
+        title AS "title",
+        summary AS "summary",
+        file_path AS "filePath",
+        url AS "url",
+        environment_id AS "environmentId",
+        thread_id AS "threadId",
+        archived_at AS "archivedAt",
+        created_at AS "createdAt",
+        updated_at AS "updatedAt"
+      FROM project_library_items
+      WHERE project_id = ${projectId} AND id = ${itemId}
+    `,
+  });
+
   const toEntry = (row: typeof MemoryRow.Type): ProjectMemoryEntry => ({
     id: row.id,
     projectId: row.projectId,
@@ -184,11 +285,28 @@ const make = Effect.gen(function* () {
     updatedAt: row.updatedAt,
   });
 
+  const toLibraryItem = (row: typeof LibraryItemRow.Type): ProjectLibraryItem => ({
+    id: row.id,
+    projectId: row.projectId,
+    kind: row.kind,
+    origin: row.origin,
+    title: row.title,
+    summary: row.summary,
+    filePath: row.filePath,
+    url: row.url,
+    environmentId: row.environmentId,
+    threadId: row.threadId,
+    archivedAt: row.archivedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  });
+
   const get: ProjectContextService["Service"]["get"] = Effect.fn("ProjectContextService.get")(
     function* (projectId) {
-      const [instructionsRow, memoryRows] = yield* Effect.all([
+      const [instructionsRow, memoryRows, libraryRows] = yield* Effect.all([
         findInstructionsRow(projectId),
         listAllMemoryRows(projectId),
+        listAllLibraryRows(projectId),
       ]).pipe(
         Effect.mapError(
           (cause) =>
@@ -206,6 +324,7 @@ const make = Effect.gen(function* () {
           ? instructionsRow.value.updatedAt
           : null,
         memories: memoryRows.map(toEntry),
+        libraryItems: libraryRows.map(toLibraryItem),
       };
     },
   );
@@ -448,6 +567,154 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const listLibraryItems: ProjectContextService["Service"]["listLibraryItems"] = Effect.fn(
+    "ProjectContextService.listLibraryItems",
+  )(function* (input) {
+    const rows = yield* listAllLibraryRows(input.projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "list library items",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    return rows
+      .filter(
+        (row) =>
+          (input.includeArchived === true || row.archivedAt === null) &&
+          (input.kind === undefined || row.kind === input.kind) &&
+          (input.origin === undefined || row.origin === input.origin),
+      )
+      .map(toLibraryItem);
+  });
+
+  const addLibraryItem: ProjectContextService["Service"]["addLibraryItem"] = Effect.fn(
+    "ProjectContextService.addLibraryItem",
+  )(function* (input) {
+    const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+    const id = ProjectLibraryItemId.make(`plib_${yield* random.uuidV4()}`);
+    const title = input.title.trim();
+    const summary = normalizeOptionalText(input.summary);
+    const filePath = normalizeOptionalText(input.filePath);
+    const url = normalizeOptionalText(input.url);
+    const environmentId = input.environmentId ?? null;
+    const threadId = input.threadId ?? null;
+    yield* sql`
+      INSERT INTO project_library_items (
+        id, project_id, kind, origin, title, summary, file_path, url,
+        environment_id, thread_id, archived_at, created_at, updated_at
+      )
+      VALUES (
+        ${id}, ${input.projectId}, ${input.kind}, ${input.origin}, ${title}, ${summary},
+        ${filePath}, ${url}, ${environmentId}, ${threadId}, ${null}, ${now}, ${now}
+      )
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "add library item",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    return {
+      id,
+      projectId: input.projectId,
+      kind: input.kind,
+      origin: input.origin,
+      title,
+      summary,
+      filePath,
+      url,
+      environmentId,
+      threadId,
+      archivedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+
+  const setLibraryItemArchived: ProjectContextService["Service"]["setLibraryItemArchived"] =
+    Effect.fn("ProjectContextService.setLibraryItemArchived")(function* (input) {
+      const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+      const existing = yield* findLibraryRow({
+        projectId: input.projectId,
+        itemId: input.itemId,
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectContextStorageError({
+              operation: "read library item",
+              projectId: input.projectId,
+              cause,
+            }),
+        ),
+      );
+      if (Option.isNone(existing)) {
+        return yield* new ProjectContextNotFoundError({
+          entity: "library_item",
+          projectId: input.projectId,
+          id: input.itemId,
+        });
+      }
+      const archivedAt = input.archived ? now : null;
+      yield* sql`
+        UPDATE project_library_items
+        SET archived_at = ${archivedAt}, updated_at = ${now}
+        WHERE project_id = ${input.projectId} AND id = ${input.itemId}
+      `.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectContextStorageError({
+              operation: "update library item archive state",
+              projectId: input.projectId,
+              cause,
+            }),
+        ),
+      );
+      return {
+        ...toLibraryItem(existing.value),
+        archivedAt,
+        updatedAt: now,
+      };
+    });
+
+  const removeLibraryItem: ProjectContextService["Service"]["removeLibraryItem"] = Effect.fn(
+    "ProjectContextService.removeLibraryItem",
+  )(function* (input) {
+    const existing = yield* findLibraryRow({
+      projectId: input.projectId,
+      itemId: input.itemId,
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "read library item",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(existing)) return false;
+    yield* sql`
+      DELETE FROM project_library_items
+      WHERE project_id = ${input.projectId} AND id = ${input.itemId}
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "remove library item",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    return true;
+  });
+
   const formatPromptContext: ProjectContextService["Service"]["formatPromptContext"] = Effect.fn(
     "ProjectContextService.formatPromptContext",
   )(function* (input) {
@@ -475,6 +742,10 @@ const make = Effect.gen(function* () {
     listMemories,
     upsertMemory,
     setMemoryStatus,
+    listLibraryItems,
+    addLibraryItem,
+    setLibraryItemArchived,
+    removeLibraryItem,
     formatPromptContext,
   });
 });

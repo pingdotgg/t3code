@@ -4009,6 +4009,51 @@ export const layerWsRpc = (
                   }),
               ),
             ),
+        [WS_METHODS.projectContextAddLibraryItem]: (input) =>
+          projectContext
+            .addLibraryItem({
+              ...input,
+              origin: "user_pinned",
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextError({
+                    operation: cause.operation,
+                    projectId: cause.projectId,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            ),
+        [WS_METHODS.projectContextSetLibraryItemArchived]: (input) =>
+          projectContext.setLibraryItemArchived(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectContextError({
+                  operation:
+                    cause._tag === "ProjectContextStorageError"
+                      ? cause.operation
+                      : "update library item archive state",
+                  projectId: cause.projectId,
+                  message: cause.message,
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.projectContextRemoveLibraryItem]: (input) =>
+          projectContext.removeLibraryItem(input).pipe(
+            Effect.map((removed) => ({ removed })),
+            Effect.mapError(
+              (cause) =>
+                new ProjectContextError({
+                  operation: cause.operation,
+                  projectId: cause.projectId,
+                  message: cause.message,
+                  cause,
+                }),
+            ),
+          ),
         [WS_METHODS.projectCloneCancel]: (input) =>
           projectCloneTracker.cancel(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
         [WS_METHODS.projectCloneRetry]: (input) =>

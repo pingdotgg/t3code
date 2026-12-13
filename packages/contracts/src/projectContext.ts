@@ -16,6 +16,11 @@ export const PROJECT_MEMORY_CONTENT_MAX_CHARS = 2_000;
 export const PROJECT_MEMORY_INJECT_MAX_CHARS = 4_000;
 export const PROJECT_MEMORY_INJECT_MAX_ENTRIES = 20;
 
+export const PROJECT_LIBRARY_TITLE_MAX_CHARS = 200;
+export const PROJECT_LIBRARY_SUMMARY_MAX_CHARS = 1_000;
+export const PROJECT_LIBRARY_PATH_MAX_CHARS = 4_096;
+export const PROJECT_LIBRARY_URL_MAX_CHARS = 2_048;
+
 export const ProjectMemoryId = TrimmedNonEmptyString.pipe(Schema.brand("ProjectMemoryId"));
 export type ProjectMemoryId = typeof ProjectMemoryId.Type;
 
@@ -51,6 +56,42 @@ export const ProjectMemoryEntry = Schema.Struct({
 });
 export type ProjectMemoryEntry = typeof ProjectMemoryEntry.Type;
 
+export const ProjectLibraryItemId = TrimmedNonEmptyString.pipe(
+  Schema.brand("ProjectLibraryItemId"),
+);
+export type ProjectLibraryItemId = typeof ProjectLibraryItemId.Type;
+
+export const ProjectLibraryItemKind = Schema.Literals([
+  "reference",
+  "file",
+  "report",
+  "plan",
+  "link",
+]);
+export type ProjectLibraryItemKind = typeof ProjectLibraryItemKind.Type;
+
+export const ProjectLibraryItemOrigin = Schema.Literals(["user_pinned", "agent_registered"]);
+export type ProjectLibraryItemOrigin = typeof ProjectLibraryItemOrigin.Type;
+
+export const ProjectLibraryItem = Schema.Struct({
+  id: ProjectLibraryItemId,
+  projectId: ProjectId,
+  kind: ProjectLibraryItemKind,
+  origin: ProjectLibraryItemOrigin,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_LIBRARY_TITLE_MAX_CHARS)),
+  summary: Schema.NullOr(
+    Schema.String.check(Schema.isMaxLength(PROJECT_LIBRARY_SUMMARY_MAX_CHARS)),
+  ),
+  filePath: Schema.NullOr(Schema.String.check(Schema.isMaxLength(PROJECT_LIBRARY_PATH_MAX_CHARS))),
+  url: Schema.NullOr(Schema.String.check(Schema.isMaxLength(PROJECT_LIBRARY_URL_MAX_CHARS))),
+  environmentId: Schema.NullOr(EnvironmentId),
+  threadId: Schema.NullOr(ThreadId),
+  archivedAt: Schema.NullOr(IsoDateTime),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type ProjectLibraryItem = typeof ProjectLibraryItem.Type;
+
 export const ProjectContextInstructions = Schema.Struct({
   projectId: ProjectId,
   instructions: Schema.String,
@@ -68,6 +109,7 @@ export const ProjectContextSnapshot = Schema.Struct({
   instructions: Schema.String,
   instructionsUpdatedAt: Schema.NullOr(IsoDateTime),
   memories: Schema.Array(ProjectMemoryEntry),
+  libraryItems: Schema.Array(ProjectLibraryItem),
 });
 export type ProjectContextSnapshot = typeof ProjectContextSnapshot.Type;
 
@@ -92,6 +134,44 @@ export const ProjectContextSetMemoryStatusInput = Schema.Struct({
   status: ProjectMemoryStatus,
 });
 export type ProjectContextSetMemoryStatusInput = typeof ProjectContextSetMemoryStatusInput.Type;
+
+export const ProjectContextAddLibraryItemInput = Schema.Struct({
+  projectId: ProjectId,
+  kind: ProjectLibraryItemKind,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_LIBRARY_TITLE_MAX_CHARS)),
+  summary: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(Schema.isMaxLength(PROJECT_LIBRARY_SUMMARY_MAX_CHARS))),
+  ),
+  filePath: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(Schema.isMaxLength(PROJECT_LIBRARY_PATH_MAX_CHARS))),
+  ),
+  url: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(Schema.isMaxLength(PROJECT_LIBRARY_URL_MAX_CHARS))),
+  ),
+  environmentId: Schema.optionalKey(Schema.NullOr(EnvironmentId)),
+  threadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
+});
+export type ProjectContextAddLibraryItemInput = typeof ProjectContextAddLibraryItemInput.Type;
+
+export const ProjectContextSetLibraryItemArchivedInput = Schema.Struct({
+  projectId: ProjectId,
+  itemId: ProjectLibraryItemId,
+  archived: Schema.Boolean,
+});
+export type ProjectContextSetLibraryItemArchivedInput =
+  typeof ProjectContextSetLibraryItemArchivedInput.Type;
+
+export const ProjectContextRemoveLibraryItemInput = Schema.Struct({
+  projectId: ProjectId,
+  itemId: ProjectLibraryItemId,
+});
+export type ProjectContextRemoveLibraryItemInput = typeof ProjectContextRemoveLibraryItemInput.Type;
+
+export const ProjectContextRemoveLibraryItemResult = Schema.Struct({
+  removed: Schema.Boolean,
+});
+export type ProjectContextRemoveLibraryItemResult =
+  typeof ProjectContextRemoveLibraryItemResult.Type;
 
 export class ProjectContextError extends Schema.TaggedError<ProjectContextError>()(
   "ProjectContextError",

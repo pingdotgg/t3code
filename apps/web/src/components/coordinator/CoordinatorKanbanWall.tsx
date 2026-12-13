@@ -4,6 +4,7 @@ import type {
   EnvironmentId,
   ProjectContextSnapshot,
   ProjectId,
+  ProjectLibraryItem,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -11,6 +12,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
+  BookMarkedIcon,
   BookTextIcon,
   BotIcon,
   ChevronDownIcon,
@@ -40,6 +42,7 @@ import {
 import type { CoordinatorBoardScope } from "./coordinatorHubStore";
 import { CoordinatorWorkerCard } from "./CoordinatorWorkerCard";
 import { ProjectContextPanel } from "./ProjectContextPanel";
+import { ProjectLibraryPanel, type LibraryEnvironmentOption } from "./ProjectLibraryPanel";
 
 const DiffPanel = lazy(() => import("../DiffPanel"));
 
@@ -47,6 +50,7 @@ export type CoordinatorRightPaneMode =
   | { readonly kind: "board" }
   | { readonly kind: "diff"; readonly workerRef: ScopedThreadRef }
   | { readonly kind: "thread"; readonly workerRef: ScopedThreadRef }
+  | { readonly kind: "library" }
   | { readonly kind: "context" };
 
 const COLUMN_META: ReadonlyArray<{
@@ -140,10 +144,13 @@ export interface CoordinatorKanbanWallProps {
   readonly parentPanel: SideChatParentPanel | null;
   readonly contextEnvironmentId: EnvironmentId | null;
   readonly contextProjectId: ProjectId | null;
+  readonly environments: ReadonlyArray<LibraryEnvironmentOption>;
   readonly projectContextSnapshot: ProjectContextSnapshot | null;
   readonly projectContextPending: boolean;
   readonly projectContextError: string | null;
   readonly onRefreshProjectContext: () => void;
+  readonly onOpenLibraryFile: (item: ProjectLibraryItem) => void;
+  readonly onOpenLibraryThread: (item: ProjectLibraryItem) => void;
   readonly onScopeChange: (scope: CoordinatorBoardScope) => void;
   readonly onModeChange: (mode: CoordinatorRightPaneMode) => void;
   readonly onCollapse: () => void;
@@ -211,6 +218,9 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
     if (matched) props.onModeChange({ kind: "diff", workerRef: matched.threadRef });
   };
 
+  const activeLibraryCount =
+    props.projectContextSnapshot?.libraryItems.filter((item) => item.archivedAt === null).length ??
+    0;
   const firstDiffable = diffableCards[0] ?? null;
   const visibleColumns =
     effectiveFocusedColumn !== null
@@ -260,6 +270,8 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                   props.onModeChange({ kind: "board" });
                 } else if (next === "diff" && firstDiffable !== null) {
                   props.onModeChange({ kind: "diff", workerRef: firstDiffable.threadRef });
+                } else if (next === "library") {
+                  props.onModeChange({ kind: "library" });
                 } else if (next === "context") {
                   props.onModeChange({ kind: "context" });
                 }
@@ -272,6 +284,15 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
               <Toggle value="diff" disabled={mode.kind !== "diff" && firstDiffable === null}>
                 <FileDiffIcon aria-hidden className="size-3.5" />
                 <T>Diff</T>
+              </Toggle>
+              <Toggle value="library">
+                <BookMarkedIcon aria-hidden className="size-3.5" />
+                <T>Library</T>
+                {activeLibraryCount > 0 ? (
+                  <span className="text-2xs tabular-nums text-muted-foreground">
+                    {activeLibraryCount}
+                  </span>
+                ) : null}
               </Toggle>
               <Toggle value="context">
                 <BookTextIcon aria-hidden className="size-3.5" />
@@ -556,6 +577,19 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
             <EmbeddedWorkerDiffView threadRef={mode.workerRef} />
           </div>
         </div>
+      ) : mode.kind === "library" ? (
+        <ProjectLibraryPanel
+          environmentId={props.contextEnvironmentId}
+          projectId={props.contextProjectId}
+          items={props.projectContextSnapshot?.libraryItems ?? []}
+          environments={props.environments}
+          isPending={props.projectContextPending}
+          error={props.projectContextError}
+          canOperate={props.canOperate}
+          onRefresh={props.onRefreshProjectContext}
+          onOpenFile={props.onOpenLibraryFile}
+          onOpenThread={props.onOpenLibraryThread}
+        />
       ) : mode.kind === "context" ? (
         <ProjectContextPanel
           environmentId={props.contextEnvironmentId}

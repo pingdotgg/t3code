@@ -36,6 +36,7 @@ it.effect("stores, updates, clears, and formats project instructions per project
     expect(empty.instructions).toBe("");
     expect(empty.instructionsUpdatedAt).toBeNull();
     expect(empty.memories).toEqual([]);
+    expect(empty.libraryItems).toEqual([]);
     expect(yield* service.formatPromptContext({ projectId: projectA })).toBe("");
 
     const saved = yield* service.setInstructions({
@@ -186,4 +187,65 @@ it.effect("caps injected instructions and memories to configured prompt budgets"
     expect(bounded.text).toContain("t3_project_memory_list");
     expect(bounded.text).toContain("Decision 4");
   }),
+);
+
+it.effect("stores, archives, restores, and removes project library items with environmentId", () =>
+  Effect.gen(function* () {
+    const service = yield* ProjectContextService.ProjectContextService;
+    const projectId = ProjectId.make("project-lib");
+    const remoteEnv = EnvironmentId.make("env-gcp-devbox");
+    const workerThread = ThreadId.make("thread-remote-worker");
+
+    const pinned = yield* service.addLibraryItem({
+      projectId,
+      kind: "reference",
+      origin: "user_pinned",
+      title: "Design spec",
+      summary: "Primary system spec",
+      filePath: "docs/spec.md",
+      url: "https://example.com/spec",
+      environmentId: EnvironmentId.make("env-local"),
+      threadId: null,
+    });
+    const deliverable = yield* service.addLibraryItem({
+      projectId,
+      kind: "report",
+      origin: "agent_registered",
+      title: "Benchmark report",
+      summary: "Latency results from GCP",
+      filePath: "/home/xusen/reports/bench.md",
+      url: null,
+      environmentId: remoteEnv,
+      threadId: workerThread,
+    });
+
+    const snapshot = yield* service.get(projectId);
+    expect(snapshot.libraryItems).toHaveLength(2);
+    expect(deliverable.environmentId).toBe(remoteEnv);
+    expect(deliverable.threadId).toBe(workerThread);
+
+    const reports = yield* service.listLibraryItems({ projectId, kind: "report" });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.id).toBe(deliverable.id);
+
+    const archived = yield* service.setLibraryItemArchived({
+      projectId,
+      itemId: deliverable.id,
+      archived: true,
+    });
+    expect(archived.archivedAt).not.toBeNull();
+    expect(yield* service.listLibraryItems({ projectId })).toHaveLength(1);
+    expect(yield* service.listLibraryItems({ projectId, includeArchived: true })).toHaveLength(2);
+
+    const restored = yield* service.setLibraryItemArchived({
+      projectId,
+      itemId: deliverable.id,
+      archived: false,
+    });
+    expect(restored.archivedAt).toBeNull();
+
+    expect(yield* service.removeLibraryItem({ projectId, itemId: pinned.id })).toBe(true);
+    expect(yield* service.removeLibraryItem({ projectId, itemId: pinned.id })).toBe(false);
+    expect(yield* service.listLibraryItems({ projectId })).toHaveLength(1);
+  }).pipe(Effect.provide(makeTestLayer())),
 );

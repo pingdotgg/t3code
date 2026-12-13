@@ -44,10 +44,34 @@ export function createProjectContextAtoms<R, E>(
       refreshContext(target.environmentId, target.input.projectId, registry),
   });
 
+  const addLibraryItem = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:add-library-item",
+    tag: WS_METHODS.projectContextAddLibraryItem,
+    onSuccess: (target, registry) =>
+      refreshContext(target.environmentId, target.input.projectId, registry),
+  });
+
+  const setLibraryItemArchived = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:set-library-item-archived",
+    tag: WS_METHODS.projectContextSetLibraryItemArchived,
+    onSuccess: (target, registry) =>
+      refreshContext(target.environmentId, target.input.projectId, registry),
+  });
+
+  const removeLibraryItem = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:remove-library-item",
+    tag: WS_METHODS.projectContextRemoveLibraryItem,
+    onSuccess: (target, registry) =>
+      refreshContext(target.environmentId, target.input.projectId, registry),
+  });
+
   return {
     get,
     setInstructions,
     upsertMemory,
     setMemoryStatus,
+    addLibraryItem,
+    setLibraryItemArchived,
+    removeLibraryItem,
   };
 }

@@ -516,13 +516,18 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import {
+  ProjectContextAddLibraryItemInput,
   ProjectContextError,
   ProjectContextGetInput,
   ProjectContextInstructions,
+  ProjectContextRemoveLibraryItemInput,
+  ProjectContextRemoveLibraryItemResult,
   ProjectContextSetInstructionsInput,
+  ProjectContextSetLibraryItemArchivedInput,
   ProjectContextSetMemoryStatusInput,
   ProjectContextSnapshot,
   ProjectContextUpsertMemoryInput,
+  ProjectLibraryItem,
   ProjectMemoryEntry,
 } from "./projectContext.ts";
 
@@ -541,6 +546,9 @@ export const WS_METHODS = {
   projectContextSetInstructions: "projectContext.setInstructions",
   projectContextUpsertMemory: "projectContext.upsertMemory",
   projectContextSetMemoryStatus: "projectContext.setMemoryStatus",
+  projectContextAddLibraryItem: "projectContext.addLibraryItem",
+  projectContextSetLibraryItemArchived: "projectContext.setLibraryItemArchived",
+  projectContextRemoveLibraryItem: "projectContext.removeLibraryItem",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -1861,6 +1869,27 @@ const WsProjectContextSetMemoryStatusRpc = Rpc.make(WS_METHODS.projectContextSet
   error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectContextAddLibraryItemRpc = Rpc.make(WS_METHODS.projectContextAddLibraryItem, {
+  payload: ProjectContextAddLibraryItemInput,
+  success: ProjectLibraryItem,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectContextSetLibraryItemArchivedRpc = Rpc.make(
+  WS_METHODS.projectContextSetLibraryItemArchived,
+  {
+    payload: ProjectContextSetLibraryItemArchivedInput,
+    success: ProjectLibraryItem,
+    error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsProjectContextRemoveLibraryItemRpc = Rpc.make(WS_METHODS.projectContextRemoveLibraryItem, {
+  payload: ProjectContextRemoveLibraryItemInput,
+  success: ProjectContextRemoveLibraryItemResult,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
 export const ThreadWorkspaceDestination = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
@@ -2905,6 +2934,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectContextSetInstructionsRpc,
   WsProjectContextUpsertMemoryRpc,
   WsProjectContextSetMemoryStatusRpc,
+  WsProjectContextAddLibraryItemRpc,
+  WsProjectContextSetLibraryItemArchivedRpc,
+  WsProjectContextRemoveLibraryItemRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,

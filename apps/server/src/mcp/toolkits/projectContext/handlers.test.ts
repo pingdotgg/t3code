@@ -165,6 +165,42 @@ it.effect("appends, updates, and lists project memories with source tracking via
           Effect.provide(dependencies),
         );
       expect(missingItems.at(-1)?.isFailure).toBe(true);
+
+      const remoteEnv = EnvironmentId.make("env-gcp");
+      const registeredItems = yield* toolkit
+        .handle("t3_project_library_register", {
+          kind: "report",
+          title: "Cloud benchmark report",
+          summary: "Generated on GCP DevBox",
+          filePath: "/home/xusen/workspace/report.md",
+          artifactEnvironmentId: remoteEnv,
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
+          Effect.provide(dependencies),
+        );
+      const registered = registeredItems.at(-1);
+      expect(registered?.isFailure).toBe(false);
+      if (!registered || registered.isFailure || !("origin" in registered.result)) return;
+      expect(registered.result.origin).toBe("agent_registered");
+      expect(registered.result.environmentId).toBe(remoteEnv);
+      expect(registered.result.threadId).toBe(WORKER_THREAD_ID);
+
+      const libraryListedItems = yield* toolkit
+        .handle("t3_project_library_list", { kind: "report" })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(McpInvocationContext.McpInvocationContext, coordScope),
+          Effect.provide(dependencies),
+        );
+      const libraryListed = libraryListedItems.at(-1);
+      expect(libraryListed?.isFailure).toBe(false);
+      if (!libraryListed || libraryListed.isFailure || !("items" in libraryListed.result)) return;
+      expect(libraryListed.result.items).toHaveLength(1);
+      expect(libraryListed.result.items[0]?.environmentId).toBe(remoteEnv);
     }),
   ),
 );

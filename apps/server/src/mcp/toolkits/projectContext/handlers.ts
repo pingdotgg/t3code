@@ -87,4 +87,47 @@ export const layer = McpToolAccess.toLayer(ProjectContextToolkit, {
       }),
     { linkedCallers: "allowed" },
   ),
+  t3_project_library_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const projectId = yield* resolveProjectId(caller, input.projectId);
+      const projectContext = yield* ProjectContextService.ProjectContextService;
+      const items = yield* projectContext
+        .listLibraryItems({
+          projectId,
+          ...(input.kind === undefined ? {} : { kind: input.kind }),
+          ...(input.includeArchived === undefined
+            ? {}
+            : { includeArchived: input.includeArchived }),
+        })
+        .pipe(Effect.mapError(mapContextError));
+      return { projectId, items };
+    }),
+  ),
+  t3_project_library_register: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const caller = yield* readCaller();
+        const projectId = yield* resolveProjectId(caller, input.projectId);
+        const projectContext = yield* ProjectContextService.ProjectContextService;
+        const senderThread = caller.scope.client?.senderThread;
+        const artifactEnvironmentId =
+          input.artifactEnvironmentId ?? senderThread?.environmentId ?? caller.scope.environmentId;
+        const threadId = input.threadId ?? senderThread?.threadId ?? caller.caller?.id ?? null;
+        return yield* projectContext
+          .addLibraryItem({
+            projectId,
+            kind: input.kind,
+            origin: "agent_registered",
+            title: input.title,
+            summary: input.summary ?? null,
+            filePath: input.filePath ?? null,
+            url: input.url ?? null,
+            environmentId: artifactEnvironmentId,
+            threadId,
+          })
+          .pipe(Effect.mapError(mapContextError));
+      }),
+    { linkedCallers: "allowed" },
+  ),
 });
