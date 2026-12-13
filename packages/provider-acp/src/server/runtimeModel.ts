@@ -1648,6 +1648,9 @@ export function parsePermissionRequest(
         ? sentTitle
         : toolCall.title
       : undefined;
+  // A generated English summary ("Ran command") is no detail: clients show their own translated
+  // label instead, and text the agent sent is still shown verbatim.
+  const toolSummary = toolCall?.detail ?? toolCall?.title;
   const detail =
     subjectCommand ??
     (toolCall?.command === undefined
@@ -1658,9 +1661,13 @@ export function parsePermissionRequest(
     readDetail ??
     specificPresentationTitle ??
     sentTitle ??
-    toolCall?.detail ??
-    toolCall?.title ??
-    (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
+    (toolSummary === undefined
+      ? typeof params.sessionId === "string"
+        ? `Session ${params.sessionId}`
+        : undefined
+      : GENERIC_TOOL_SUMMARIES.has(toolSummary)
+        ? undefined
+        : toolSummary);
   return {
     kind,
     ...(detail ? { detail } : {}),

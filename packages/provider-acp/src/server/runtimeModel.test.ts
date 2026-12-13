@@ -536,6 +536,15 @@ describe("AcpRuntimeModel", () => {
     expect(
       parse({
         toolCall: { toolCallId: "blank-cmd", kind: "execute", rawInput: { command: " \r\n" } },
+      }).detail,
+    ).toBeUndefined();
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "literal-cmd",
+          kind: "execute",
+          rawInput: { command: "Ran command" },
+        },
       }),
     ).toMatchObject({ kind: "execute", detail: "Ran command" });
   });
