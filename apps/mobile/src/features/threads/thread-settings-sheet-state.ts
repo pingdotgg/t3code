@@ -77,10 +77,6 @@ export function canCommitPendingModel(
 export function providerSectionIsCollapsed(input: {
   readonly defaultExpanded: boolean;
   readonly hasExpansionOverride: boolean;
-  readonly isNarrowed: boolean;
 }): boolean {
-  if (input.isNarrowed) {
-    return false;
-  }
   return input.defaultExpanded ? input.hasExpansionOverride : !input.hasExpansionOverride;
 }
