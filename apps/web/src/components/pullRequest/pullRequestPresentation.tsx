@@ -81,7 +81,7 @@ export function ApprovalNote() {
   );
 }
 
-function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
+export function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
   switch (decision) {
     case "approved":
       return {
@@ -143,7 +143,7 @@ export interface PullRequestConflictPresentation {
   readonly Icon: PullRequestGlyphIcon;
 }
 
-function resolvePullRequestConflict(
+export function resolvePullRequestConflict(
   input: {
     readonly state: PullRequestState;
     readonly isDraft: boolean;
