@@ -57,15 +57,22 @@ const RunSetupJson = Schema.fromJsonString(RunSetup);
 const decodeRunSetup = Schema.decodeUnknownEffect(RunSetupJson);
 const encodeRunSetup = Schema.encodeEffect(RunSetupJson);
 
-export type LaunchDraft = Pick<OrchestrationV2AppThread, "projectId" | "worktreePath" | "branch">;
+export type LaunchDraft = Pick<
+  OrchestrationV2AppThread,
+  "projectId" | "worktreePath" | "branch"
+> & {
+  /** Only an explicit launch requires a fully empty history. A normal first run can follow an import. */
+  readonly allowExistingMessages?: true;
+};
 
 export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
   "LaunchDraftChangedError",
   { threadId: ThreadId, reason: Schema.Literals(["invalid-draft", "preparing"]) },
 ) {
   override get message(): string {
-    if (this.reason === "preparing") return "Retry the prompt after workspace setup finishes.";
-    return "The first prompt requires an empty active thread in the target project.";
+    if (this.reason === "preparing")
+      return "Send again after workspace setup finishes. If setup stopped, retry the original launch without a prompt or start a new thread.";
+    return "The thread changed before the first prompt was sent. Check the thread and send again.";
   }
 }
 export const isLaunchDraftChangedError = Schema.is(LaunchDraftChangedError);
@@ -1174,9 +1181,9 @@ const layerBase: Layer.Layer<
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${input.threadId}
                 )
-                AND NOT EXISTS (
+                AND (${input.expectedDraft.allowExistingMessages ? 1 : 0} OR NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${input.threadId}
-                )
+                ))
             `;
             if (!draft || draft.preparing) {
               return yield* new LaunchDraftChangedError({
