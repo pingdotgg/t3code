@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   SIDEBAR_ROW_ITEMS,
@@ -16,11 +17,15 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
+import {
+  previewThreads,
+  seededPreviewRandom,
+} from "@t3tools/client-runtime/thread-row-preview-threads";
+import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -31,18 +36,18 @@ import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { presentThreadPr } from "../../state/thread-pr-presentation";
+import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import {
-  ThreadRowLines,
-  ThreadRowStatus,
+  ThreadListV2Row,
   threadRowItemNode,
-  threadRowStatusLabel,
   useThreadRowMetrics,
   type ThreadRowItemContent,
-  type ThreadRowStatusValue,
 } from "../threads/thread-list-v2-items";
-import { THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME } from "../threads/thread-list-v2-row-appearance";
+import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
@@ -50,19 +55,27 @@ import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
 const SAMPLE_NOW = Date.parse("2026-01-02T12:00:00Z");
 const HOUR = 3_600_000;
+const FALLBACK_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
+const FALLBACK_PROVIDER: ThreadListProvider = {
+  instanceId: FALLBACK_PROVIDER_INSTANCE_ID,
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  displayName: "Codex",
+  accentColor: undefined,
+  iconUrl: undefined,
+};
+const FALLBACK_PROVIDERS: ReadonlyArray<ThreadListProvider> = [FALLBACK_PROVIDER];
 
-/**
- * The built-in sample threads: a working one with every item, a done one, and one with only a
- * project and a title.
- */
-function useSampleContent() {
+const noop = () => {};
+const noopAsync = async () => false;
+
+/** Sample item content for the lane chips and the item-form sheet. */
+function useSampleChipContent(): ThreadRowItemContent {
   const gt = useGT();
   const m = useMessages();
   const metrics = useThreadRowMetrics();
-  // The working timer counts from the real clock, so it runs while the preview is open.
-  const [workingSince] = useState(() => new Date(Date.now() - 4 * 60_000).toISOString());
   const title = gt({ context: "sample thread title" })`Add dynamic workflows to mobile`;
-  const full: ThreadRowItemContent = {
+  return {
     environmentId: SAMPLE_ENVIRONMENT_ID,
     title,
     titleClassName: "text-base font-t3-medium text-foreground",
@@ -73,6 +86,7 @@ function useSampleContent() {
       faviconPath: null,
     },
     branch: "t3/mobile-workflows",
+    isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
     pr: presentThreadPr(
       {
@@ -108,38 +122,6 @@ function useSampleContent() {
       providerSurfaceColor: undefined,
     },
   };
-  const sparse: ThreadRowItemContent = {
-    ...full,
-    title: gt({ context: "sample thread title" })`Quick question about the sidebar`,
-    branch: null,
-    issues: undefined,
-    pr: null,
-    environmentLabel: null,
-    agents: null,
-    subagents: 0,
-    timeLabel: relativeTime(new Date(SAMPLE_NOW - 48 * HOUR).toISOString(), SAMPLE_NOW, m),
-  };
-  const done: ThreadRowItemContent = {
-    ...full,
-    title: gt({ context: "sample thread title" })`Fix the flaky deploy check`,
-    issues: undefined,
-    pr: null,
-    subagents: 0,
-    timeLabel: relativeTime(new Date(SAMPLE_NOW - 26 * HOUR).toISOString(), SAMPLE_NOW, m),
-  };
-  const statusOf = (
-    status: "working" | "ready",
-    timerStartedAt: string | null,
-  ): ThreadRowStatusValue | null => {
-    const label = threadRowStatusLabel(status, { goalActive: false, unread: true });
-    return label ? { kind: "run", label, timerStartedAt } : null;
-  };
-  const rows = [
-    { key: "full", content: full, status: statusOf("working", workingSince) },
-    { key: "done", content: done, status: statusOf("ready", null) },
-    { key: "sparse", content: sparse, status: null },
-  ];
-  return { full, rows };
 }
 
 /** A pictured choice card, used for Row height and for an item's forms. */
@@ -222,13 +204,44 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
 
 export function SettingsThreadRowsRouteScreen() {
   const gt = useGT();
+  const m = useMessages();
   const insets = useSafeAreaInsets();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const save = useAtomCommand(saveMobilePreferences);
-  const sample = useSampleContent();
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const sampleChipContent = useSampleChipContent();
   const [dragging, setDragging] = useState(false);
   const [formKey, setFormKey] = useState<string | null>(null);
+  const [several, setSeveral] = useState<boolean | null>(null);
+  const [seed, setSeed] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [previewNow] = useState(() => Date.now());
+
+  const connectionList = Object.values(savedConnectionsById);
+  const primaryConnection = connectionList[0] ?? null;
+  const primaryEnvironmentId = primaryConnection?.environmentId ?? SAMPLE_ENVIRONMENT_ID;
+  const primaryProviders = listEnvironments.providersByEnvironmentId.get(primaryEnvironmentId);
+  const previewProviders =
+    primaryProviders && primaryProviders.length > 0 ? primaryProviders : FALLBACK_PROVIDERS;
+  const previewProviderInstanceId =
+    previewProviders[0]?.instanceId ?? FALLBACK_PROVIDER_INSTANCE_ID;
+  const localMachine =
+    listEnvironments.machineByEnvironmentId.get(primaryEnvironmentId) ?? "server";
+  const localLabel =
+    primaryConnection?.environmentLabel ?? gt({ context: "sample machine name" })`Workstation`;
+  const showsEnvironments = several ?? connectionList.length > 1;
+  const remoteLabel = gt({ context: "sample machine name" })`Studio Mac`;
+
+  const samples = previewThreads({
+    environmentId: SAMPLE_ENVIRONMENT_ID,
+    providerInstanceId: previewProviderInstanceId,
+    resolve: m,
+    now: previewNow,
+    random: seed === null ? null : seededPreviewRandom(seed),
+  });
+
   const layout = resolveSidebarRowLayout(
     AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
     MOBILE_DEFAULT_STORED_LAYOUT,
@@ -264,40 +277,131 @@ export function SettingsThreadRowsRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
-        <SettingsSection
-          title={gt({ context: "sample of how thread rows look" })`Preview`}
-          trailing={
-            <Text textRole="footnote" className="px-2 text-foreground-tertiary">
-              {gt`Sample threads`}
+        <View className="gap-2">
+          <View className="flex-row items-center justify-between gap-2 px-2">
+            <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+              {gt({ context: "sample of how thread rows look" })`Preview`}
             </Text>
-          }
-        >
-          <View pointerEvents="none">
-            {sample.rows.map(({ key, content, status }, index) => (
-              <View
-                key={key}
-                className={cn(
-                  THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-                  index > 0 && "border-t border-border-subtle",
-                )}
-              >
-                <ThreadRowLines
-                  content={content}
-                  layout={rowLayout}
-                  status={
-                    status ? (
-                      <ThreadRowStatus
-                        environmentId={content.environmentId}
-                        selected={false}
-                        value={status}
-                      />
-                    ) : undefined
-                  }
-                />
-              </View>
-            ))}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt({
+                context: "make a new random set of sample threads",
+              })`Randomize`}
+              onPress={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
+              className="-my-3 flex-row items-center gap-1 px-2 py-3 active:opacity-60"
+            >
+              <SymbolView
+                name="arrow.clockwise"
+                size={13}
+                tintColorClassName="accent-primary-text"
+              />
+              <Text className="text-sm font-t3-medium text-primary-text">
+                {gt({ context: "make a new random set of sample threads" })`Randomize`}
+              </Text>
+            </Pressable>
           </View>
-        </SettingsSection>
+          <View className="flex-row gap-2 px-0.5">
+            {([false, true] as const).map((value) => {
+              const active = showsEnvironments === value;
+              const label = value ? gt`Multiple environments` : gt`One environment`;
+              return (
+                <Pressable
+                  key={String(value)}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setSeveral(value)}
+                  className={cn(
+                    "flex-1 items-center rounded-full border px-3 py-1.5 active:opacity-70",
+                    active
+                      ? "border-primary bg-grouped-card"
+                      : "border-transparent bg-grouped-card/60",
+                  )}
+                >
+                  <Text
+                    numberOfLines={1}
+                    className={cn(
+                      "text-xs",
+                      active
+                        ? "font-t3-bold text-foreground"
+                        : "font-t3-medium text-foreground-muted",
+                    )}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <SettingsSection>
+            <ScrollView
+              nestedScrollEnabled
+              scrollEnabled={!dragging}
+              contentContainerStyle={Platform.OS === "android" ? { paddingVertical: 6 } : undefined}
+              style={{ maxHeight: 320 }}
+              showsVerticalScrollIndicator
+            >
+              {samples.map((sample, index) => (
+                <ThreadListV2Row
+                  key={sample.thread.id}
+                  preview
+                  thread={sample.thread}
+                  variant="card"
+                  pinned={sample.pinned}
+                  wokeAt={sample.wokeAt}
+                  timeLabel={relativeTime(
+                    resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
+                    previewNow,
+                    m,
+                  )}
+                  snoozePresetMinute={undefined}
+                  resolvedSnoozePresets={undefined}
+                  project={sample.project}
+                  projectIconFallbacks={undefined}
+                  providers={previewProviders}
+                  providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}
+                  environmentLabel={
+                    showsEnvironments ? (sample.remote ? remoteLabel : localLabel) : null
+                  }
+                  environmentMachine={showsEnvironments && sample.remote ? "laptop" : localMachine}
+                  rowLayout={rowLayout}
+                  selected={sample.thread.id === selectedId}
+                  showTrailingDivider={index < samples.length - 1}
+                  onSelectThread={(selectedThread) =>
+                    setSelectedId((current) =>
+                      current === selectedThread.id ? null : selectedThread.id,
+                    )
+                  }
+                  onOpenThreadPullRequests={noop}
+                  onDeleteThread={noop}
+                  onNewThreadOnBranch={noop}
+                  onRenameThread={noop}
+                  onRegenerateThreadTitle={noop}
+                  onSettleThread={noopAsync}
+                  onSnoozeThread={noop}
+                  onUnsnoozeThread={noop}
+                  onUnsettleThread={noop}
+                  onArchiveThread={noop}
+                  onPinThread={noop}
+                  onUnpinThread={noop}
+                  onSetThreadAutoSettle={noop}
+                  settlementSupported={false}
+                  snoozeSupported={false}
+                  snoozePresets={undefined}
+                  pinningSupported={false}
+                  autoSettleOptOutSupported={false}
+                  titleRegenerationSupported={false}
+                  canOperateThread={false}
+                  triageOnly={false}
+                  canShareWithGuest={false}
+                  canMoveThreads={false}
+                  onSwipeableWillOpen={noop}
+                  onSwipeableClose={noop}
+                />
+              ))}
+            </ScrollView>
+          </SettingsSection>
+        </View>
         <SettingsSection
           title={gt({ context: "arrangement of items in a thread row" })`Layout`}
           trailing={
@@ -320,13 +424,13 @@ export function SettingsThreadRowsRouteScreen() {
               </Text>
             </Pressable>
           }
-          footer={gt`Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.`}
+          footer={gt`Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows. A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.`}
         >
           <ThreadRowLayoutLanes
             layout={layout}
             disabled={!ready}
             edit={edit}
-            sample={sample.full}
+            sample={sampleChipContent}
             onDragActiveChange={setDragging}
             onChooseForm={(token) => setFormKey(token.key)}
           />
@@ -368,7 +472,7 @@ export function SettingsThreadRowsRouteScreen() {
         <ItemFormSheet
           token={formToken}
           form={formToken.form}
-          content={sample.full}
+          content={sampleChipContent}
           disabled={!ready}
           onChoose={(form) =>
             edit((current) => setSidebarRowTokenForm(current, formToken.key, form))
@@ -448,7 +552,9 @@ function ItemFormSheet(props: {
                         {threadRowItemNode({ ...props.token, form }, props.content)}
                       </View>
                     ) : (
-                      threadRowItemNode({ ...props.token, form }, props.content)
+                      threadRowItemNode({ ...props.token, form }, props.content, {
+                        alignToTitleLine: false,
+                      })
                     )}
                   </View>
                 </View>

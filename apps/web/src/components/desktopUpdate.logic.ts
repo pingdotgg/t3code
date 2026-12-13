@@ -175,6 +175,10 @@ export function getDesktopUpdateButtonTooltip(
     }
     return state.message ?? resolve(msg("Update failed"));
   }
+  const disabledReason = getDesktopUpdateDisabledReason(state, undefined, resolve);
+  if (disabledReason) {
+    return disabledReason;
+  }
   // The updater discards every release of the other track, so "up to date" would be false here.
   const buildChannel = desktopUpdateChannelOf(state.currentVersion);
   if (state.status === "up-to-date" && buildChannel !== state.channel) {
@@ -183,6 +187,21 @@ export function getDesktopUpdateButtonTooltip(
     );
   }
   return resolve(msg("Up to date"));
+}
+
+/** The hover card prints the version on its own line, so the plain titles leave it out. */
+export function getDesktopUpdateCardTitle(
+  state: DesktopUpdateState,
+  resolve: MessageResolver = m,
+): string {
+  if (
+    state.errorContext === null &&
+    state.notAppliedVersion !== getDesktopUpdateDownloadedVersion(state)
+  ) {
+    if (state.status === "available") return resolve(msg("Update ready to download"));
+    if (state.status === "downloaded") return resolve(msg("Update ready to install"));
+  }
+  return getDesktopUpdateButtonTooltip(state, resolve);
 }
 
 export function getDesktopUpdateInstallConfirmationMessage(
@@ -263,12 +282,17 @@ export function getDesktopUpdateDisabledReason(
 }
 
 export function getDesktopUpdateIdleTooltip(
-  state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
+  state: DesktopUpdateState | null,
   managedDenial?: string,
   resolve: MessageResolver = m,
 ) {
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
-  return disabledReason
-    ? { title: resolve(msg("Updates unavailable")), detail: disabledReason }
-    : { title: resolve(msg("Check for updates")), detail: null };
+  if (disabledReason) {
+    return { title: resolve(msg("Updates unavailable")), detail: disabledReason };
+  }
+  return {
+    title: resolve(msg("Check for updates")),
+    // A failed check leaves no offer to show, so the idle button says why.
+    detail: state?.status === "error" ? getDesktopUpdateButtonTooltip(state, resolve) : null,
+  };
 }

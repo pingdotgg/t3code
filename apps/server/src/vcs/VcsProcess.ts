@@ -29,6 +29,7 @@ export interface VcsProcessInput {
   readonly operation: string;
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  readonly shell?: ProcessRunner.ProcessRunInput["shell"];
   readonly cwd: string;
   readonly spawnCwd?: string;
   readonly stdin?: string;
@@ -82,6 +83,13 @@ export const GIT_INDEX_LOCKED_DETAIL =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 
 export const CHECKPOINT_CAPTURE_OPERATION = "GitVcsDriver.checkpoints.captureCheckpoint";
+
+export const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.untrackedCache=false",
+] as const;
 
 // Caller operations are diagnostic strings; only known labels may become metric attributes.
 const gitMetricOperations = new Set([
@@ -254,6 +262,7 @@ export const make = Effect.gen(function* () {
       .run({
         command: input.command,
         args: input.args,
+        ...(input.shell !== undefined ? { shell: input.shell } : {}),
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),

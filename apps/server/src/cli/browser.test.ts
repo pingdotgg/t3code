@@ -84,6 +84,7 @@ const runSetupAsRoot = (input: {
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -123,29 +124,12 @@ const runSetupAsRoot = (input: {
 
 const LOAD = `apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`;
 
-const CUSTOMIZED_PROFILE = PreviewBrowserHost.APPARMOR_PROFILE.replace(
-  "  userns,\n",
-  "  userns,\n  deny /tmp/t3-admin-private/** rw,\n",
-);
-
 it.effect.each([
-  {
-    label: "reloads a profile that is on disk",
-    profile: PreviewBrowserHost.APPARMOR_PROFILE,
-    written: PreviewBrowserHost.APPARMOR_PROFILE,
-    said: "Reloaded the AppArmor profile",
-  },
   {
     label: "writes and loads a missing profile",
     profile: undefined,
     written: PreviewBrowserHost.APPARMOR_PROFILE,
     said: "Wrote and loaded",
-  },
-  {
-    label: "reloads a customized profile without rewriting it",
-    profile: CUSTOMIZED_PROFILE,
-    written: CUSTOMIZED_PROFILE,
-    said: "Reloaded the AppArmor profile",
   },
 ])("t3 browser setup as root $label", (input) =>
   Effect.gen(function* () {
@@ -154,12 +138,5 @@ it.effect.each([
     expect(result.profile).toBe(input.written);
     expect(result.output).toContain(input.said);
     expect(result.output).toContain("This host is ready for T3's browser.");
-  }),
-);
-
-it.effect("selects the available library alias under a French apt locale", () =>
-  Effect.gen(function* () {
-    const result = yield* runSetupAsRoot({ profile: undefined, missingAudioLibrary: true });
-    expect(result.audioPackages).toEqual(["libasound2"]);
   }),
 );

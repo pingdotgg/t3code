@@ -1,13 +1,14 @@
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
-import { useState, type MouseEvent } from "react";
+import type { MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useServerConfigs } from "~/state/entities";
+import { useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import { useLinkedIssueDetail } from "~/state/issues";
+import { textDirection } from "~/textDirection";
+import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import {
   IssueGlyph,
@@ -24,6 +25,7 @@ import {
   PullRequestActorLabel,
 } from "../pullRequest/pullRequestPresentation";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
+import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function LinkedIssueRow({
@@ -52,6 +54,8 @@ function LinkedIssueRow({
     target: "_blank",
     rel: "noopener noreferrer",
     "aria-label": gt`Issue ${{ key: link.displayKey }}: ${{ title }}`,
+    onPointerEnter: preloadIssueDetailPanel,
+    onFocus: preloadIssueDetailPanel,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -163,7 +167,12 @@ function LinkedIssueRow({
         className="w-80 max-w-[calc(100vw-2rem)]"
       >
         {glyph}
-        <span className="min-w-0 flex-1 line-clamp-2 whitespace-normal leading-4.5">{title}</span>
+        <span
+          className="min-w-0 flex-1 line-clamp-2 whitespace-normal text-start leading-4.5"
+          dir={textDirection(title)}
+        >
+          {title}
+        </span>
       </SharedTooltipTrigger>
       <div className="flex h-5 min-w-0 items-center gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground">
         <span aria-hidden className="shrink-0 tabular-nums">
@@ -199,9 +208,7 @@ export function ThreadDetailsIssueRows({
   mountScope?: "thread-details" | "linked-items" | "sidebar-tooltip";
   onOpen?: () => void;
 }) {
-  const [expandedThread, setExpandedThread] = useState<string | null>(null);
-  const threadKey = scopedThreadKey(threadRef);
-  const expanded = expandedThread === threadKey;
+  const expanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
   const row = (link: ThreadIssueLink) => (
     <LinkedIssueRow
       key={threadIssueKeyOf(link)}
@@ -225,8 +232,13 @@ export function ThreadDetailsIssueRows({
       <ThreadDetailsMoreButton
         expanded={expanded}
         remaining={rest.length}
-        onToggle={() => setExpandedThread(expanded ? null : threadKey)}
+        onToggle={() => setThreadDetailsExpanded(threadRef, "issues", !expanded)}
       />
     </>
   );
+}
+
+export function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const links = useQuietThreadShell(threadRef)?.issues ?? [];
+  return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
 }

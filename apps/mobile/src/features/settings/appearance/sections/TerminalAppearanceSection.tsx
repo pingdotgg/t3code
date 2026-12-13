@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { useFormattingLocale } from "../../../../i18n/formattingLocale";
 import {
   MAX_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
@@ -15,7 +16,12 @@ import { FontSizeSliderRow } from "../components/FontSizeSliderRow";
 
 export function TerminalAppearanceSection() {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const { isReady, appearance, setTerminalFontSize } = useAppearancePreferences();
+  const fontSizeFormat = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const custom = appearance.isTerminalFontSizeCustom;
 
   const handleToggleCustom = (enabled: boolean) => {
@@ -43,7 +49,7 @@ export function TerminalAppearanceSection() {
           onChange={setTerminalFontSize}
           step={TERMINAL_FONT_SIZE_STEP}
           value={appearance.terminalFontSize}
-          valueLabel={gt`${{ size: appearance.terminalFontSize.toFixed(1) }} pt`}
+          valueLabel={gt`${{ size: fontSizeFormat.format(appearance.terminalFontSize) }} pt`}
         />
       ) : null}
     </SettingsSection>

@@ -39,7 +39,7 @@ export function useWorktreeSetup(input: {
   readonly activityRun: Thread["latestRun"] | null;
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
-  readonly followUpSent: boolean;
+  readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
 }) {
   const {
     routeThreadRef,
@@ -50,7 +50,7 @@ export function useWorktreeSetup(input: {
     activityRun,
     localPreparing,
     sendQueuesBehindSetup,
-    followUpSent,
+    userMessages,
   } = input;
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup, {
     reportFailure: false,
@@ -89,18 +89,19 @@ export function useWorktreeSetup(input: {
         })
       : null,
   );
-  const latestSnapshot = snapshotQuery.data;
+  const latestSnapshot = snapshotQuery.isSuccess ? snapshotQuery.data : undefined;
   const [heldFor, setHeldFor] = useState<{
     readonly routeThreadRef: ScopedThreadRef;
     readonly latestSnapshot: WorktreeSetupSnapshot | null | undefined;
-  }>({ routeThreadRef, latestSnapshot: null });
+  }>({ routeThreadRef, latestSnapshot: undefined });
   if (heldFor.routeThreadRef !== routeThreadRef || heldFor.latestSnapshot !== latestSnapshot) {
     const routeChanged = heldFor.routeThreadRef !== routeThreadRef;
     setHeldFor({ routeThreadRef, latestSnapshot });
-    if (routeChanged) {
-      setHeld(null);
-    } else if (latestSnapshot !== undefined) {
-      setHeld((current) => holdWorktreeSetupSnapshot(current, latestSnapshot));
+    // A cached subscription can answer for the new thread on the switch render itself.
+    if (routeChanged || latestSnapshot !== undefined) {
+      setHeld((current) =>
+        holdWorktreeSetupSnapshot(routeChanged ? null : current, latestSnapshot ?? null),
+      );
     }
   }
   const { snapshot: liveSnapshot, isPreparingWorktree } = resolveWorktreeSetupProgress({
@@ -114,7 +115,7 @@ export function useWorktreeSetup(input: {
     live: liveSnapshot,
     recorded: null,
     runs: serverProjection?.runs ?? [],
-    followUpSent,
+    userMessages,
   });
   // After agent handoff, sends queue behind setup without awaiting its scripts.
   const blocksSend =

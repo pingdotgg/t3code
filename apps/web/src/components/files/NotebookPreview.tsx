@@ -1,6 +1,7 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -54,6 +55,7 @@ export default function NotebookPreview(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const positionKey = useContext(PreviewPositionKey);
   const [saved] = useState(() => savedPositions.get(positionKey));
   const [visible, setVisible] = useState(saved?.visible ?? 20);
@@ -145,7 +147,7 @@ export default function NotebookPreview(props: {
         )}`}{" "}
         · {props.notebook.language}
         {props.sizeBytes !== undefined
-          ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, messages)}`
+          ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, messages, locale)}`
           : ""}
       </div>
       <FileSurfaceNotice>
@@ -157,7 +159,11 @@ export default function NotebookPreview(props: {
         onKeyDown={selectRenderedContentOnSelectAll}
         onScroll={(event) => savePosition(event.currentTarget, visible)}
       >
-        <div tabIndex={-1} className="min-h-full outline-none">
+        <div
+          tabIndex={-1}
+          aria-keyshortcuts="Space Shift+Space"
+          className="min-h-full outline-none"
+        >
           <div className="mx-auto max-w-4xl space-y-5 px-5 py-6">
             {props.notebook.cells.slice(0, visible).map((cell, index) => (
               <section

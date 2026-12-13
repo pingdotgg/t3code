@@ -205,6 +205,7 @@ export function ThreadRowLayoutLanes(props: {
       {LINES.map((line, lineIndex) => {
         const tokens = shown(line);
         const target = drag?.target?.line === line ? drag.target : null;
+        const refusesDrag = line === "hidden" && dragged?.id === "title";
         return (
           <View
             key={line}
@@ -216,6 +217,7 @@ export function ThreadRowLayoutLanes(props: {
               "flex-row gap-2.5 py-3 pl-4 pr-3.5",
               lineIndex > 0 && "border-t border-border-subtle",
               target && "bg-primary/10",
+              refusesDrag && "opacity-50",
             )}
           >
             <Text className="w-[58px] pt-1.5 text-sm text-foreground-muted">
@@ -229,7 +231,7 @@ export function ThreadRowLayoutLanes(props: {
                     : gt({ context: "empty thread row line" })`Drag an item here.`}
                 </Text>
               ) : null}
-              {tokens.map((token) => {
+              {tokens.map((token, shownIndex) => {
                 const found = findSidebarRowToken(layout, token.key);
                 const index = found?.index ?? 0;
                 const label = itemLabel(token);
@@ -249,10 +251,10 @@ export function ThreadRowLayoutLanes(props: {
                     accessibilityLabel={label}
                     accessibilityValue={lineLabels[line]}
                     accessibilityActions={[
-                      ...(line !== "hidden" && index > 0
+                      ...(line !== "hidden" && shownIndex > 0
                         ? [{ name: "earlier", label: gt`Move ${{ item: label }} earlier` }]
                         : []),
-                      ...(line !== "hidden" && index < layout[line].length - 1
+                      ...(line !== "hidden" && shownIndex < tokens.length - 1
                         ? [{ name: "later", label: gt`Move ${{ item: label }} later` }]
                         : []),
                       ...lineMoves.map((other) => ({
@@ -437,7 +439,7 @@ function LayoutChip(props: {
             {content.title}
           </Text>
         ) : (
-          threadRowItemNode(token, content)
+          threadRowItemNode(token, content, { alignToTitleLine: false })
         )}
         {token.form ? (
           <SymbolView name="chevron.down" size={10} tintColorClassName="accent-foreground-muted" />

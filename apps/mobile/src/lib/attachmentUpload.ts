@@ -206,12 +206,15 @@ async function composerImageAttachmentDataUrl(
   }
 }
 
+const UPLOAD_STALL_CHECK_MS = 10_000;
+
 async function uploadFileBytes(
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
   url: string,
   signal: AbortSignal,
   onProgress?: (progress: number) => void,
+  onTransportFailure?: () => void,
 ): Promise<void> {
   const { File, Paths, UploadType } = await import("expo-file-system");
   if (signal.aborted) throw new Error("Upload cancelled.");
@@ -234,21 +237,38 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
-    const result = await file.upload(url, {
-      httpMethod: "POST",
-      uploadType: UploadType.BINARY_CONTENT,
-      headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
-      signal,
-      ...(onProgress
-        ? {
-            // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-            onProgress: ({ bytesSent, totalBytes }) => {
-              const total = Number(totalBytes);
-              if (total > 0) onProgress(Number(bytesSent) / total);
-            },
-          }
-        : {}),
-    });
+    // Native uploads to an origin that stopped accepting connections can hang without rejecting.
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const armStallCheck = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        onTransportFailure?.();
+        armStallCheck();
+      }, UPLOAD_STALL_CHECK_MS);
+    };
+    armStallCheck();
+    let result: Awaited<ReturnType<typeof file.upload>>;
+    try {
+      result = await file.upload(url, {
+        httpMethod: "POST",
+        uploadType: UploadType.BINARY_CONTENT,
+        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+        signal,
+        // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
+        onProgress: ({ bytesSent, totalBytes }) => {
+          armStallCheck();
+          const total = Number(totalBytes);
+          if (total > 0) onProgress?.(Number(bytesSent) / total);
+        },
+      });
+    } catch (cause) {
+      if (!signal.aborted && file.exists) {
+        onTransportFailure?.();
+      }
+      throw cause;
+    } finally {
+      clearTimeout(stallTimer);
+    }
     if (result.status < 200 || result.status >= 300) {
       throw new Error(
         m(
@@ -307,6 +327,12 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
   ) {
     return yield* attachmentUploadError(new Error(m(msg("The environment is not connected."))));
   }
+  const checkHttpOrigin = () => {
+    void runAtomCommand(appAtomRegistry, attachmentEnvironment.checkHttpOrigin, environmentId, {
+      reportFailure: false,
+      reportDefect: false,
+    });
+  };
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -325,7 +351,8 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     },
     transport: (url) =>
       Effect.tryPromise({
-        try: (signal) => uploadFileBytes(environmentId, attachment, url, signal, onProgress),
+        try: (signal) =>
+          uploadFileBytes(environmentId, attachment, url, signal, onProgress, checkHttpOrigin),
         catch: attachmentUploadError,
       }),
   });

@@ -11,6 +11,7 @@ import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
@@ -19,6 +20,7 @@ import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
@@ -63,6 +65,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
+  const ownerDocument = useOwnerWindow().document;
   const closeFromPanelByPointer = useRef(false);
   const threadPanelToggle = (
     <Toggle
@@ -115,6 +118,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           <Button
             className="[-webkit-app-region:no-drag]"
             aria-pressed={terminalOpen}
+            onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+            onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
             onClick={onToggleTerminal}
             aria-label={gt`Toggle terminal drawer`}
             variant="ghost"
@@ -148,14 +153,14 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               // The press moves focus onto this button, so read where it was first.
               closeFromPanelByPointer.current =
                 rightPanelOpen &&
-                document.activeElement?.closest('[data-workspace-area="panel"]') != null;
+                ownerDocument.activeElement?.closest('[data-workspace-area="panel"]') != null;
             }}
             onClick={(event) => {
               const isPointerClick = event.detail > 0;
               const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
               closeFromPanelByPointer.current = false;
               onToggleRightPanel();
-              if (shouldFocusChat) requestWorkspaceContentFocus();
+              if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
             }}
             aria-label={gt`Toggle right panel`}
             data-right-panel-toggle

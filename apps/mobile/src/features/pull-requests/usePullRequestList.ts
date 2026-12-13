@@ -110,21 +110,22 @@ async function loadNextPages(
       );
       if (signal.aborted) return;
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
-      if (response.value.errors.length)
-        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
       const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
       const next = appendPullRequestListPage(
         currentPages((atom) => registry.get(atom), target) ?? pages,
         response.value,
         input,
       );
+      const sameAsSent =
+        JSON.stringify(Object.entries(input.cursors ?? pages.nextCursors).sort()) ===
+        JSON.stringify(Object.entries(next.nextCursors).sort());
+      if (response.value.errors.length) {
+        if (response.value.entries.length || !sameAsSent || next.truncated !== pages.truncated)
+          registry.set(pagesAtom, next);
+        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
+      }
       registry.set(pagesAtom, next);
-      if (
-        input.cursors &&
-        Object.keys(next.nextCursors).length &&
-        JSON.stringify(Object.entries(input.cursors).sort()) ===
-          JSON.stringify(Object.entries(next.nextCursors).sort())
-      )
+      if (input.cursors && Object.keys(next.nextCursors).length && sameAsSent)
         throw new Error(m(msg("Couldn't advance the list. Try again.")));
     }),
   );
@@ -356,6 +357,22 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
       }),
     [sources, messages],
   );
+  const answeredHeads = useMemo(
+    () =>
+      sources.flatMap(({ target, result, pages }) =>
+        pages === null || result._tag === "Failure"
+          ? []
+          : [
+              {
+                environmentId: target.environmentId,
+                projectId: target.input.projectId,
+                projectIds: target.input.projectIds,
+                head: pages.head,
+              },
+            ],
+      ),
+    [sources],
+  );
   const listing = useMemo(
     () => ({ ...data, entries, errors: [...data.errors, ...errors] }),
     [data, entries, errors],
@@ -363,6 +380,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
   return {
     data: listing,
     entries,
+    answeredHeads,
     error: errors.map((error) => error.message).join("\n") || null,
     isPending: sources.some(({ result }) => result.waiting) && !data.entries.length,
     continued: data.continued,
