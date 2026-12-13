@@ -932,7 +932,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func returnedToList(from controller: ChatController) {
-        guard chat === controller, columns == nil, isCollapsed, primaryNavigation.viewIfLoaded?.window != nil else { return }
+        guard chat === controller, columns == nil, isCollapsed,
+              primaryNavigation.topViewController === threadList, primaryNavigation.viewIfLoaded?.window != nil else { return }
         saveReadingPosition()
         rememberTools(controller)
         showPlaceholder()

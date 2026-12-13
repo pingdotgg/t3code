@@ -586,10 +586,13 @@ final class ChatController: UIViewController {
         super.viewDidDisappear(animated)
         hasAppeared = false
         if view.window == nil && presentedViewController == nil && workspace?.presentedViewController == nil {
-            // Opening or closing a tool moves this chat between navigation stacks.
-            // Let UIKit reattach it before ending the stream and the inline document.
+            // Closing a tool moves the chat between stacks. UIKit can put it back
+            // on top before its view rejoins the window, even on the next main turn.
             DispatchQueue.main.async { [self] in
                 guard !hasAppeared, viewIfLoaded?.window == nil else { return }
+                if let nav = navigationController, nav.topViewController === self, nav.viewIfLoaded?.window != nil {
+                    return
+                }
                 stop()
                 workspace?.returnedToList(from: self)
             }
