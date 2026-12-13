@@ -628,33 +628,18 @@ async function loadThemeObject(
       textMateCache.set(tokenColorsPath, tokenColors);
     }
     value.tokenColors = tokenColors;
-    // Like VS Code, unscoped TextMate rules set editor foreground and background independently.
-    const defaultForeground = tokenColors.findLast(
-      (rule) =>
-        isRecord(rule) &&
-        !rule.scope &&
-        isRecord(rule.settings) &&
-        typeof rule.settings.foreground === "string" &&
-        rule.settings.foreground.trim(),
-    );
-    const foreground =
-      isRecord(defaultForeground) && isRecord(defaultForeground.settings)
-        ? defaultForeground.settings.foreground
-        : undefined;
-    if (typeof foreground === "string" && foreground.length <= MAX_COLOR_VALUE_LENGTH) {
-      value.colors = {
-        ...(isRecord(value.colors) ? value.colors : {}),
-        "editor.foreground": foreground,
-      };
-    }
-    let bg = "";
+    // Like VS Code, the last unscoped rule naming each color sets the editor default.
+    const defaults: Record<string, string> = {};
     for (const rule of tokenColors) {
       if (!isRecord(rule) || rule.scope || !isRecord(rule.settings)) continue;
-      const s = rule.settings.background;
-      if (typeof s === "string" && s.trim() && s.length <= MAX_COLOR_VALUE_LENGTH) bg = s.trim();
+      for (const key of ["foreground", "background"]) {
+        const color = rule.settings[key];
+        if (typeof color === "string" && color.trim() && color.length <= MAX_COLOR_VALUE_LENGTH) {
+          defaults[`editor.${key}`] = color.trim();
+        }
+      }
     }
-    if (bg)
-      value.colors = { ...(isRecord(value.colors) ? value.colors : {}), "editor.background": bg };
+    value.colors = { ...(isRecord(value.colors) ? value.colors : {}), ...defaults };
   }
   if (typeof value.include !== "string") {
     cache.set(path, value);
