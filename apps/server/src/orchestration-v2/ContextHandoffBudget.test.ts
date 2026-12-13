@@ -2,6 +2,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
+  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -249,6 +250,130 @@ describe("handoff budget", () => {
       const ids = selected.messages.map((m) => m.itemId);
       assert.deepEqual(conversationIds(selected.messages), conversationIds(candidates));
       assert.include(ids, TurnItemId.make("c6-1"));
+    });
+  });
+
+  describe("task state after conversation fills the budget", () => {
+    const base = (id: string, run: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId: RunId.make(`run:${run}`),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    const userItem = (
+      id: string,
+      run: number,
+      text: string,
+      createdBy: "user" | "agent" = "user",
+      creationSource: "web" | "server" = "web",
+    ) =>
+      historicalMessage({
+        ...base(id, run),
+        type: "user_message",
+        createdBy,
+        creationSource,
+        messageId: MessageId.make(`message:${id}`),
+        inputIntent: "turn_start",
+        text,
+        attachments: [],
+      })!;
+    const assistantItem = (id: string, run: number, text: string) =>
+      historicalMessage({
+        ...base(id, run),
+        type: "assistant_message",
+        messageId: MessageId.make(`message:${id}`),
+        streaming: false,
+        text,
+      })!;
+    const fileChange = (id: string, run: number, path: string) =>
+      historicalMessage({
+        ...base(id, run),
+        type: "file_change",
+        fileName: path,
+        changes: [{ operation: "update", path }],
+      })!;
+    const usageLimitError = (id: string, run: number) =>
+      historicalMessage({
+        ...base(id, run),
+        status: "failed",
+        type: "error",
+        failure: {
+          class: "usage_limit",
+          message: "You've hit your usage limit. Try again later.",
+          code: null,
+          retryable: true,
+        },
+      })!;
+    const command = (id: string, run: number) =>
+      historicalMessage({
+        ...base(id, run),
+        type: "command_execution",
+        input: "vp test",
+        output: "ok",
+        exitCode: 0,
+      })!;
+    const narrative = (run: number, n: number) =>
+      assistantItem(`a${run}-${n}`, run, `Run ${run} step ${n}: ` + "detail ".repeat(200));
+    const budget = 12_000;
+
+    it("keeps the changed file path when assistant messages alone overflow the budget", () => {
+      const candidates = [
+        userItem("u1", 1, "Refactor the parser."),
+        fileChange("f1", 1, "src/parser.ts"),
+        ...Array.from({ length: 60 }, (_, n) => assistantItem(`s${n}`, 1, `Checked ${n}.`)),
+        command("c1", 1),
+        assistantItem("a-last", 1, "Done."),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-1", budget });
+      assert.include(
+        selected.messages.map((m) => m.itemId),
+        TurnItemId.make("f1"),
+      );
+    });
+
+    it("keeps the latest human instruction ahead of a usage-limit continuation", () => {
+      const candidates = [
+        userItem("u1", 1, "Build the importer."),
+        narrative(1, 0),
+        userItem(
+          "u2",
+          2,
+          "From now on delegate implementation to the other model and keep verification here. " +
+            "Rule: ".repeat(300),
+        ),
+        ...Array.from({ length: 40 }, (_, n) => narrative(2, n)),
+        userItem("u3", 3, "Continue where you left off.", "agent", "server"),
+        narrative(3, 0),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-3", budget });
+      assert.include(
+        selected.messages.map((m) => m.itemId),
+        TurnItemId.make("u2"),
+      );
+    });
+
+    it("does not let repeated usage-limit errors outrank a file change", () => {
+      const candidates = [
+        userItem("u1", 1, "Fix the build."),
+        fileChange("f1", 1, "src/build.ts"),
+        ...Array.from({ length: 30 }, (_, n) => narrative(1, n)),
+        ...Array.from({ length: 10 }, (_, n) => usageLimitError(`e${n}`, 2 + n)),
+        assistantItem("a-last", 12, "Resumed."),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-12", budget });
+      const ids = selected.messages.map((m) => m.itemId);
+      assert.include(ids, TurnItemId.make("f1"));
+      assert.isAtMost(selected.messages.filter((m) => m.kind === "error").length, 1);
     });
   });
 
