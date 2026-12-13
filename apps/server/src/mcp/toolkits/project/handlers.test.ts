@@ -323,7 +323,17 @@ const clientLaunchHarness = (input: {
             threadId: launch.threadId,
             projection: {
               thread: launchShell(launch, "result"),
-              runs: [],
+              runs:
+                launch.initialMessage === undefined
+                  ? []
+                  : [
+                      {
+                        id: RunId.make(`run:${launch.commandId}`),
+                        userMessageId: launch.initialMessage.messageId,
+                        modelSelection: launch.modelSelection,
+                        status: "running",
+                      },
+                    ],
               messages:
                 launch.initialMessage === undefined
                   ? []
@@ -1316,6 +1326,77 @@ it.effect("a launch reusing a clientRequestId with a different message is refuse
     expect(JSON.stringify(refused?.result)).toContain("clientRequestId-reused");
     expect(launched).toHaveLength(1);
   }),
+);
+
+it.effect.each([undefined, "work:linked"] as const)(
+  "concurrent linked launch retries share one admission and run with retry scope %s",
+  (scopeKey) =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let checks = 0;
+      let admissions = 0;
+      const harness = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        client: { linked: true },
+        launched: [],
+        checkWorktreeBase: () =>
+          Effect.gen(function* () {
+            checks++;
+            yield* Deferred.succeed(entered, undefined);
+            yield* Deferred.await(release);
+          }),
+      });
+      const admission = RepoConcurrencyAdmission.layerTest(() =>
+        Effect.sync(() => ({
+          allowed: admissions === 0,
+          activeCount: admissions++,
+          requestedCount: 1,
+          limit: 1,
+          repoKey: "github.com/acme/app",
+          breakdown: [],
+        })),
+      );
+      const dependencies = yield* Layer.build(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provideMerge(Layer.mergeAll(harness.dependencies, admission)),
+        ),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(Effect.provide(dependencies));
+      const launchId = `remote-delegate:${"a".repeat(64)}`;
+      const launch = (scope?: string) =>
+        toolkit
+          .handle("t3_thread_launch", {
+            title: "Remote suite",
+            projectId: harness.projectId,
+            message: "Run the suite.",
+            workspaceStrategy: { type: "worktree", baseRef: "main" },
+            clientRequestId: "linked-retry",
+            launchId,
+            delegatedFrom: laptopParent,
+            ...(scope === undefined ? {} : { scopeKey: scope }),
+          })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.provide(dependencies),
+            Effect.map((replies) => replies.at(-1)?.result),
+          );
+      const first = yield* launch().pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      const retry = yield* launch(scopeKey).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust(50);
+      yield* Deferred.succeed(release, undefined);
+      const result = yield* Fiber.join(first);
+      expect(result).toMatchObject({
+        threadId: launchId,
+        runId: expect.any(String),
+        status: "running",
+      });
+      expect(yield* Fiber.join(retry)).toEqual(result);
+      expect(checks).toBe(1);
+      expect(admissions).toBe(1);
+    }),
 );
 
 it.effect("a launch naming the work of an open thread returns that thread", () =>

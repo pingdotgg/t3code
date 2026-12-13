@@ -119,6 +119,13 @@ const probeResult = JSON.stringify({
 
 it.effect.each([
   {
+    name: "initialize 403",
+    status: 403,
+    body: "",
+    code: "orchestration_error",
+    executed: "no",
+  },
+  {
     name: "initialize 503",
     status: 503,
     body: "",
@@ -144,6 +151,18 @@ it.effect.each([
     sse: true,
     body: 'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\ndata: {truncated\n\n',
     code: "peer_framing_error",
+    executed: "unknown",
+  },
+  {
+    name: "unstructured tool failure",
+    body: '{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"Internal error"}]}}',
+    code: "orchestration_error",
+    executed: "unknown",
+  },
+  {
+    name: "JSON-RPC internal error",
+    body: '{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"Internal error"}}',
+    code: "invalid_request",
     executed: "unknown",
   },
   {
@@ -199,6 +218,8 @@ it.effect.each([
     const call = yield* probeThrough(http, version ?? packageJson.version, unreadableVersions);
     const failure = yield* Effect.flip(call());
     expect(failure).toMatchObject({ code, executed });
+    if (status === 403) expect(failure).toBe(PeerMcpClient.linkedEnvironmentsOffThere);
+    expect(PeerMcpClient.isPeerRefused(failure)).toBe(false);
     expect(failure.message).not.toContain("Update both environments");
     if (code === "version_mismatch") {
       expect(failure.message).toContain("Update T3.CodeShip on Box");
@@ -1358,6 +1379,7 @@ it.effect("keeps a link healthy when the peer refuses a call", () =>
         message: refusal.message,
         gateFailure: refusal.gateFailure,
       });
+      expect(PeerMcpClient.isPeerRefused(refused)).toBe(true);
       const link = yield* links.get(box.environmentId);
       expect(link._tag === "Some" ? link.value.lastError : "missing").toBeNull();
     }),

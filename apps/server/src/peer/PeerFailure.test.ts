@@ -61,13 +61,7 @@ describe.each(OrchestratorMcpFailure.fields.code.literals)("peer failure policy 
 
   it("allows delegated relaunches only for transient failures", () => {
     expect(policy.postDispatchOutcomeUnknown).toBe(unknown);
-    expect(policy.delegatedRelaunch).toBe(
-      health === "unavailable"
-        ? "transient"
-        : health === "unreadable" && workflowRetry
-          ? "bounded"
-          : "never",
-    );
+    expect(policy.delegatedRelaunch).toBe(health === "unavailable" ? "transient" : "never");
   });
 
   it("keeps a project launch on the same machine when an earlier attempt may have run", () => {

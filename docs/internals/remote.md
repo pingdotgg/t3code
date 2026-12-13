@@ -115,15 +115,15 @@ any settle request already sent; a settle still reading or backing off is cut sh
 A cancel's stop goes under the cancel's own key (`remoteChild.stopKey`), which the
 other side records once, so a cancel sent again, or one whose stop lost its answer,
 stops nothing that started there since; a Stop here gets a numbered key of its own.
-A launch whose answer was lost (`no_answer`) hands the caller its task and is sent
-again in the background with the same key, which the other side records once, while
-its answer is lost or the machine cannot be reached (`unreachable`); the follower
-starts once a launch answers. A task this request just recorded whose machine cannot
-be reached fails at once, since nothing was sent there. A stop sent meanwhile finds no thread there,
-so a launch that answers for a task already ended here records a stop it owes its
-new thread (`delegated_task.remote.stop`, keyed by the launch), which the follower
-sends. A launch refused there is stopped there, and the task fails here once
-nothing is left there, a write that fails being retried until it is recorded. The
+A launch that never reached the peer fails here immediately. Once a launch may have
+reached it, even a refusal of a retry cannot rule out a live child. A lost answer
+allows a resend with the same key. The receiver serializes matching launches from
+the first lookup through admission so the retry can replay the original run.
+An unreadable reply sends the follower to the preassigned thread. If the peer's
+status stays unreadable, the task fails here with a link to the child and leaves it
+running. Only an explicit stop or cancellation should stop that child. It cuts
+short launch backoff and still reaches a launch that answers after the first stop
+(`delegated_task.remote.stop`, keyed by the launch). The
 same request sent again launches nothing and returns the task, also while the first
 launch is still being sent or failed here, or after it could not start: `delegate_task`
 resolves it to the task first accepted for its key, and of overlapping requests that

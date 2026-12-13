@@ -371,7 +371,9 @@ interface BoxSetup {
   readonly previewQuotaRoute?: NonNullable<
     ThreadManagement.ThreadManagementService["Service"]["previewQuotaRoute"]
   >;
-  readonly beforeLaunch?: (input: ThreadLaunch.ThreadLaunchInput) => Effect.Effect<void>;
+  readonly beforeLaunch?: (
+    input: ThreadLaunch.ThreadLaunchInput,
+  ) => Effect.Effect<void, ThreadLaunch.ThreadLaunchError>;
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly projectRegistration?: typeof McpHttpServer.layerProjectRegistration;
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -2710,26 +2712,19 @@ it.effect(
             Effect.andThen(Effect.die("reply lost")),
           ),
         );
-        const result = yield* a.call("delegate_task", {
-          task: "Run the full suite on the box.",
-          target: {
-            environmentId: box.environmentId,
-            providerInstanceId: instanceId,
-            model: "gpt-5.4",
-          },
-          mode: "async",
-          clientRequestId: "lost-reply",
-        });
-        expect(result.isError).toBe(true);
-        // The task was on record before the launch, so it is followed, not forgotten.
+        const delegated = yield* delegateToBox(a);
+        yield* Queue.take(retries.failed);
         expect(yield* a.projections.getOpenRemoteDelegatedTasks).toHaveLength(1);
         yield* Ref.set(b.descriptor, box);
         yield* Ref.set(thread.reply, "Done on the box.");
         yield* Ref.set(thread.status, "completed");
         yield* Deferred.succeed(thread.finished, undefined);
         yield* Queue.offer(retries.retry, undefined);
-        const [open] = yield* a.projections.getOpenRemoteDelegatedTasks;
-        expect(yield* taskResult(a, open!.taskId)).toMatchObject({ result: "Done on the box." });
+        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
+          result: "Done on the box.",
+          remoteChild: { runId: boxRunId },
+        });
+        expect(yield* Ref.get(thread.stops)).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2793,73 +2788,68 @@ it.effect("a launch whose answer is lost on the way is sent again and followed t
 );
 
 it.effect.each([
-  {
-    code: "peer_schema_error",
-    version: "same",
-    malformed: "schema",
-    stop: true,
-    transientFailures: 0,
-  },
-  {
-    code: "version_mismatch",
-    version: "older",
-    malformed: "schema",
-    stop: true,
-    transientFailures: 0,
-  },
-  {
-    code: "peer_framing_error",
-    version: "same",
-    malformed: "framing",
-    stop: false,
-    transientFailures: 0,
-  },
-  {
-    code: "peer_envelope_error",
-    version: "same",
-    malformed: "envelope",
-    stop: false,
-    transientFailures: 0,
-  },
-  {
-    code: "peer_framing_error",
-    version: "same",
-    malformed: "framing",
-    stop: false,
-    transientFailures: 6,
-  },
-])("handles $code after $transientFailures transient failures", (row) =>
+  { fault: "schema", version: packageJson.version, transientFailures: 0 },
+  { fault: "schema", version: "0.0.1", transientFailures: 0 },
+  { fault: "framing", version: packageJson.version, transientFailures: 0 },
+  { fault: "envelope", version: packageJson.version, transientFailures: 0 },
+  { fault: "framing", version: packageJson.version, transientFailures: 6 },
+  { fault: "capacity", version: packageJson.version, transientFailures: 1 },
+  { fault: "http", version: packageJson.version, transientFailures: 0 },
+  { fault: "disabled", version: packageJson.version, transientFailures: 0 },
+  { fault: "unreadable", version: packageJson.version, transientFailures: 0 },
+])("follows a $fault launch reply from $version after $transientFailures lost replies", (row) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { code, version, malformed, stop, transientFailures } = row;
+      const { fault, version, transientFailures } = row;
       const nativeFetch = yield* FetchHttpClient.Fetch;
       const keys: Array<string | undefined> = [];
+      let reads = 0;
+      let interrupts = 0;
       const fetch: typeof globalThis.fetch = async (input, init) => {
         const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : null;
         const rpc: { params?: { name?: string; arguments?: { clientRequestId?: string } } } =
           body?.startsWith("{") ? JSON.parse(body) : {};
+        const name = rpc.params?.name;
+        if (name === "t3_thread_interrupt") interrupts++;
+        // The receiving machine disables linked environments after launching, then re-enables it.
+        if (name === "t3_thread_read" && fault === "disabled" && ++reads <= 6)
+          return new Response(null, { status: 403 });
+        const headers = { "content-type": "application/json" };
+        if (name === "t3_thread_launch" && fault === "capacity" && keys.length > 0) {
+          keys.push(rpc.params?.arguments?.clientRequestId);
+          const text = JSON.stringify({ code: "repo_capacity_full", message: "No seat left." });
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: { isError: true, content: [{ type: "text", text }] },
+            }),
+            { headers },
+          );
+        }
         const response = await nativeFetch(input, init);
-        if (rpc.params?.name !== "t3_thread_launch") return response;
-        keys.push(rpc.params.arguments?.clientRequestId);
-        if (keys.length > 6 + transientFailures) return response;
+        if (name === "t3_thread_read" && fault === "unreadable" && ++reads <= 6) {
+          await response.arrayBuffer();
+          return new Response("{truncated", { headers });
+        }
+        if (name !== "t3_thread_launch") return response;
+        keys.push(rpc.params?.arguments?.clientRequestId);
         await response.arrayBuffer();
         if (keys.length <= transientFailures) throw new TypeError("fetch failed");
+        if (fault === "http") return new Response(null, { status: 408 });
         return new Response(
-          malformed === "framing"
-            ? "{truncated"
-            : malformed === "envelope"
-              ? '{"jsonrpc":"2.0","id":1}'
-              : '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}]}}',
-          { headers: { "content-type": "application/json" } },
+          fault === "envelope"
+            ? '{"jsonrpc":"2.0","id":1}'
+            : fault === "schema"
+              ? '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}]}}'
+              : "{truncated",
+          { headers },
         );
       };
       return yield* Effect.gen(function* () {
         const thread = yield* makeBoxThread;
         const b = yield* serveBox(thread);
-        yield* Ref.set(b.descriptor, {
-          ...box,
-          serverVersion: version === "older" ? "0.0.1" : packageJson.version,
-        });
+        yield* Ref.set(b.descriptor, { ...box, serverVersion: version });
         const offers = yield* SubscriptionRef.make<
           ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
         >([]);
@@ -2869,24 +2859,41 @@ it.effect.each([
         );
         yield* linkTo(a.links, b, "full-access");
         yield* seedParent(a);
-        const result = yield* a.call("delegate_task", refusedLaunchRequest("unreadable-launch"));
-        if (stop) {
-          expect(result.isError).toBe(true);
-          expect(result.content[0]).toMatchObject({ text: expect.stringContaining(code) });
-          expect(yield* Ref.get(thread.stops)).toContain("thread.stop");
-          expect(keys).toHaveLength(1);
-        } else {
-          expect(result.isError).toBe(false);
-          const { taskId } = result.structuredContent as { taskId: NodeId };
+        yield* a.remote.start();
+        const delegated = yield* delegateToBox(a);
+        if (fault !== "unreadable") {
           yield* Ref.set(thread.reply, "Finished after the unreadable reply.");
           yield* Ref.set(thread.status, "completed");
           yield* Deferred.succeed(thread.finished, undefined);
-          expect(yield* taskResult(a, taskId)).toMatchObject({ status: "completed" });
-          expect(yield* Ref.get(thread.stops)).toEqual([]);
-          expect(keys).toHaveLength(6 + transientFailures);
-          expect(keys[0]).toEqual(expect.any(String));
-          expect(new Set(keys)).toEqual(new Set([keys[0]]));
         }
+        const task = yield* taskResult(a, delegated.taskId);
+        expect(interrupts).toBe(0);
+        expect(yield* Ref.get(thread.stops)).toEqual([]);
+        expect(keys[0]).toEqual(expect.any(String));
+        expect(new Set(keys)).toEqual(new Set([keys[0]]));
+        if (fault === "unreadable") {
+          expect(reads).toBe(5);
+          expect(task?.status).toBe("failed");
+          expect(task?.result).toContain(
+            `t3-thread://v2/${box.environmentId}/${delegated.remoteChild.threadId}`,
+          );
+          expect(task?.result).toContain("task_cancel");
+          expect(task?.remoteChild?.stoppedThere).toBeUndefined();
+          expect(yield* a.projections.getOpenRemoteDelegatedTasks).toEqual([]);
+          const cancel = yield* a.call("task_cancel", { taskId: delegated.taskId });
+          expect(cancel.isError).toBe(false);
+          yield* stoppedThere(a, delegated.taskId);
+          expect(interrupts).toBe(1);
+        } else {
+          if (fault === "disabled") expect(reads).toBeGreaterThan(6);
+          expect(task).toMatchObject({
+            status: "completed",
+            result: "Finished after the unreadable reply.",
+            remoteChild: { runId: boxRunId },
+          });
+          expect(yield* Ref.get(thread.waitedFor)).toEqual([boxRunId]);
+        }
+        expect(keys).toHaveLength(1 + transientFailures);
       }).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -2950,7 +2957,7 @@ it.live.each(["clean", "framing", "envelope"] as const)(
             `stops: ${JSON.stringify(stops)}, launchCalls: ${launchCalls}`,
           ).toBe(true);
           expect(stops.filter((stop) => stop === "thread.stop")).toHaveLength(2);
-          expect(launchCalls).toBe(reply === "clean" ? 1 : 6);
+          expect(launchCalls).toBe(1);
         }).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -3191,63 +3198,50 @@ it.effect(
     }),
 );
 
-it.effect(
-  "a launch that answers after its task was stopped here has its thread there stopped",
-  () =>
-    Effect.gen(function* () {
-      const nativeFetch = yield* FetchHttpClient.Fetch;
-      let launches = 0;
-      // The first two launches are lost before they reach the box, so nothing is there yet.
-      const fetch: typeof globalThis.fetch = async (input, init) => {
-        const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : null;
-        const rpc: { params?: { name?: string } } = body?.startsWith("{") ? JSON.parse(body) : {};
-        if (rpc.params?.name === "t3_thread_launch") {
-          launches += 1;
-          if (launches <= 2) throw new TypeError("fetch failed");
-        }
-        return nativeFetch(input, init);
-      };
-      return yield* Effect.scoped(
-        Effect.gen(function* () {
-          const thread = yield* makeBoxThread;
-          const b = yield* serveBox(thread);
-          const offers = yield* SubscriptionRef.make<
-            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
-          >([]);
-          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-          const retries = yield* steppedRetries;
-          const a = yield* makeLaptop(database, offers).pipe(
-            Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
-          );
-          yield* linkTo(a.links, b, "full-access");
-          yield* seedParent(a);
-          yield* a.remote.start();
-          const delegated = yield* delegateToBox(a);
-          // The launch is sent again and lost again, so it backs off before the next.
-          yield* Queue.take(retries.failed);
-          // The parent is stopped, then the task is cancelled. That stop starts its follower,
-          // which finds no thread there yet.
-          yield* a.threads.stopDelegatedTasks({
-            threadId: parentThreadId,
-            commandId: CommandId.make("command:stop:laptop-parent-launching"),
-          });
-          yield* a.call("task_cancel", { taskId: delegated.taskId });
-          yield* stoppedThere(a, delegated.taskId, 1);
-          expect(yield* Ref.get(thread.stops)).toEqual([]);
-
-          // The launch then answers, and the thread it started there is stopped.
-          yield* Queue.offer(retries.retry, undefined);
-          yield* Deferred.await(thread.interruptedOnce);
-          yield* stoppedThere(a, delegated.taskId, 2);
-          expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
-          expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "interrupted" });
-          expect(launches).toBe(3);
-        }),
-      ).pipe(
-        Effect.provide(NodeHttpServer.layerTest),
-        Effect.provideService(FetchHttpClient.Fetch, fetch),
-      );
-    }),
+it.effect("stopping a task cuts short launch backoff without launching another child", () =>
+  Effect.gen(function* () {
+    const nativeFetch = yield* FetchHttpClient.Fetch;
+    let launches = 0;
+    // The first two launches are lost before they reach the box, so nothing is there yet.
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : null;
+      const rpc: { params?: { name?: string } } = body?.startsWith("{") ? JSON.parse(body) : {};
+      if (rpc.params?.name === "t3_thread_launch") {
+        launches += 1;
+        if (launches <= 2) throw new TypeError("fetch failed");
+      }
+      return nativeFetch(input, init);
+    };
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const retries = yield* steppedRetries;
+        const a = yield* makeLaptop(database, offers).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        yield* a.remote.start();
+        const delegated = yield* delegateToBox(a);
+        // The launch is sent again and lost again, so it backs off before the next.
+        yield* Queue.take(retries.failed);
+        const cancelled = yield* a.call("task_cancel", { taskId: delegated.taskId });
+        expect(cancelled.isError).toBe(false);
+        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "cancelled" });
+        yield* Deferred.await(retries.cut);
+        expect(launches).toBe(2);
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+      }),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+    );
+  }),
 );
 
 it.effect("a task cancelled before its launch answers has the thread it started stopped", () =>
@@ -4881,11 +4875,25 @@ it.effect("fails the task when its thread there is gone, or the link here is", (
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+const serveRefusingFirstLaunch = (thread: BoxThread) =>
+  serveBox(thread, boxProjects, {
+    beforeLaunch: ({ commandId, projectId }) =>
+      Effect.gen(function* () {
+        if ((yield* Ref.get(thread.launchCalls)) === 1)
+          return yield* new ThreadLaunch.ThreadLaunchError({
+            operation: "create-thread",
+            commandId,
+            projectId,
+            cause: "launch refused",
+          });
+      }),
+  });
+
 it.effect("a task that could not start there is failed once that can be recorded here", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
-      const b = yield* serveBox(thread);
+      const b = yield* serveRefusingFirstLaunch(thread);
       const offers = yield* SubscriptionRef.make<
         ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
       >([]);
@@ -4897,10 +4905,6 @@ it.effect("a task that could not start there is failed once that can be recorded
       yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
       // The launch fails there and keeps no thread, and failing the task here fails at first.
-      yield* Ref.set(
-        thread.afterLaunch,
-        Effect.sync(() => b.launches.clear()).pipe(Effect.andThen(Effect.die("launch failed"))),
-      );
       const sql = Context.get(database, SqlClient.SqlClient);
       yield* sql.unsafe(
         "CREATE TRIGGER fail_remote_task_complete BEFORE INSERT ON orchestration_events WHEN NEW.command_id LIKE 'command:remote-task-complete:%' BEGIN SELECT RAISE(ABORT, 'write failed'); END",
@@ -4955,7 +4959,7 @@ it.effect(
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const thread = yield* makeBoxThread;
-          const b = yield* serveBox(thread);
+          const b = yield* serveRefusingFirstLaunch(thread);
           const offers = yield* SubscriptionRef.make<
             ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
           >([]);
@@ -4966,13 +4970,6 @@ it.effect(
           );
           yield* linkTo(a.links, b, "full-access");
           yield* seedParent(a);
-          yield* Ref.set(
-            thread.afterLaunch,
-            Ref.set(thread.launched, null).pipe(
-              Effect.andThen(Effect.sync(() => b.launches.clear())),
-              Effect.andThen(Effect.die("launch failed")),
-            ),
-          );
           const sql = Context.get(database, SqlClient.SqlClient);
           yield* sql.unsafe(
             "CREATE TRIGGER fail_remote_task_complete BEFORE INSERT ON orchestration_events WHEN NEW.command_id LIKE 'command:remote-task-complete:%' BEGIN SELECT RAISE(ABORT, 'write failed'); END",
@@ -4982,7 +4979,6 @@ it.effect(
           const [open] = yield* a.projections.getOpenRemoteDelegatedTasks;
           // Failing the task here waits to try again, and the box would now start it.
           yield* Queue.take(retries.failed);
-          yield* Ref.set(thread.afterLaunch, Effect.void);
           const again = yield* a.call("delegate_task", request);
           expect(again.structuredContent).toMatchObject({ taskId: open!.taskId });
           expect(sent.launches).toBe(1);
@@ -5005,7 +5001,7 @@ it.effect("a request sent again for a task that could not start there launches n
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const thread = yield* makeBoxThread;
-        const b = yield* serveBox(thread);
+        const b = yield* serveRefusingFirstLaunch(thread);
         const offers = yield* SubscriptionRef.make<
           ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
         >([]);
@@ -5013,17 +5009,9 @@ it.effect("a request sent again for a task that could not start there launches n
         const a = yield* makeLaptop(database, offers);
         yield* linkTo(a.links, b, "full-access");
         yield* seedParent(a);
-        yield* Ref.set(
-          thread.afterLaunch,
-          Ref.set(thread.launched, null).pipe(
-            Effect.andThen(Effect.sync(() => b.launches.clear())),
-            Effect.andThen(Effect.die("launch failed")),
-          ),
-        );
         const request = refusedLaunchRequest("refused-and-failed");
         expect((yield* a.call("delegate_task", request)).isError).toBe(true);
         // The box would now start it.
-        yield* Ref.set(thread.afterLaunch, Effect.void);
         const again = yield* a.call("delegate_task", request);
         const { taskId } = again.structuredContent as { taskId: NodeId };
         expect((yield* taskResult(a, taskId))?.status).toBe("failed");

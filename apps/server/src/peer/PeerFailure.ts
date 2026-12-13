@@ -16,7 +16,7 @@ interface PeerFailurePolicy {
   readonly preserveLastCapacityObservation: boolean;
   readonly impliesProtocolSkew: boolean;
   readonly retryableInWorkflow: boolean;
-  readonly delegatedRelaunch: "never" | "bounded" | "transient";
+  readonly delegatedRelaunch: "never" | "transient";
   readonly linkHealthClass: "refused" | "unavailable" | "unreadable" | "version_skew";
 }
 
@@ -41,7 +41,7 @@ const unavailable = {
 const unreadable = {
   ...unavailable,
   postDispatchOutcomeUnknown: true,
-  delegatedRelaunch: "bounded",
+  delegatedRelaunch: "never",
   linkHealthClass: "unreadable",
 } as const;
 
@@ -76,12 +76,11 @@ const peerFailurePolicies = {
   peer_offline: unavailable,
   peer_framing_error: unreadable,
   peer_envelope_error: unreadable,
-  peer_schema_error: { ...unreadable, retryableInWorkflow: false, delegatedRelaunch: "never" },
+  peer_schema_error: { ...unreadable, retryableInWorkflow: false },
   version_mismatch: {
     ...unreadable,
     impliesProtocolSkew: true,
     linkHealthClass: "version_skew",
-    delegatedRelaunch: "never",
     retryableInWorkflow: false,
   },
   option_unsupported: retryableRefusal,

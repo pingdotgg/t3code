@@ -25,6 +25,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { unknownArguments } from "../mcp/advertisedJsonSchema.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
+  classifyPeerFailure,
   isPeerOfflineLinkError,
   isPeerRelayFailure,
   PEER_OFFLINE_MESSAGE,
@@ -157,27 +158,42 @@ const decodeRefusal = Schema.decodeUnknownOption(
 const decodeKnownFailure = Schema.decodeUnknownOption(OrchestratorMcpFailure);
 const isKnownFailureCode = Schema.is(OrchestratorMcpFailure.fields.code);
 
+/** Only a decoded tool refusal can authorize cleanup of the first launch. */
+const peerRefusal = Symbol("PeerRefused");
+export type PeerRefused = OrchestratorMcpFailure & {
+  readonly [peerRefusal]: true;
+  readonly executed?: undefined;
+};
+export const isPeerRefused = (failure: OrchestratorMcpFailure): failure is PeerRefused =>
+  peerRefusal in failure;
+
 const refusedByPeer = (text: string): OrchestratorMcpFailure => {
   const payload = Option.getOrUndefined(decodeJson(text));
   const refusal = decodeRefusal(payload);
   if (Option.isNone(refusal)) {
+    // MCP also returns isError for a handler defect, possibly after the side effect.
     return new OrchestratorMcpFailure({
       code: "orchestration_error",
-      message: "The linked environment refused the call.",
+      executed: "unknown",
+      message: "The linked environment returned an unreadable tool error.",
     });
   }
   const { code, message } = refusal.value;
-  return Option.getOrElse(
-    decodeKnownFailure({
-      ...(Predicate.isReadonlyObject(payload) ? payload : {}),
-      _tag: "OrchestratorMcpFailure",
-    }),
-    () =>
-      new OrchestratorMcpFailure({
-        code: isKnownFailureCode(code) ? code : "orchestration_error",
-        message,
-      }),
-  );
+  const decoded = decodeKnownFailure({
+    ...(Predicate.isReadonlyObject(payload) ? payload : {}),
+    _tag: "OrchestratorMcpFailure",
+  });
+  if (Option.isNone(decoded))
+    return new OrchestratorMcpFailure({
+      code: isKnownFailureCode(code) ? code : "orchestration_error",
+      executed: "unknown",
+      message,
+    });
+  const failure = decoded.value;
+  return failure.executed === undefined &&
+    classifyPeerFailure(failure).linkHealthClass === "refused"
+    ? Object.assign(failure, { [peerRefusal]: true as const })
+    : failure;
 };
 
 /** A peer link problem, as the agent that asked hears it. */
@@ -264,8 +280,9 @@ const schemaIssuePath = (issue: SchemaIssue.Issue): string => {
 };
 
 /** Not final, so a task already running there resumes once the beta is on there again. */
-const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
+export const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
   code: "orchestration_error",
+  executed: "no",
   message: `The linked environment has Linked environments turned off. Turn it on in its ${LINKED_ENVIRONMENTS_SETTINGS_PATH}.`,
 });
 
@@ -518,13 +535,7 @@ const make = Effect.gen(function* () {
         { initializing: link.environmentId },
       );
       const sessionId = initialized.headers["mcp-session-id"];
-      if (initialized.status === 403) {
-        return yield* new OrchestratorMcpFailure({
-          code: linkedEnvironmentsOffThere.code,
-          message: linkedEnvironmentsOffThere.message,
-          executed: "no",
-        });
-      }
+      if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
       if (initialized.status === 401) yield* links.recordRejected(link.environmentId);
       if (initialized.offline) return yield* relayOffline("no");
       if (initialized.status >= 500) return yield* handshakeNoAnswer;
@@ -643,13 +654,7 @@ const make = Effect.gen(function* () {
           "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
       });
     }
-    if (response.status === 403) {
-      return yield* new OrchestratorMcpFailure({
-        code: linkedEnvironmentsOffThere.code,
-        message: linkedEnvironmentsOffThere.message,
-        executed: "no",
-      });
-    }
+    if (response.status === 403) return yield* linkedEnvironmentsOffThere;
     if (response.offline) return yield* relayOffline(executed);
     // A server error comes from the machine or a gateway on its route, after the call may have run.
     if (response.status >= 500) {
@@ -836,7 +841,11 @@ const make = Effect.gen(function* () {
     }
     if (body.error !== undefined)
       return Result.fail(
-        new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: body.error.message,
+          executed: body.error.code === INVALID_PARAMS ? "no" : "unknown",
+        }),
       );
     if (body.result === undefined) {
       return yield* envelopeFailure("unknown");

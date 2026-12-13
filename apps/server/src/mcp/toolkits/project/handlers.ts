@@ -504,10 +504,7 @@ const recordLaunchedThread = Effect.fn("mcp.recordLaunchedThread")(function* (
 
 /** One launch per scope key at a time, so two at once cannot both find no thread and both start one. */
 const scopedLaunchGate = makeKeyedGate();
-/**
- * One launch per clientRequestId at a time, so a duplicate sees where the first one started,
- * including here after another machine refused it.
- */
+/** A retry must see the first launch's thread before it asks for another repository slot. */
 const keyedLaunchGate = makeKeyedGate();
 
 const access = Effect.gen(function* () {
@@ -544,26 +541,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     (input) => input,
     (input, { runtimeMode, interactionMode, linkOrigin }) => {
       let releaseHere: ((failure: OrchestratorMcpFailure) => Effect.Effect<void>) | undefined;
-      const launch = Effect.gen(function* () {
-        const scope = yield* McpInvocationContext.McpInvocationContext;
+      const launch = Effect.fnUntraced(function* (
+        commandId: CommandId,
+        threadId: ThreadId,
+        delegatedFrom: typeof input.delegatedFrom,
+      ) {
         const context = yield* readCaller();
-        const { caller } = context;
-        // A retry with the same key replays the first launch: the ids derive
-        // from the caller and the key, and the launch service replays a
-        // command it already accepted.
-        const commandId =
-          input.clientRequestId === undefined
-            ? yield* newCommandId()
-            : yield* launchCommandId(scope.requestNamespace, input.clientRequestId);
-        // Only a link's own session launches its agent's delegated task, and only that launch may
-        // set the fields that come with it; an agent in a thread the link started may not.
-        const delegatedFrom =
-          caller === undefined && linkOrigin !== undefined ? input.delegatedFrom : undefined;
-        // The link chooses the id, so its delegated task is on record before the thread exists.
-        const threadId =
-          delegatedFrom !== undefined && input.launchId !== undefined
-            ? ThreadId.make(input.launchId)
-            : ThreadId.make(commandId);
+        const { caller, scope } = context;
         const phase = typeof input.auto === "object" ? input.auto : undefined;
         if (phase && phase.quotaAware !== true && (!delegatedFrom || !input.launchId))
           return yield* new OrchestratorMcpFailure({
@@ -1259,18 +1243,27 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           status: run?.status ?? null,
         };
       });
-      const launchOnce = launch.pipe(
-        Effect.tapError((failure) => releaseHere?.(failure) ?? Effect.void),
-      );
-      if (input.scopeKey !== undefined) return scopedLaunchGate(input.scopeKey, launchOnce);
-      const { clientRequestId } = input;
-      return clientRequestId === undefined
-        ? launchOnce
-        : McpInvocationContext.McpInvocationContext.pipe(
-            Effect.flatMap((scope) =>
-              keyedLaunchGate(`${scope.requestNamespace}\0${clientRequestId}`, launchOnce),
-            ),
-          );
+      return Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const commandId =
+          input.clientRequestId === undefined
+            ? yield* newCommandId()
+            : yield* launchCommandId(scope.requestNamespace, input.clientRequestId);
+        // Only the link's own session can preassign the thread, never a thread it launched.
+        const delegatedFrom =
+          scope.thread === undefined && linkOrigin !== undefined ? input.delegatedFrom : undefined;
+        const threadId = ThreadId.make(
+          delegatedFrom !== undefined && input.launchId !== undefined ? input.launchId : commandId,
+        );
+        const launchOnce = launch(commandId, threadId, delegatedFrom).pipe(
+          Effect.tapError((failure) => releaseHere?.(failure) ?? Effect.void),
+        );
+        const scoped =
+          input.scopeKey === undefined ? launchOnce : scopedLaunchGate(input.scopeKey, launchOnce);
+        return yield* input.clientRequestId === undefined
+          ? scoped
+          : keyedLaunchGate(threadId, scoped);
+      });
     },
     // The launched thread carries the caller's link, if it has one.
     "stamped",

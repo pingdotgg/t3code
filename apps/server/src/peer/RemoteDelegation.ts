@@ -63,6 +63,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 
 import { withLegacyOptionSelections } from "@t3tools/shared/model";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
@@ -91,12 +92,13 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { classifyPeerFailure } from "./PeerFailure.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import { isPeerRefused, linkedEnvironmentsOffThere, type PeerRefused } from "./PeerMcpClient.ts";
 
 /** The reply types `subagentResultForRun` takes a run's result from, read here off the thread there. */
 const replyTypes: ReadonlyArray<string> = SUBAGENT_REPLY_TURN_ITEM_TYPES;
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
-const MAX_UNREADABLE_LAUNCH_RETRIES = 5;
+const MAX_LAUNCH_STATUS_ATTEMPTS = 5;
 const FOLLOW_MAX_BACKOFF = Duration.seconds(30);
 /** After this retry window, a thread that could not be settled there stays active. */
 const SETTLE_RETRY_WINDOW_MS = Duration.toMillis(Duration.minutes(20));
@@ -127,6 +129,10 @@ function matchedRemoteName(
 }
 
 type ThreadScope = McpInvocationContext.McpThreadInvocationScope;
+type LaunchReply = {
+  readonly runId: RunId | null;
+  readonly modelSelection?: ModelSelection;
+};
 
 /**
  * `delegate_task` to a linked environment. The task's child is an ordinary
@@ -242,6 +248,100 @@ const make = Effect.gen(function* () {
     threads
       .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
       .pipe(Effect.map(({ thread, subagents }) => ({ thread, task: subagents[0] })));
+
+  const taskEnded = (parentThreadId: ThreadId, taskId: NodeId, sequence: number) =>
+    threads
+      .streamStoredEventsFrom({
+        threadId: parentThreadId,
+        afterSequence: sequence,
+        eventType: "subagent.updated",
+      })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "subagent.updated" &&
+            stored.event.payload.id === taskId &&
+            stored.event.payload.result !== null,
+        ),
+        Stream.runHead,
+        Effect.flatMap((ended) =>
+          Option.isSome(ended) ? Effect.succeed({ endedHere: true } as const) : Effect.never,
+        ),
+      );
+
+  // The caller already has its task. A later refusal cannot establish what the first
+  // request did. Only a transport loss warrants sending the launch again.
+  const recoverLaunch = Effect.fn("RemoteDelegation.recoverLaunch")(function* (
+    scope: ThreadScope,
+    taskId: NodeId,
+    remote: OrchestrationV2RemoteTaskChild,
+    resend: Effect.Effect<LaunchReply, OrchestratorMcpFailure> | undefined,
+  ) {
+    const parentThreadId = scope.thread.threadId;
+    const sequence = yield* threads.getThreadEventSequence(parentThreadId);
+    const { task } = yield* readTask(parentThreadId, taskId);
+    if (task?.result !== null) return;
+    const sending = yield* Semaphore.make(1);
+    let attempts = 0;
+    const probe = forwarding
+      .readThread(scope, remote.environmentId, {
+        threadId: remote.threadId,
+        limit: 1,
+        runLimit: 50,
+        maxCharsPerItem: 1,
+      })
+      .pipe(
+        Effect.flatMap(({ thread, recentRuns }) => {
+          // A later message can already have started another run on this thread.
+          const runId =
+            recentRuns?.find((run) => run.ordinal === 1)?.runId ??
+            (thread.runCount === 1 ? thread.latestRunId : null);
+          return thread.threadId === remote.threadId && runId !== null
+            ? Effect.succeed({ runId })
+            : Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "run_not_found",
+                  message: "The linked environment did not return the launch run.",
+                }),
+              );
+        }),
+        Effect.retry({
+          schedule: followRetry,
+          while: (error) => {
+            const policy = classifyPeerFailure(error);
+            if (error === linkedEnvironmentsOffThere || policy.delegatedRelaunch === "transient")
+              return true;
+            return (
+              (policy.postDispatchOutcomeUnknown ||
+                error.code === "thread_not_found" ||
+                error.code === "run_not_found") &&
+              ++attempts < MAX_LAUNCH_STATUS_ATTEMPTS
+            );
+          },
+        }),
+      );
+    const recover =
+      resend === undefined
+        ? probe
+        : sending
+            .withPermits(1)(resend)
+            .pipe(
+              Effect.retry({
+                schedule: followRetry,
+                while: (error) => classifyPeerFailure(error).delegatedRelaunch === "transient",
+              }),
+              Effect.catch(() => probe),
+            );
+    // Cut short reads and backoff, but let a launch already sent answer before the owed stop.
+    return yield* recover.pipe(
+      Effect.raceFirst(
+        taskEnded(parentThreadId, taskId, sequence).pipe(
+          Effect.andThen(sending.take(1)),
+          Effect.asVoid,
+        ),
+      ),
+    );
+  });
 
   // A failed read, of the project or of its repository from Git, says nothing about the repository,
   // so it fails the call: taken for no repository, it would ask for a target the thread does not
@@ -802,7 +902,7 @@ const make = Effect.gen(function* () {
       // stop, recorded once for this launch, which the follower then sends.
       const owedStop = readTask(scope.thread.threadId, taskId).pipe(
         Effect.flatMap(({ task: here }) =>
-          here?.result == null
+          here?.status !== "cancelled" && here?.status !== "interrupted"
             ? Effect.void
             : threads
                 .dispatch({
@@ -936,9 +1036,7 @@ const make = Effect.gen(function* () {
                 },
               ),
             );
-            const started = Effect.fnUntraced(function* (
-              launched: Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch>,
-            ) {
+            const started = Effect.fnUntraced(function* (launched: LaunchReply) {
               // The destination may have chosen a role's model or its own Auto pick.
               yield* threads
                 .dispatch({
@@ -947,7 +1045,9 @@ const make = Effect.gen(function* () {
                   parentThreadId: scope.thread.threadId,
                   taskId,
                   ...(launched.runId === null ? {} : { runId: launched.runId }),
-                  modelSelection: launched.modelSelection,
+                  ...(launched.modelSelection === undefined
+                    ? {}
+                    : { modelSelection: launched.modelSelection }),
                 })
                 .pipe(
                   Effect.tapError((cause) =>
@@ -974,7 +1074,7 @@ const make = Effect.gen(function* () {
             };
             // A launch refused there may still have left its thread, so the task stays on record
             // and is followed while something is there, and is failed here only once nothing is.
-            const notStarted = (error: OrchestratorMcpFailure) =>
+            const notStarted = (error: PeerRefused) =>
               stopThere(followScope(scope.thread, remoteChild), remoteChild, "stop").pipe(
                 Effect.as(true),
                 Effect.catch((stopError) => Effect.succeed(stopError.code === "thread_not_found")),
@@ -986,45 +1086,36 @@ const make = Effect.gen(function* () {
               yield* started(first.success);
               return { taskId };
             }
-            // This request just recorded the task, so an unreachable link means nothing was sent
-            // there, and nothing there needs a stop.
-            if (
-              first.failure.executed === "no" ||
-              (first.failure.executed === undefined &&
-                classifyPeerFailure(first.failure).linkHealthClass === "unavailable" &&
-                !classifyPeerFailure(first.failure).postDispatchOutcomeUnknown)
-            ) {
-              yield* failHere(first.failure);
+            const policy = classifyPeerFailure(first.failure);
+            if (!policy.postDispatchOutcomeUnknown) {
+              if (isPeerRefused(first.failure)) yield* notStarted(first.failure);
+              else yield* failHere(first.failure);
               return yield* first.failure;
             }
-            const firstRelaunch = classifyPeerFailure(first.failure).delegatedRelaunch;
-            if (firstRelaunch === "never") {
-              yield* notStarted(first.failure);
-              return yield* first.failure;
-            }
-            // A lost reply can hide a live thread. After bounded resends, follow it by its
-            // deterministic ID, re-arming the stop if the task ended while we were launching.
-            let unreadableResends = firstRelaunch === "bounded" ? 1 : 0;
+            yield* Ref.set(owed, owedStop);
             yield* Ref.set(
               relaunch,
-              launch.pipe(
-                Effect.retry({
-                  schedule: followRetry,
-                  while: (error) => {
-                    const retry = classifyPeerFailure(error).delegatedRelaunch;
-                    if (retry !== "bounded") return retry === "transient";
-                    if (unreadableResends >= MAX_UNREADABLE_LAUNCH_RETRIES) return false;
-                    unreadableResends += 1;
-                    return true;
-                  },
+              recoverLaunch(
+                scope,
+                taskId,
+                remoteChild,
+                policy.delegatedRelaunch === "transient" ? launch : undefined,
+              ).pipe(
+                Effect.flatMap((reply) => (reply === undefined ? Effect.void : started(reply))),
+                Effect.catchTags({
+                  OrchestratorMcpFailure: () =>
+                    Ref.set(
+                      owed,
+                      complete(
+                        scope.thread.threadId,
+                        taskId,
+                        "failed",
+                        `Remote status uncertain. The child ${formatThreadLink(remoteChild)} was left untouched. Use task_cancel to stop it.`,
+                        undefined,
+                      ),
+                    ),
                 }),
-                Effect.matchEffect({
-                  onSuccess: started,
-                  onFailure: (error) =>
-                    classifyPeerFailure(error).delegatedRelaunch === "never"
-                      ? notStarted(error)
-                      : Ref.set(owed, owedStop),
-                }),
+                Effect.ignoreCause({ log: true }),
               ),
             );
             return { taskId };
@@ -1543,24 +1634,6 @@ const make = Effect.gen(function* () {
       }
       return true;
     }
-    const endedHere = threads
-      .streamStoredEventsFrom({
-        threadId: parentThreadId,
-        afterSequence: sequence,
-        eventType: "subagent.updated",
-      })
-      .pipe(
-        Stream.filter(
-          (stored) =>
-            stored.event.type === "subagent.updated" &&
-            stored.event.payload.id === taskId &&
-            stored.event.payload.result !== null,
-        ),
-        Stream.runHead,
-        Effect.flatMap((ended) =>
-          Option.isSome(ended) ? Effect.succeed({ endedHere: true } as const) : Effect.never,
-        ),
-      );
     const waited = yield* forwarding
       .waitForThread(scope, remote.environmentId, {
         threadId: remote.threadId,
@@ -1571,7 +1644,7 @@ const make = Effect.gen(function* () {
         // An older peer ignores this and reports the run alone.
         untilDelegatedWorkSettled: true,
       })
-      .pipe(Effect.raceFirst(endedHere));
+      .pipe(Effect.raceFirst(taskEnded(parentThreadId, taskId, sequence)));
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
     if (waited.timedOut) return false;
