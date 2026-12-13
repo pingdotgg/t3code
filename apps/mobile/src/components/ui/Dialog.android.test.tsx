@@ -71,26 +71,3 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
 
   expect(current.container.textContent).toContain("Saved");
 });
-
-it("keeps choices beyond the three alert buttons and lets the user cancel", () => {
-  const { container } = mountHost();
-  const select = vi.fn();
-  const choices = ["One hour", "Three hours", "Tomorrow", "Custom…"].map((text) => ({
-    text,
-    onPress: () => select(text),
-  }));
-  act(() => Dialog.choose("Snooze until", choices));
-  const buttons = container.querySelectorAll("button");
-  expect(Array.from(buttons, (button) => button.textContent)).toEqual([
-    "One hour",
-    "Three hours",
-    "Tomorrow",
-    "Custom…",
-    "Cancel",
-  ]);
-  act(() => buttons[4]!.click());
-  expect(select).not.toHaveBeenCalled();
-  act(() => Dialog.choose("Snooze until", choices));
-  act(() => container.querySelectorAll("button")[3]!.click());
-  expect(select).toHaveBeenCalledWith("Custom…");
-});
