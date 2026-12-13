@@ -118,6 +118,18 @@ export function welcomeSetupFor(status: ServerProvider): "install" | "signIn" | 
     : null;
 }
 
+/** Setup offers are neutral; the rest follow the provider's health and version advisory. */
+export function getProviderStatusBannerVariant(
+  status: ServerProvider,
+  canManageProviders: boolean,
+): "default" | "warning" | "error" {
+  if (canManageProviders && welcomeSetupFor(status) !== null) return "default";
+  const incompatible = getIncompatibleVersion(status);
+  return incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null)
+    ? "warning"
+    : "error";
+}
+
 /** Components pass `useMessages()` so the message follows a language switch. */
 export function getProviderStatusMessage(
   status: ServerProvider,
@@ -152,16 +164,26 @@ export function getProviderStatusMessage(
       : resolve(msg`${{ provider: providerName }} provider has limited availability.`);
 }
 
+/** The exact reason a provider banner shows, as its body text. */
+export function getProviderStatusReason(
+  status: ServerProvider,
+  resolve: MessageResolver = m,
+): string {
+  return getIncompatibleVersion(status)?.message ?? getProviderStatusMessage(status, resolve);
+}
+
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   environmentId,
   onDismiss,
   onOpenProviderSetup,
   status,
+  layout = "lane",
 }: {
   environmentId: EnvironmentId;
   onDismiss: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   status: ServerProvider | null;
+  layout?: "lane" | "popover";
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -194,6 +216,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   const setup = canManageProviders ? welcomeSetupFor(status) : null;
+  const laneClassName = "pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3";
+  const surface = layout === "lane" ? "glass" : "default";
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
     const policy = appAtomRegistry.get(
@@ -218,8 +242,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       environments.find((environment) => environment.environmentId === environmentId)?.label ??
       gt`this computer`;
     return (
-      <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
-        <Alert role="status" surface="glass" controlAlignment="first-line">
+      <div className={layout === "lane" ? laneClassName : undefined}>
+        <Alert role="status" surface={surface} controlAlignment="first-line">
           <InfoIcon />
           <AlertTitle>
             {setup === "install"
@@ -261,16 +285,14 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         ? gt`${{ provider: providerName }} ${{ version: status.version ?? "" }} is known to be broken`
         : gt`${{ provider: providerName }} ${{ version: status.version ?? "" }} is unsupported`
       : gt`${{ provider: providerName }} provider status`;
-  const message = incompatible?.message ?? getProviderStatusMessage(status, messages);
-  const isWarning =
-    incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
+  const message = getProviderStatusReason(status, messages);
 
   return (
-    <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
+    <div className={layout === "lane" ? laneClassName : undefined}>
       <Alert
-        variant={isWarning ? "warning" : "error"}
+        variant={getProviderStatusBannerVariant(status, false)}
         role={incompatible && incompatible.status !== "broken" ? "status" : "alert"}
-        surface="glass"
+        surface={surface}
         controlAlignment="first-line"
       >
         <InfoIcon />
