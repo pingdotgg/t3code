@@ -1386,6 +1386,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(SecretResolver.SecretResolver)({}),
         Layer.mock(GuestShareService.GuestShareService)({}),
         Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          awaitCommandReady: Effect.void,
           enqueueCommand: (effect) => effect,
         }),
         Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
