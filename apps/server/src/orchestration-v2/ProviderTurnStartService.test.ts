@@ -44,6 +44,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import {
   makeWorkspaceWriters,
+  tryReserveWorkspaceUpdate,
   withCheckpointRestoreReservation,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
@@ -2721,11 +2722,14 @@ effectIt.effect(
       const fs = FileSystem.makeNoop({
         realPath: (candidate) => Effect.succeed(candidate.replace("/alias/", "/repo/")),
       });
-      const write = makeWorkspaceWriters(fs, yield* Path.Path);
+      const path = yield* Path.Path;
+      const write = makeWorkspaceWriters(fs, path);
       const order: string[] = [];
       const finish = yield* write("/repo/tree", "first", false, (writer) =>
         Effect.sync(() => writer.transfer()),
       );
+      expect(tryReserveWorkspaceUpdate(path, "/repo/tree")).toBeUndefined();
+      expect(tryReserveWorkspaceUpdate(path, "/repo")).toBeUndefined();
       const next = yield* write("/alias/tree/src", "second", false, () =>
         Effect.sync(() => order.push("second")),
       ).pipe(Effect.forkChild({ startImmediately: true }));
@@ -2741,7 +2745,15 @@ effectIt.effect(
       yield* Fiber.interrupt(cancelled);
       finish();
       yield* Fiber.join(next);
+      const releaseUpdate = tryReserveWorkspaceUpdate(path, "/repo/tree");
+      expect(releaseUpdate).toBeDefined();
+      const waiting = yield* write("/alias/tree", "after-deploy", false, () =>
+        Effect.sync(() => order.push("after-deploy")),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
       expect(order).toEqual(["other", "second"]);
+      releaseUpdate?.();
+      yield* Fiber.join(waiting);
+      expect(order).toEqual(["other", "second", "after-deploy"]);
       yield* write("/repo/tree", "failed", false, () => Effect.fail("startup failed")).pipe(
         Effect.flip,
       );

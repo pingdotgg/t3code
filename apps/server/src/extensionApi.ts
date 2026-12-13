@@ -1,12 +1,4 @@
-/**
- * Build-time server extension API for Cue product features.
- *
- * Features define contributions with these helpers and use the core services
- * re-exported below. An entry point composes its features with
- * `composeExperimentalServerFeatures` and passes the result to `runCli` in
- * `binCli.ts`. Keep this module light: feature packages import it, so it must
- * not pull in `server.ts` or the CLI.
- */
+// Feature packages import this entry point. Keep it free of server startup and CLI dependencies.
 export * from "./product/FeatureMigrations.ts";
 export * from "./product/FeatureProjects.ts";
 export * from "./product/HttpRouteContribution.ts";
@@ -55,3 +47,4 @@ export {
   type ProductFlags,
 } from "@t3tools/shared/productFlags";
 export { BackgroundNotices } from "./background/BackgroundNotices.ts";
+export { tryReserveWorkspaceUpdate } from "./workspace/workspaceLease.ts";

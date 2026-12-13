@@ -38,7 +38,8 @@ let reservationReleased = Deferred.makeUnsafe<void>();
 
 // path.relative folds win32 drive-letter case and treats a POSIX backslash as
 // part of a name, unlike a raw prefix check.
-const contains = (path: Path.Path, parent: string, child: string) => {
+type WorkspacePaths = Pick<Path.Path, "relative" | "isAbsolute" | "sep">;
+const contains = (path: WorkspacePaths, parent: string, child: string) => {
   const relative = path.relative(parent, child);
   return (
     relative === "" ||
@@ -119,9 +120,39 @@ export interface WorkspaceWriter {
   readonly transfer: () => () => void;
 }
 
+interface ActiveWriter {
+  readonly cwd: string;
+  readonly threadId: string | null;
+  readonly done: Deferred.Deferred<void>;
+}
+
+const writers = new Set<ActiveWriter>();
+
+function reserveWriter(path: WorkspacePaths, cwd: string, threadId: string | null) {
+  for (const held of writers) {
+    if (threadId !== null && threadId === held.threadId) continue;
+    if (contains(path, held.cwd, cwd) || contains(path, cwd, held.cwd)) {
+      return { acquired: false as const, done: held.done };
+    }
+  }
+  const entry = { cwd, threadId, done: Deferred.makeUnsafe<void>() };
+  writers.add(entry);
+  return {
+    acquired: true as const,
+    release: () => {
+      if (writers.delete(entry)) Deferred.doneUnsafe(entry.done, Effect.void);
+    },
+  };
+}
+
+// A post-deploy refresh is optional. Never wait for an agent that may itself be awaiting deploy.
+export function tryReserveWorkspaceUpdate(path: WorkspacePaths, canonicalDir: string) {
+  const lock = reserveWriter(path, canonicalDir, null);
+  return lock.acquired ? lock.release : undefined;
+}
+
 /** A provider can write through its own shell. Reserve the entire working folder before startup. */
 export function makeWorkspaceWriters(fileSystem: FileSystem.FileSystem, path: Path.Path) {
-  const active = new Set<{ cwd: string; threadId: string; done: Deferred.Deferred<void> }>();
   return <A, E, R>(
     cwd: string,
     threadId: string,
@@ -130,25 +161,17 @@ export function makeWorkspaceWriters(fileSystem: FileSystem.FileSystem, path: Pa
   ) =>
     Effect.gen(function* () {
       const resolved = yield* canonicalize(fileSystem, path, path.resolve(cwd));
-      const entry = { cwd: resolved, threadId, done: Deferred.makeUnsafe<void>() };
-      let transferred = false;
-      const release = () => {
-        if (active.delete(entry)) Deferred.doneUnsafe(entry.done, Effect.void);
-      };
+      let release: (() => void) | undefined;
       const acquire = Effect.gen(function* () {
         for (;;) {
-          const owner = [...active].find(
-            (other) =>
-              other.threadId !== threadId &&
-              (contains(path, other.cwd, resolved) || contains(path, resolved, other.cwd)),
-          );
-          if (!owner) {
-            active.add(entry);
+          const lock = reserveWriter(path, resolved, threadId);
+          if (lock.acquired) {
+            release = lock.release;
             return false;
           }
-          // A parent can be waiting for this child. Waiting for the parent would deadlock.
+          // The parent can be waiting for this child.
           if (child) return true;
-          yield* Deferred.await(owner.done);
+          yield* Deferred.await(lock.done);
         }
       });
       return yield* acquire.pipe(
@@ -157,16 +180,14 @@ export function makeWorkspaceWriters(fileSystem: FileSystem.FileSystem, path: Pa
             cwd: resolved,
             blocked,
             transfer: () => {
-              transferred = true;
-              return release;
+              if (!release) throw new Error("Cannot transfer an unowned workspace");
+              const finish = release;
+              release = undefined;
+              return finish;
             },
           }),
         ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (!transferred) release();
-          }),
-        ),
+        Effect.ensuring(Effect.sync(() => release?.())),
       );
     });
 }

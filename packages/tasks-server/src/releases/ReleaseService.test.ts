@@ -2161,3 +2161,29 @@ it.effect("never pushes a build that missed commits landing on main during it", 
     expect(fixture.git(worktree, "rev-parse", "HEAD")).toBe(headSha);
   }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
 });
+
+it.effect.each([
+  ["changes tracked files", "echo changed >> feature.txt && git add feature.txt", "tracked files"],
+  ["switches to another commit", "git switch --detach HEAD^", "off the merged commit"],
+] as const)("does not publish a build that %s", ([, command, reason]) => {
+  const fixture = createReleaseFixture("cue-build-source");
+  const initial = fixture.git(fixture.origin, "rev-parse", "main");
+  const worktree = fixture.addThreadWorktree("feature", "main");
+  const head = fixture.commit(worktree, "feature.txt", "original\n");
+  const threadId = ThreadId.make("build-source");
+  const layer = releaseFixtureLayer({
+    fixture,
+    projectId: ProjectId.make("build-source"),
+    threads: { [threadId]: { branch: "feature", worktreePath: worktree } },
+  });
+  return Effect.gen(function* () {
+    const releases = yield* ReleaseService;
+    const job = yield* releases.start({ kind: "deploy", threadId, command });
+    const result = yield* awaitJob(releases, job.id);
+    expect(result?.step).toBe("Not pushed");
+    expect(result?.error).toContain(reason);
+    expect(fixture.git(fixture.origin, "rev-parse", "main")).toBe(initial);
+    expect(fixture.git(worktree, "rev-parse", "HEAD")).toBe(head);
+    expect(fixture.git(worktree, "status", "--porcelain")).toBe("");
+  }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
+});

@@ -38,6 +38,7 @@ import * as Stream from "effect/Stream";
 import {
   ProjectStoreV2,
   ThreadManagementService,
+  tryReserveWorkspaceUpdate,
 } from "../../../../apps/server/src/extensionApi.ts";
 
 const MAX_RELEASES = 24;
@@ -475,20 +476,26 @@ export async function fastForwardCheckout(input: {
   readonly toSha: string;
 }): Promise<boolean> {
   const { dir, branch, fromSha, toSha } = input;
-  const [symbolic, head, status] = await Promise.all([
-    runCommand("git", ["symbolic-ref", "-q", "HEAD"], dir, 10_000),
-    runCommand("git", ["rev-parse", "HEAD"], dir, 10_000),
-    runCommand("git", ["status", "--porcelain", "--untracked-files=no"], dir, 15_000),
-  ]);
-  if (!symbolic.ok || symbolic.stdout !== `refs/heads/${branch}`) return false;
-  if (!head.ok || head.stdout !== fromSha || !status.ok || status.stdout !== "") return false;
-  const moved = await runCommand(
-    "git",
-    ["merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", "--quiet", toSha],
-    dir,
-    30_000,
-  );
-  return moved.ok;
+  const release = tryReserveWorkspaceUpdate(NodePath, realPathOrSelf(dir));
+  if (!release) return false;
+  try {
+    const [symbolic, head, status] = await Promise.all([
+      runCommand("git", ["symbolic-ref", "-q", "HEAD"], dir, 10_000),
+      runCommand("git", ["rev-parse", "HEAD"], dir, 10_000),
+      runCommand("git", ["status", "--porcelain", "--untracked-files=no"], dir, 15_000),
+    ]);
+    if (!symbolic.ok || symbolic.stdout !== `refs/heads/${branch}`) return false;
+    if (!head.ok || head.stdout !== fromSha || !status.ok || status.stdout !== "") return false;
+    const moved = await runCommand(
+      "git",
+      ["merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", "--quiet", toSha],
+      dir,
+      30_000,
+    );
+    return moved.ok;
+  } finally {
+    release();
+  }
 }
 
 // Moves a local branch to `sha` when that is a fast-forward, so the root checkout on the base
@@ -2137,6 +2144,15 @@ export const ReleaseServiceLive = Layer.effect(
               outcome = { ...outcome, push: "failed" };
               return yield* Effect.fail(
                 `${builtLabel}, but not pushed to ${base}: the build moved its checkout off the merged commit, so what it built is unclear. Deploy again.`,
+              );
+            }
+            const clean = yield* Effect.promise(() =>
+              runCommand("git", ["diff", "--quiet", builtHead.stdout, "--"], tmpDir, 15_000),
+            );
+            if (!clean.ok) {
+              outcome = { ...outcome, push: "failed" };
+              return yield* Effect.fail(
+                `${builtLabel}, but not pushed to ${base}: could not verify that tracked files match the built commit. Check whether the build modified source files.`,
               );
             }
             publishSha = builtHead.stdout;
