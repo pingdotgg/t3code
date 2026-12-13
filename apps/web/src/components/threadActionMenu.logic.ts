@@ -30,6 +30,7 @@ export type ThreadActionMenuId =
   | "move-workspace"
   | "continue-elsewhere"
   | "copy"
+  | "copy-link"
   | "copy-path"
   | "copy-branch"
   | "copy-thread"
@@ -172,6 +173,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "mark-unread",
     "share-guest",
     "copy",
+    "copy-link",
     "copy-path",
     "copy-branch",
     "copy-thread",
@@ -506,6 +508,7 @@ export function buildSidebarThreadMenuItems(
         },
         handOff,
       ),
+      { id: "copy-link", label: resolve(msg("Copy link")) },
       {
         id: "copy",
         label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
@@ -679,10 +682,15 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     {
+      id: "copy-link",
+      label: resolve(msg("Copy link")),
+      icon: "message-square",
+      separatorBefore: true,
+    },
+    {
       id: "copy",
       label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
       icon: "copy",
-      separatorBefore: true,
       children: copyChildren(state.branch, resolve),
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },

@@ -373,6 +373,7 @@ export function useThreadActionMenu(input: {
             copyBranchToClipboard(thread.branch, { branch: thread.branch });
           }
           return;
+        case "copy-link":
         case "copy-thread":
           void copyThreadReference(
             threadChipCopyTarget(threadRef, thread.title, configuredHostedAppUrl(), m),
