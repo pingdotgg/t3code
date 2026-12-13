@@ -217,10 +217,11 @@ export function useOpenChangeRequestLink(
         if (pathChanged) leftThread = true;
       });
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
+      const { defaultDiffScope } = getClientSettings();
       const selection = selectThreadDiffPanelSelection(
         useDiffPanelStore.getState(),
         resolvedThreadRef,
-        getClientSettings().defaultDiffScope,
+        defaultDiffScope,
       );
       void readDiffPreview({
         environmentId: resolvedThreadRef.environmentId,
@@ -241,7 +242,7 @@ export function useOpenChangeRequestLink(
             selectThreadDiffPanelSelection(
               useDiffPanelStore.getState(),
               resolvedThreadRef,
-              getClientSettings().defaultDiffScope,
+              defaultDiffScope,
             ) !== selection
           )
             return;
