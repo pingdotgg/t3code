@@ -210,7 +210,7 @@ function getVcsActionTargetKey(target: VcsActionTarget): string | null {
   return JSON.stringify([target.environmentId, target.cwd]);
 }
 
-export function parseVcsActionTargetKey(key: string): ResolvedVcsActionTarget {
+function parseVcsActionTargetKey(key: string): ResolvedVcsActionTarget {
   try {
     const [environmentId, cwd] = decodeVcsActionTargetKey(JSON.parse(key));
     return { environmentId, cwd };
@@ -298,7 +298,7 @@ export function createVcsActionTransportId(
   return `${targetKey.length}:${targetKey}${actionId}`;
 }
 
-export function normalizeVcsActionProgressEvent(
+function normalizeVcsActionProgressEvent(
   target: ResolvedVcsActionTarget,
   transportActionId: string,
   actionId: string,

@@ -13,10 +13,20 @@ import {
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
+
+// A message usually reaches native unchanged by the HTML pass, so the file link pass after it
+// would parse the same text again (~20 ms for a long reply on Android). These passes only read
+// the tree; parseMarkdownDocument hands its tree out, so it parses its own.
+let lastParse: { readonly markdown: string; readonly root: Root } | null = null;
+function parse(markdown: string): Root {
+  if (lastParse?.markdown !== markdown) lastParse = { markdown, root: parser.parse(markdown) };
+  return lastParse.root;
+}
 
 interface MarkdownEdit {
   readonly start: number;
@@ -322,7 +332,7 @@ export function markdownWithHtml(markdown: string): string {
       edits.push({ start, end, content });
     }
   };
-  visit(parser.parse(markdown), false, false);
+  visit(parse(markdown), false, false);
   return applyMarkdownEdits(markdown, edits);
 }
 
@@ -344,7 +354,7 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     if (!("children" in node)) return;
     for (const child of node.children) visit(child, quotes + (node.type === "blockquote" ? 1 : 0));
   };
-  visit(parser.parse(flattened), 0);
+  visit(parse(flattened), 0);
   return definitions;
 }
 
@@ -363,7 +373,9 @@ export function withReferenceDefinitions(
 }
 
 // Start only at the beginning of a backtick run to avoid retrying every suffix.
-const INLINE_CODE_SPAN = /(?<!`)`+([^`\r\n]+)`+/g;
+const INLINE_CODE_SPAN = /(?<!`)`+([^`]+)(?=`)/g;
+const INLINE_CODE_LINE_ENDING = /\r\n|[\r\n]/g;
+const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
 // The native regex stops at whitespace; the shared classifier decides paths with spaces.
 function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
@@ -383,7 +395,9 @@ function transformNativeMarkdown(
   let linkFiles = false;
   if (fileLink) {
     for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
-      if (isInlineCodeFileLink(code!.trim(), fileLink)) {
+      if (
+        isInlineCodeFileLink(code!.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim(), fileLink)
+      ) {
         linkFiles = true;
         break;
       }
@@ -399,14 +413,15 @@ function transformNativeMarkdown(
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      const escaped = node.value.replace(/[\\[\]&|]/g, "\\$&");
+      const code = node.value.replace(INLINE_CODE_LINE_ENDING, " ");
+      const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
       if (
         start !== undefined &&
         end !== undefined &&
         fileLink !== undefined &&
-        isInlineCodeFileLink(node.value, fileLink) &&
-        parseMarkdownFileLink(node.value) !== null &&
-        !/[<>]/.test(node.value)
+        isInlineCodeFileLink(code, fileLink) &&
+        parseMarkdownFileLink(code) !== null &&
+        !/[<>]/.test(code)
       ) {
         const edit = {
           start,
@@ -415,7 +430,7 @@ function transformNativeMarkdown(
         };
         edits.push(edit);
         fileEdits.push(edit);
-        if (node.value.includes("|")) rewritesPipe = true;
+        if (code.includes("|")) rewritesPipe = true;
       }
     } else if (
       linkProseFiles &&
@@ -461,7 +476,7 @@ function transformNativeMarkdown(
         visit(child);
       });
   };
-  visit(parser.parse(markdown));
+  visit(parse(markdown));
   // Rewritten pipes can change table structure, so preserve the original pass ordering.
   if (breakTables && rewritesPipe)
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
@@ -557,7 +572,7 @@ function markdownWithImageParagraphs(markdown: string): string {
     const ending = /\r\n?|\n/.exec(gap)?.[0] ?? "\n";
     edits.set(start, { start, end: start + gap.length, content: ending.repeat(2) });
   };
-  for (const block of parser.parse(markdown).children) {
+  for (const block of parse(markdown).children) {
     const blockStart = block.position?.start.offset;
     const blockEnd = block.position?.end.offset;
     if (block.type !== "paragraph" || blockStart === undefined || blockEnd === undefined) continue;
@@ -661,7 +676,7 @@ export function markdownWithFileEmbeds(
 ): { markdown: string; fileHrefs: ReadonlySet<string> } {
   const fileHrefs = new Set<string>();
   if (!markdown.includes("![")) return { markdown, fileHrefs };
-  const root = parser.parse(markdown);
+  const root = parse(markdown);
   const topLevelBlocks = new Set<MarkdownNode>(root.children);
   const definitions = new Map<string, string>();
   const collect = (node: MarkdownNode) => {
@@ -702,11 +717,17 @@ export function markdownWithFileEmbeds(
 
 const DIRECTION_MARK = { ltr: "‎", rtl: "‏" } as const;
 
-function proseText(node: MarkdownNode): string {
+// Like web, an inline formula only counts when the prose around it gives no direction.
+function proseText(node: MarkdownNode, skipMath: boolean): string {
   if (node.type === "text") return node.value;
   if (node.type === "inlineCode" || node.type === "code") return " ";
+  if (node.type === "math") return ` ${node.value} `;
+  if (node.type === "inlineMath") {
+    const inline = mathKind(String(node.data?.hProperties?.className)) === "inline";
+    return skipMath && inline ? " " : node.value;
+  }
   if (!("children" in node)) return "";
-  const text = node.children.map(proseText).join("");
+  const text = node.children.map((child) => proseText(child, skipMath)).join("");
   return node.type === "paragraph" || node.type === "heading" || node.type === "tableCell"
     ? ` ${text} `
     : text;
@@ -738,7 +759,7 @@ function firstLeafOffset(node: MarkdownNode): number | undefined {
  * `rehypeTextDirection`, each top-level block follows the majority of its words, and a
  * paragraph whose first letter disagrees gets a direction mark that the renderer reads first.
  */
-export function markdownWithTextDirection(markdown: string): string {
+export function markdownWithTextDirection(markdown: string, math = false): string {
   // The parser decodes numeric character references, which can spell right-to-left letters.
   if (
     !hasRightToLeftLetter(markdown) &&
@@ -747,9 +768,11 @@ export function markdownWithTextDirection(markdown: string): string {
     return markdown;
   }
   const edits: MarkdownEdit[] = [];
-  for (const block of parser.parse(markdown).children) {
+  const root = math && mayContainMath(markdown) ? parseMarkdownWithMath(markdown) : parse(markdown);
+  for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
-    const direction = textDirection(proseText(block));
+    const direction =
+      textDirection(proseText(block, true)) ?? textDirection(proseText(block, false));
     if (!direction) continue;
     const mark = (node: MarkdownNode) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {

@@ -43,7 +43,11 @@ import {
   isCommandMissingCause,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
+import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import {
+  resolveUsageLimitsAfterProbe,
+  withUsageAccess,
+} from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 
@@ -56,6 +60,10 @@ const AUTH_UNCHECKED_MESSAGE =
 // Set while a finished quota read republishes, so that health check does not read again.
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
+/** A second address means another sign-in, whose limits the cached windows do not describe. */
+const isOtherAccount = (previous: string | undefined, next: string | undefined) =>
+  previous !== undefined && next !== undefined && previous !== next;
+
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
 });
@@ -65,16 +73,27 @@ type SessionSetupResult = Pick<
   "configOptions" | "models"
 >;
 
-type ThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
+type RawThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
+/** Live and resumed observations omit `currentValue` until an authoritative default is known. */
+type ThinkingConfig = Omit<RawThinkingConfig, "currentValue"> & {
+  readonly currentValue?: string | undefined;
+};
 
 /** Thinking options each model reported when selected; `null` means it has none. */
 export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
 
 function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
   const descriptor = config
-    ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
+    ? acpProviderOptionDescriptors({
+        configOptions: [{ ...config, currentValue: config.currentValue ?? "" }],
+        modeState: undefined,
+      })[0]
     : undefined;
   if (descriptor?.type !== "select") return EMPTY_MODEL_CAPABILITIES;
+  if (config?.currentValue === undefined) {
+    const { currentValue: _placeholder, ...withoutDefault } = descriptor;
+    return createModelCapabilities({ optionDescriptors: [withoutDefault] });
+  }
   return createModelCapabilities({ optionDescriptors: [descriptor] });
 }
 
@@ -86,14 +105,17 @@ function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
 
 function mergeLiveThinkingConfig(
   existing: ThinkingConfig | null | undefined,
-  next: ThinkingConfig | null,
-): ThinkingConfig | null | undefined {
-  if (existing === undefined) return undefined;
+  next: RawThinkingConfig | null,
+): ThinkingConfig | null {
   if (next === null) return null;
-  if (existing === null) return undefined;
-  return selectOptionValues(next).includes(existing.currentValue)
-    ? { ...next, currentValue: existing.currentValue }
-    : next;
+  if (existing?.currentValue !== undefined) {
+    return selectOptionValues(next).includes(existing.currentValue)
+      ? { ...next, currentValue: existing.currentValue }
+      : next;
+  }
+  // A live session's value is the thread's choice, not the model's default.
+  const { currentValue: _selected, ...withoutDefault } = next;
+  return withoutDefault;
 }
 
 function sessionModelSlug(setup: SessionSetupResult): string | undefined {
@@ -156,7 +178,8 @@ export function buildAntigravityModelsFromSession(
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
-        // Levels differ per model; an unobserved model reports none so the registry keeps its cached ones.
+        // Levels differ per model. The registry keeps cached levels for a model reported without
+        // any, and a cached default for one learned from a live session.
         capabilities: thinkingCapabilities(observed),
       },
     ];
@@ -217,15 +240,20 @@ interface AntigravityProviderOptions {
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+  /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
+  readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
+  /** The signed-in Google account's email, read only with usage access. */
+  readonly readAccountEmail?: Effect.Effect<string | undefined>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
+  readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
-  /** Last saved values, because the health check does not run a PATH agy and observes neither. */
+  /** Last saved values, because passive health checks do not open an ACP session to observe slash commands or unversioned overrides. */
   readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
 }
 
@@ -280,7 +308,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : "Antigravity is disabled in T3 Code settings.",
       },
     }),
-    setup: { canAuthenticate: true, canInstall: true },
+    setup: { canAuthenticate: true, canInstall: options.canInstall ?? true },
     supportsConversationRollback: true,
     supportsTextGeneration: false,
     workspaceSnapshots: [],
@@ -308,10 +336,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       thinkingLevels.set(model.currentValue, next);
       return;
     }
-    const merged = mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next);
-    if (merged !== undefined) {
-      thinkingLevels.set(model.currentValue, merged);
-    }
+    thinkingLevels.set(
+      model.currentValue,
+      mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next),
+    );
   };
   const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (
     previous: ReadonlyArray<RuntimeMode> | undefined,
@@ -326,13 +354,29 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   );
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
-  // One read runs at a time; sign-in and sign-out interrupt it so a stale account never lands.
+  // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
   const usageRead = yield* FiberHandle.make();
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
+  const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
+  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
+  // without reading a sign-in, so they never ask for access.
+  const usageAccess = usesCredentials
+    ? Effect.succeed(true)
+    : (options.usageAccess ?? Effect.succeed(false));
+  const readAccountEmail = usageAccess.pipe(
+    Effect.flatMap((allowed) =>
+      allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
+    ),
+  );
   let lastUsageReadAt: number | undefined;
+  // Session starts whose account change has not yet published its cleared limits. A read that
+  // fails before then would keep the previous account's windows, so reads wait for it.
+  let pendingAccountClears = 0;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
+    if (!(yield* usageAccess)) return yield* denyUsage;
+    if (pendingAccountClears > 0) return;
     const now = yield* Clock.currentTimeMillis;
     if (
       throttled &&
@@ -344,7 +388,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     lastUsageReadAt = now;
     yield* FiberHandle.run(
       usageRead,
-      options.probeUsage.pipe(
+      withUsageAccess(usageAccess, options.probeUsage).pipe(
         Effect.flatMap((probed) =>
           SubscriptionRef.update(metadata, (state) => ({
             ...state,
@@ -376,6 +420,20 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* FiberHandle.clear(usageRead);
     if (options.clearUsage) yield* options.clearUsage;
   });
+  // Publishes directly: the health check that publishes a read can hang for 90 seconds or fail.
+  // Also resets the throttle, so a new grant reads at once.
+  const denyUsage = Effect.gen(function* () {
+    yield* resetUsage;
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
+    const changed = yield* SubscriptionRef.modify(metadata, (state) => {
+      if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
+      // The address is read with usage access, so it goes with it.
+      const { email: _email, ...auth } = state.draft.auth;
+      return [true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const;
+    });
+    if (changed) yield* (yield* Deferred.await(applyUsageLimits))(denied);
+  });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
     if (!settings.enabled) return yield* getSnapshot;
@@ -405,10 +463,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
+    const email = yield* readAccountEmail;
+    const accountChanged = isOtherAccount(before.draft.auth.email, email);
+    // A read already running belongs to the previous account; stop it before the address changes.
+    if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
+      const { email: _previousEmail, ...auth } = draft.auth;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -423,12 +486,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ...state,
         draft: {
           ...draft,
+          auth: {
+            ...auth,
+            // Usage access can be revoked while this check runs; a denied instance shows no address.
+            ...(email && auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
+              ? { email }
+              : {}),
+          },
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
-          usageLimits: missingInstallation ? undefined : draft.usageLimits,
+          usageLimits:
+            missingInstallation || isOtherAccount(draft.auth.email, email)
+              ? undefined
+              : draft.usageLimits,
           ...(missingInstallation
             ? {
                 models: [],
@@ -455,7 +528,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(true);
+    if (initialized !== undefined) yield* refreshUsage(!accountChanged);
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -487,6 +560,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
   });
   yield* Deferred.succeed(republish, managed.refresh);
+  yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
 
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -504,7 +578,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
+    const email = yield* readAccountEmail;
+    const accountChanged = isOtherAccount(before.draft.auth.email, email);
+    if (accountChanged) yield* resetUsage;
+    const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
         state.authRevision !== before.authRevision &&
         state.draft.auth.status === "unauthenticated"
@@ -526,6 +603,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
+            ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
@@ -534,6 +612,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
           supportedRuntimeModes,
           supportsTextGeneration,
+          ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
           ...(cwd
             ? {
                 workspaceSnapshots: [
@@ -553,8 +632,37 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       } satisfies AntigravityProviderState;
       return [draft.supportedRuntimeModes, next] as const;
     });
+    // Only a health check publishes limits. Publish the cleared ones before any read of the new
+    // account, so a failed read cannot leave the previous account's windows under this address.
+    // Reads wait from the moment the address is stored; a sign-out meanwhile cancels the read.
+    // Forked: a health check can take 90 seconds and the session has already started.
+    const previousModes = yield* accountChanged
+      ? Effect.uninterruptible(
+          Effect.gen(function* () {
+            pendingAccountClears += 1;
+            const modes = yield* storeSession;
+            yield* Effect.interruptible(
+              Deferred.await(republish).pipe(
+                Effect.flatten,
+                Effect.provideService(PublishingUsage, true),
+                Effect.ignoreCause({ log: true }),
+              ),
+            ).pipe(
+              Effect.ensuring(Effect.sync(() => void (pendingAccountClears -= 1))),
+              Effect.andThen(SubscriptionRef.get(metadata)),
+              Effect.flatMap((state) =>
+                state.draft.auth.status === "unauthenticated" ? Effect.void : refreshUsage(),
+              ),
+              Effect.forkIn(scope),
+            );
+            return modes;
+          }),
+        )
+      : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) yield* refreshUsage();
+    if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
+      yield* refreshUsage();
+    }
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
@@ -686,7 +794,20 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: {
+      ...managed,
+      getSnapshot,
+      // A revoked grant clears limits without a health check, which can hang. Each read launches
+      // agy, so only a user's refresh skips the interval, and it joins a read already running.
+      refreshUsage: ({ fresh = false } = {}) =>
+        usageAccess.pipe(
+          Effect.flatMap((allowed) => {
+            if (!allowed && options.probeUsage && settings.enabled) return denyUsage;
+            if (fresh) lastUsageReadAt = undefined;
+            return managed.refreshUsage?.() ?? Effect.void;
+          }),
+        ),
+    } satisfies ManagedServerProvider,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

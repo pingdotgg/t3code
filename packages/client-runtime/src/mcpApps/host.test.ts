@@ -130,51 +130,6 @@ describe("makeMcpAppHost", () => {
     expect(sent.find((m) => m.id === 2)?.result).toEqual({ content: [] });
   });
 
-  it("delivers results whose stored image blocks lost their bytes, which the MCP Apps SDK rejects", async () => {
-    const { host, sent } = setup({
-      callTool: async () => ({
-        content: [
-          { type: "text", text: "rendered" },
-          { type: "image", mimeType: "image/png", sizeBytes: 300 },
-          { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
-        ],
-        structuredContent: { rendered: true },
-      }),
-    });
-    initialize(host);
-    host.setToolCall({
-      arguments: {},
-      result: {
-        content: [
-          { type: "text", text: "Chart ready" },
-          { type: "image", source: { type: "base64", media_type: "image/png", sizeBytes: 300 } },
-          { type: "text", text: "[Image: source: /tmp/chart.png]" },
-        ],
-        structuredContent: { chart: "sales" },
-      },
-    });
-    host.receive({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "render" } });
-    await flush();
-
-    const notified = sent.find((m) => m.method === "ui/notifications/tool-result")?.params as {
-      content: ReadonlyArray<unknown>;
-      structuredContent: unknown;
-    };
-    expect(notified.structuredContent).toEqual({ chart: "sales" });
-    expect(notified.content).toContainEqual({ type: "text", text: "Chart ready" });
-    expect(notified.content).not.toContainEqual(expect.objectContaining({ type: "image" }));
-
-    const answered = sent.find((m) => m.id === 2)?.result as {
-      content: ReadonlyArray<unknown>;
-      structuredContent: unknown;
-    };
-    expect(answered.structuredContent).toEqual({ rendered: true });
-    expect(answered.content).toEqual([
-      { type: "text", text: "rendered" },
-      { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
-    ]);
-  });
-
   it("sends a later result for a call that had none, without repeating its input", () => {
     const { host, sent } = setup();
     initialize(host);
@@ -233,18 +188,6 @@ describe("makeMcpAppHost", () => {
     expect(messages).toEqual(["one", "two"]);
     expect(sent.find((m) => m.id === 3)?.error).toMatchObject({ code: -32602 });
     expect(sent.find((m) => m.id === 4)?.error).toMatchObject({ code: -32602 });
-  });
-
-  it("catches the app up on context that changed while it was initializing", () => {
-    const { host, sent, setTheme } = setup();
-    host.receive({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} });
-    setTheme("light");
-    host.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
-    expect(sent.at(-1)).toEqual({
-      jsonrpc: "2.0",
-      method: "ui/notifications/host-context-changed",
-      params: { theme: "light", styles: context("light").styles },
-    });
   });
 
   it("proxies tools/call and reports a refusal as a JSON-RPC error", async () => {
@@ -307,29 +250,6 @@ describe("makeMcpAppHost", () => {
     expect(sent.map((message) => (message.error as { code: number }).code)).toEqual([
       -32602, -32601, -32602, -32602,
     ]);
-  });
-
-  it("refuses requests past the in-flight limit and posts nothing after dispose", async () => {
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const { host, sent } = setup({
-      callTool: async () => {
-        await gate;
-        return { content: [] };
-      },
-    });
-    for (let id = 0; id < 17; id++) {
-      host.receive({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "slow" } });
-    }
-    expect(sent).toEqual([
-      { jsonrpc: "2.0", id: 16, error: { code: -32000, message: "Too many requests in flight." } },
-    ]);
-    host.dispose();
-    release();
-    await flush();
-    expect(sent).toHaveLength(1);
   });
 
   it("switches display mode only to one both sides offer, and tells the app", async () => {

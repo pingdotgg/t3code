@@ -41,12 +41,18 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetNpmRelease]: "server",
   [WS_METHODS.serverRefreshProviders]: "server",
   [WS_METHODS.toolsList]: "server",
+  [WS_METHODS.toolsAgentMcpServers]: "server",
   [WS_METHODS.serverUpdateProvider]: "server",
   [WS_METHODS.providerAuthStart]: "provider",
   [WS_METHODS.providerConsumeResetCredit]: "provider",
   [WS_METHODS.providerAuthComplete]: "provider",
   [WS_METHODS.providerMcpSignInStart]: "provider",
   [WS_METHODS.providerMcpSignInComplete]: "provider",
+  [WS_METHODS.mcpGatewayServers]: "provider",
+  [WS_METHODS.mcpServerIcons]: "provider",
+  [WS_METHODS.mcpGatewaySignInStart]: "provider",
+  [WS_METHODS.mcpGatewaySignInComplete]: "provider",
+  [WS_METHODS.mcpGatewaySignOut]: "provider",
   [WS_METHODS.chatGptReconnectProfile]: "provider",
   [WS_METHODS.chatGptImportProfile]: "provider",
   [WS_METHODS.chatGptHandoffSubscribe]: "provider",
@@ -170,6 +176,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pullRequestsLabelCandidates]: "pull-requests",
   [WS_METHODS.pullRequestsSetLabels]: "pull-requests",
   [WS_METHODS.issuesList]: "issues",
+  [WS_METHODS.issuesSummaries]: "issues",
   [WS_METHODS.issuesDetail]: "issues",
   [WS_METHODS.issuesComments]: "issues",
   [WS_METHODS.issuesTemplates]: "issues",
@@ -300,34 +307,49 @@ export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation
   "t3/server/RpcInstrumentation",
 ) {}
 
-export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
-  const method = rpc._tag;
-  const measured = effect.pipe(
-    withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
-  );
+const MAX_USER_AGENT_LENGTH = 256;
 
-  if (RPC_METHODS_WITH_TRACING_DISABLED.has(method)) {
-    return measured.pipe(Effect.provideService(References.TracerEnabled, false));
-  }
-  // The ambient span is the socket's `GET /ws` request, open for the whole connection. Parenting
-  // every call to it grows one trace past the collector's per-trace limit, which then drops it.
-  return Effect.currentParentSpan.pipe(
-    Effect.option,
-    Effect.flatMap((connection) =>
-      measured.pipe(
-        Effect.withSpan(`${RPC_SPAN_PREFIX}.${method}`, {
-          root: true,
-          links: Option.match(connection, {
-            onNone: () => [],
-            onSome: (span) => [{ span, attributes: {} }],
+/** Built once per socket so every call's span names the client that sent it. */
+export const makeRpcInstrumentationLayer = (client: {
+  readonly userAgent: string | undefined;
+  readonly surface: string | undefined;
+}) => {
+  const connectionAttributes = {
+    ...DEFAULT_RPC_SPAN_ATTRIBUTES,
+    ...(client.userAgent
+      ? { "user_agent.original": client.userAgent.slice(0, MAX_USER_AGENT_LENGTH) }
+      : {}),
+    ...(client.surface === undefined ? {} : { "t3.client.surface": client.surface }),
+  };
+  return Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
+    const method = rpc._tag;
+    const measured = effect.pipe(
+      withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
+    );
+
+    if (RPC_METHODS_WITH_TRACING_DISABLED.has(method)) {
+      return measured.pipe(Effect.provideService(References.TracerEnabled, false));
+    }
+    // The ambient span is the socket's `GET /ws` request, open for the whole connection. Parenting
+    // every call to it grows one trace past the collector's per-trace limit, which then drops it.
+    return Effect.currentParentSpan.pipe(
+      Effect.option,
+      Effect.flatMap((connection) =>
+        measured.pipe(
+          Effect.withSpan(`${RPC_SPAN_PREFIX}.${method}`, {
+            root: true,
+            links: Option.match(connection, {
+              onNone: () => [],
+              onSome: (span) => [{ span, attributes: {} }],
+            }),
+            attributes: {
+              ...connectionAttributes,
+              "rpc.method": method,
+              "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
+            },
           }),
-          attributes: {
-            ...DEFAULT_RPC_SPAN_ATTRIBUTES,
-            "rpc.method": method,
-            "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
-          },
-        }),
+        ),
       ),
-    ),
-  );
-});
+    );
+  });
+};

@@ -3,7 +3,7 @@ import { joinPath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
   isWindowsAbsolutePath,
-  normalizeProjectPathForComparison,
+  normalizeFileMetadataPath,
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 
@@ -15,7 +15,8 @@ interface OpenDiffFilePrimaryActionInput {
   readonly activeCwd: string | undefined;
   readonly fileCwd?: string | undefined;
   readonly repositoryRoot?: string | undefined;
-  readonly openInEditor: (targetPath: string) => void;
+  /** Opens a path as written: a diff names files, so `report.txt:12` is not a line link. */
+  readonly openInEditor: (targetPath: string, options: { readonly exactPath: true }) => void;
 }
 
 function normalizedRelativePathSegments(
@@ -43,8 +44,8 @@ function repositoryRelativeWorkspaceSegments(
 ): ReadonlyArray<string> | null {
   if (!workspaceRoot || !repositoryRoot) return null;
 
-  const normalizedWorkspaceRoot = normalizeProjectPathForComparison(workspaceRoot);
-  const normalizedRepositoryRoot = normalizeProjectPathForComparison(repositoryRoot);
+  const normalizedWorkspaceRoot = normalizeFileMetadataPath(workspaceRoot);
+  const normalizedRepositoryRoot = normalizeFileMetadataPath(repositoryRoot);
   if (normalizedWorkspaceRoot === normalizedRepositoryRoot) return [];
 
   const separator = isWindowsAbsolutePath(normalizedRepositoryRoot) ? "\\" : "/";
@@ -122,5 +123,7 @@ export function openDiffFilePrimaryAction({
     return;
   }
 
-  openInEditor(activeCwd ? joinDiffFilePath(activeCwd, workspaceFilePath) : workspaceFilePath);
+  openInEditor(activeCwd ? joinDiffFilePath(activeCwd, workspaceFilePath) : workspaceFilePath, {
+    exactPath: true,
+  });
 }

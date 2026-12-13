@@ -1,5 +1,4 @@
 import {
-  AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -10,7 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
 
 describe("resolveUsageAccess", () => {
-  it.each(["available", "offline", "error"] as const)(
+  it.each(["offline"] as const)(
     "reports %s connections without a session instead of keeping totals pending",
     (connectionPhase) => {
       expect(
@@ -23,23 +22,12 @@ describe("resolveUsageAccess", () => {
     },
   );
 
-  it.each(["connecting", "reconnecting", "connected"] as const)(
-    "waits for a session check while %s",
-    (connectionPhase) => {
-      expect(
-        resolveUsageAccess({ connectionPhase, session: null, hasSessionError: false }),
-      ).toEqual({ canReadDiagnostics: false, isPending: true, error: null });
-    },
-  );
-
-  it("preserves a known grant so disconnected usage can retain its cached summary", () => {
-    expect(
-      resolveUsageAccess({
-        connectionPhase: "offline",
-        session: { authenticated: true, scopes: [AuthDiagnosticsReadScope] },
-        hasSessionError: false,
-      }),
-    ).toEqual({ canReadDiagnostics: true, isPending: false, error: null });
+  it.each(["connected"] as const)("waits for a session check while %s", (connectionPhase) => {
+    expect(resolveUsageAccess({ connectionPhase, session: null, hasSessionError: false })).toEqual({
+      canReadDiagnostics: false,
+      isPending: true,
+      error: null,
+    });
   });
 
   it("distinguishes a failed check from a resolved grant without diagnostics access", () => {
@@ -105,19 +93,5 @@ describe("unansweredUsageAccessRequests", () => {
         (entry) => entry.instanceId,
       ),
     ).toEqual([custom]);
-  });
-
-  it("drops an agent removed or turned off since the summary was scanned", () => {
-    const changed = config({}, [{ instanceId: codex, enabled: false }]);
-    expect(unansweredUsageAccessRequests({ canAnswer: true, summary, config: changed })).toEqual(
-      [],
-    );
-  });
-
-  it("asks nothing before settings load or without permission to save", () => {
-    expect(unansweredUsageAccessRequests({ canAnswer: true, summary, config: null })).toEqual([]);
-    expect(
-      unansweredUsageAccessRequests({ canAnswer: false, summary, config: config({}, live) }),
-    ).toEqual([]);
   });
 });

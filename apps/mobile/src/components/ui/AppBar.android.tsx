@@ -51,7 +51,8 @@ export function AppBar(barProps: AppBarProps) {
 function SearchableAppBar(props: AppBarProps & { readonly search: AppBarSearch }) {
   const { search } = props;
   const [searchOpen, setSearchOpen] = useState(false);
-  const inputRef = useRef<TextInputInstance>(null);
+  const localInputRef = useRef<TextInputInstance>(null);
+  const inputRef = search.inputRef ?? localInputRef;
   const inline = search.mode === "inline";
   const controlled = search.active !== undefined;
   const searching =
@@ -112,6 +113,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         }
         value={search.value}
         onChangeText={search.onChangeText}
+        onSubmit={search.onSubmit}
+        onClear={search.onClear}
         autoFocus={!inline}
       />
     ) : null;
@@ -189,6 +192,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       title={props.title}
       titleContent={props.titleContent}
       subtitle={props.subtitle}
+      subtitleAccent={props.subtitleAccent}
       onBack={props.onClose ? undefined : props.onBack}
       leading={
         (props.onClose ? (
@@ -248,17 +252,22 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       </>
     );
   }
+  const hasLeadingSearchControl = Boolean(!inline || props.onClose || props.onBack);
+  const hasTrailingSearchControl = Boolean(
+    (inBottomSheet && props.refresh) || menuView?.length || (inline && confirmButton),
+  );
   return (
     <>
       {options}
       {searching ? (
         <View
           className="border-b border-header-border bg-header"
-          // Match Material TopAppBar's 4dp icon inset so buttons stay where the bar drew them.
+          // Match Material TopAppBar's 4dp icon inset on sides with an action button; pad bare field sides to 16dp.
           style={{
             paddingTop,
             paddingBottom,
-            paddingHorizontal: 4,
+            paddingStart: hasLeadingSearchControl ? 4 : 16,
+            paddingEnd: hasTrailingSearchControl ? 4 : 16,
             borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
           }}
         >
@@ -285,7 +294,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
               />
             )}
             {searchField}
-            {inline ? menuView : null}
+            {inBottomSheet && props.refresh ? (
+              <ScreenHeaderButton
+                accessibilityLabel={props.refresh.accessibilityLabel}
+                disabled={props.refresh.disabled}
+                icon="arrow.clockwise"
+                onPress={props.refresh.onPress}
+              />
+            ) : null}
+            {menuView}
             {inline ? confirmButton : null}
           </View>
         </View>

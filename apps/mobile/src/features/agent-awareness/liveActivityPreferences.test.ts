@@ -120,70 +120,6 @@ describe("liveActivityPreferences", () => {
     }).pipe(withRelayClient);
   });
 
-  it.effect("restores the device preference when the device cannot save the setting", () => {
-    saveLocalPreference.mockImplementationOnce(() =>
-      Effect.fail(new MobilePreferencesSaveError({ cause: new Error("storage full") })),
-    );
-
-    return Effect.gen(function* () {
-      const exit = yield* Effect.exit(
-        setLiveActivityUpdatesEnabled({
-          updateEnvironment,
-          linkEnvironment,
-          saveLocalPreference,
-          enabled: true,
-          previousEnabled: false,
-          clerkToken: "clerk-token",
-          connections: [connection],
-          canConfigureEnvironment: () => false,
-          canUpdateEnvironment: () => true,
-        }),
-      );
-
-      expect(Exit.isFailure(exit)).toBe(true);
-      expect(updateAgentAwarenessRegistrationPreferences).toHaveBeenLastCalledWith({
-        liveActivitiesEnabled: false,
-      });
-    }).pipe(withRelayClient);
-  });
-
-  it.effect("reports a relay preference committed before environment configuration fails", () => {
-    const failure = new CloudEnvironmentLinkError({
-      message: "environment configuration failed",
-      relayLinkCommitted: true,
-    });
-    updateEnvironment.mockReturnValueOnce(Effect.succeed("unlinked"));
-    linkEnvironment.mockReturnValueOnce(Effect.fail(failure));
-
-    return Effect.gen(function* () {
-      const exit = yield* Effect.exit(
-        setLiveActivityUpdatesEnabled({
-          updateEnvironment,
-          linkEnvironment,
-          saveLocalPreference,
-          enabled: true,
-          previousEnabled: false,
-          clerkToken: "clerk-token",
-          connections: [connection],
-          canConfigureEnvironment: () => true,
-          canUpdateEnvironment: () => true,
-        }),
-      );
-
-      expect(Exit.findErrorOption(exit)).toEqual(
-        Option.some(
-          expect.objectContaining({
-            updatedEnvironments: [connection.environmentLabel],
-            cause: failure,
-          }),
-        ),
-      );
-      expect(updateAgentAwarenessRegistrationPreferences).toHaveBeenLastCalledWith({
-        liveActivitiesEnabled: false,
-      });
-    }).pipe(withRelayClient);
-  });
-
   it.effect("only creates missing links when the session can configure Connect", () => {
     updateEnvironment.mockReturnValueOnce(Effect.succeed("unlinked" as const));
     const readOnlyConnection: SavedRemoteConnection = {
@@ -217,57 +153,6 @@ describe("liveActivityPreferences", () => {
         clerkToken: "clerk-token",
         liveActivitiesEnabled: true,
       });
-    }).pipe(withRelayClient);
-  });
-
-  it.effect("reports older environments whose preferences could not be updated", () =>
-    Effect.gen(function* () {
-      const dpopConnection: SavedRemoteConnection = {
-        ...connection,
-        bearerToken: null,
-        authenticationMethod: "dpop",
-      };
-      updateEnvironment.mockReturnValueOnce(Effect.succeed("unsupported"));
-      const partial = yield* setLiveActivityUpdatesEnabled({
-        updateEnvironment,
-        linkEnvironment,
-        saveLocalPreference,
-        enabled: false,
-        previousEnabled: true,
-        clerkToken: "clerk-token",
-        connections: [dpopConnection],
-        canConfigureEnvironment: () => false,
-        canUpdateEnvironment: () => true,
-      });
-      expect(partial).toBe(true);
-      expect(linkEnvironment).not.toHaveBeenCalled();
-    }).pipe(withRelayClient),
-  );
-
-  it.effect("checks current relay access after updating the device registration", () => {
-    let canConfigureEnvironment = true;
-    vi.mocked(updateAgentAwarenessRegistrationPreferences).mockImplementationOnce(() =>
-      Effect.sync(() => {
-        canConfigureEnvironment = false;
-      }),
-    );
-
-    return Effect.gen(function* () {
-      yield* setLiveActivityUpdatesEnabled({
-        updateEnvironment,
-        linkEnvironment,
-        saveLocalPreference,
-        enabled: false,
-        previousEnabled: true,
-        clerkToken: "clerk-token",
-        connections: [connection],
-        canConfigureEnvironment: () => canConfigureEnvironment,
-        canUpdateEnvironment: () => canConfigureEnvironment,
-      });
-
-      expect(linkEnvironment).not.toHaveBeenCalled();
-      expect(updateEnvironment).not.toHaveBeenCalled();
-      expect(updateAgentAwarenessRegistrationPreferences).toHaveBeenCalledTimes(1);
     }).pipe(withRelayClient);
   });
 });

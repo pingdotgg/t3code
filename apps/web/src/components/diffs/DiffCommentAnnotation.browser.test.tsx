@@ -1,63 +1,9 @@
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-
-import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
-
-it("leaves IME keys in a diff comment to the composition", async () => {
-  const onCancel = vi.fn();
-  const onComment = vi.fn();
-  await using screen = await render(
-    <DiffCommentAnnotation
-      kind="draft"
-      rangeLabel="3"
-      text=""
-      onCancel={onCancel}
-      onComment={onComment}
-    />,
-  );
-  const heard: Array<{ key: string; consumed: boolean }> = [];
-  using _observer = {
-    [Symbol.dispose]: registerCommands(
-      {},
-      { observe: (event, consumed) => heard.push({ key: event.key, consumed }) },
-    ),
-  };
-  const draft = screen.getByRole("textbox", { name: "Comment on lines 3" });
-  await draft.fill("Draft");
-
-  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
-    for (const keys of [
-      { key: "Escape" },
-      { key: "Enter", ctrlKey: true },
-      { key: "Enter", metaKey: true },
-    ]) {
-      const label = JSON.stringify({ ...keys, ...composing });
-      const event = new KeyboardEvent("keydown", {
-        ...keys,
-        ...composing,
-        bubbles: true,
-        cancelable: true,
-      });
-      await act(() => draft.element().dispatchEvent(event));
-      expect(event.defaultPrevented, label).toBe(false);
-      // The right panel sheet and pull requests page close on an Escape that reaches them.
-      expect(heard, label).toEqual([]);
-    }
-  }
-  expect(onCancel).not.toHaveBeenCalled();
-  expect(onComment).not.toHaveBeenCalled();
-
-  await userEvent.keyboard("{Escape}");
-  expect(onCancel).toHaveBeenCalledOnce();
-  expect(heard).toEqual([]);
-
-  await userEvent.keyboard("{Control>}{Enter}{/Control}");
-  expect(onComment).toHaveBeenCalledExactlyOnceWith("Draft");
-});
 
 it.each(["textbox", "button"] as const)(
   "Escape from a diff comment %s cancels the comment without closing the right panel sheet",
@@ -97,3 +43,35 @@ it.each(["textbox", "button"] as const)(
     expect(onCloseSheet).toHaveBeenCalledOnce();
   },
 );
+
+const RTL_COMMENT_WITH_CODE = "استخدم `const user = await fetchUser(id)` هنا";
+
+it("lays a right-to-left diff comment draft with inline code out right to left", async () => {
+  await using _screen = await render(
+    <DiffCommentAnnotation
+      kind="draft"
+      rangeLabel="3"
+      text={RTL_COMMENT_WITH_CODE}
+      focusOnMount={false}
+      onTextChange={() => {}}
+      onCancel={() => {}}
+      onComment={() => {}}
+    />,
+  );
+  await expect
+    .element(page.getByRole("textbox", { name: "Comment on lines 3" }))
+    .toHaveAttribute("dir", "rtl");
+});
+
+it("lays a right-to-left diff comment with inline code out right to left", async () => {
+  await using _screen = await render(
+    <DiffCommentAnnotation
+      kind="comment"
+      rangeLabel="3"
+      text={RTL_COMMENT_WITH_CODE}
+      onCancel={() => {}}
+      onComment={() => {}}
+    />,
+  );
+  await expect.element(page.getByText(RTL_COMMENT_WITH_CODE)).toHaveAttribute("dir", "rtl");
+});

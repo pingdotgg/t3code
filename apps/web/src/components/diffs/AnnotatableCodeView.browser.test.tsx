@@ -141,50 +141,6 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
 }
 
 describe("diff comment drafts", () => {
-  it.each(["", "packages/auth"])(
-    "keeps a comment through lazy refresh with repository prefix %j",
-    async (prefix) => {
-      using _drafts = setup();
-      const original = file("shared.ts", 1, "rename-pure", "old.ts");
-      await using screen = await render(view([original], "initial", [], prefix), { container });
-      await click("Comment on shared.ts");
-      await typeComment("Keep this draft");
-      const refreshed = file("shared.ts", 2, "rename-pure", "old.ts");
-      await screen.rerender(view([refreshed], "refreshed", [], prefix));
-      expect(editor().value).toBe("Keep this draft");
-      expect(container.querySelector("mark")?.textContent).toBe("Line 1");
-
-      await screen.rerender(
-        view(
-          [],
-          "loading",
-          [
-            {
-              ...refreshed.fileDiff,
-              type: "rename-changed",
-              hunks: [],
-              cacheKey: "shared:pending",
-            },
-          ],
-          prefix,
-        ),
-      );
-      expect(container.querySelector("textarea")).toBeNull();
-      await screen.rerender(view([refreshed], "loaded", [], prefix));
-      expect(editor().value).toBe("Keep this draft");
-      expect(container.querySelector("mark")?.textContent).toBe("Line 1");
-      await click("Comment");
-      expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
-        expect.objectContaining({
-          filePath: prefix ? prefix + "/shared.ts" : "shared.ts",
-          text: "Keep this draft",
-          selection: { ...range, endSide: "additions" },
-        }),
-      ]);
-      expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
-    },
-  );
-
   it("anchors upward-dragged drafts and submitted comments below the bottom line", async () => {
     using _drafts = setup({ start: 3, end: 1, side: "additions" });
     const entry = file(
@@ -212,4 +168,55 @@ describe("diff comment drafts", () => {
       }),
     ]);
   });
+
+  it.each(["", "packages/auth"])(
+    "keeps the quoted line through refresh with repository prefix %j",
+    async (prefix) => {
+      using _drafts = setup();
+      const original = file("shared.ts", 1, "rename-pure", "old.ts");
+      await using screen = await render(view([original], "initial", [], prefix), { container });
+      await click("Comment on shared.ts");
+      await typeComment("Keep this draft");
+      const refreshed = file(
+        "shared.ts",
+        2,
+        "rename-pure",
+        "old.ts",
+        "@@ -1 +1,2 @@\n-old\n+inserted\n+new\n",
+      );
+      await screen.rerender(view([refreshed], "refreshed", [], prefix));
+      expect(editor().value).toBe("Keep this draft");
+      expect(container.querySelector("mark")?.textContent).toBe("Line 2");
+
+      await screen.rerender(
+        view(
+          [],
+          "loading",
+          [
+            {
+              ...refreshed.fileDiff,
+              type: "rename-changed",
+              hunks: [],
+              cacheKey: "shared:pending",
+            },
+          ],
+          prefix,
+        ),
+      );
+      expect(container.querySelector("textarea")).toBeNull();
+      await screen.rerender(view([refreshed], "loaded", [], prefix));
+      expect(editor().value).toBe("Keep this draft");
+      expect(container.querySelector("mark")?.textContent).toBe("Line 2");
+      await click("Comment");
+      expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
+        expect.objectContaining({
+          filePath: prefix ? prefix + "/shared.ts" : "shared.ts",
+          text: "Keep this draft",
+          diff: expect.stringContaining("+new"),
+          selection: { start: 2, end: 2, side: "additions", endSide: "additions" },
+        }),
+      ]);
+      expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
+    },
+  );
 });

@@ -1,19 +1,20 @@
 import { useGT } from "gt-react";
 import { memo } from "react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 
-export function formatCompactDiffCount(value: number): string {
+function formatCompactDiffCount(value: number, decimal: Intl.NumberFormat): string {
   if (value < 1000) return String(value);
   if (value < 999_500) {
     const k = value / 1000;
-    return `${k < 10 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}k`;
+    return `${k < 10 ? decimal.format(Math.round(value / 100) / 10) : Math.round(k)}k`;
   }
   if (value < 999_500_000) {
     const m = value / 1_000_000;
-    return `${m < 10 ? m.toFixed(1).replace(/\.0$/, "") : Math.round(m)}m`;
+    return `${m < 10 ? decimal.format(Math.round(value / 100_000) / 10) : Math.round(m)}m`;
   }
   const b = value / 1_000_000_000;
-  return `${b < 10 ? b.toFixed(1).replace(/\.0$/, "") : Math.round(b)}b`;
+  return `${b < 10 ? decimal.format(Math.round(value / 100_000_000) / 10) : Math.round(b)}b`;
 }
 
 export const DiffStatLabel = memo(function DiffStatLabel(props: {
@@ -24,6 +25,7 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
 }) {
   const { additions, deletions, className, layout = "aligned" } = props;
   const gt = useGT();
+  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 1 });
   return (
     <span
       role="group"
@@ -36,10 +38,10 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
       )}
     >
       <span aria-hidden="true" className="font-mono text-diff-addition-foreground">
-        +{formatCompactDiffCount(additions)}
+        +{formatCompactDiffCount(additions, decimal)}
       </span>
       <span aria-hidden="true" className="font-mono text-diff-deletion-foreground">
-        -{formatCompactDiffCount(deletions)}
+        -{formatCompactDiffCount(deletions, decimal)}
       </span>
     </span>
   );

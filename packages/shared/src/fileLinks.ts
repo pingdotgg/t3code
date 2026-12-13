@@ -1,6 +1,8 @@
 import {
   fileBasename,
   isAbsolutePath,
+  isHostPath,
+  isNetworkPath,
   isPosixAbsolutePath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
@@ -107,6 +109,10 @@ function inferHomeFromCwd(cwd: string): string | undefined {
     return `/home/${posixHome[1]}`;
   }
 
+  if (cwd === "/root" || cwd.startsWith("/root/")) {
+    return "/root";
+  }
+
   const windowsUser = cwd.match(/^([A-Za-z]:[\\/]Users[\\/][^\\/]+)/i);
   if (windowsUser?.[1]) {
     return windowsUser[1];
@@ -132,6 +138,45 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
   }
 
   return formatFilePathPosition({ ...position, path: resolvedPath });
+}
+
+// A UNC or device share, a drive, or `/`: the part of a folder `..` cannot climb out of.
+const LINK_BASE_ROOT_PATTERN =
+  /^(?:[\\/]{2}(?:[?.][\\/](?:UNC[\\/])?)?[^\\/]+[\\/][^\\/]+(?:[\\/]+|$)|[A-Za-z]:[\\/]+|\/)/i;
+
+/**
+ * Resolves a Markdown link's path against the folder it is read from. Links resolve like URLs, so
+ * a relative target's `.` and `..` collapse textually. Absolute and `~` targets are returned as
+ * written, and terminal paths use `resolvePathLinkTarget`: there a symlinked `link/..` must reach
+ * the filesystem to name the file the author meant.
+ */
+export function resolveMarkdownLinkPath(path: string, baseDir: string): string {
+  if (isHostPath(path)) return path;
+  const isWindows = isWindowsAbsolutePath(baseDir);
+  const separator = isWindows ? "\\" : "/";
+  const joined = joinPath(baseDir, path.replace(/^(?:\.\/)+/, ""), separator);
+  const root = LINK_BASE_ROOT_PATTERN.exec(baseDir)?.[0];
+  if (root === undefined) return joined;
+
+  const separators = isWindows ? /[\\/]+/ : /\/+/;
+  const targetSegments = path.split(separators);
+  if (!targetSegments.some((segment) => segment === "." || segment === "..")) return joined;
+
+  const segments = baseDir
+    .slice(root.length)
+    .split(separators)
+    .filter((segment) => segment !== "" && segment !== ".");
+  for (const segment of targetSegments) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") segments.push(segment);
+    // Above the root, or past a `..` the folder itself carries, there is nothing to collapse.
+    else if (segments.length === 0 || segments.at(-1) === "..") return joined;
+    else segments.pop();
+  }
+  const trailing = segments.length > 0 && targetSegments.at(-1) === "" ? separator : "";
+  const resolved = `${root.replace(/[\\/]+$/, "")}${separator}${segments.join(separator)}${trailing}`;
+  // On POSIX `\` is a file name character, so `../\host\share` at `/` would read as a network path.
+  return isNetworkPath(resolved) === isNetworkPath(baseDir) ? resolved : joined;
 }
 
 function fileLinkPathKey(path: string): string {
@@ -212,4 +257,22 @@ export function fileLinkLabel(
       // macOS stores many names in NFD; compose them for display only.
       .normalize("NFC")
   );
+}
+
+/**
+ * Where a label made by `fileLinkLabel` holds the file's name and line numbers, in order. The
+ * rest is the chip's own: the folder, the `L` before a line, and the column.
+ */
+export function fileLinkLabelParts(label: string): Array<{ start: number; end: number }> {
+  const lines = / · L(\d+)(?:–(\d+)|:C\d+)?$/.exec(label);
+  const head = lines ? label.slice(0, lines.index) : label;
+  const folder = head.indexOf(" · ");
+  const parts = [{ start: 0, end: folder === -1 ? head.length : folder }];
+  let at = (lines?.index ?? 0) + " · L".length;
+  for (const line of lines?.slice(1) ?? []) {
+    if (!line) continue;
+    parts.push({ start: at, end: at + line.length });
+    at += line.length + "–".length;
+  }
+  return parts;
 }

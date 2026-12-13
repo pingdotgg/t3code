@@ -1,4 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import {
   AuthTerminalReadScope,
@@ -9,6 +10,13 @@ import {
   ThreadId,
   sessionGrantsScope,
 } from "@t3tools/contracts";
+import {
+  createTerminalPasteSession,
+  hostPlatformFromOs,
+  resolveModifiedTerminalInput,
+  type HostPlatform,
+  type PendingModifier,
+} from "@t3tools/client-runtime/mobile-terminal-input";
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
@@ -84,13 +92,6 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu";
-import {
-  hostPlatformFromOs,
-  resolveModifiedTerminalInput,
-  type HostPlatform,
-  type PendingModifier,
-} from "./terminalInput";
-import { createTerminalPasteSession } from "./terminalPaste";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState";
 import { getKeyboardShowEpoch, subscribeKeyboardShowing } from "./terminalKeyboardShowing";
 
@@ -112,6 +113,11 @@ function TerminalHeader(props: {
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
+  const locale = useFormattingLocale();
+  const fontSizeFormat = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   return (
     <AppBar
       title={gt({ context: "screen title" })`Terminal`}
@@ -153,10 +159,12 @@ function TerminalHeader(props: {
                       {
                         id: "font-decrease",
                         title: gt`A- ${{
-                          size: Math.max(
-                            MIN_TERMINAL_FONT_SIZE,
-                            props.fontSize - TERMINAL_FONT_SIZE_STEP,
-                          ).toFixed(1),
+                          size: fontSizeFormat.format(
+                            Math.max(
+                              MIN_TERMINAL_FONT_SIZE,
+                              props.fontSize - TERMINAL_FONT_SIZE_STEP,
+                            ),
+                          ),
                         }} pt`,
                         disabled: props.fontSize <= MIN_TERMINAL_FONT_SIZE,
                         onPress: props.onDecreaseFontSize,
@@ -164,10 +172,12 @@ function TerminalHeader(props: {
                       {
                         id: "font-increase",
                         title: gt`A+ ${{
-                          size: Math.min(
-                            MAX_TERMINAL_FONT_SIZE,
-                            props.fontSize + TERMINAL_FONT_SIZE_STEP,
-                          ).toFixed(1),
+                          size: fontSizeFormat.format(
+                            Math.min(
+                              MAX_TERMINAL_FONT_SIZE,
+                              props.fontSize + TERMINAL_FONT_SIZE_STEP,
+                            ),
+                          ),
                         }} pt`,
                         disabled: props.fontSize >= MAX_TERMINAL_FONT_SIZE,
                         onPress: props.onIncreaseFontSize,

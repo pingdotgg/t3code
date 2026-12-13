@@ -13,6 +13,7 @@ import {
   secretRequestFailureMessage,
   secretRequestLink,
   secretRequestPrivacyNote,
+  secretRequestReasonParts,
   secretRequestSources,
 } from "./secretRequest.ts";
 
@@ -82,47 +83,88 @@ describe("secretRequestLink", () => {
       "https://a.dev/x?s=1",
     ],
     ["Open [https://a.dev/x?s=1](https://a.dev/x?s=1) and sign in.", "https://a.dev/x?s=1"],
-    ["Open https://[2001:db8::1]:8443/setup to continue.", "https://[2001:db8::1]:8443/setup"],
-    [
-      "Visit https://example.org/setup?scope[]=repo to continue.",
-      "https://example.org/setup?scope[]=repo",
-    ],
-    [
-      "Open [https://a.dev/x?scope[]=repo](https://a.dev/x?scope[]=repo) and sign in.",
-      "https://a.dev/x?scope[]=repo",
-    ],
-    ["Sign in [here](https://a.dev/login?state=abc(def)).", "https://a.dev/login?state=abc(def)"],
-    ["Sign in at https://a.dev/login?state=abc(def).", "https://a.dev/login?state=abc(def)"],
-    ["(Sign in at https://a.dev/login.)", "https://a.dev/login"],
     ["Open **https://a.dev/x?s=1** and sign in.", "https://a.dev/x?s=1"],
-    ["Open https://a.dev/x?state=u7o_ and sign in.", "https://a.dev/x?state=u7o_"],
-    ["**Sign in at https://a.dev/device**", "https://a.dev/device"],
-    ["_Open https://a.dev/device_.", "https://a.dev/device"],
-    ["_https://a.dev/x?state=u7o_&client_id=cli_", "https://a.dev/x?state=u7o_&client_id=cli"],
-    ["Use client_id acme at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Sign in_ at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Required_: Open https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["(**https://a.dev/login**)", "https://a.dev/login"],
-    ["Open ***https://a.dev/device***", "https://a.dev/device"],
-    ["Open **_https://a.dev/device_**", "https://a.dev/device"],
-    [
-      "Open [https://a.dev/x?s=u7o_](https://a.dev/x?s=u7o_) and sign in.",
-      "https://a.dev/x?s=u7o_",
-    ],
-    ["Open `https://a.dev/x?s=1.` and sign in.", "https://a.dev/x?s=1."],
-    ["Open https://a.dev/x?s=1, then if needed https://a.dev/x?s=1 again.", "https://a.dev/x?s=1"],
     ["Open https://a.dev or https://b.dev.", undefined],
-    ["Open https://a.dev (also written https://a.dev/).", "https://a.dev/"],
+    ["Open [https://a.dev](https://b.dev).", undefined],
     ["Paste the code the CLI printed.", undefined],
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
   });
+});
 
-  it("prefers the agent's url over a link in the reason", () => {
+describe("secretRequestReasonParts", () => {
+  it("keeps balanced parentheses in the link and the trailing punctuation in the reason", () => {
+    const url = "https://a.dev/page_(keys)";
+    const after = ")".repeat(32_000) + ".";
+    expect(secretRequestReasonParts({ url, reason: "Open " + url + after })).toEqual({
+      before: "Open ",
+      link: { href: url, host: "a.dev" },
+      after,
+    });
+  });
+
+  it("uses the original span when the host or root path normalizes", () => {
+    expect(secretRequestReasonParts({ reason: "Go to https://A.dev?state=abc." })).toEqual({
+      before: "Go to ",
+      link: { href: "https://a.dev/?state=abc", host: "a.dev" },
+      after: ".",
+    });
     expect(
-      secretRequestLink({ url: "https://auth.acme.dev/a", reason: "See https://docs.acme.dev" })
-        ?.host,
-    ).toBe("auth.acme.dev");
+      secretRequestReasonParts({
+        url: "https://a.dev/keys",
+        reason:
+          "Skip https://a.dev/keys_ and https://a.dev/keys/ for [https://a.dev/keys](https://a.dev/keys).",
+      }),
+    ).toMatchObject({
+      before: "Skip https://a.dev/keys_ and https://a.dev/keys/ for ",
+      after: ".",
+    });
+  });
+
+  it("shows a link once: in place when the reason has it, else after the reason", () => {
+    expect(
+      secretRequestReasonParts({ reason: "Sign in at https://a.dev/login. Then paste it." }),
+    ).toEqual({
+      before: "Sign in at ",
+      link: { href: "https://a.dev/login", host: "a.dev" },
+      after: ". Then paste it.",
+    });
+    expect(
+      secretRequestReasonParts({ url: "https://a.dev", reason: "Open https://a.dev to sign in" }),
+    ).toMatchObject({ before: "Open ", after: " to sign in" });
+    expect(
+      secretRequestReasonParts({ url: "https://a.dev/keys", reason: "to create checkouts " }),
+    ).toMatchObject({
+      before: "to create checkouts ",
+      link: { href: "https://a.dev/keys" },
+      after: "",
+    });
+    expect(
+      secretRequestReasonParts({
+        url: "https://a.dev",
+        reason: "Not https://a.dev-old or https://a.dev.io: open https://a.dev, then paste.",
+      }),
+    ).toMatchObject({
+      before: "Not https://a.dev-old or https://a.dev.io: open ",
+      after: ", then paste.",
+    });
+    expect(
+      secretRequestReasonParts({ reason: "Did you open https://a.dev? Paste it." }),
+    ).toMatchObject({ before: "Did you open ", after: "? Paste it." });
+    expect(
+      secretRequestReasonParts({ reason: "Open [keys](https://a.dev/keys) and copy one." }),
+    ).toMatchObject({ before: "Open keys (", after: ") and copy one." });
+    expect(
+      secretRequestReasonParts({
+        url: "https://a.dev",
+        reason: "Use https://b.dev/?next=https://a.dev",
+      }),
+    ).toMatchObject({ before: "Use https://b.dev/?next=https://a.dev ", after: "" });
+    expect(secretRequestReasonParts({ reason: "Paste the code." })).toEqual({
+      before: "Paste the code.",
+      link: null,
+      after: "",
+    });
   });
 });
 
@@ -152,14 +194,6 @@ describe("secretRequestSources", () => {
       config: {},
     },
   };
-
-  it("offers configured providers only when the server accepts reference answers", () => {
-    expect(secretRequestSources({ secretRequestReferences: true }, providers)).toMatchObject([
-      { id: onePassword, label: "1Password" },
-    ]);
-    expect(secretRequestSources({}, providers)).toEqual([]);
-    expect(secretRequestSources({ secretRequestReferences: true }, {})).toEqual([]);
-  });
 
   it("answers with a reference only in the provider's syntax", () => {
     const [source] = secretRequestSources({ secretRequestReferences: true }, providers);

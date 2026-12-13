@@ -1,9 +1,13 @@
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { formatFixed } from "../../lib/formatBytes";
+
+const processNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export function formatDiagnosticsDuration(value: number): string {
   const milliseconds = Math.round(value);
   if (milliseconds < 1_000) return `${milliseconds} ms`;
-  return `${(value / 1_000).toFixed(value >= 10_000 ? 1 : 2).replace(/\.0+$/, "")} s`;
+  const digits = value >= 10_000 ? 1 : 2;
+  const seconds = Number((value / 1_000).toFixed(digits));
+  return `${formatFixed(seconds, Number.isInteger(seconds) ? 0 : digits)} s`;
 }
 
 export function formatProcessName(command: string): string {
@@ -17,6 +21,6 @@ export function formatProcessName(command: string): string {
 export function formatShortProcessName(command: string): string {
   const name = formatProcessName(command);
   if (name.length <= 42) return name;
-  // Never end on the first half of an emoji.
-  return `${name.slice(0, splitsSurrogatePair(name, 39) ? 38 : 39)}...`;
+  const end = processNameGraphemes.segment(name).containing(39)?.index ?? 39;
+  return `${name.slice(0, end)}...`;
 }
