@@ -262,8 +262,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     return null;
   };
 
+  const isCodingDraft =
+    !isScratchDraft &&
+    project?.isCompany !== true &&
+    (context.canWorktree || project?.repositoryIdentity != null);
   const [headingBefore = "", headingAfter = ""] = m(
-    msg`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`,
+    isCodingDraft
+      ? msg`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`
+      : msg`What should we work on in ${{ project: HEADING_PROJECT_SLOT }}?`,
   ).split(HEADING_PROJECT_SLOT);
   const projectLabel = isScratchDraft ? m(msg("No project")) : (project?.title ?? "");
 

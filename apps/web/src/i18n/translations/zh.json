@@ -5304,6 +5304,7 @@
   "57b9b005b24f55c5": "纯文本",
   "d09775b3946ffc98": "Assembly",
   "2e90146a23faa738": "想问什么都可以。@ 引用文件，$ 使用技能，/ 输入命令",
+  "7edb6e717a8fff1b": "Ask, plan, draft, or run a task...",
   "33d049d4935616a6": "上下文菜单",
   "e692e031f82cd6d3": "编辑器",
   "9cabf6351248fa9d": "在编辑器中打开",
@@ -5709,6 +5710,13 @@
   "59761d631db4f3bb": "复制工作区路径时剪贴板 API 不可用。",
   "537cb48a8fd3a338": "无法将工作区路径复制到剪贴板。",
   "f438670e424867a6": "复制路径失败",
+  "0fba7a33759194ce": [
+    "Attached codebase: ",
+    ["codebase"],
+    ". Click to switch back to non-coding."
+  ],
+  "f26d178159fe1425": ["Attach ", ["codebase"], " to work on code in this thread too."],
+  "218f3a27ac2cd527": ["Attach ", ["codebase"]],
   "715bb3406a22f84d": "每个仓库从各自的默认分支开始",
   "5b971ee9c0fee782": ["仓库中有 ", ["branch"], " 时从该分支开始"],
   "094778b30d68d027": "每个模型都会在各自的工作树中启动。",
@@ -5862,6 +5870,7 @@
   "dbd3febb5f3e109a": "打开运行",
   "687716a9a272fdbc": ["无法下载 ", ["name"]],
   "42c2b330d1501e1d": "附件不可用。",
+  "b7d8eba97ff4287a": "Failed to update thread codebase",
   "e4213495c52a2956": "无法中断当前这一轮。",
   "5a396eeba2174be7": "无法添加到对话",
   "730483f0d07d3c11": "输入框正忙，请在就绪后重试。",
@@ -5918,8 +5927,8 @@
   "80cd3498537b75c5": "命令面板",
   "302a342c960809a4": "此连接无法浏览主机文件夹。",
   "10a2f4fedfa0cb67": "No specific project",
-  "dff1f1cd9087d704": ["General thread in ", ["company"]],
-  "b6af1a8e88f1c34f": "Codebase",
+  "7796b0ed9b7e484e": ["General work (non-coding) in ", ["company"]],
+  "b3402f577b6654a9": "Codebase repository",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -5953,6 +5962,10 @@
   "9a9813c9ac981d18": "排查 issue",
   "e11e974339bb75ad": "由智能体排查 T3 Code 的问题并协助提交 issue",
   "f6386ab1adfc0f0a": "在当前会话中查找",
+  "8c9afaa2a2419e8d": ["Detach codebase (", ["codebase"], ")"],
+  "996a22d1425f3c4e": ["Attach codebase (", ["codebase"], ")"],
+  "f5afc8da6aa9b716": "Switch this thread back to non-coding mode",
+  "a0b3a73c608dd7d0": "Add code access so this thread can handle both company and coding work",
   "0a11016604287688": "在浏览器页面中查找",
   "1e4799a24780496c": "复制提示词链接",
   "e7c030ee935e6eff": "复制包含仓库与模型的提示词链接",
@@ -8581,6 +8594,16 @@
     },
     " 中新建会话"
   ],
+  "306b4608353a74cc": [
+    "Hybrid thread with ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " codebase attached."
+  ],
+  "b0f7419dd2723a45": "Codebase thread",
+  "f1a1d5bbe0c78854": "Code",
   "618698958b0620de": [
     "由 ",
     {
@@ -8868,7 +8891,9 @@
   ],
   "99c183d2407cd36d": "添加一个项目以开始",
   "90f531e74be9f1ea": ["要在 ", ["project"], " 中构建什么？"],
+  "14d075f0554b44f9": ["What should we work on in ", ["project"], "?"],
   "e89f7d6b263386e0": "我们要构建什么？",
+  "a74eb96e6aa6c0f0": "What should we work on?",
   "2c283e575bd29741": "媒体",
   "b03fcaabf3fbb5a4": "显示截图",
   "f25f86888fdd2484": "显示无障碍 JSON",
@@ -20868,6 +20893,8 @@
     ]
   ],
   "4eee0e126aaba815": "忽略已唤醒通知",
+  "80345b6ac024a7a7": "Codebase attached",
+  "f02a71150829db78": "Hybrid thread · Codebase attached",
   "2e39e8c8279662d7": "立即唤醒会话",
   "a8f30f631e2b010e": "正在等待与其环境同步",
   "374dac09151d4578": "待同步",

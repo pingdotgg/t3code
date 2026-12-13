@@ -919,6 +919,7 @@
   "7787148f1b8bc2dd": "Espera a que termine de clonarse el proyecto.",
   "ff8f9123d05a95f9": "Aún se están leyendo las ramas del proyecto.",
   "90f531e74be9f1ea": ["¿Qué construimos en ", ["project"], "?"],
+  "14d075f0554b44f9": ["What should we work on in ", ["project"], "?"],
   "688481c7d3782a33": "Nuevo worktree",
   "83a00a8b00f571db": "Checkout actual",
   "9f1dabe030d1d7d5": ["Desde ", ["branchName"]],

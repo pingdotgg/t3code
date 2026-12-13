@@ -5836,6 +5836,7 @@
   "57b9b005b24f55c5": "Oformaterad text",
   "d09775b3946ffc98": "Assembly",
   "2e90146a23faa738": "Fråga vad som helst. @ filer, $ färdigheter, / kommandon",
+  "7edb6e717a8fff1b": "Ask, plan, draft, or run a task...",
   "33d049d4935616a6": "Snabbmeny",
   "e692e031f82cd6d3": "Redigerare",
   "9cabf6351248fa9d": "Öppna i redigerare",
@@ -6271,6 +6272,13 @@
   "59761d631db4f3bb": "Urklipps-API:t är inte tillgängligt vid kopiering av arbetsytans sökväg.",
   "537cb48a8fd3a338": "Kunde inte kopiera arbetsytans sökväg till urklipp.",
   "f438670e424867a6": "Det gick inte att kopiera sökvägen",
+  "0fba7a33759194ce": [
+    "Attached codebase: ",
+    ["codebase"],
+    ". Click to switch back to non-coding."
+  ],
+  "f26d178159fe1425": ["Attach ", ["codebase"], " to work on code in this thread too."],
+  "218f3a27ac2cd527": ["Attach ", ["codebase"]],
   "715bb3406a22f84d": "Varje repo utgår från sin egen standardgren",
   "5b971ee9c0fee782": ["Repon utgår från ", ["branch"], " där den finns"],
   "094778b30d68d027": "Varje modell startar i sin egen worktree.",
@@ -6426,6 +6434,7 @@
   "dbd3febb5f3e109a": "Öppna körning",
   "687716a9a272fdbc": ["Kunde inte ladda ned ", ["name"]],
   "42c2b330d1501e1d": "Bilagan är inte tillgänglig.",
+  "b7d8eba97ff4287a": "Failed to update thread codebase",
   "e4213495c52a2956": "Det gick inte att avbryta den aktuella omgången.",
   "5a396eeba2174be7": "Det gick inte att lägga till i chatten",
   "730483f0d07d3c11": "Inmatningsfältet är upptaget; försök igen när det är redo.",
@@ -6483,8 +6492,8 @@
   "80cd3498537b75c5": "Kommandopalett",
   "302a342c960809a4": "Den här anslutningen kan inte bläddra i värdens mappar.",
   "10a2f4fedfa0cb67": "No specific project",
-  "dff1f1cd9087d704": ["General thread in ", ["company"]],
-  "b6af1a8e88f1c34f": "Codebase",
+  "7796b0ed9b7e484e": ["General work (non-coding) in ", ["company"]],
+  "b3402f577b6654a9": "Codebase repository",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -6519,6 +6528,10 @@
   "9a9813c9ac981d18": "Triagera ett ärende",
   "e11e974339bb75ad": "En agent undersöker ett problem i T3 Code och hjälper till att skapa ett ärende",
   "f6386ab1adfc0f0a": "Sök i aktuell tråd",
+  "8c9afaa2a2419e8d": ["Detach codebase (", ["codebase"], ")"],
+  "996a22d1425f3c4e": ["Attach codebase (", ["codebase"], ")"],
+  "f5afc8da6aa9b716": "Switch this thread back to non-coding mode",
+  "a0b3a73c608dd7d0": "Add code access so this thread can handle both company and coding work",
   "0a11016604287688": "Sök på sidan i webbläsaren",
   "1e4799a24780496c": "Kopiera promptlänk",
   "e7c030ee935e6eff": "Kopiera promptlänk med repo och modell",
@@ -9331,6 +9344,16 @@
       "v": "v"
     }
   ],
+  "306b4608353a74cc": [
+    "Hybrid thread with ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " codebase attached."
+  ],
+  "b0f7419dd2723a45": "Codebase thread",
+  "f1a1d5bbe0c78854": "Code",
   "618698958b0620de": [
     "Startad av en agent på ",
     {
@@ -9637,7 +9660,9 @@
   ],
   "99c183d2407cd36d": "Lägg till ett projekt för att starta",
   "90f531e74be9f1ea": ["Vad ska vi bygga i ", ["project"], "?"],
+  "14d075f0554b44f9": ["What should we work on in ", ["project"], "?"],
   "e89f7d6b263386e0": "Vad ska vi bygga?",
+  "a74eb96e6aa6c0f0": "What should we work on?",
   "2c283e575bd29741": "Media",
   "b03fcaabf3fbb5a4": "Visa skärmbild",
   "f25f86888fdd2484": "Visa tillgänglighets-JSON",
@@ -22167,6 +22192,8 @@
     ]
   ],
   "4eee0e126aaba815": "Stäng aviseringen Väckt",
+  "80345b6ac024a7a7": "Codebase attached",
+  "f02a71150829db78": "Hybrid thread · Codebase attached",
   "2e39e8c8279662d7": "Väck tråden nu",
   "a8f30f631e2b010e": "Väntar på synkronisering med sin miljö",
   "374dac09151d4578": "Väntar",

@@ -24,8 +24,10 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds workspace folders and non-coding / hybrid task context. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace" | "taskContext">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -40,11 +42,18 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const taskContext =
+    runtime.runtimePolicy === undefined ? "" : buildTaskContextInstructions(runtime.runtimePolicy);
+  const isGeneralWorkspace = runtime.runtimePolicy?.taskContext?.workKind === "general";
   const linked =
-    runtime.pullRequestLinking === false
+    runtime.pullRequestLinking === false || isGeneralWorkspace
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [
+    linked + feedback,
+    ...(taskContext === "" ? [] : [taskContext]),
+    ...(workspace === "" ? [] : [workspace]),
+  ].join("\n\n");
 }
 
 function toSingleLine(value: string): string {
@@ -73,6 +82,35 @@ function folderLabel(name: string): string {
 
 const folderPath = (value: string) =>
   value.replaceAll(LINE_BREAKING, "?").replaceAll("<", "‹").replaceAll(">", "›");
+
+/** Adds concise task framing for non-coding and hybrid threads; empty for pure coding threads. */
+function buildTaskContextInstructions(
+  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "taskContext">,
+): string {
+  const context = runtimePolicy.taskContext;
+  if (context === undefined || context.workKind === "coding") return "";
+  if (context.workKind === "general") {
+    const lines = [
+      "<task_context>",
+      "This is a non-coding workspace for general company work, planning, writing, research, docs, or browser tasks. Keep responses clear and non-technical, and do not run git or build workflows unless asked.",
+    ];
+    if (context.availableCodebaseTitle) {
+      lines.push(
+        `This company has a linked codebase (${folderLabel(context.availableCodebaseTitle)}). If the user asks for code changes, call \`t3_thread_attach_codebase\` to attach it first (or ask if unsure whether they want code edits).`,
+      );
+    }
+    lines.push("</task_context>");
+    return lines.join("\n");
+  }
+  const attached = context.attachedCodebaseTitle
+    ? ` and the ${folderLabel(context.attachedCodebaseTitle)} codebase`
+    : " and an attached codebase";
+  return [
+    "<task_context>",
+    `This is a hybrid thread combining company/project work${attached}. Handle non-coding context in the workspace folder and code changes inside the attached codebase repository.`,
+    "</task_context>",
+  ].join("\n");
+}
 
 /** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
 export function buildWorkspaceInstructions(

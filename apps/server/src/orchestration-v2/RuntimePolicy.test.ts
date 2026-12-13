@@ -289,3 +289,130 @@ it.layer(
     }),
   );
 });
+
+const companyProjectId = ProjectId.make("company-1");
+const codebaseProjectId = ProjectId.make("codebase-1");
+const layerCompanyCodebasePolicy = RuntimePolicy.layerFromProjectStore.pipe(
+  Layer.provide(ServerSettings.layerTest({})),
+  Layer.provide(
+    Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+      forThread: () => Effect.succeed(noWorkspace),
+    }),
+  ),
+  Layer.provide(
+    Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+      getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
+      listInstances: Effect.succeed([]),
+      listUnavailable: Effect.succeed([]),
+      streamChanges: Stream.empty,
+      subscribeChanges: Effect.never,
+    }),
+  ),
+  Layer.provide(
+    Layer.mock(ProjectStore.ProjectStoreV2)({
+      get: (id) => {
+        if (id === companyProjectId) {
+          return Effect.succeedSome({
+            projectId: companyProjectId,
+            title: "Bidi",
+            workspaceRoot: "/companies/bidi",
+            defaultModelSelection: null,
+            defaultThreadEnvMode: null,
+            hasCustomTitle: false,
+            autoPull: false,
+            faviconPath: null,
+            projectIcon: null,
+            scripts: [],
+            trackedFolders: [],
+            isCompany: true,
+            companyProjectId: null,
+            codebaseProjectId,
+            pinnedAt: null,
+            archivedAt: null,
+            createdAt: "2026-06-21T00:00:00.000Z",
+            updatedAt: "2026-06-21T00:00:00.000Z",
+            deletedAt: null,
+          });
+        }
+        if (id === codebaseProjectId) {
+          return Effect.succeedSome({
+            projectId: codebaseProjectId,
+            title: "Bidi-Construction",
+            workspaceRoot: "/repos/Bidi-Construction",
+            defaultModelSelection: null,
+            defaultThreadEnvMode: null,
+            hasCustomTitle: false,
+            autoPull: false,
+            faviconPath: null,
+            projectIcon: null,
+            scripts: [],
+            trackedFolders: [],
+            isCompany: false,
+            companyProjectId,
+            codebaseProjectId: null,
+            pinnedAt: null,
+            archivedAt: null,
+            createdAt: "2026-06-21T00:00:00.000Z",
+            updatedAt: "2026-06-21T00:00:00.000Z",
+            deletedAt: null,
+          });
+        }
+        return Effect.succeedNone;
+      },
+    }),
+  ),
+);
+
+it.layer(layerCompanyCodebasePolicy)("RuntimePolicyV2 company and hybrid workspaces", (it) => {
+  it.effect("marks a non-git company thread as general and exposes its linked codebase title", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const resolved = yield* policy.resolve({
+        thread: {
+          ...makeThread({ now: yield* DateTime.now, worktreePath: null }),
+          projectId: companyProjectId,
+        },
+        modelSelection,
+      });
+
+      assert.equal(resolved.cwd, "/companies/bidi");
+      assert.deepEqual(resolved.taskContext, {
+        workKind: "general",
+        availableCodebaseTitle: "Bidi-Construction",
+      });
+      assert.isUndefined(resolved.workspace);
+    }),
+  );
+
+  it.effect(
+    "marks a company thread with an attached codebase as hybrid and grants extraRoots",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const resolved = yield* policy.resolve({
+          thread: {
+            ...makeThread({ now: yield* DateTime.now, worktreePath: null }),
+            projectId: companyProjectId,
+            attachedCodebaseProjectId: codebaseProjectId,
+          },
+          modelSelection,
+        });
+
+        assert.equal(resolved.cwd, "/companies/bidi");
+        assert.deepEqual(resolved.taskContext, {
+          workKind: "hybrid",
+          attachedCodebaseTitle: "Bidi-Construction",
+        });
+        assert.deepEqual(resolved.workspace, {
+          folders: [
+            {
+              name: "Bidi-Construction",
+              path: "/repos/Bidi-Construction",
+              isGitRepository: true,
+            },
+          ],
+          extraRoots: ["/repos/Bidi-Construction"],
+        });
+      }),
+  );
+});

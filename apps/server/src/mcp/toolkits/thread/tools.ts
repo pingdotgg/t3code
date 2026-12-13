@@ -27,6 +27,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -256,10 +257,35 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadAttachCodebaseTool = Tool.make("t3_thread_attach_codebase", {
+  description:
+    "Attach a codebase repository to a non-coding or company thread for hybrid work, or detach it with `detach: true`. Omit `codebaseProjectId` to attach the thread's company codebase automatically. Omit `threadId` for this thread.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    codebaseProjectId: Schema.optional(ProjectId),
+    detach: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    sequence: NonNegativeInt,
+    attached: Schema.Boolean,
+    codebaseProjectId: Schema.NullOr(ProjectId),
+    codebaseTitle: Schema.optional(Schema.String),
+    codebasePath: Schema.optional(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, ProjectService.ProjectService],
+})
+  .annotate(Tool.Title, "Attach or detach thread codebase")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, false);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,
+  ThreadAttachCodebaseTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
   PendingRequestTool,

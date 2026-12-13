@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
+  type ThreadWorkKind,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -16,7 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, Code2Icon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -57,6 +58,9 @@ interface ChatHeaderProps {
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
+  workKind?: ThreadWorkKind;
+  isCompanyWorkspace?: boolean;
+  attachedCodebase?: { readonly title: string } | null;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
@@ -82,6 +86,9 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
+  workKind,
+  isCompanyWorkspace = false,
+  attachedCodebase = null,
   isServerThread,
   activeProject,
   parentThreadLink,
@@ -403,6 +410,27 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {renamingTitle === null && attachedCodebase ? (
+            <SharedTooltipTrigger
+              render={<Badge variant="secondary" size="sm" />}
+              label={
+                <T>
+                  Hybrid thread with <Var>{attachedCodebase.title}</Var> codebase attached.
+                </T>
+              }
+            >
+              <Code2Icon className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">{attachedCodebase.title}</span>
+            </SharedTooltipTrigger>
+          ) : renamingTitle === null && workKind === "coding" && isCompanyWorkspace ? (
+            <SharedTooltipTrigger
+              render={<Badge variant="outline" size="sm" />}
+              label={<T>Codebase thread</T>}
+            >
+              <Code2Icon className="size-3 shrink-0" aria-hidden />
+              <T>Code</T>
+            </SharedTooltipTrigger>
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

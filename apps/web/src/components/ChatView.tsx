@@ -95,6 +95,7 @@ import {
   type ThreadId,
   ProviderInteractionMode,
   resolveIdleCompaction,
+  resolveThreadWorkKind,
   RuntimeMode,
 } from "@t3tools/contracts";
 import {
@@ -1320,6 +1321,32 @@ export default function ChatView(props: ChatViewProps) {
       ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
       : null;
   const activeProject = useProject(activeProjectRef);
+  const activeProjectOwnerCompanyRef =
+    activeProject && activeProject.companyProjectId != null
+      ? scopeProjectRef(activeProject.environmentId, activeProject.companyProjectId)
+      : null;
+  const activeProjectOwnerCompany = useProject(activeProjectOwnerCompanyRef);
+  const owningCompanyProject =
+    activeProject?.isCompany === true ? activeProject : activeProjectOwnerCompany;
+  const isCompanyWorkspace = owningCompanyProject !== null;
+  const attachedCodebaseProjectId = isLocalDraftThread
+    ? (draftThread?.attachedCodebaseProjectId ?? null)
+    : (activeThreadShell?.attachedCodebaseProjectId ?? null);
+  const linkedCompanyCodebaseId =
+    owningCompanyProject?.codebaseProjectId != null &&
+    owningCompanyProject.codebaseProjectId !== activeProject?.id
+      ? owningCompanyProject.codebaseProjectId
+      : null;
+  const codebaseTargetId = attachedCodebaseProjectId ?? linkedCompanyCodebaseId;
+  const codebaseTargetProject = useProject(
+    codebaseTargetId !== null && activeProject
+      ? scopeProjectRef(activeProject.environmentId, codebaseTargetId)
+      : null,
+  );
+  const attachedCodebaseProject =
+    attachedCodebaseProjectId !== null && codebaseTargetProject?.id === attachedCodebaseProjectId
+      ? codebaseTargetProject
+      : null;
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
@@ -2044,7 +2071,51 @@ export default function ChatView(props: ChatViewProps) {
     }
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
   const knownIsGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd);
-  const isGitRepo = knownIsGitRepo ?? true;
+  const likelyNonGit =
+    activeProject !== null &&
+    (activeProject.isScratch ||
+      (activeProject.isCompany === true && activeProject.repositoryIdentity == null));
+  const isGitRepo = knownIsGitRepo ?? !likelyNonGit;
+  const threadWorkKind = resolveThreadWorkKind({
+    attachedCodebaseProjectId,
+    isScratch: activeProject?.isScratch,
+    isCompany: activeProject?.isCompany,
+    isGitRepo,
+    tracksGitRepositories: (activeProject?.trackedFolders?.length ?? 0) > 0,
+    worktreePath: activeThreadWorktreePath,
+  });
+  const isGeneralWorkThread = threadWorkKind === "general";
+  const showCodebaseToggle =
+    !isProviderSubagent &&
+    codebaseTargetProject !== null &&
+    (attachedCodebaseProject !== null || !isGitRepo);
+  const handleToggleAttachedCodebaseStable = useStableCallback(() => {
+    if (!codebaseTargetProject) return;
+    const nextCodebaseId = attachedCodebaseProject !== null ? null : codebaseTargetProject.id;
+    if (isLocalDraftThread && draftId) {
+      useComposerDraftStore
+        .getState()
+        .setDraftThreadContext(draftId, { attachedCodebaseProjectId: nextCodebaseId });
+      return;
+    }
+    if (!isServerThread || !canOperateThread || activeThreadId === null) return;
+    void updateThreadMetadata({
+      environmentId,
+      input: {
+        threadId: activeThreadId,
+        attachedCodebaseProjectId: nextCodebaseId,
+      },
+    }).then((result) => {
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to update thread codebase`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
+        });
+      }
+    });
+  });
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
   const diffAvailable =
     isGitRepo ||
@@ -2084,6 +2155,7 @@ export default function ChatView(props: ChatViewProps) {
       hasActiveProject: activeProject !== null && !showProviderSubagentBar,
       isGitRepo,
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
+      hasCodebaseControl: showCodebaseToggle,
     });
   const terminalShortcutLabelOptions = {
     context: {
@@ -3735,6 +3807,7 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
+    showTerminalControl: !isGeneralWorkThread || Boolean(terminalUiState.terminalOpen),
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
@@ -3846,6 +3919,11 @@ export default function ChatView(props: ChatViewProps) {
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
+              workKind={threadWorkKind}
+              isCompanyWorkspace={isCompanyWorkspace}
+              attachedCodebase={
+                attachedCodebaseProject ? { title: attachedCodebaseProject.title } : null
+              }
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
@@ -4068,6 +4146,7 @@ export default function ChatView(props: ChatViewProps) {
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
+                          workKind={threadWorkKind}
                         />
                       </div>
                     </div>
@@ -4131,6 +4210,7 @@ export default function ChatView(props: ChatViewProps) {
                                 supportsQuestionAttachments={supportsQuestionAttachments}
                                 maxFileAttachmentBytes={maxFileAttachmentBytes}
                                 routeKind={routeKind}
+                                workKind={threadWorkKind}
                                 routeThreadRef={routeThreadRef}
                                 draftId={draftId}
                                 activeThreadId={activeThreadId}
@@ -4334,6 +4414,16 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
+                                  {...(showCodebaseToggle && codebaseTargetProject
+                                    ? {
+                                        codebaseAttachment: {
+                                          codebaseTitle: codebaseTargetProject.title,
+                                          attached: attachedCodebaseProject !== null,
+                                          disabled: isServerThread && !canOperateThread,
+                                          onToggle: handleToggleAttachedCodebaseStable,
+                                        },
+                                      }
+                                    : {})}
                                   {...(isServerThread
                                     ? {}
                                     : {
@@ -4407,7 +4497,7 @@ export default function ChatView(props: ChatViewProps) {
                   projectId={detailsProjectId}
                   worktreePath={detailsWorktreePath}
                   isServerThread={isServerThread}
-                  isWorkThread={hostedAgent !== null || !isGitRepo}
+                  isWorkThread={hostedAgent !== null || isGeneralWorkThread}
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
@@ -4570,6 +4660,7 @@ export default function ChatView(props: ChatViewProps) {
           deviceAvailable={activeThreadRef !== null}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
+          workKind={threadWorkKind}
         >
           {rightPanelContent}
         </ChatRightPanel>

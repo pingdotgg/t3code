@@ -933,6 +933,7 @@
   "7787148f1b8bc2dd": "Warte, bis das Klonen des Projekts abgeschlossen ist.",
   "ff8f9123d05a95f9": "Die Branches des Projekts werden noch gelesen.",
   "90f531e74be9f1ea": ["Was sollen wir in ", ["project"], " bauen?"],
+  "14d075f0554b44f9": ["What should we work on in ", ["project"], "?"],
   "688481c7d3782a33": "Neuer Worktree",
   "83a00a8b00f571db": "Aktueller Checkout",
   "9f1dabe030d1d7d5": ["Von ", ["branchName"]],

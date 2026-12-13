@@ -1604,6 +1604,9 @@ export function useComposerSend(input: ComposerSendInput) {
                       interactionMode: DEFAULT_INTERACTION_MODE,
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
+                      ...(draftThread?.attachedCodebaseProjectId != null
+                        ? { attachedCodebaseProjectId: draftThread.attachedCodebaseProjectId }
+                        : {}),
                       createdAt: activeThread.createdAt,
                     },
                   }

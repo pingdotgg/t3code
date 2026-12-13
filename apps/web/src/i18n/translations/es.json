@@ -5875,6 +5875,7 @@
   "57b9b005b24f55c5": "Texto sin formato",
   "d09775b3946ffc98": "Assembly",
   "2e90146a23faa738": "Pregunta lo que quieras. @ archivos, $ skills, / comandos",
+  "7edb6e717a8fff1b": "Ask, plan, draft, or run a task...",
   "33d049d4935616a6": "Menú contextual",
   "e692e031f82cd6d3": "Editor",
   "9cabf6351248fa9d": "Abrir en el editor",
@@ -6328,6 +6329,13 @@
   "59761d631db4f3bb": "La API del portapapeles no está disponible al copiar la ruta del espacio de trabajo.",
   "537cb48a8fd3a338": "No se pudo copiar la ruta del espacio de trabajo al portapapeles.",
   "f438670e424867a6": "No se pudo copiar la ruta",
+  "0fba7a33759194ce": [
+    "Attached codebase: ",
+    ["codebase"],
+    ". Click to switch back to non-coding."
+  ],
+  "f26d178159fe1425": ["Attach ", ["codebase"], " to work on code in this thread too."],
+  "218f3a27ac2cd527": ["Attach ", ["codebase"]],
   "715bb3406a22f84d": "Cada repositorio parte de su propia rama predeterminada",
   "5b971ee9c0fee782": ["Los repositorios parten de ", ["branch"], " cuando la tienen"],
   "094778b30d68d027": "Cada modelo empieza en su propio worktree.",
@@ -6482,6 +6490,7 @@
   "dbd3febb5f3e109a": "Abrir ejecución",
   "687716a9a272fdbc": ["No se pudo descargar ", ["name"]],
   "42c2b330d1501e1d": "El adjunto no está disponible.",
+  "b7d8eba97ff4287a": "Failed to update thread codebase",
   "e4213495c52a2956": "No se pudo interrumpir el turno actual.",
   "5a396eeba2174be7": "No se puede añadir al chat",
   "730483f0d07d3c11": "El cuadro de mensaje está ocupado; vuelve a intentarlo cuando esté listo.",
@@ -6539,8 +6548,8 @@
   "80cd3498537b75c5": "Paleta de comandos",
   "302a342c960809a4": "Esta conexión no puede explorar las carpetas del host.",
   "10a2f4fedfa0cb67": "No specific project",
-  "dff1f1cd9087d704": ["General thread in ", ["company"]],
-  "b6af1a8e88f1c34f": "Codebase",
+  "7796b0ed9b7e484e": ["General work (non-coding) in ", ["company"]],
+  "b3402f577b6654a9": "Codebase repository",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -6575,6 +6584,10 @@
   "9a9813c9ac981d18": "Analizar un problema",
   "e11e974339bb75ad": "Un agente investiga un problema de T3 Code y te ayuda a abrir una issue",
   "f6386ab1adfc0f0a": "Buscar en el hilo actual",
+  "8c9afaa2a2419e8d": ["Detach codebase (", ["codebase"], ")"],
+  "996a22d1425f3c4e": ["Attach codebase (", ["codebase"], ")"],
+  "f5afc8da6aa9b716": "Switch this thread back to non-coding mode",
+  "a0b3a73c608dd7d0": "Add code access so this thread can handle both company and coding work",
   "0a11016604287688": "Buscar en la página del navegador",
   "1e4799a24780496c": "Copiar enlace del prompt",
   "e7c030ee935e6eff": "Copiar enlace del prompt con repositorio y modelo",
@@ -9375,6 +9388,16 @@
       "v": "v"
     }
   ],
+  "306b4608353a74cc": [
+    "Hybrid thread with ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " codebase attached."
+  ],
+  "b0f7419dd2723a45": "Codebase thread",
+  "f1a1d5bbe0c78854": "Code",
   "618698958b0620de": [
     "Iniciado por un agente en ",
     {
@@ -9681,7 +9704,9 @@
   ],
   "99c183d2407cd36d": "Añade un proyecto para empezar",
   "90f531e74be9f1ea": ["¿Qué construimos en ", ["project"], "?"],
+  "14d075f0554b44f9": ["What should we work on in ", ["project"], "?"],
   "e89f7d6b263386e0": "¿Qué construimos?",
+  "a74eb96e6aa6c0f0": "What should we work on?",
   "2c283e575bd29741": "Multimedia",
   "b03fcaabf3fbb5a4": "Mostrar captura de pantalla",
   "f25f86888fdd2484": "Mostrar JSON de accesibilidad",
@@ -22267,6 +22292,8 @@
     ]
   ],
   "4eee0e126aaba815": "Descartar notificación de reactivación",
+  "80345b6ac024a7a7": "Codebase attached",
+  "f02a71150829db78": "Hybrid thread · Codebase attached",
   "2e39e8c8279662d7": "Reactivar hilo ahora",
   "a8f30f631e2b010e": "Esperando para sincronizar con su entorno",
   "374dac09151d4578": "Pendiente",

@@ -35,6 +35,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  ThreadWorkKind,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -62,6 +63,15 @@ export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
 });
 export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeWorkspace.Type;
 
+export const ProviderAdapterV2TaskContext = Schema.Struct({
+  workKind: ThreadWorkKind,
+  /** Company's linked codebase name when the thread is non-coding and can escalate to code. */
+  availableCodebaseTitle: Schema.optional(Schema.String),
+  /** Attached codebase name when the thread combines company/project work with code. */
+  attachedCodebaseTitle: Schema.optional(Schema.String),
+});
+export type ProviderAdapterV2TaskContext = typeof ProviderAdapterV2TaskContext.Type;
+
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -74,6 +84,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  taskContext: Schema.optional(ProviderAdapterV2TaskContext),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

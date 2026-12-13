@@ -23,6 +23,7 @@ import {
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
   offersWorkspaceModes,
+  shouldShowComposerContextStrip,
   toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
 
@@ -496,5 +497,31 @@ describe("resolveConfirmedSelectedRef", () => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
       expected,
     );
+  });
+});
+
+describe("shouldShowComposerContextStrip", () => {
+  it("keeps the strip visible on active non-git threads when a codebase toggle is available", () => {
+    expect(
+      shouldShowComposerContextStrip({
+        isDraftHeroState: false,
+        persistInActiveThreads: false,
+        hasActiveProject: true,
+        isGitRepo: false,
+        showEnvironmentIndicator: false,
+        hasCodebaseControl: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldShowComposerContextStrip({
+        isDraftHeroState: false,
+        persistInActiveThreads: false,
+        hasActiveProject: true,
+        isGitRepo: false,
+        showEnvironmentIndicator: false,
+        hasCodebaseControl: true,
+      }),
+    ).toBe(true);
   });
 });

@@ -4325,6 +4325,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
+      ...(command.attachedCodebaseProjectId === undefined
+        ? {}
+        : { attachedCodebaseProjectId: command.attachedCodebaseProjectId }),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       activeProviderThreadId: null,
       pullRequests: [],
@@ -5071,8 +5074,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workspaceChanged =
         command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
     } else if (command.type === "thread.metadata.update") {
-      workspaceChanged =
+      const worktreeChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
+      const attachedCodebaseChanged =
+        command.attachedCodebaseProjectId !== undefined &&
+        (command.attachedCodebaseProjectId ?? null) !== (thread.attachedCodebaseProjectId ?? null);
+      if (worktreeChanged) {
+        workspaceChanged = true;
+      } else if (attachedCodebaseChanged) {
+        // Detach idle sessions so the next turn picks up the attached/detached codebase roots,
+        // without rejecting or killing an active turn if the agent attached it mid-turn.
+        const hasActiveRun = (yield* loadProjectionForCommand(command, ["runs"], {
+          turnItemTypes: [],
+        })).runs.some((run) => run.status === "starting" || run.status === "running");
+        workspaceChanged = !hasActiveRun;
+      }
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
@@ -5544,6 +5560,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
+            ...(command.attachedCodebaseProjectId === undefined
+              ? {}
+              : { attachedCodebaseProjectId: command.attachedCodebaseProjectId }),
             ...(command.linkedPullRequest === undefined
               ? {}
               : {

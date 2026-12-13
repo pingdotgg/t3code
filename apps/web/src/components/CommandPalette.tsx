@@ -531,6 +531,9 @@ function OpenCommandPaletteDialog(props: {
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
+  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    label: "thread codebase update",
+  });
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
@@ -1140,7 +1143,7 @@ function OpenCommandPaletteDialog(props: {
           entry.company.displayName,
         ],
         title: gt`No specific project`,
-        description: gt`General thread in ${{ company: entry.company.displayName }}`,
+        description: gt`General work (non-coding) in ${{ company: entry.company.displayName }}`,
         icon: <BuildingIcon className={ITEM_ICON_CLASS} />,
         run: () => runNewThreadForProject(companyTarget),
       });
@@ -1165,7 +1168,7 @@ function OpenCommandPaletteDialog(props: {
             ...(location ? [location.label] : []),
           ],
           title: entry.codebase.displayName,
-          description: gt`Codebase`,
+          description: gt`Codebase repository`,
           icon: <Code2Icon className={ITEM_ICON_CLASS} />,
           run: () => runNewThreadForProject(codebaseTarget),
         });
@@ -1799,6 +1802,89 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "chat.find",
       run: async () => {
         openThreadFind(activeThreadKey);
+      },
+    });
+  }
+
+  const activeThreadOrDraftProject = (() => {
+    const ref = activeThread ?? activeDraftThread;
+    if (!ref) return null;
+    return (
+      projects.find(
+        (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
+      ) ?? null
+    );
+  })();
+  const activeThreadOwningCompany = (() => {
+    if (!activeThreadOrDraftProject) return null;
+    if (activeThreadOrDraftProject.isCompany === true) return activeThreadOrDraftProject;
+    if (activeThreadOrDraftProject.companyProjectId == null) return null;
+    return (
+      projects.find(
+        (project) =>
+          project.environmentId === activeThreadOrDraftProject.environmentId &&
+          project.id === activeThreadOrDraftProject.companyProjectId,
+      ) ?? null
+    );
+  })();
+  const activeAttachedCodebaseId =
+    activeThread?.attachedCodebaseProjectId ?? activeDraftThread?.attachedCodebaseProjectId ?? null;
+  const activeCandidateCodebaseId =
+    activeAttachedCodebaseId ??
+    (activeThreadOwningCompany?.codebaseProjectId != null &&
+    activeThreadOwningCompany.codebaseProjectId !== activeThreadOrDraftProject?.id
+      ? activeThreadOwningCompany.codebaseProjectId
+      : null);
+  const activeCodebaseProject =
+    activeCandidateCodebaseId !== null && activeThreadOrDraftProject !== null
+      ? (projects.find(
+          (project) =>
+            project.environmentId === activeThreadOrDraftProject.environmentId &&
+            project.id === activeCandidateCodebaseId,
+        ) ?? null)
+      : null;
+  if (
+    activeCodebaseProject !== null &&
+    (activeThread !== null ||
+      (activeDraftThread !== null && paletteRouteTarget?.kind === "draft")) &&
+    (activeAttachedCodebaseId !== null || activeThreadOrDraftProject?.repositoryIdentity == null)
+  ) {
+    const isAttached = activeAttachedCodebaseId !== null;
+    actionItems.push({
+      kind: "action",
+      value: isAttached ? "detach-thread-codebase" : "attach-thread-codebase",
+      title: isAttached
+        ? gt`Detach codebase (${{ codebase: activeCodebaseProject.title }})`
+        : gt`Attach codebase (${{ codebase: activeCodebaseProject.title }})`,
+      description: isAttached
+        ? gt`Switch this thread back to non-coding mode`
+        : gt`Add code access so this thread can handle both company and coding work`,
+      searchTerms: [
+        "codebase",
+        "coding",
+        "non-coding",
+        "hybrid",
+        "repo",
+        activeCodebaseProject.title,
+      ],
+      icon: <Code2Icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        const nextCodebaseId = isAttached ? null : activeCodebaseProject.id;
+        if (paletteRouteTarget?.kind === "draft") {
+          useComposerDraftStore.getState().setDraftThreadContext(paletteRouteTarget.draftId, {
+            attachedCodebaseProjectId: nextCodebaseId,
+          });
+          return;
+        }
+        if (activeThread) {
+          await updateThreadMetadata({
+            environmentId: activeThread.environmentId,
+            input: {
+              threadId: activeThread.id,
+              attachedCodebaseProjectId: nextCodebaseId,
+            },
+          });
+        }
       },
     });
   }

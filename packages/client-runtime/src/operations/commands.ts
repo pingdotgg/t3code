@@ -110,6 +110,7 @@ export interface CreateThreadInput extends CommandMetadata {
   readonly interactionMode: ProviderInteractionMode;
   readonly branch: string | null;
   readonly worktreePath: string | null;
+  readonly attachedCodebaseProjectId?: ProjectId | null;
 }
 
 export interface ThreadCommandInput extends CommandMetadata {
@@ -165,6 +166,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  readonly attachedCodebaseProjectId?: ProjectId | null;
   readonly regenerateTitle?: boolean;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly expectedEmpty?: boolean;
@@ -191,6 +193,7 @@ interface StartThreadBootstrap {
     readonly interactionMode: ProviderInteractionMode;
     readonly branch: string | null;
     readonly worktreePath: string | null;
+    readonly attachedCodebaseProjectId?: ProjectId | null;
     readonly createdAt: string;
     readonly bot?: OrchestrationV2ThreadBot;
   };
@@ -573,6 +576,9 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     interactionMode: input.interactionMode,
     branch: input.branch,
     worktreePath: input.worktreePath,
+    ...(input.attachedCodebaseProjectId === undefined
+      ? {}
+      : { attachedCodebaseProjectId: input.attachedCodebaseProjectId }),
   });
 });
 
@@ -781,6 +787,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.title !== undefined ||
       input.branch !== undefined ||
       input.worktreePath !== undefined ||
+      input.attachedCodebaseProjectId !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
       input.limitRecovery !== undefined
@@ -793,6 +800,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
+        ...(input.attachedCodebaseProjectId === undefined
+          ? {}
+          : { attachedCodebaseProjectId: input.attachedCodebaseProjectId }),
         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),
         ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
         ...(input.linkedPullRequest === undefined
@@ -907,6 +917,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
+      ...(bootstrap?.attachedCodebaseProjectId === undefined
+        ? {}
+        : { attachedCodebaseProjectId: bootstrap.attachedCodebaseProjectId }),
       ...(bootstrap?.bot === undefined ? {} : { bot: bootstrap.bot }),
       initialMessage: {
         messageId: input.message.messageId,

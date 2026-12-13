@@ -8,6 +8,7 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
@@ -23,6 +24,8 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import { resolveCompanyShell } from "../../../companyBrain/resolveCompanyProject.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -456,4 +459,61 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
+  t3_thread_attach_codebase: Effect.fn("mcp.t3_thread_attach_codebase")(function* (input) {
+    const { threads, projection } = yield* readThread(input.threadId);
+    const projects = yield* ProjectService.ProjectService;
+    if (input.detach === true) {
+      const result = yield* threads
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: yield* newCommandId(),
+          threadId: projection.thread.id,
+          attachedCodebaseProjectId: null,
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return {
+        sequence: result.sequence,
+        attached: false,
+        codebaseProjectId: null,
+      };
+    }
+
+    let targetCodebaseId = input.codebaseProjectId ?? null;
+    if (targetCodebaseId === null) {
+      const company = yield* resolveCompanyShell(projects, projection.thread.projectId).pipe(
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      targetCodebaseId = Option.isSome(company) ? (company.value.codebaseProjectId ?? null) : null;
+    }
+    if (targetCodebaseId === null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "No codebase is linked to this company. Specify `codebaseProjectId` explicitly.",
+      });
+    }
+    const codebase = yield* projects
+      .getShell(targetCodebaseId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(codebase) || codebase.value.archivedAt != null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The target codebase project is unavailable.",
+      });
+    }
+    const result = yield* threads
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: yield* newCommandId(),
+        threadId: projection.thread.id,
+        attachedCodebaseProjectId: codebase.value.id,
+      })
+      .pipe(Effect.mapError(dispatchFailure));
+    return {
+      sequence: result.sequence,
+      attached: true,
+      codebaseProjectId: codebase.value.id,
+      codebaseTitle: codebase.value.title,
+      codebasePath: codebase.value.workspaceRoot,
+    };
+  }),
 });

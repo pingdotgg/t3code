@@ -49,6 +49,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  Code2Icon,
   FolderGit2Icon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
@@ -1589,7 +1590,40 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         );
       case "branch":
-        if (!checkoutThread.branch) return null;
+        if (!checkoutThread.branch) {
+          if (thread.attachedCodebaseProjectId == null) return null;
+          return token.form === "compact" ? (
+            <SharedTooltipTrigger
+              render={
+                <span
+                  role="img"
+                  aria-label={gt`Codebase attached`}
+                  className="inline-flex shrink-0 items-center"
+                />
+              }
+              side="top"
+              label={gt`Hybrid thread · Codebase attached`}
+            >
+              <Code2Icon aria-hidden className="size-3 shrink-0 text-icon-muted" />
+            </SharedTooltipTrigger>
+          ) : (
+            <SharedTooltipTrigger
+              render={
+                <span
+                  className={cn(
+                    "flex items-center gap-1 text-secondary-label text-xs",
+                    sidebarRowItemFlexClassName(token, titleStretches),
+                  )}
+                />
+              }
+              side="top"
+              label={gt`Hybrid thread · Codebase attached`}
+            >
+              <Code2Icon aria-hidden className="size-3 shrink-0 text-icon-muted" />
+              <span className="truncate">{gt`Code`}</span>
+            </SharedTooltipTrigger>
+          );
+        }
         return token.form === "compact" ? (
           compactBranch
         ) : (

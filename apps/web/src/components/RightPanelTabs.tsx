@@ -191,6 +191,7 @@ export interface RightPanelTabsProps {
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
+  workKind?: import("@t3tools/contracts").ThreadWorkKind;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
   children: ReactNode;
 }
@@ -378,93 +379,115 @@ function RightPanelEmptyState(props: {
   deviceAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
+  workKind?: import("@t3tools/contracts").ThreadWorkKind;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
+  const isGeneralWork = props.workKind === "general";
 
-  const actions = [
-    {
-      label: msg("Browser"),
-      icon: Globe2,
-      shortcut: "B",
-      available: props.browserAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
-      onClick: props.onAddBrowser,
-    },
-    {
-      label: msg("Terminal"),
-      icon: TerminalSquare,
-      shortcut: "T",
-      available: props.terminalAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
-      onClick: props.onAddTerminal,
-    },
-    {
-      label: msg("Files"),
-      icon: Files,
-      shortcut: "F",
-      available: props.filesAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
-      onClick: props.onAddFiles,
-    },
-    {
-      label: msg("Design"),
-      description: msg("Pages, images, slides and documents this thread made."),
-      icon: Palette,
-      shortcut: "G",
-      available: props.designAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.design),
-      onClick: props.onAddDesign,
-    },
-    {
-      label: msg("Diff"),
-      icon: FileDiff,
-      shortcut: "D",
-      available: props.diffAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
-      onClick: props.onAddDiff,
-    },
-    {
-      label: msg("Pull request"),
-      icon: PullRequestGlyph.pullRequest,
-      shortcut: "P",
-      available: props.pullRequestAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequest),
-      onClick: props.onAddPullRequest,
-    },
-    {
-      label: msg("Linked items"),
-      icon: PullRequestGlyph.link,
-      shortcut: "L",
-      available: props.pullRequestsAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),
-      onClick: props.onAddPullRequests,
-    },
-    {
-      label: msg("Device"),
-      description: msg("Watch an iOS Simulator or Android Emulator."),
-      icon: Smartphone,
-      shortcut: "M",
-      available: props.deviceAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
-      onClick: props.onAddDevice,
-    },
-    ...(props.onAddSideChat
-      ? [
-          {
-            label: msg("Side chat"),
-            description: msg("Ask a side question while this thread keeps working."),
-            icon: MessagesSquare,
-            shortcut: "S",
-            available: props.sideChatAvailable && !props.sideChatDisabledReason,
-            disabledReason:
-              props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
-            onClick: props.onAddSideChat,
-          },
-        ]
-      : []),
-  ] as const;
+  const browserAction = {
+    label: msg("Browser"),
+    icon: Globe2,
+    shortcut: "B",
+    available: props.browserAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
+    onClick: props.onAddBrowser,
+  } as const;
+  const terminalAction = {
+    label: msg("Terminal"),
+    icon: TerminalSquare,
+    shortcut: "T",
+    available: props.terminalAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
+    onClick: props.onAddTerminal,
+  } as const;
+  const filesAction = {
+    label: msg("Files"),
+    icon: Files,
+    shortcut: "F",
+    available: props.filesAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
+    onClick: props.onAddFiles,
+  } as const;
+  const designAction = {
+    label: msg("Design"),
+    description: msg("Pages, images, slides and documents this thread made."),
+    icon: Palette,
+    shortcut: "G",
+    available: props.designAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.design),
+    onClick: props.onAddDesign,
+  } as const;
+  const diffAction = {
+    label: msg("Diff"),
+    icon: FileDiff,
+    shortcut: "D",
+    available: props.diffAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
+    onClick: props.onAddDiff,
+  } as const;
+  const pullRequestAction = {
+    label: msg("Pull request"),
+    icon: PullRequestGlyph.pullRequest,
+    shortcut: "P",
+    available: props.pullRequestAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequest),
+    onClick: props.onAddPullRequest,
+  } as const;
+  const linkedItemsAction = {
+    label: msg("Linked items"),
+    icon: PullRequestGlyph.link,
+    shortcut: "L",
+    available: props.pullRequestsAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),
+    onClick: props.onAddPullRequests,
+  } as const;
+  const deviceAction = {
+    label: msg("Device"),
+    description: msg("Watch an iOS Simulator or Android Emulator."),
+    icon: Smartphone,
+    shortcut: "M",
+    available: props.deviceAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
+    onClick: props.onAddDevice,
+  } as const;
+  const sideChatAction = props.onAddSideChat
+    ? [
+        {
+          label: msg("Side chat"),
+          description: msg("Ask a side question while this thread keeps working."),
+          icon: MessagesSquare,
+          shortcut: "S",
+          available: props.sideChatAvailable && !props.sideChatDisabledReason,
+          disabledReason:
+            props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
+          onClick: props.onAddSideChat,
+        },
+      ]
+    : [];
+
+  const actions = isGeneralWork
+    ? ([
+        browserAction,
+        filesAction,
+        designAction,
+        ...sideChatAction,
+        linkedItemsAction,
+        terminalAction,
+        deviceAction,
+      ] as const)
+    : ([
+        browserAction,
+        terminalAction,
+        filesAction,
+        designAction,
+        diffAction,
+        pullRequestAction,
+        linkedItemsAction,
+        deviceAction,
+        ...sideChatAction,
+      ] as const);
 
   type SurfaceAction = (typeof actions)[number];
 
@@ -1299,85 +1322,105 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     });
   };
 
-  const addSurfaceActions = [
-    {
-      label: msg("Browser"),
-      icon: Globe2,
-      shortcut: "B",
-      available: props.browserAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
-      onClick: props.onAddBrowser,
-    },
-    {
-      label: msg("Terminal"),
-      icon: TerminalSquare,
-      shortcut: "T",
-      available: props.terminalAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
-      onClick: props.onAddTerminal,
-    },
-    {
-      label: msg("Files"),
-      icon: Files,
-      shortcut: "F",
-      available: props.filesAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.files),
-      onClick: props.onAddFiles,
-    },
-    {
-      label: msg("Design"),
-      icon: Palette,
-      shortcut: "G",
-      available: props.designAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.design),
-      onClick: props.onAddDesign,
-    },
-    {
-      label: msg("Diff"),
-      icon: FileDiff,
-      shortcut: "D",
-      available: props.diffAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
-      onClick: props.onAddDiff,
-    },
-    {
-      label: msg("Pull request"),
-      icon: PullRequestGlyph.pullRequest,
-      shortcut: "P",
-      available: props.pullRequestAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequest),
-      onClick: props.onAddPullRequest,
-    },
-    {
-      label: msg("Linked items"),
-      icon: PullRequestGlyph.link,
-      shortcut: "L",
-      available: props.pullRequestsAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequests),
-      onClick: props.onAddPullRequests,
-    },
-    {
-      label: msg("Device"),
-      icon: Smartphone,
-      shortcut: "M",
-      available: props.deviceAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.device),
-      onClick: props.onAddDevice,
-    },
-    ...(props.onAddSideChat
-      ? [
-          {
-            label: msg("Side chat"),
-            icon: MessagesSquare,
-            shortcut: "S",
-            available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
-            disabledReason:
-              props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
-            onClick: props.onAddSideChat,
-          },
-        ]
-      : []),
-  ] as const;
+  const isGeneralWork = props.workKind === "general";
+  const addBrowserAction = {
+    label: msg("Browser"),
+    icon: Globe2,
+    shortcut: "B",
+    available: props.browserAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
+    onClick: props.onAddBrowser,
+  } as const;
+  const addTerminalAction = {
+    label: msg("Terminal"),
+    icon: TerminalSquare,
+    shortcut: "T",
+    available: props.terminalAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
+    onClick: props.onAddTerminal,
+  } as const;
+  const addFilesAction = {
+    label: msg("Files"),
+    icon: Files,
+    shortcut: "F",
+    available: props.filesAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.files),
+    onClick: props.onAddFiles,
+  } as const;
+  const addDesignAction = {
+    label: msg("Design"),
+    icon: Palette,
+    shortcut: "G",
+    available: props.designAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.design),
+    onClick: props.onAddDesign,
+  } as const;
+  const addDiffAction = {
+    label: msg("Diff"),
+    icon: FileDiff,
+    shortcut: "D",
+    available: props.diffAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
+    onClick: props.onAddDiff,
+  } as const;
+  const addPullRequestAction = {
+    label: msg("Pull request"),
+    icon: PullRequestGlyph.pullRequest,
+    shortcut: "P",
+    available: props.pullRequestAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequest),
+    onClick: props.onAddPullRequest,
+  } as const;
+  const addLinkedItemsAction = {
+    label: msg("Linked items"),
+    icon: PullRequestGlyph.link,
+    shortcut: "L",
+    available: props.pullRequestsAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequests),
+    onClick: props.onAddPullRequests,
+  } as const;
+  const addDeviceAction = {
+    label: msg("Device"),
+    icon: Smartphone,
+    shortcut: "M",
+    available: props.deviceAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.device),
+    onClick: props.onAddDevice,
+  } as const;
+  const addSideChatAction = props.onAddSideChat
+    ? [
+        {
+          label: msg("Side chat"),
+          icon: MessagesSquare,
+          shortcut: "S",
+          available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
+          disabledReason:
+            props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
+          onClick: props.onAddSideChat,
+        },
+      ]
+    : [];
+  const addSurfaceActions = isGeneralWork
+    ? ([
+        addBrowserAction,
+        addFilesAction,
+        addDesignAction,
+        ...addSideChatAction,
+        addLinkedItemsAction,
+        addTerminalAction,
+        addDeviceAction,
+      ] as const)
+    : ([
+        addBrowserAction,
+        addTerminalAction,
+        addFilesAction,
+        addDesignAction,
+        addDiffAction,
+        addPullRequestAction,
+        addLinkedItemsAction,
+        addDeviceAction,
+        ...addSideChatAction,
+      ] as const);
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
@@ -1891,6 +1934,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             deviceAvailable={props.deviceAvailable}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            {...(props.workKind === undefined ? {} : { workKind: props.workKind })}
           />
         ) : (
           props.children

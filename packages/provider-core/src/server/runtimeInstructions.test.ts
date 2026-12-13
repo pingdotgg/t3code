@@ -154,4 +154,56 @@ describe("buildRuntimeInstructions", () => {
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("omits PR linking and adds non-coding guidance for general workspaces", () => {
+    const base = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/company",
+    } as const;
+    const instructions = buildRuntimeInstructions({
+      harness: "Codex",
+      runtimePolicy: {
+        ...base,
+        taskContext: {
+          workKind: "general",
+          availableCodebaseTitle: "Bidi-Construction",
+        },
+      },
+    });
+
+    assert.notInclude(instructions, "<pull_request_linking>");
+    assert.include(instructions, "<task_context>");
+    assert.include(instructions, "non-coding workspace");
+    assert.include(instructions, "Bidi-Construction");
+    assert.include(instructions, "t3_thread_attach_codebase");
+  });
+
+  it("keeps PR linking and adds hybrid framing when a codebase is attached", () => {
+    const base = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/company",
+    } as const;
+    const instructions = buildRuntimeInstructions({
+      harness: "Codex",
+      runtimePolicy: {
+        ...base,
+        taskContext: {
+          workKind: "hybrid",
+          attachedCodebaseTitle: "Bidi-Construction",
+        },
+        workspace: {
+          folders: [{ name: "Bidi-Construction", path: "/repos/bidi", isGitRepository: true }],
+          extraRoots: ["/repos/bidi"],
+        },
+      },
+    });
+
+    assert.include(instructions, "<pull_request_linking>");
+    assert.include(instructions, "<task_context>");
+    assert.include(instructions, "hybrid thread");
+    assert.include(instructions, "Bidi-Construction");
+    assert.include(instructions, "<workspace_folders>");
+  });
 });

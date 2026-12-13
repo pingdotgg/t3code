@@ -152,33 +152,34 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new RuntimePolicyResolveError({
-                  projectId: input.thread.projectId,
-                  providerInstanceId: input.modelSelection.instanceId,
-                  cause,
-                }),
-            ),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
-                    new RuntimePolicyResolveError({
-                      projectId: input.thread.projectId,
-                      providerInstanceId: input.modelSelection.instanceId,
-                      cause: "Project not found.",
-                    }),
-                  ),
-                onSome: (project) => Effect.succeed(project.workspaceRoot),
+        const project = yield* projects.get(input.thread.projectId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new RuntimePolicyResolveError({
+                projectId: input.thread.projectId,
+                providerInstanceId: input.modelSelection.instanceId,
+                cause,
               }),
-            ),
-          ));
+          ),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                input.thread.worktreePath !== null
+                  ? Effect.succeed(null)
+                  : Effect.fail(
+                      new RuntimePolicyResolveError({
+                        projectId: input.thread.projectId,
+                        providerInstanceId: input.modelSelection.instanceId,
+                        cause: "Project not found.",
+                      }),
+                    ),
+              onSome: (found) => Effect.succeed(found),
+            }),
+          ),
+        );
+        const cwd = input.thread.worktreePath ?? project!.workspaceRoot;
         // The turn can still run in its own cwd, as a single-folder thread does.
-        const workspace = yield* workspaceFolders
+        const baseWorkspace = yield* workspaceFolders
           .forThread({
             projectId: input.thread.projectId,
             worktreePath: input.thread.worktreePath,
@@ -190,12 +191,85 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const attachedCodebaseId = input.thread.attachedCodebaseProjectId ?? null;
+        const attachedCodebase =
+          attachedCodebaseId !== null && attachedCodebaseId !== input.thread.projectId
+            ? yield* projects.get(attachedCodebaseId).pipe(
+                Effect.map(Option.getOrUndefined),
+                Effect.catch(() => Effect.succeed(undefined)),
+              )
+            : undefined;
+        const workspace = (() => {
+          const folders = [...(baseWorkspace?.folders ?? [])];
+          const extraRoots = [...(baseWorkspace?.extraRoots ?? [])];
+          if (attachedCodebase !== undefined) {
+            if (!folders.some((folder) => folder.path === attachedCodebase.workspaceRoot)) {
+              folders.push({
+                name: attachedCodebase.title,
+                path: attachedCodebase.workspaceRoot,
+                isGitRepository: true,
+              });
+            }
+            if (
+              attachedCodebase.workspaceRoot !== cwd &&
+              !extraRoots.includes(attachedCodebase.workspaceRoot)
+            ) {
+              extraRoots.push(attachedCodebase.workspaceRoot);
+            }
+          }
+          return folders.length === 0 ? undefined : { folders, extraRoots };
+        })();
+
+        const hasTrackedGitRepo =
+          workspace?.folders.some((folder) => folder.isGitRepository) ?? false;
+        let taskContext: ProviderAdapter.ProviderAdapterV2TaskContext | undefined;
+        if (attachedCodebase !== undefined) {
+          taskContext = {
+            workKind: "hybrid",
+            attachedCodebaseTitle: attachedCodebase.title,
+          };
+        } else if (
+          project !== null &&
+          (project.isCompany === true || project.companyProjectId != null)
+        ) {
+          const isCodeWorkspace =
+            project.repositoryIdentity != null ||
+            input.thread.worktreePath !== null ||
+            hasTrackedGitRepo;
+          if (!isCodeWorkspace) {
+            const companyShell =
+              project.isCompany === true || project.companyProjectId == null
+                ? project
+                : yield* projects.get(project.companyProjectId).pipe(
+                    Effect.map(Option.getOrUndefined),
+                    Effect.catch(() => Effect.succeed(undefined)),
+                  );
+            const linkedCodebaseId = companyShell?.codebaseProjectId ?? null;
+            const linkedCodebase =
+              linkedCodebaseId !== null
+                ? yield* projects.get(linkedCodebaseId).pipe(
+                    Effect.map(Option.getOrUndefined),
+                    Effect.catch(() => Effect.succeed(undefined)),
+                  )
+                : undefined;
+            taskContext = {
+              workKind: "general",
+              ...(linkedCodebase !== undefined
+                ? { availableCodebaseTitle: linkedCodebase.title }
+                : {}),
+            };
+          } else if (project.isCompany === true) {
+            taskContext = { workKind: "hybrid" };
+          }
+        }
+
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
-          ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(workspace === undefined ? {} : { workspace }),
+          ...(taskContext === undefined ? {} : { taskContext }),
         });
       }),
     });
