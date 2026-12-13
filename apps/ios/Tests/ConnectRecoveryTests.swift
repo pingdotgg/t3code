@@ -3,6 +3,31 @@ import XCTest
 
 final class ConnectRecoveryTests: XCTestCase {
     @MainActor
+    func testUnreadableDraftDoesNotBlockSavingOtherMessagesBeforeSignOut() throws {
+        let id = UUID().uuidString
+        let machine = SavedEnvironment(id: id, name: "Mac", baseURL: URL(string: "https://mac.invalid")!,
+                                       isCloud: true, permissions: [])
+        let broken = id + "/new/project"
+        let selection = ChatSelection(instanceId: "work", model: "swift")
+        let attempt = PendingSend(threadID: "t", workspace: nil, message: ComposerDraft(text: "Check route").message)
+        let queued = OfflineSend(environmentID: id, attempt: attempt, projectID: "p", directory: "/work",
+                                 branch: nil, selection: selection, previous: selection)
+        var draft = ComposerDraft(text: "Next steps")
+        draft.queue = [queued]
+        let store = try DraftStore.open()
+        let damaged = Data("{".utf8)
+        try store.write([broken: damaged, queued.key: try JSONEncoder().encode(draft)])
+        defer { ComposerDrafts.remove(environmentID: id) }
+
+        let page = LocalWorkViewController(machine: machine, session: nil, sessions: nil)
+        let rows = page.messageRows(on: machine)
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows.filter { $0.symbol == "square.and.arrow.down" }.map(\.title), ["Check route", "Next steps"])
+        XCTAssertEqual(try store.read(broken), damaged)
+        XCTAssertEqual(try ComposerDrafts.read(queued.key), draft)
+    }
+
+    @MainActor
     func testLostApprovalResponseRequiresANewGrantOnlyForTheAffectedMachine() async throws {
         let approvals = ConnectApprovals()
         let now = Date(timeIntervalSince1970: 0)

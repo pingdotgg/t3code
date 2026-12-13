@@ -72,6 +72,18 @@ struct SidebarDraft: Equatable, Sendable {
     enum Target: Equatable, Sendable {
         case project(String, key: String?)
         case reply(String)
+
+        init?(path: Substring) {
+            if path.hasPrefix("new/") {
+                self = .project(String(path.dropFirst("new/".count)), key: nil)
+            } else if path.hasPrefix("checkout/") {
+                let parts = path.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+                guard parts.count == 3, let slot = Int(parts[1]), slot >= 0 else { return nil }
+                self = .project(String(parts[2]), key: String(path))
+            } else if path.hasPrefix("thread/"), !path.hasSuffix("/edit") {
+                self = .reply(String(path.dropFirst("thread/".count)))
+            } else { return nil }
+        }
     }
 
     let id: String
@@ -189,19 +201,9 @@ extension ComposerReference {
         let prefix = environmentID + "/"
         guard id.hasPrefix(prefix), let draft = value ?? ComposerDrafts.readIfValid(id),
               file != nil || !draft.untouched else { return nil }
-        let path = id.dropFirst(prefix.count)
-        let target: SidebarDraft.Target
-        if path.hasPrefix("new/") {
-            target = .project(String(path.dropFirst("new/".count)), key: nil)
-        } else if path.hasPrefix("checkout/") {
-            let parts = path.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
-            guard parts.count == 3, let slot = Int(parts[1]), slot >= 0 else { return nil }
-            target = .project(String(parts[2]), key: String(path))
-        } else if path.hasPrefix("thread/") {
-            // A model preference can survive Send. Queued edits have their own /edit slot.
-            guard draft.edit == nil, !path.hasSuffix("/edit"), draft.hasUnsentWork else { return nil }
-            target = .reply(String(path.dropFirst("thread/".count)))
-        } else { return nil }
+        guard let target = SidebarDraft.Target(path: id.dropFirst(prefix.count)) else { return nil }
+        // A model preference can survive Send. Queued edits have their own /edit slot.
+        if case .reply = target, draft.edit != nil || !draft.hasUnsentWork { return nil }
         let fallbackMessage = draft.pendingSend?.message ?? draft.savedMessages?.first?.message ?? draft.message
         let message = draft.queue.first?.attempt.message ?? (draft.hasContent ? draft.message : fallbackMessage)
         let text = message.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -18,6 +18,10 @@ final class LocalWorkViewController: SettingsList {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        reloadWork()
+    }
+
+    private func reloadWork() {
         sections = [Section(nil, [Row(String(localized: "Loading…"))])]
         performAction { [weak self] in
             guard let self else { return }
@@ -48,7 +52,7 @@ final class LocalWorkViewController: SettingsList {
         let targets = try await machines()
         var groups: [Section] = []
         for target in targets {
-            var rows = try messageRows(on: target)
+            var rows = messageRows(on: target)
             for review in ReviewDrafts.saved(environmentID: target.id) {
                 let notes = review.comments.map { [$0.location, $0.code, $0.body].joined(separator: "\n") }
                 let text = ([review.summary] + notes).filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -74,23 +78,40 @@ final class LocalWorkViewController: SettingsList {
         sections = [Section(nil, [Row(hint)])] + groups
     }
 
-    private func messageRows(on target: SavedEnvironment) throws -> [Row] {
+    func messageRows(on target: SavedEnvironment) -> [Row] {
+        func warning(_ destination: String?) -> Row {
+            let detail = [destination, String(localized: "Retry")].compactMap { $0 }.joined(separator: " · ")
+            return Row(String(localized: "Couldn’t load the draft."), detail: detail, symbol: "exclamationmark.triangle") {
+                [weak self] in self?.reloadWork()
+            }
+        }
+        let prefix = target.id + "/"
+        guard let keys = try? ComposerDrafts.keys(startingWith: prefix) else {
+            return [warning(String(localized: "Drafts"))]
+        }
         var rows: [Row] = []
         var seen = Set<UUID>()
-        let drafts = try ComposerDrafts.keys(startingWith: target.id + "/").sorted().compactMap { key -> (String, ComposerDraft)? in
-            let draft = try ComposerDrafts.read(key)
-            return draft.hasUnsentWork ? (key, draft) : nil
+        let drafts = keys.sorted().compactMap { key -> (String, ComposerDraft?)? in
+            let draft = ComposerDrafts.readIfValid(key)
+            return draft?.hasUnsentWork == false ? nil : (key, draft)
         }
         var destinations: [String: String] = [:]
         if let workspace = sessions?.machine(target.id), workspace.preferredEnvironment == target, workspace.sidebar.canDraft {
             let sidebar = workspace.sidebar
-            let previews = drafts.compactMap { SavedDraft.read($0.0, environmentID: target.id, value: $0.1)?.preview }
+            let previews = drafts.compactMap { key, _ -> SidebarDraft? in
+                guard let destination = SidebarDraft.Target(path: key.dropFirst(prefix.count)) else { return nil }
+                return SidebarDraft(id: key, target: destination)
+            }
             for (preview, route) in SidebarDraft.routes(previews, shell: sidebar.displayedShell, tags: sidebar.tagVisibility) {
                 if case .local = route { continue }
                 destinations[preview.id] = route.destination(scratchRoot: sidebar.scratchWorkspaceRoot)
             }
         }
         for (key, draft) in drafts {
+            guard let draft else {
+                rows.append(warning(destinations[key]))
+                continue
+            }
             func append(_ message: DraftMessage, _ label: String) {
                 let detail = [label, destinations[key]].compactMap { $0 }.joined(separator: " · ")
                 let context = (message.references ?? []).flatMap { ref in
