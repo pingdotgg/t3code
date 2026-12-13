@@ -1,6 +1,5 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
-import { CopyTextButton } from "./CopyTextButton";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
   WorkLogLabel,
@@ -485,6 +484,11 @@ export function collapsedWorkLogHeight(
   );
 }
 
+export type RenderReasoning = (
+  text: string,
+  options?: { readonly sourceId?: MessageId; readonly copyThought?: boolean },
+) => ReactNode;
+
 interface ThreadWorkLogProps {
   readonly continuesWorkLog?: boolean | undefined;
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
@@ -502,7 +506,7 @@ interface ThreadWorkLogProps {
   /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
   readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
   readonly renderImage: MarkdownImageRenderer;
-  readonly renderReasoning: (text: string, sourceId?: MessageId) => ReactNode;
+  readonly renderReasoning: RenderReasoning;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
 
@@ -551,7 +555,9 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
         markdown={plan.markdown}
-        renderMarkdown={(text) => props.renderReasoning(text, MessageId.make(plan.id))}
+        renderMarkdown={(text) =>
+          props.renderReasoning(text, { sourceId: MessageId.make(plan.id) })
+        }
       />
     );
   }
@@ -566,7 +572,6 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           activities={props.activities}
           environmentId={props.environmentId}
           edgeFadeColor={props.edgeFadeColor}
-          iconSubtleColor={props.iconSubtleColor}
           renderReasoning={props.renderReasoning}
         />
       </WorkLogBlock>
@@ -595,9 +600,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
 function ThreadReasoningGroupEntry(props: {
   readonly row: ThreadFeedActivity;
   readonly environmentId: EnvironmentId;
-  readonly index: number;
-  readonly iconSubtleColor: ColorValue;
-  readonly renderReasoning: (text: string) => ReactNode;
+  readonly renderReasoning: RenderReasoning;
 }) {
   const gt = useGT();
   const fetchedDetail = useTurnItemDetail(
@@ -618,22 +621,12 @@ function ThreadReasoningGroupEntry(props: {
           ? gt`Output is no longer available.`
           : gt`Loading output…`;
   return (
-    <View className="flex-row items-start">
-      <View className="min-w-0 flex-1 pb-1 pt-2.5">
-        {text ? props.renderReasoning(text) : null}
-        {status ? (
-          <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
-            {status}
-          </Text>
-        ) : null}
-      </View>
-      {text && status === null ? (
-        <CopyTextButton
-          accessibilityLabel={gt`Copy message ${{ number: props.index + 1 }}`}
-          text={text}
-          tintColor={props.iconSubtleColor}
-          buttonSize={44}
-        />
+    <View>
+      {text ? props.renderReasoning(text, { copyThought: status === null }) : null}
+      {status ? (
+        <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+          {status}
+        </Text>
       ) : null}
     </View>
   );
@@ -643,8 +636,7 @@ function ThreadReasoningGroup(props: {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly environmentId: EnvironmentId;
   readonly edgeFadeColor: string;
-  readonly iconSubtleColor: ColorValue;
-  readonly renderReasoning: (text: string) => ReactNode;
+  readonly renderReasoning: RenderReasoning;
 }) {
   const scrollOffset = useSharedValue(0);
   const contentHeight = useSharedValue(0);
@@ -675,13 +667,11 @@ function ThreadReasoningGroup(props: {
           contentHeight.set(height);
         }}
       >
-        {props.activities.map((row, index) => (
+        {props.activities.map((row) => (
           <ThreadReasoningGroupEntry
             key={row.id}
             row={row}
-            index={index}
             environmentId={props.environmentId}
-            iconSubtleColor={props.iconSubtleColor}
             renderReasoning={props.renderReasoning}
           />
         ))}
