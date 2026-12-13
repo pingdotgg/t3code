@@ -530,6 +530,13 @@ import {
   ProjectLibraryItem,
   ProjectMemoryEntry,
 } from "./projectContext.ts";
+import {
+  CoordinatorContextStatus,
+  CoordinatorRolloverError,
+  CoordinatorRolloverGetStatusInput,
+  CoordinatorRolloverTriggerInput,
+  CoordinatorRolloverTriggerResult,
+} from "./coordinatorRollover.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -549,6 +556,8 @@ export const WS_METHODS = {
   projectContextAddLibraryItem: "projectContext.addLibraryItem",
   projectContextSetLibraryItemArchived: "projectContext.setLibraryItemArchived",
   projectContextRemoveLibraryItem: "projectContext.removeLibraryItem",
+  coordinatorRolloverGetStatus: "coordinatorRollover.getStatus",
+  coordinatorRolloverTrigger: "coordinatorRollover.trigger",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -1890,6 +1899,18 @@ const WsProjectContextRemoveLibraryItemRpc = Rpc.make(WS_METHODS.projectContextR
   error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
 });
 
+const WsCoordinatorRolloverGetStatusRpc = Rpc.make(WS_METHODS.coordinatorRolloverGetStatus, {
+  payload: CoordinatorRolloverGetStatusInput,
+  success: CoordinatorContextStatus,
+  error: Schema.Union([CoordinatorRolloverError, EnvironmentAuthorizationError]),
+});
+
+const WsCoordinatorRolloverTriggerRpc = Rpc.make(WS_METHODS.coordinatorRolloverTrigger, {
+  payload: CoordinatorRolloverTriggerInput,
+  success: CoordinatorRolloverTriggerResult,
+  error: Schema.Union([CoordinatorRolloverError, EnvironmentAuthorizationError]),
+});
+
 export const ThreadWorkspaceDestination = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
@@ -2937,6 +2958,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectContextAddLibraryItemRpc,
   WsProjectContextSetLibraryItemArchivedRpc,
   WsProjectContextRemoveLibraryItemRpc,
+  WsCoordinatorRolloverGetStatusRpc,
+  WsCoordinatorRolloverTriggerRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,

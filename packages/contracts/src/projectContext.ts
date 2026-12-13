@@ -225,31 +225,40 @@ export function formatProjectMemoriesForPrompt(
     return { text: "", includedCount: 0, omittedCount: 0, totalActiveCount: 0, charCount: 0 };
   }
 
-  const lines: Array<string> = [];
+  // Pick the freshest memories that fit the budget, then render them in append-only
+  // createdAt ASC order so adding new memories appends to the tail without mutating the prefix.
+  const selected: Array<{ readonly entry: ProjectMemoryEntry; readonly line: string }> = [];
   let charCount = 0;
   for (const entry of active) {
-    if (lines.length >= maxEntries) break;
+    if (selected.length >= maxEntries) break;
     const dateStamp = entry.updatedAt.slice(0, 10);
     const singleLineContent = entry.content.replace(/\s+/g, " ").trim();
     const prefix = `- [${entry.category}] ${entry.title} (id=${entry.id}, source=${entry.updatedBy.kind}, updated=${dateStamp}): `;
     const candidate = `${prefix}${singleLineContent}`;
-    const separatorLen = lines.length === 0 ? 0 : 1;
+    const separatorLen = selected.length === 0 ? 0 : 1;
     if (charCount + separatorLen + candidate.length <= maxChars) {
-      lines.push(candidate);
+      selected.push({ entry, line: candidate });
       charCount += separatorLen + candidate.length;
       continue;
     }
-    if (lines.length === 0) {
+    if (selected.length === 0) {
       const available = Math.max(0, maxChars - prefix.length - 1);
       const clipped =
         available > 0
           ? `${prefix}${singleLineContent.slice(0, available).trimEnd()}…`
           : prefix.trimEnd();
-      lines.push(clipped);
+      selected.push({ entry, line: clipped });
       charCount = clipped.length;
     }
     break;
   }
+
+  selected.sort(
+    (left, right) =>
+      left.entry.createdAt.localeCompare(right.entry.createdAt) ||
+      left.entry.id.localeCompare(right.entry.id),
+  );
+  const lines = selected.map((item) => item.line);
 
   const omittedCount = active.length - lines.length;
   const omissionNote =
