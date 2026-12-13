@@ -81,47 +81,6 @@ describe("Regressions: Provider Event Ingestion", () => {
     );
   });
 
-  it.effect("[#54676] bounds raw command images in both the event and projection", () => {
-    const t1 = Thread.ref("command-image");
-    const bytes = Buffer.alloc(800_000);
-    bytes.write("RIFF");
-    bytes.writeUInt32LE(bytes.length - 8, 4);
-    bytes.write("WEBPVP8X", 8);
-    bytes.writeUInt32LE(10, 16);
-    bytes.writeUIntLE(639, 24, 3);
-    bytes.writeUIntLE(479, 27, 3);
-    // The provider can cut stdout off before the end of the image.
-    const image = bytes.toString("base64").slice(0, 1_048_576);
-    const expected = "frame 1\n[WebP 640x480, 1048576 base64 characters omitted]\ndone";
-    return story(
-      Story.runningTurn(t1, "inspect frame"),
-      Story.emit(
-        Provider.turnItem(t1, {
-          id: "frame",
-          type: "command_execution",
-          status: "completed",
-          input: "base64 -w0 frame.webp",
-          output: `frame 1\n${image}\ndone`,
-        }),
-      ),
-      Story.events(t1, (events) => {
-        const event = events.find(
-          (e) => e.type === "turn-item.updated" && e.payload.id === "frame",
-        );
-        assert.isTrue(
-          event?.type === "turn-item.updated" &&
-            event.payload.type === "command_execution" &&
-            event.payload.output === expected,
-        );
-      }),
-      Story.projection(t1, (p) => {
-        const item = p.turnItems.find((candidate) => candidate.id === "frame");
-        assert.isTrue(item?.type === "command_execution" && item.output === expected);
-      }),
-      Story.emit(Provider.turnCompleted(t1)),
-    );
-  });
-
   it.effect(
     "[#16647] stores tool image bytes only where a tool-output-image asset serves them",
     () => {

@@ -120,7 +120,9 @@ function boundCommandWebp(encoded: string): string {
   return `[WebP ${dimensions.width}x${dimensions.height}, ${length} base64 characters omitted]${encoded.slice(length)}`;
 }
 
-/** Both the event and its projection retain the output. Only structured tool images can serve previews. */
+/** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.
+ * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools.
+ * Command output serves no previews, so large raw WebP base64 in it becomes a size marker. */
 export function stripUnservedToolOutputImageBytes(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2TurnItem {
