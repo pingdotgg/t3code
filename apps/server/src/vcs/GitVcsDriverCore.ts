@@ -7237,27 +7237,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // global/system attributes) and conversion/diff config (core.*, diff.*, filter.*) so
         // attribute or filter changes invalidate cached patches across all comparison sources.
         const uniqueAttrPaths = new Set<string>();
-        const worktreePaths = new Set<string>();
         for (const entry of inspected) {
           if (entry._tag === "done") continue;
           uniqueAttrPaths.add(entry.file.path);
           if (entry.file.previousPath !== null) uniqueAttrPaths.add(entry.file.previousPath);
-          if (entry._tag !== "resolved") worktreePaths.add(entry.file.path);
         }
-        const conversionHashByFile = new Map<ReviewDiffFileStat, string | null>();
+        const conversions = new Map<ReviewDiffFileStat, { payload: string; encoded: boolean }>();
         if (uniqueAttrPaths.size > 0) {
-          const [conversionConfig, pathAttrs, indexByPath] = yield* Effect.all(
+          const [conversionConfig, pathAttrs] = yield* Effect.all(
             [
               readConversionConfig(),
               pathAttributes.read([...uniqueAttrPaths].toSorted(), options.env),
-              indexEntries.read([...worktreePaths].toSorted(), options.env),
             ],
-            { concurrency: 3 },
+            { concurrency: 2 },
           );
           for (const entry of inspected) {
             if (entry._tag === "done") continue;
             if (conversionConfig === null) {
-              conversionHashByFile.set(entry.file, null);
               continue;
             }
             const fileAttrs = pathAttrs.get(entry.file.path) ?? null;
@@ -7269,7 +7265,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               fileAttrs === null ||
               (entry.file.previousPath !== null && previousAttrs === null)
             ) {
-              conversionHashByFile.set(entry.file, null);
               continue;
             }
             // External clean filters transform worktree bytes via scripts whose edits do not
@@ -7279,60 +7274,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               fileAttrs.filter !== null &&
               conversionConfig.externalCleanFilters.has(fileAttrs.filter)
             ) {
-              conversionHashByFile.set(entry.file, null);
-              continue;
-            }
-            const indexEntry =
-              entry._tag === "resolved" ? null : (indexByPath.get(entry.file.path) ?? null);
-            if (entry._tag !== "resolved" && indexEntry === null) {
-              conversionHashByFile.set(entry.file, null);
               continue;
             }
             const payload = [
               `cfg:${conversionConfig.digest}`,
               `p:${fileAttrs.encoded}`,
               ...(previousAttrs === null ? [] : [`prev:${previousAttrs.encoded}`]),
-              ...(indexEntry === null ? [] : [`idx:${indexEntry}`]),
             ].join("\0");
-            let hash = combinedConversionHashCache.get(payload);
-            if (hash === undefined) {
-              const digested = yield* digest
-                .digest(Digest.sha256, new TextEncoder().encode(payload))
-                .pipe(
-                  Effect.map((bytes) => Hex.encode(bytes).slice(0, 16)),
-                  Effect.orElseSucceed(() => null),
-                );
-              if (digested === null) {
-                conversionHashByFile.set(entry.file, null);
-                continue;
-              }
-              hash = digested;
-              combinedConversionHashCache.set(payload, hash);
-            }
-            conversionHashByFile.set(entry.file, hash);
+            conversions.set(entry.file, {
+              payload,
+              encoded: fileAttrs.encoded.includes(":working-tree-encoding="),
+            });
           }
         }
         // Allocate the shared content-hash byte budget in deterministic file order; files above
         // the budget omit a fingerprint rather than falling back to lossy size+mtime metadata.
         const planned = inspected.map((entry) => {
           if (entry._tag === "done") return entry;
-          const conversionHash = conversionHashByFile.get(entry.file) ?? null;
-          if (conversionHash === null) {
-            return { _tag: "done" as const, file: entry.file };
-          }
-          if (entry._tag === "resolved") {
-            return {
-              _tag: "done" as const,
-              file: withFingerprint(
-                entry.file,
-                formatFingerprint(entry.oldTag, entry.contentTag, conversionHash, entry.status),
-                entry.newContent,
-              ),
-            };
-          }
-          if (entry._tag === "cached") {
-            return { ...entry, conversionHash };
-          }
+          if (!conversions.has(entry.file)) return { _tag: "done" as const, file: entry.file };
+          if (entry._tag === "resolved" || entry._tag === "cached") return entry;
           const cached = workingTreeHashCache.get(entry.fullPath);
           if (cached !== undefined) {
             return {
@@ -7341,7 +7301,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               oldTag: entry.oldTag,
               status: entry.status,
               fullPath: entry.fullPath,
-              conversionHash,
               deferred: cached,
             };
           }
@@ -7363,15 +7322,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             oldTag: entry.oldTag,
             status: entry.status,
             fullPath: entry.fullPath,
-            conversionHash,
             reservation: { remaining: size },
             deferred,
           };
         });
-        return yield* Effect.forEach(
+        const contents = yield* Effect.forEach(
           planned,
           (entry) => {
-            if (entry._tag === "done") return Effect.succeed(entry.file);
+            if (entry._tag === "done" || entry._tag === "resolved") return Effect.succeed(null);
             const hashed =
               entry._tag === "cached"
                 ? Deferred.await(entry.deferred)
@@ -7390,22 +7348,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     Effect.tap((content) => Deferred.succeed(entry.deferred, content)),
                     Effect.ensuring(Deferred.succeed(entry.deferred, null)),
                   );
-            return hashed.pipe(
-              Effect.map((content) =>
-                content === null
-                  ? entry.file
-                  : withFingerprint(
-                      entry.file,
-                      formatFingerprint(
-                        entry.oldTag,
-                        `wt-${content.hash}`,
-                        entry.conversionHash,
-                        entry.status,
-                      ),
-                      { bytes: content.bytes, path: entry.file.path },
-                    ),
-              ),
-            );
+            return hashed;
           },
           { concurrency: 16 },
         ).pipe(
@@ -7422,6 +7365,59 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               }
             }),
           ),
+        );
+
+        // Git consults the index for automatic CRLF conversion only. A working-tree
+        // encoding can introduce CR during decoding, before Git normalizes newlines.
+        const paths = new Set<string>();
+        for (const [i, entry] of planned.entries()) {
+          const content = contents[i];
+          if (content && (content.bytes.includes(13) || conversions.get(entry.file)?.encoded)) {
+            paths.add(entry.file.path);
+          }
+        }
+        const indexByPath =
+          paths.size > 0 ? yield* indexEntries.read([...paths].toSorted(), options.env) : undefined;
+        return yield* Effect.forEach(planned, (entry, i) =>
+          Effect.gen(function* () {
+            if (entry._tag === "done") return entry.file;
+            const content = contents[i];
+            if (entry._tag !== "resolved" && !content) return entry.file;
+            const indexEntry =
+              entry._tag !== "resolved" && paths.has(entry.file.path)
+                ? indexByPath?.get(entry.file.path)
+                : "";
+            if (indexEntry == null) return entry.file;
+            const config = conversions.get(entry.file)!.payload;
+            const payload = indexEntry === "" ? config : config + "\0idx:" + indexEntry;
+            let hash = combinedConversionHashCache.get(payload);
+            if (hash === undefined) {
+              const digested = yield* digest
+                .digest(Digest.sha256, new TextEncoder().encode(payload))
+                .pipe(
+                  Effect.map((bytes) => Hex.encode(bytes).slice(0, 16)),
+                  Effect.orElseSucceed(() => null),
+                );
+              if (digested === null) {
+                return entry.file;
+              }
+              hash = digested;
+              combinedConversionHashCache.set(payload, hash);
+            }
+
+            if (entry._tag === "resolved") {
+              return withFingerprint(
+                entry.file,
+                formatFingerprint(entry.oldTag, entry.contentTag, hash, entry.status),
+                entry.newContent,
+              );
+            }
+            return withFingerprint(
+              entry.file,
+              formatFingerprint(entry.oldTag, `wt-${content!.hash}`, hash, entry.status),
+              { bytes: content!.bytes, path: entry.file.path },
+            );
+          }),
         );
       },
     );
@@ -8217,7 +8213,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const gitDirArgs = ["--git-dir", gitCommonDir] as const;
     // Read occupancy first so a concurrent worktree addition changes the cached stamp.
     const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir);
-    const [refsResult, defaultRefResult, remoteNamesResult] = yield* Effect.all(
+    const [refsResult, remoteNamesResult] = yield* Effect.all(
       [
         executeGitWithStableDiagnostics(
           "GitVcsDriver.listRefs.snapshotRefs",
@@ -8233,22 +8229,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             timeoutMs: 30_000,
             maxOutputBytes: 16 * 1024 * 1024,
             fallbackErrorDetail: "Git ref snapshot enumeration failed.",
-          },
-        ),
-        executeGit(
-          "GitVcsDriver.listRefs.defaultRef",
-          fetchCwd,
-          [
-            ...gitDirArgs,
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "--symbolic-full-name",
-            "refs/remotes/origin/HEAD",
-          ],
-          {
-            timeoutMs: 5_000,
-            allowNonZeroExit: true,
           },
         ),
         executeGit("GitVcsDriver.listRefs.remoteNames", fetchCwd, [...gitDirArgs, "remote"], {
@@ -8268,10 +8248,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         `GitVcsDriver.listRefs: remote name lookup returned code ${remoteNamesResult.exitCode} for ${gitCommonDir}: ${remoteNamesResult.stderr.trim()}. Falling back to an empty remote name list.`,
       );
     }
-    const originDefaultBranch =
-      defaultRefResult.exitCode === 0
-        ? parseDefaultBranchFromRemoteHeadRef(defaultRefResult.stdout, "origin")
-        : null;
+    // Like `rev-parse --verify`, for-each-ref resolves a symref chain and skips a dangling one.
+    const originHead = /^refs\/remotes\/origin\/HEAD\t[^\t]*\t([^\t\n]+)/m.exec(refsResult.stdout);
+    const originDefaultBranch = originHead
+      ? parseDefaultBranchFromRemoteHeadRef(originHead[1]!, "origin")
+      : null;
     // Same fallback as resolvePrimaryDefaultBranchName: without an origin, the first remote is primary.
     const [firstRemoteName] = remoteNamesInGitOrder;
     const fallbackRemoteName =
