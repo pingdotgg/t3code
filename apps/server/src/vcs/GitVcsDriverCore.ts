@@ -4244,14 +4244,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const configKey =
       commonDir === undefined
         ? null
-        : yield* fileSystem
-            .stat(path.join(commonDir, "config"))
-            .pipe(
-              Effect.map((info) =>
-                Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
-              ),
-              Effect.orElseSucceed(() => null),
-            );
+        : yield* fileSystem.stat(path.join(commonDir, "config")).pipe(
+            Effect.map((info) =>
+              Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
+            ),
+            Effect.orElseSucceed(() => null),
+          );
     const cacheKey = configKey === null ? undefined : `${cwd}\0${configKey}`;
     const cached = cacheKey === undefined ? undefined : statusUntrackedFilesCache.get(cacheKey);
     if (cached !== undefined && cached.expiresAt > nowMs) return cached.value;
