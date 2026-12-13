@@ -167,6 +167,7 @@ import Migration0152 from "./Migrations/152_WorkflowRunResultPreviews.ts";
 import Migration0153 from "./Migrations/153_DropCommandReceiptSequenceIndex.ts";
 import Migration0154 from "./Migrations/154_StripStoredToolOutputImageBytes.ts";
 import Migration0155 from "./Migrations/155_SubagentOwedDeliveryIndex.ts";
+import Migration0156 from "./Migrations/156_ScheduledTaskGateScript.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -327,6 +328,7 @@ const migrationEntries = [
   [153, "DropCommandReceiptSequenceIndex", Migration0153],
   [154, "StripStoredToolOutputImageBytes", Migration0154],
   [155, "SubagentOwedDeliveryIndex", Migration0155],
+  [156, "ScheduledTaskGateScript", Migration0156],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

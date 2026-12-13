@@ -9130,6 +9130,7 @@
   "350a8c37a8518226": "Repeat",
   "e3c6dbaa22519ac7": [["reason"], " Switch the task to a timer, or turn it off, to save it."],
   "cc181225a24c3e9a": ["Date, ", ["date"]],
+  "c582e63ceef6b938": "Gate script (optional)",
   "97bbd19475dc182c": [
     "The prompt can use ",
     ["body"],
@@ -9155,6 +9156,7 @@
       "v": "v"
     }
   ],
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "3c2bc9e956ca3e16": [
     "Last run failed: ",
     {
