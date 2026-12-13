@@ -138,12 +138,12 @@ import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
+import { QueuedPill } from "./QueueSheet.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
-  ThreadStatusPills,
   useThreadHasSubagents,
 } from "./ThreadAgentsScreen.tsx";
 import {
@@ -657,11 +657,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
-  const hasSubagents = useThreadHasSubagents(inspectorPreview === undefined ? threadRef : null);
-  const openAgents = () => {
+  const childThreadInputs = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
+  const hasSubagents = useThreadHasSubagents(threadRef);
+  const openAgents = useCallback(() => {
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
-  };
+  }, [canUseInspectorColumn, navigation, threadRef, toggleInspectorMode]);
   const m = useMessages();
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -1042,15 +1043,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "arrow.up.left.and.arrow.down.right",
           },
         ]),
-    ...(hasSubagents && inspectorPreview === undefined
-      ? [
-          {
-            id: "agents",
-            title: m(msg("Agents")),
-            systemImage: "person.2",
-          },
-        ]
-      : []),
     ...(hostPressure === null
       ? []
       : [
@@ -1213,7 +1205,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
       runlessWorkStartedAt !== null,
       feedCache,
-      { toolCallVisibility, revealedMessageId: null, windowsHost },
+      {
+        toolCallVisibility,
+        revealedMessageId: null,
+        windowsHost,
+        hasSubagents,
+        environmentId,
+        childThreadInputs,
+      },
       m,
       locale,
     );
@@ -1385,6 +1384,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   }, [
     activeWorkStartedAt,
     embedWidth,
+    environmentId,
     expandedGroups,
     expandedRows,
     expandedRuns,
@@ -1393,6 +1393,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     foldExpansion,
     guestShare?.guestName,
     hasMoreHistory,
+    childThreadInputs,
+    hasSubagents,
     historyError,
     historyLoading,
     items,
@@ -1457,6 +1459,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
       },
       toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
+      openAgents,
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
       loadEarlier: () =>
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
@@ -1464,7 +1467,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           input: { threadId },
         }),
     }),
-    [canQuote, cwd, environmentId, foldExpansion, threadId, threadRef],
+    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
   const timeline = useMemo(
@@ -1551,8 +1554,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         inspectorPreview?.onBackToAgents?.();
                       } else if (id === "maximize") {
                         inspectorPreview?.onMaximize();
-                      } else if (id === "agents") {
-                        openAgents();
                       } else if (id === "host-pressure" && hostPressure !== null) {
                         showThreadHostPressureNote(hostPressure);
                       } else if (id === "devices") {
@@ -1678,13 +1679,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
                   <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
-                  <ThreadStatusPills
-                    threadRef={threadRef}
-                    queuedCount={runControls.queuedCount}
-                    onOpenAgents={
-                      canUseInspectorColumn ? () => toggleInspectorMode("agents") : undefined
-                    }
-                  />
+                  <QueuedPill target={threadRef} count={runControls.queuedCount} />
                   <PendingReviewComments
                     threadRef={threadRef}
                     onOpenReview={() =>

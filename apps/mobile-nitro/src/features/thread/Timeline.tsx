@@ -6,11 +6,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
-import {
-  formatSubagentDisplayTitle,
-  summarizeSubagentStatuses,
-} from "@t3tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -120,6 +115,8 @@ import {
   isMediaAttachment,
   UserMessageMedia,
 } from "./MessageAttachments.tsx";
+import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
+import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
@@ -135,6 +132,7 @@ export interface TimelineActions {
   ) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
+  readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
 }
@@ -705,8 +703,21 @@ const RunFold = memo(function RunFold(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { toggleFold } = useActions();
+  const { toggleFold, openAgents } = useActions();
   const { entry } = props;
+  const active = !entry.expanded && entry.agents?.active;
+  const count = !entry.expanded && (active || entry.agents?.total);
+  const agentsLabel = entry.agentsOnly
+    ? entry.label
+    : !count
+      ? null
+      : active
+        ? m(
+            msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
+          )
+        : m(
+            msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+          );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const nowMs = useSecondClock(working);
@@ -726,24 +737,55 @@ const RunFold = memo(function RunFold(props: {
   return (
     <View layout={RUN_FOLD_OUTER}>
       <View layout={RUN_FOLD_ROW}>
-        <Pressable
-          onPress={() => {
-            if (!working) toggleFold(entry.runId, entry.deferredWorkItemIds);
-          }}
-          layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
-        >
-          <Text
-            fontSize={14}
-            fontWeight="medium"
-            color={theme.muted}
-            numberOfLines={1}
-            iosRenderer="core-text"
-            layout={FLEX_SHRINK}
+        {entry.agentsOnly ? null : (
+          <Pressable
+            onPress={() => {
+              if (!working || entry.agents) toggleFold(entry.runId, entry.deferredWorkItemIds);
+            }}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
           >
-            {label}
-          </Text>
-          {working ? null : <Chevron expanded={entry.expanded} collapsed="right" size={13} />}
-        </Pressable>
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.muted}
+              numberOfLines={1}
+              iosRenderer="core-text"
+              layout={FLEX_SHRINK}
+            >
+              {label}
+            </Text>
+            {working && !entry.agents ? null : (
+              <Chevron expanded={entry.expanded} collapsed="right" size={13} />
+            )}
+          </Pressable>
+        )}
+        {agentsLabel ? (
+          <>
+            {!entry.agentsOnly ? <View layout={FLEX_GROW} /> : null}
+            <Pressable
+              onPress={openAgents}
+              layout={{
+                minHeight: 40,
+                maxWidth: "52%",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+              }}
+            >
+              <Text
+                fontSize={14}
+                fontWeight="medium"
+                color={theme.muted}
+                numberOfLines={1}
+                iosRenderer="core-text"
+                layout={FLEX_SHRINK}
+              >
+                {agentsLabel}
+              </Text>
+              <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
+            </Pressable>
+          </>
+        ) : null}
         {props.worktreeSetupFold ? (
           <>
             <View layout={FLEX_GROW} />
@@ -1409,139 +1451,83 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
   );
 }
 
-function Subagents(props: {
-  readonly activities: ReadonlyArray<ThreadFeedActivity>;
-  readonly expanded: boolean;
-  readonly anchorId: string;
+function AgentMark(props: {
+  item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "subagent" }>;
+}) {
+  const { threadRef } = useActions();
+  return (
+    <SubagentProviderMark
+      provider={useSubagentProvider(threadRef.environmentId, props.item)}
+      size={16}
+    />
+  );
+}
+
+function Subagents({
+  entry,
+}: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { toggleRow, threadRef } = useActions();
+  const { threadRef, toggleGroup } = useActions();
   const openAgentThread = useOpenAgentThread();
-  const agents = props.activities.flatMap(({ projectedItem }) =>
+  const toggle = entry.agentToggle;
+  const agents = entry.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, agents);
-  const grouped = agents.length > 1;
-  const summary = summarizeSubagentStatuses(
-    agents.map((agent) => agent.status),
-    m,
-  );
   return (
-    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 4, gap: 4 }}>
-      {grouped ? (
-        <Pressable
-          onPress={() => toggleRow(props.anchorId)}
-          layout={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12 }}
-        >
-          <Icon name="person.2" size={16} color={theme.iconMuted} />
-          <View layout={{ flex: 1, gap: 2 }}>
+    <View layout={ACTIVITY_GROUP_END}>
+      {agents.map((agent) => {
+        const target = subagentThreadTarget(
+          agent,
+          threadRef.environmentId,
+          reach.ownConnection,
+          reach.isLinked,
+        );
+        const presentation = resolveSubagentRowPresentation(agent, target !== null, m);
+        return (
+          <Pressable
+            key={agent.id}
+            onPress={() => {
+              if (target) openAgentThread(target, presentation.title);
+            }}
+            layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
+          >
+            <View layout={ICON_SLOT}>
+              <AgentMark item={agent} />
+            </View>
             <Text
               fontSize={14}
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
               iosRenderer="label"
+              layout={{ flex: 1 }}
             >
-              {m(
-                msg`${plural({ count: agents.length }, { one: part`${{ count: agents.length }} subagent`, other: part`${{ count: agents.length }} subagents` })}`,
-              )}
+              {presentation.title}
             </Text>
-            <Text
-              fontSize={11}
-              color={
-                agents.some((agent) => isActiveSubagentStatus(agent.status))
-                  ? theme.working
-                  : agents.some((agent) => agent.status === "failed")
-                    ? theme.closed
-                    : theme.muted
-              }
-              numberOfLines={1}
-              iosRenderer="label"
-            >
-              {summary}
+            <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+              {presentation.statusLabel}
             </Text>
-          </View>
-          <Icon
-            name={props.expanded ? "chevron.up" : "chevron.down"}
-            size={11}
-            color={theme.iconSubtle}
-          />
-        </Pressable>
-      ) : null}
-      {!grouped || props.expanded ? (
-        <View
-          layout={{ gap: 1, padding: 4, borderWidth: 1 }}
-          style={{ cornerRadius: 12, borderColor: theme.border }}
+            <SubagentStatusDot tone={presentation.tone} />
+          </Pressable>
+        );
+      })}
+      {toggle ? (
+        <Pressable
+          onPress={() => toggleGroup(toggle.groupId)}
+          layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 26 }}
         >
-          {agents.map((agent) => {
-            // A task in a linked environment opens there, if this app is connected to it.
-            const target = subagentThreadTarget(
-              agent,
-              threadRef.environmentId,
-              reach.ownConnection,
-              reach.isLinked,
-            );
-            const live = isActiveSubagentStatus(agent.status);
-            return (
-              <Pressable
-                key={agent.id}
-                onPress={() => {
-                  if (target === null) return;
-                  openAgentThread(
-                    target,
-                    formatSubagentDisplayTitle(agent.title || m(msg("Subagent"))),
-                  );
-                }}
-                layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 12 }}
-              >
-                <View
-                  layout={{ width: 8, height: 8 }}
-                  style={{
-                    background: live
-                      ? theme.working
-                      : agent.status === "failed"
-                        ? theme.closed
-                        : agent.status === "completed"
-                          ? theme.online
-                          : theme.muted,
-                    cornerRadius: 4,
-                  }}
-                />
-                <Text
-                  fontSize={14}
-                  fontWeight="medium"
-                  color={theme.foreground}
-                  numberOfLines={1}
-                  iosRenderer="label"
-                  layout={{ flexShrink: 1 }}
-                >
-                  {formatSubagentDisplayTitle(agent.title || m(msg("Subagent")))}
-                </Text>
-                <Text
-                  fontSize={12}
-                  color={
-                    live
-                      ? theme.working
-                      : agent.status === "failed"
-                        ? theme.closed
-                        : agent.status === "completed"
-                          ? theme.online
-                          : theme.muted
-                  }
-                  layout={{ flex: 1 }}
-                  numberOfLines={1}
-                  iosRenderer="label"
-                >
-                  {summarizeSubagentStatuses([agent.status], m)}
-                </Text>
-                {target === null ? null : (
-                  <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
+          <Text fontSize={14} color={theme.muted} iosRenderer="label">
+            {toggle.expanded
+              ? m(msg("Show less"))
+              : m(
+                  msg`${plural({ count: toggle.count }, { one: part`Show ${{ count: toggle.count }} more`, other: part`Show ${{ count: toggle.count }} more` })}`,
                 )}
-              </Pressable>
-            );
-          })}
-        </View>
+          </Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -1608,13 +1594,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   if (item.type === "proposed_plan")
     return <ProposedPlan planId={item.id} markdown={item.markdown} />;
   if (item.type === "subagent") {
-    return (
-      <Subagents
-        activities={entry.activities}
-        expanded={expanded.has(entry.id)}
-        anchorId={entry.id}
-      />
-    );
+    return <Subagents entry={entry} />;
   }
   if (isContextCompactionActivityGroup(entry)) {
     const failure =
