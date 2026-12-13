@@ -3383,7 +3383,7 @@ const make = Effect.gen(function* () {
         if (childProfile !== null && placed === null) {
           return yield* failure(
             "model_unavailable",
-            `No account in the "${childProfile}" profile can take new work right now.`,
+            `No account in the "${childProfile}" profile can run: each one is turned off or unavailable.`,
           );
         }
         const target =

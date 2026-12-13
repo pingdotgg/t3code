@@ -634,7 +634,7 @@ const launchesThread = McpToolAccess.startsThreads(
       if (placementProfileId !== null && placedSelection === null) {
         return yield* new OrchestratorMcpFailure({
           code: "model_unavailable",
-          message: `No account in the "${placementProfileId}" profile can take new work right now.`,
+          message: `No account in the "${placementProfileId}" profile can run: each one is turned off or unavailable.`,
         });
       }
       const modelSelection =

@@ -28,7 +28,7 @@ export class PlacementCapacityError extends Schema.TaggedError<PlacementCapacity
 
 export const noPlacementCapacity = (profile: string) =>
   new PlacementCapacityError({
-    message: `No account in the "${profile}" profile can take new work right now. Try again after a quota resets.`,
+    message: `No account in the "${profile}" profile can run: each one is turned off or unavailable.`,
   });
 
 const readSettings = ServerSettingsService.ServerSettingsService.pipe(

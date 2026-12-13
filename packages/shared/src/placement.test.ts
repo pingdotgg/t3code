@@ -22,6 +22,7 @@ import {
   placementReturnTarget,
   PLACEMENT_RETURN_IDLE_MS,
   placementAdmission,
+  placementWaitTarget,
   placementCommandProvider,
   placementProfileOfTags,
   placementSelectionOutOfUsage,
@@ -701,7 +702,7 @@ describe("placement provider", () => {
     );
   });
 
-  it("keeps an existing run near reset but refuses new work, including handoffs", () => {
+  it("keeps an existing run near reset and moves no work there", () => {
     const decision = rank({
       entries: [
         { selection: one, enabled: true },
@@ -720,7 +721,70 @@ describe("placement provider", () => {
     expect(placementMoveTarget(decision, one)).toBeNull();
     expect(placementMoveTarget(decision, david)).toBeNull();
     expect(decision.next).toBeNull();
-    expect(placementAdmission(decision, one)).toBeNull();
+    // With no account free a turn still starts, and runs into the limit on its own account.
+    expect(placementAdmission(decision, one)).toEqual(one);
+  });
+
+  it("starts new work on the account that resets first when none is free", () => {
+    const decision = rank({
+      entries: [
+        { selection: alex, enabled: false },
+        { selection: one, enabled: true },
+        { selection: david, enabled: true },
+      ],
+      accounts: [
+        account("claude-alex.json", alex.model, windows(0, 0)),
+        account("claude-1.json", one.model, windows(100, 20, 72, 4)),
+        account("claude-david.json", david.model, windows(100, 20, 72, 1)),
+      ],
+    });
+    expect(decision.next).toBeNull();
+    expect(placementAdmission(decision)).toEqual(david);
+    expect(placementAdmission(decision, one)).toEqual(one);
+    expect(placementAdmission(decision, alex)).toEqual(david);
+    // A gateway pool can report its reset only in a window without a duration.
+    const pooled = rank({
+      entries: [
+        { selection: one, enabled: true },
+        { selection: david, enabled: true },
+      ],
+      accounts: [
+        account("claude-1.json", one.model, windows(100, 20, 72, 4)),
+        account("claude-david.json", david.model, [
+          {
+            id: "pool",
+            kind: "session",
+            label: "Pool",
+            usedPercent: 100,
+            windowDurationMins: 0,
+            resetsAt: hours(1),
+          },
+        ]),
+      ],
+    });
+    expect(pooled.next).toBeNull();
+    expect(placementAdmission(pooled)).toEqual(david);
+    // A spent weekly window with no reset outweighs a session that resets soon.
+    const unknownWeekly = rank({
+      entries: [
+        { selection: david, enabled: true },
+        { selection: one, enabled: true },
+      ],
+      accounts: [
+        account("claude-david.json", david.model, [
+          { ...windows(100, 0, 72, 1)[0]! },
+          { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 100 },
+        ]),
+        account("claude-1.json", one.model, windows(100, 20, 72, 4)),
+      ],
+    });
+    expect(placementAdmission(unknownWeekly)).toEqual(one);
+    expect(
+      placementWaitTarget({
+        ...decision,
+        ranked: decision.ranked.filter((entry) => entry.state === "disabled"),
+      }),
+    ).toBeNull();
   });
 
   it("displays a pending pick of another account as itself", () => {

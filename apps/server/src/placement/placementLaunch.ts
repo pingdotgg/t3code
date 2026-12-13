@@ -1,5 +1,5 @@
 import type { ModelSelection, ProjectId, ServerProvider, ServerSettings } from "@t3tools/contracts";
-import { placementAcceptsNewWork } from "@t3tools/shared/placement";
+import { placementAcceptsNewWork, placementWaitTarget } from "@t3tools/shared/placement";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -21,7 +21,10 @@ export function launchProfileId(input: {
   return input.settings.placementProfiles[profileId] === undefined ? null : profileId;
 }
 
-/** The account a new thread in the profile starts on now, with the entry's options. */
+/**
+ * The account a new thread in the profile starts on now, with the entry's options. With no
+ * account free it waits on one for its reset, unless `accepts` narrows the choice.
+ */
 export const launchSelection = Effect.fn("placement.launchSelection")(function* (input: {
   readonly profileId: string;
   readonly settings: ServerSettings;
@@ -38,7 +41,7 @@ export const launchSelection = Effect.fn("placement.launchSelection")(function* 
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
   });
   if (decision === null) return null;
-  if (input.accepts === undefined) return decision.next;
+  if (input.accepts === undefined) return decision.next ?? placementWaitTarget(decision);
   return (
     decision.ranked.find(
       (entry) => placementAcceptsNewWork(entry) && input.accepts!(entry.selection),
