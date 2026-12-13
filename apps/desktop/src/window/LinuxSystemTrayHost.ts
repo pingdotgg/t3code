@@ -15,6 +15,8 @@ function linuxSystemTrayHostIsRegistered(names: ReadonlyArray<string>): boolean 
 export async function isLinuxSystemTrayHostAvailable(
   bus: MessageBus = sessionBus(),
 ): Promise<boolean> {
+  const ignoreBusError = () => undefined;
+  bus.on("error", ignoreBusError);
   try {
     const reply = await bus.call(
       new Message({
@@ -29,5 +31,7 @@ export async function isLinuxSystemTrayHostAvailable(
     return Array.isArray(names) && linuxSystemTrayHostIsRegistered(names as ReadonlyArray<string>);
   } catch {
     return false;
+  } finally {
+    bus.removeListener("error", ignoreBusError);
   }
 }
