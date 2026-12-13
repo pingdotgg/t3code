@@ -17,6 +17,7 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import * as EditorFileExchange from "./editorFileExchange.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
@@ -414,6 +415,83 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("writeFile", () => {
+    it.effect("restores an edit that arrived after the last check but before publication", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir;
+        const target = { cwd, relativePath: "notes.txt" };
+        yield* writeTextFile(cwd, target.relativePath, "original");
+        const makeExchange = EditorFileExchange.makeEditorFileExchange;
+        using _swap = vi
+          .spyOn(EditorFileExchange, "makeEditorFileExchange")
+          .mockImplementationOnce((platform) => {
+            const exchange = makeExchange(platform);
+            return vi.fn(exchange).mockImplementationOnce(async (path, staged) => {
+              await NodeFSP.writeFile(path, "agent edit");
+              return exchange(path, staged);
+            });
+          });
+        const files = yield* WorkspaceFileSystem.make.pipe(
+          Effect.provide(layerKnownWorkspacesTest),
+        );
+        const { revision } = yield* files.readFile(target);
+        const error = yield* files
+          .writeFile({ ...target, contents: "draft", expectedRevision: revision })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("WorkspaceFileChangedError");
+        expect((yield* files.readFile(target)).contents).toBe("agent edit");
+      }),
+    );
+
+    it.effect("leaves the original intact when the disk fills partway through an editor save", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const target = { cwd, relativePath: "notes.txt" };
+        yield* writeTextFile(cwd, target.relativePath, "original");
+        const { revision } = yield* files.readFile(target);
+        const open = vi.mocked(NodeFSP.open);
+        const realOpen = open.getMockImplementation()!;
+        open.mockImplementationOnce(realOpen).mockImplementationOnce(async (...args) => {
+          const handle = await realOpen(...args);
+          handle.writeFile = async () => {
+            await handle.write("d");
+            throw new Error("Disk full");
+          };
+          return handle;
+        });
+        const error = yield* files
+          .writeFile({ ...target, contents: "draft", expectedRevision: revision })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("WorkspaceFileSystemOperationError");
+        expect((yield* files.readFile(target)).contents).toBe("original");
+        const fs = yield* FileSystem.FileSystem;
+        expect(yield* fs.readDirectory(cwd)).toEqual(["notes.txt"]);
+      }),
+    );
+
+    it.effect("recovers the original when Windows moves it before reporting a failed swap", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir;
+        const target = { cwd, relativePath: "notes.txt" };
+        yield* writeTextFile(cwd, target.relativePath, "original");
+        using _swap = vi
+          .spyOn(EditorFileExchange, "makeEditorFileExchange")
+          .mockReturnValueOnce(async (path, staged) => {
+            const backupPath = `${staged}.previous`;
+            await NodeFSP.rename(path, backupPath);
+            return { backupPath };
+          });
+        const files = yield* WorkspaceFileSystem.make.pipe(
+          Effect.provide(layerKnownWorkspacesTest),
+        );
+        const { revision } = yield* files.readFile(target);
+        yield* files
+          .writeFile({ ...target, contents: "draft", expectedRevision: revision })
+          .pipe(Effect.flip);
+        expect((yield* files.readFile(target)).contents).toBe("original");
+      }),
+    );
+
     it.effect("only accepts one of two edits based on the same read, even on retry", () =>
       Effect.gen(function* () {
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;

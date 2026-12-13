@@ -2074,6 +2074,9 @@ function FilePreviewPanelContent({
               </Button>
             ) : null}
           </div>
+          {file.conflict.backupPath ? (
+            <p className="mt-1 break-all select-text">{gt`Backup: ${{ path: file.conflict.backupPath }}`}</p>
+          ) : null}
           {file.disk && !file.disk.truncated ? (
             <details className="mt-1">
               <summary className="cursor-pointer">

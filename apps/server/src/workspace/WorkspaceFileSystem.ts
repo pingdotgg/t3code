@@ -30,6 +30,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { makeEditorFileExchange } from "./editorFileExchange.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
@@ -123,7 +124,7 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
 
 export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
   "WorkspaceFileChangedError",
-  { relativePath: Schema.String },
+  { relativePath: Schema.String, backupPath: Schema.optional(Schema.String) },
 ) {
   override get message(): string {
     return `Workspace file '${this.relativePath}' changed on disk.`;
@@ -167,44 +168,46 @@ export class WorkspaceFileSystem extends Context.Service<
 const UTF8_BOM = "\uFEFF";
 const fileRevision = (bytes: Uint8Array) => NodeCrypto.hash("sha256", bytes, "base64url");
 
-// Check and write through the same descriptor. Opening with O_TRUNC or O_CREAT would
-// destroy the evidence of a concurrent edit or deletion before we could compare it.
-async function saveEditorDraft(filePath: string, contents: string, expectedRevision: string) {
+const editorFileFlags = (NodeFS.constants.O_NOFOLLOW ?? 0) | (NodeFS.constants.O_NONBLOCK ?? 0);
+
+async function readEditorVersion(filePath: string, forWrite = false) {
   const handle = await NodeFSP.open(
     filePath,
-    NodeFS.constants.O_RDWR |
-      (NodeFS.constants.O_NOFOLLOW ?? 0) |
-      (NodeFS.constants.O_NONBLOCK ?? 0),
+    (forWrite ? NodeFS.constants.O_RDWR : NodeFS.constants.O_RDONLY) | editorFileFlags,
   ).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "EISDIR") return null;
+    if (error.code === "ENOENT" || error.code === "EISDIR" || error.code === "ELOOP") return null;
     throw error;
   });
   if (!handle) return null;
   try {
-    const stat = await handle.stat();
+    const stat = await handle.stat({ bigint: true });
     if (!stat.isFile()) return null;
     const hash = NodeCrypto.createHash("sha256");
     const buffer = Buffer.alloc(64 * 1024);
-    let keepsBom = false;
+    let bom = false;
     let position = 0;
     while (position < stat.size) {
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
       if (!bytesRead) return null;
-      if (position === 0) keepsBom = buffer.subarray(0, 3).toString() === UTF8_BOM;
+      if (position === 0) bom = buffer.subarray(0, 3).toString() === UTF8_BOM;
       hash.update(buffer.subarray(0, bytesRead));
       position += bytesRead;
     }
-    const current = hash.digest("base64url");
-    const bytes = Buffer.from(
-      keepsBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents,
+    const now = await NodeFSP.lstat(filePath, { bigint: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      },
     );
-    const revision = fileRevision(bytes);
-    // The previous attempt may have succeeded before its reply was lost.
-    if (current === revision) return revision;
-    if (current !== expectedRevision) return null;
-    await handle.writeFile(bytes);
-    if (bytes.length < stat.size) await handle.truncate(bytes.length);
-    return revision;
+    if (
+      !now ||
+      stat.dev !== now.dev ||
+      stat.ino !== now.ino ||
+      stat.ctimeNs !== now.ctimeNs ||
+      stat.mtimeNs !== now.mtimeNs
+    )
+      return null;
+    return { revision: hash.digest("base64url"), bom, mode: Number(stat.mode & 0o777n) };
   } finally {
     await handle.close();
   }
@@ -695,6 +698,89 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
+  const replace = makeEditorFileExchange(yield* HostProcess.Platform);
+  async function exchange(target: string, staged: string) {
+    const result = await replace(target, staged);
+    if (typeof result === "string") return result;
+
+    // Restore the original only if the name is still free. Never rename over a
+    // file that another writer created after the failed Windows replacement.
+    const { backupPath } = result;
+    if (
+      await NodeFSP.lstat(backupPath).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      const restored = await NodeFSP.link(backupPath, target).then(
+        () => true,
+        () => false,
+      );
+      if (!restored) return result;
+      await NodeFSP.unlink(backupPath);
+    }
+    throw new Error("Could not replace the workspace file.");
+  }
+
+  async function saveEditorDraft(filePath: string, contents: string, expectedRevision: string) {
+    const current = await readEditorVersion(filePath, true);
+    if (!current) return null;
+    const bytes = Buffer.from(
+      current.bom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents,
+    );
+    const revision = fileRevision(bytes);
+    // The previous attempt may have succeeded before its reply was lost.
+    if (current.revision === revision) return revision;
+    if (current.revision !== expectedRevision) return null;
+    const matches = (file: Awaited<ReturnType<typeof readEditorVersion>>, hash: string) =>
+      file?.revision === hash && file.mode === current.mode;
+
+    const directory = await NodeFSP.mkdtemp(path.join(path.dirname(filePath), ".t3-save-"));
+    const temporary = path.join(directory, "draft");
+    let disposable: string | undefined = temporary;
+    try {
+      const staged = await NodeFSP.open(temporary, "wx", 0o600);
+      try {
+        await staged.writeFile(bytes);
+        await staged.chmod(current.mode);
+        await staged.sync();
+      } finally {
+        await staged.close();
+      }
+
+      if (!matches(await readEditorVersion(temporary), revision)) {
+        throw new Error("Incomplete editor save.");
+      }
+      if (!matches(await readEditorVersion(filePath, true), expectedRevision)) return null;
+
+      const previous = await exchange(filePath, temporary);
+      if (typeof previous !== "string") return previous;
+      disposable = undefined;
+      // Once published, an unverifiable result must stay pending as a conflict.
+      // A normal write failure can be retried and incorrectly confirm our own bytes.
+      const displaced = await readEditorVersion(previous).catch(() => null);
+      const installed = await readEditorVersion(filePath).catch(() => null);
+      if (matches(displaced, expectedRevision)) {
+        disposable = previous;
+        return matches(installed, revision) ? revision : null;
+      }
+
+      // Another writer won the race. Restore their edit only over our own draft.
+      if (!matches(installed, revision)) return { backupPath: previous };
+      const removed = await exchange(filePath, previous).catch(() => null);
+      if (typeof removed !== "string") return { backupPath: previous };
+      if (!matches(await readEditorVersion(removed).catch(() => null), revision)) {
+        return { backupPath: removed };
+      }
+      disposable = removed;
+      return null;
+    } finally {
+      // Never recursively remove an unverified file displaced by a concurrent writer.
+      if (disposable) await NodeFSP.unlink(disposable).catch(() => {});
+      await NodeFSP.rmdir(directory).catch(() => {});
+    }
+  }
+
   const writeLocks = yield* KeyedLock.make<string>();
   const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
     input: ProjectWriteFileInput,
@@ -713,11 +799,15 @@ export const make = Effect.gen(function* () {
     const { expectedRevision } = input;
     if (expectedRevision !== undefined) {
       const revision = yield* Effect.tryPromise({
-        try: () => saveEditorDraft(realTargetPath, input.contents, expectedRevision),
+        try: () =>
+          saveEditorDraft(path.toNamespacedPath(realTargetPath), input.contents, expectedRevision),
         catch: writeError,
       });
-      if (revision === null)
-        return yield* new WorkspaceFileChangedError({ relativePath: target.relativePath });
+      if (typeof revision !== "string")
+        return yield* new WorkspaceFileChangedError({
+          relativePath: target.relativePath,
+          backupPath: revision?.backupPath,
+        });
       return { relativePath: target.relativePath, revision };
     }
     const replacesFile = yield* fileSystem

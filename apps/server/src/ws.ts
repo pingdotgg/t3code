@@ -1170,6 +1170,7 @@ function projectFileFailureContext(
     | KnownWorkspaces.UnknownWorkspaceError,
 ): {
   readonly failure: ProjectFileFailure;
+  readonly backupPath?: string | undefined;
   readonly resolvedPath?: string;
   readonly resolvedWorkspaceRoot?: string;
   readonly operation?: ProjectFileOperation;
@@ -1177,7 +1178,7 @@ function projectFileFailureContext(
 } {
   switch (error._tag) {
     case "WorkspaceFileChangedError":
-      return { failure: "file_changed" };
+      return { failure: "file_changed", backupPath: error.backupPath };
     case "WorkspacePathOutsideRootError":
     case "UnknownWorkspaceError":
       return { failure: "workspace_path_outside_root" };

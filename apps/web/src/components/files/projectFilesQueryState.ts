@@ -52,7 +52,7 @@ interface ProjectQueryState<A> {
 }
 
 interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult> {
-  readonly conflict: boolean;
+  readonly conflict: { readonly backupPath: string | undefined } | undefined;
   readonly disk: ProjectReadFileResult | null;
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
@@ -99,7 +99,7 @@ export function setProjectFileQueryData(
   }
   appAtomRegistry.set(atom, {
     saved: false,
-    conflict: draft?.conflict ?? false,
+    conflict: draft?.conflict,
     data: {
       relativePath,
       contents,
@@ -144,11 +144,12 @@ export function markProjectFileConflict(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
+  backupPath: string | undefined,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const draft = appAtomRegistry.get(atom);
   if (!draft || draft.saved) return;
-  appAtomRegistry.set(atom, { ...draft, conflict: true });
+  appAtomRegistry.set(atom, { ...draft, conflict: { backupPath } });
   appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
 }
 
@@ -303,7 +304,7 @@ export function useProjectFileQuery(
 
   return {
     data,
-    conflict: canReadFiles && optimisticFile?.saved === false && !!optimisticFile.conflict,
+    conflict: canReadFiles && optimisticFile?.saved === false ? optimisticFile.conflict : undefined,
     disk:
       canReadFiles && result._tag === "Success" && !result.waiting && !isMissing
         ? result.value

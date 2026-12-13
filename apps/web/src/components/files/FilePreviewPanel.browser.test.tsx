@@ -165,7 +165,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
     data: state.file && { revision: "original", ...state.file },
-    conflict: false,
+    conflict: undefined,
     disk: null,
     error: null,
     isPending: false,

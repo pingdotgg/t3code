@@ -525,6 +525,7 @@ type ProjectFileFailureContext = {
   readonly cwd: string;
   readonly relativePath: string;
   readonly failure: ProjectFileFailure;
+  readonly backupPath?: string | undefined;
   readonly resolvedPath?: string;
   readonly resolvedWorkspaceRoot?: string;
   readonly operation?: ProjectFileOperation;
@@ -605,6 +606,7 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
   {
     cwd: Schema.optional(TrimmedNonEmptyString),
     relativePath: Schema.optional(Schema.NonEmptyString),
+    backupPath: Schema.optional(Schema.NonEmptyString),
     failure: Schema.optional(ProjectFileFailure),
     resolvedPath: Schema.optional(Schema.NonEmptyString),
     resolvedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),

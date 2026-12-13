@@ -121,7 +121,12 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         if (isProjectWriteFileError(error) && error.failure === "file_changed") {
           visibleFailures.get(key)?.();
           visibleFailures.delete(key);
-          markProjectFileConflict(target.environmentId, target.cwd, target.relativePath);
+          markProjectFileConflict(
+            target.environmentId,
+            target.cwd,
+            target.relativePath,
+            error.backupPath,
+          );
           if (session.leases === 0) {
             toastManager.add({
               id: key,
