@@ -573,15 +573,13 @@ it.each(["new", "existing"] as const)(
       await launch.received;
       expect(launch.calls).toHaveLength(1);
     } else {
-      await vi.waitFor(() => {
-        expect(dispatchedCommands()).toContainEqual(
-          expect.objectContaining({
-            type: "message.dispatch",
-            threadId: thread.id,
-            attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
-          }),
-        );
-      });
+      await expect.poll(dispatchedCommands).toContainEqual(
+        expect.objectContaining({
+          type: "message.dispatch",
+          threadId: thread.id,
+          attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
+        }),
+      );
     }
     launch.release();
   },
