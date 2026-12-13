@@ -27,7 +27,7 @@ it.effect("opens http(s) pages for preview:operate sessions", () =>
     const routes = HttpApiBuilder.layer(PreviewTestApi).pipe(
       Layer.provide(PreviewHttp.layer),
       Layer.provide(
-        Layer.mock(ThreadBrowser.ThreadBrowser)({
+        Layer.succeed(ThreadBrowser.ThreadBrowser, {
           open: (input) =>
             Effect.sync(() => {
               opened.push(input);
