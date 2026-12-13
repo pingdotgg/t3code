@@ -272,6 +272,7 @@ const make = Effect.gen(function* () {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; any failed read is reported as thread not found
             new OrchestratorMcpFailure({
               code: "thread_not_found",
               message: "The calling thread was not found.",
@@ -630,7 +631,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Stops the task there. A follow-up whose run there is still queued shares the thread with
-   * other runs, so only that run is cancelled; anything else is stopped as `stopThere` does.
+   * other runs, so only that run is cancelled, as is one too old to be listed that is not the
+   * thread's active run; anything else is stopped as `stopThere` does.
    * A run whose status cannot be read fails the stop rather than stopping the whole thread.
    */
   const stopTaskThere = (
@@ -648,11 +650,14 @@ const make = Effect.gen(function* () {
         runLimit: 50,
       })
       .pipe(
-        Effect.map((read) =>
-          read.recentRuns.some((run) => run.runId === runId && run.status === "queued"),
+        Effect.map(
+          (read) =>
+            read.recentRuns.find((run) => run.runId === runId)?.status === "queued" ||
+            (read.thread.activeRunId !== runId &&
+              !read.recentRuns.some((run) => run.runId === runId)),
         ),
-        Effect.flatMap((queued) =>
-          queued
+        Effect.flatMap((runScoped) =>
+          runScoped
             ? forwarding
                 .interruptThread(scope, remote.environmentId, {
                   threadId: remote.threadId,

@@ -83,7 +83,9 @@ function layerFxProviderAdapterRegistryReplay(
     }),
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(layerHost, NodeServices.layer, NodeCrypto.layer, IdAllocator.layer),
+      Layer.mergeAll(layerHost, IdAllocator.layer).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
     ),
     Layer.merge(
       Layer.effectDiscard(

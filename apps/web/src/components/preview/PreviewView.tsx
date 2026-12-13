@@ -5,7 +5,6 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
-  DesktopPreviewRecordingArtifact,
   DesktopPreviewScreenshotArtifact,
 } from "@t3tools/contracts";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -22,6 +21,7 @@ import {
   type ScopedThreadRef,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   PREVIEW_ZOOM_LEVELS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAdjustInput,
 } from "@t3tools/contracts";
 import {
@@ -110,18 +110,21 @@ import {
   isBrowserRecordingStartCancelledError,
   startBrowserRecording,
   stopBrowserRecording,
+  type SavedBrowserRecording,
   useActiveBrowserRecordingTabIds,
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 type SavedCaptureArtifact = Pick<
-  DesktopPreviewScreenshotArtifact | DesktopPreviewRecordingArtifact,
+  DesktopPreviewScreenshotArtifact | SavedBrowserRecording,
   "id" | "path" | "mimeType" | "sizeBytes"
->;
+> &
+  Pick<SavedBrowserRecording, "blob">;
 
 interface Props {
   threadRef: ScopedThreadRef;
@@ -603,13 +606,31 @@ export function PreviewView({
       type: artifact.mimeType,
     });
     if (!limit) return wrongChat;
-    if ("error" in limit) return limit.error;
-    // Checked before reading so an oversized recording never crosses IPC.
-    if (artifact.sizeBytes > limit.maxBytes) {
-      return fileAttachmentTooLargeMessage(name, limit.maxBytes, m);
+    const maxBytes = "error" in limit ? 0 : limit.maxBytes;
+    // Checked before reading so an oversized recording never crosses IPC, whatever the chat takes.
+    const readableBytes = Math.min(maxBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+    let file: File;
+    if (artifact.sizeBytes <= readableBytes) {
+      const bytes = await bridge.readArtifact(artifact.id, readableBytes);
+      file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
+    } else {
+      const draftKey = composerRef?.current?.getAttachmentTargetKey();
+      // The capture is already a file on this machine, so an agent that may read it gets its path.
+      const byPath = composerRef?.current?.attachLocalFilePathToThread(
+        captureThreadRef,
+        artifact.path,
+      );
+      if (!byPath) return wrongChat;
+      if (await byPath) return null;
+      // Any other agent gets an upload of the recorder's bytes, where the route takes the size.
+      if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
+        return "error" in limit
+          ? limit.error
+          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, m);
+      }
+      if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
+      file = new File([artifact.blob], name, { type: artifact.mimeType });
     }
-    const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
-    const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
     const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file]);
     if (!staging) return wrongChat;
     // The composer reports why its intake declined the file; this only keeps the toast honest.
@@ -889,6 +910,7 @@ export function PreviewView({
   }, [runtimeTabId]);
 
   // Subscribe only while visible; ChatView always owns URL-aware toggle-panel handling.
+  const view = useOwnerWindow();
   const onPreviewAction = useEffectEvent(
     (action: Parameters<Parameters<typeof subscribePreviewAction>[0]>[0]) => {
       switch (action) {
@@ -924,21 +946,23 @@ export function PreviewView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview and desktop menu actions while the view is visible
   useEffect(() => {
     if (!visible) return;
-    const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action));
+    const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action), view);
     // A focused page swallows its own keydowns, so the desktop forwards these
-    // shortcuts from the guest as menu actions instead.
-    const unsubscribeMenu = window.desktopBridge?.onMenuAction((action) => {
-      if (action === "preview.focusUrl") onPreviewAction("focus-url");
-      if (action === "preview.zoomIn") onPreviewAction("zoom-in");
-      if (action === "preview.zoomOut") onPreviewAction("zoom-out");
-      if (action === "preview.resetZoom") onPreviewAction("reset-zoom");
-      if (action === "preview.find") onPreviewAction("find");
-    });
+    // shortcuts from the guest as menu actions instead. The guest is in the main window.
+    const unsubscribeMenu = (view === window ? window.desktopBridge : undefined)?.onMenuAction(
+      (action) => {
+        if (action === "preview.focusUrl") onPreviewAction("focus-url");
+        if (action === "preview.zoomIn") onPreviewAction("zoom-in");
+        if (action === "preview.zoomOut") onPreviewAction("zoom-out");
+        if (action === "preview.resetZoom") onPreviewAction("reset-zoom");
+        if (action === "preview.find") onPreviewAction("find");
+      },
+    );
     return () => {
       unsubscribeAction();
       unsubscribeMenu?.();
     };
-  }, [visible]);
+  }, [visible, view]);
 
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,

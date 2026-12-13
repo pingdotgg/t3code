@@ -702,9 +702,10 @@ export const isDelegatedAppThread = (
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
 
 /** Provider-native children cannot receive messages; T3 delegate_task children can. */
-export function isProviderNativeSubagentThread(
-  thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource">,
-): boolean {
+export function isProviderNativeSubagentThread(thread: {
+  readonly lineage: Pick<OrchestrationV2AppThreadLineage, "relationshipToParent">;
+  readonly creationSource: OrchestrationV2AppThread["creationSource"];
+}): boolean {
   return thread.lineage.relationshipToParent === "subagent" && thread.creationSource === "provider";
 }
 
@@ -1549,6 +1550,25 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
+/** Live questions a running provider turn waits on. A message steered into that turn never reaches them. */
+export function liveQuestionRequestIds(projection: {
+  readonly runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest>;
+  readonly providerTurns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "id" | "status">>;
+}): Array<RuntimeRequestId> {
+  const running = new Set(
+    projection.providerTurns.flatMap((turn) => (turn.status === "running" ? [turn.id] : [])),
+  );
+  return projection.runtimeRequests.flatMap((request) =>
+    request.status === "pending" &&
+    request.kind === "user_input" &&
+    request.responseCapability.type === "live" &&
+    request.providerTurnId !== null &&
+    running.has(request.providerTurnId)
+      ? [request.id]
+      : [],
+  );
+}
+
 const SubagentNotificationSource = Schema.Struct({
   kind: Schema.Literal("subagent"),
   childThreadId: Schema.optional(ThreadId),
@@ -1962,9 +1982,6 @@ const OrchestrationV2TurnItemBaseFields = {
   ordinal: NonNegativeInt,
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),
-  startedAt: Schema.NullOr(Schema.DateTimeUtc),
-  completedAt: Schema.NullOr(Schema.DateTimeUtc),
-  updatedAt: Schema.DateTimeUtc,
 } as const;
 
 export const OrchestrationV2FileSearchResult = Schema.Struct({
@@ -2073,6 +2090,13 @@ const OrchestrationV2HandoffRequestFields = {
   handoffStatus: OrchestrationV2HandoffRequestStatus,
   acceptedEnvironmentId: Schema.optional(EnvironmentId),
   acceptedLabel: Schema.optional(Schema.String),
+  /** The move accepting started, so its failure reaches this card. */
+  acceptedHandoffId: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Why the accepted move failed. The status stays `accepted`, the user's answer: a new
+   * status value would be rejected by clients that predate it.
+   */
+  failure: Schema.optional(Schema.String),
 } as const;
 
 /**
@@ -2088,251 +2112,262 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
-export const OrchestrationV2TurnItem = Schema.Union([
-  Schema.Struct({
+// Cached previews need the same omission markers as live items to fetch the full body.
+function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
+  const base = {
     ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("notification"),
-    ...OrchestrationV2Notification.fields,
-    detailTruncated: Schema.optional(Schema.Boolean),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    ...OrchestrationV2CreationFields,
-    type: Schema.Literal("user_message"),
-    messageId: MessageId,
-    scheduledTaskId: Schema.optional(ScheduledTaskId),
-    senderThreadId: Schema.optional(ThreadId),
-    linkedSender: Schema.optional(OrchestrationV2LinkedSender),
-    idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
-    workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
-    freshContext: OrchestrationV2Run.fields.freshContext,
-    inputIntent: OrchestrationV2UserMessageInputIntent,
-    text: Schema.String,
-    /** Same as the text of message `messageId`. */
-    textOmitted: DedupedBodyMarker,
-    context: Schema.optional(OrchestrationMessageContext),
-    attachments: Schema.Array(ChatAttachment),
-    modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("assistant_message"),
-    phase: Schema.optional(AssistantMessagePhase),
-    /** The provider sent this mid-turn, apart from the turn's answer. */
-    delivery: Schema.optional(Schema.Literal("async")),
-    messageId: MessageId,
-    text: Schema.String,
-    textOmitted: DedupedBodyMarker,
-    attachments: Schema.optional(Schema.Array(ChatAttachment)),
-    streaming: Schema.Boolean,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("reasoning"),
-    text: Schema.String,
-    /** Set on the wire when settled reasoning was clipped to a preview; fetch full text via `getTurnItem`. */
-    textOmitted: DedupedBodyMarker,
-    streaming: Schema.Boolean,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("proposed_plan"),
-    planId: PlanId,
-    markdown: Schema.String,
-    streaming: Schema.Boolean,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("todo_list"),
-    planId: PlanId,
-    steps: Schema.Array(OrchestrationV2PlanStep),
-    explanation: Schema.optional(Schema.String),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("user_input_request"),
-    requestId: RuntimeRequestId,
-    questions: Schema.Array(OrchestrationV2UserInputQuestion),
-    questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
-    responseMode: Schema.optional(Schema.Literal("message")),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("file_change"),
-    fileName: TrimmedNonEmptyString,
-    additions: Schema.optional(NonNegativeInt),
-    deletions: Schema.optional(NonNegativeInt),
-    diffStr: Schema.optional(Schema.String),
-    oldStr: Schema.optional(Schema.String),
-    newStr: Schema.optional(Schema.String),
-    changes: Schema.optional(Schema.Array(OrchestrationV2FileChangeDetail)),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("command_execution"),
-    input: Schema.String,
-    output: Schema.optional(Schema.String),
-    /** Set on the wire when output was withheld; fetch it with getTurnItem. */
-    outputOmitted: Schema.optional(Schema.Boolean),
-    outputIndicatesFailure: Schema.optional(Schema.Boolean),
-    exitCode: Schema.optional(Schema.Int),
-    /** Set when the command is a monitor, so background work lists it as a monitor. */
-    monitor: Schema.optional(Schema.Boolean),
-    /** The provider wakes the agent when this command finishes after its turn. */
-    completionWake: Schema.optional(Schema.Literal("always")),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("file_search"),
-    pattern: Schema.optional(Schema.String),
-    results: Schema.optional(Schema.Array(OrchestrationV2FileSearchResult)),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("web_search"),
-    patterns: Schema.optional(Schema.Array(Schema.String)),
-    results: Schema.optional(Schema.Array(OrchestrationV2WebSearchResult)),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("approval_request"),
-    requestId: RuntimeRequestId,
-    requestKind: ProviderRequestKind,
-    prompt: Schema.optional(Schema.String),
-    reason: Schema.optional(Schema.String),
-    fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
-    appName: Schema.optional(Schema.String),
-    pushHooks: Schema.optional(ProviderApprovalPushHooks),
-    options: Schema.optional(Schema.Array(ProviderApprovalOption)),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("checkpoint"),
-    checkpointId: CheckpointId,
-    scopeId: CheckpointScopeId,
-    files: Schema.Array(OrchestrationV2CheckpointFileSummary),
-    filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
-    /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from checkpoint `checkpointId` or fetch via `getTurnItem`. */
-    filesOmitted: DedupedBodyMarker,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("run_interrupt_request"),
-    message: Schema.String,
-    /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
-    unresponsiveAt: Schema.optionalKey(Schema.DateTimeUtc),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("run_interrupt_result"),
-    message: Schema.String,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("system_notice"),
-    message: Schema.String,
-    level: Schema.optional(OrchestrationV2SystemNoticeLevel),
-    mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("error"),
-    failure: OrchestrationV2ProviderFailure,
-    retry: Schema.optional(OrchestrationV2ProviderRetry),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("compaction"),
-    driver: Schema.NullOr(ProviderDriverKind),
-    summary: Schema.optional(Schema.String),
-    beforeTokenCount: Schema.optional(NonNegativeInt),
-    afterTokenCount: Schema.optional(NonNegativeInt),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("handoff"),
-    contextHandoffId: ContextHandoffId,
-    fromProviderThreadIds: Schema.Array(ProviderThreadId),
-    toProviderThreadId: ProviderThreadId,
-    fromProviderInstanceIds: Schema.Array(ProviderInstanceId),
-    toProviderInstanceId: ProviderInstanceId,
-    fromModelSelections: Schema.optional(Schema.Array(ModelSelection)),
-    toModel: Schema.optional(Schema.String),
-    strategy: Schema.Literals([
-      "delta_since_target_last_seen",
-      "fork_delta_summary",
-      "full_thread_summary",
-      "checkpoint_summary",
-      "manual_context",
-    ]),
-    summary: Schema.optional(Schema.String),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("fork"),
-    source: Schema.Union([
-      Schema.Struct({ type: Schema.Literal("run"), threadId: ThreadId, runId: RunId }),
-      Schema.Struct({ type: Schema.Literal("node"), nodeId: NodeId }),
-      Schema.Struct({
-        type: Schema.Literal("provider_thread"),
-        providerThreadId: ProviderThreadId,
-        providerTurnId: Schema.optional(ProviderTurnId),
-      }),
-    ]),
-    targetThreadId: ThreadId,
-    providerThreadId: Schema.optional(ProviderThreadId),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("thread_created"),
-    targetThreadId: ThreadId,
-    targetRunId: Schema.NullOr(RunId),
-    targetProviderInstanceId: ProviderInstanceId,
-    targetModel: TrimmedNonEmptyString,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    ...OrchestrationV2SecretRequestFields,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    ...OrchestrationV2LinkRequestFields,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    ...OrchestrationV2FeedbackRequestFields,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    ...OrchestrationV2HandoffRequestFields,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("subagent"),
-    subagentId: NodeId,
-    origin: Schema.Literals(["provider_native", "app_owned"]),
-    driver: ProviderDriverKind,
-    providerInstanceId: ProviderInstanceId,
-    childThreadId: Schema.NullOr(ThreadId),
-    remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
-    prompt: Schema.String,
-    progress: Schema.optional(Schema.String),
-    result: Schema.NullOr(Schema.String),
-    /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from subagent `subagentId` or fetch via `getTurnItem`. */
-    promptOmitted: DedupedBodyMarker,
-    resultOmitted: DedupedBodyMarker,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    type: Schema.Literal("dynamic_tool"),
-    toolName: Schema.NullOr(TrimmedNonEmptyString),
-    viewedImagePath: Schema.optional(TrimmedNonEmptyString),
-    input: Schema.Unknown,
-    output: Schema.optional(Schema.Unknown),
-    /** Set on the wire when output was withheld; fetch it with getTurnItem. */
-    outputOmitted: Schema.optional(Schema.Boolean),
-  }),
-]);
+    startedAt: Schema.NullOr(timestamp),
+    completedAt: Schema.NullOr(timestamp),
+    updatedAt: timestamp,
+  };
+  return Schema.Union([
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("notification"),
+      ...OrchestrationV2Notification.fields,
+      detailTruncated: Schema.optional(Schema.Boolean),
+    }),
+    Schema.Struct({
+      ...base,
+      ...OrchestrationV2CreationFields,
+      type: Schema.Literal("user_message"),
+      messageId: MessageId,
+      scheduledTaskId: Schema.optional(ScheduledTaskId),
+      senderThreadId: Schema.optional(ThreadId),
+      linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+      idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
+      workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
+      freshContext: OrchestrationV2Run.fields.freshContext,
+      inputIntent: OrchestrationV2UserMessageInputIntent,
+      text: Schema.String,
+      /** Same as the text of message `messageId`. */
+      textOmitted: DedupedBodyMarker,
+      context: Schema.optional(OrchestrationMessageContext),
+      attachments: Schema.Array(ChatAttachment),
+      modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("assistant_message"),
+      phase: Schema.optional(AssistantMessagePhase),
+      /** The provider sent this mid-turn, apart from the turn's answer. */
+      delivery: Schema.optional(Schema.Literal("async")),
+      messageId: MessageId,
+      text: Schema.String,
+      textOmitted: DedupedBodyMarker,
+      attachments: Schema.optional(Schema.Array(ChatAttachment)),
+      streaming: Schema.Boolean,
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("reasoning"),
+      text: Schema.String,
+      /** Set on the wire when settled reasoning was clipped to a preview; fetch full text via `getTurnItem`. */
+      textOmitted: DedupedBodyMarker,
+      streaming: Schema.Boolean,
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("proposed_plan"),
+      planId: PlanId,
+      markdown: Schema.String,
+      streaming: Schema.Boolean,
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("todo_list"),
+      planId: PlanId,
+      steps: Schema.Array(OrchestrationV2PlanStep),
+      explanation: Schema.optional(Schema.String),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("user_input_request"),
+      requestId: RuntimeRequestId,
+      questions: Schema.Array(OrchestrationV2UserInputQuestion),
+      questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
+      responseMode: Schema.optional(Schema.Literal("message")),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("file_change"),
+      fileName: TrimmedNonEmptyString,
+      additions: Schema.optional(NonNegativeInt),
+      deletions: Schema.optional(NonNegativeInt),
+      diffStr: Schema.optional(Schema.String),
+      oldStr: Schema.optional(Schema.String),
+      newStr: Schema.optional(Schema.String),
+      changes: Schema.optional(Schema.Array(OrchestrationV2FileChangeDetail)),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("command_execution"),
+      input: Schema.String,
+      output: Schema.optional(Schema.String),
+      /** Set on the wire when output was withheld; fetch it with getTurnItem. */
+      outputOmitted: Schema.optional(Schema.Boolean),
+      outputIndicatesFailure: Schema.optional(Schema.Boolean),
+      exitCode: Schema.optional(Schema.Int),
+      /** Set when the command is a monitor, so background work lists it as a monitor. */
+      monitor: Schema.optional(Schema.Boolean),
+      /** The provider wakes the agent when this command finishes after its turn. */
+      completionWake: Schema.optional(Schema.Literal("always")),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("file_search"),
+      pattern: Schema.optional(Schema.String),
+      results: Schema.optional(Schema.Array(OrchestrationV2FileSearchResult)),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("web_search"),
+      patterns: Schema.optional(Schema.Array(Schema.String)),
+      results: Schema.optional(Schema.Array(OrchestrationV2WebSearchResult)),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("approval_request"),
+      requestId: RuntimeRequestId,
+      requestKind: ProviderRequestKind,
+      prompt: Schema.optional(Schema.String),
+      reason: Schema.optional(Schema.String),
+      fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
+      appName: Schema.optional(Schema.String),
+      pushHooks: Schema.optional(ProviderApprovalPushHooks),
+      options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("checkpoint"),
+      checkpointId: CheckpointId,
+      scopeId: CheckpointScopeId,
+      files: Schema.Array(OrchestrationV2CheckpointFileSummary),
+      filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+      /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from checkpoint `checkpointId` or fetch via `getTurnItem`. */
+      filesOmitted: DedupedBodyMarker,
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("run_interrupt_request"),
+      message: Schema.String,
+      /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
+      unresponsiveAt: Schema.optionalKey(timestamp),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("run_interrupt_result"),
+      message: Schema.String,
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("system_notice"),
+      message: Schema.String,
+      level: Schema.optional(OrchestrationV2SystemNoticeLevel),
+      mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("error"),
+      failure: OrchestrationV2ProviderFailure,
+      retry: Schema.optional(OrchestrationV2ProviderRetry),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("compaction"),
+      driver: Schema.NullOr(ProviderDriverKind),
+      summary: Schema.optional(Schema.String),
+      beforeTokenCount: Schema.optional(NonNegativeInt),
+      afterTokenCount: Schema.optional(NonNegativeInt),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("handoff"),
+      contextHandoffId: ContextHandoffId,
+      fromProviderThreadIds: Schema.Array(ProviderThreadId),
+      toProviderThreadId: ProviderThreadId,
+      fromProviderInstanceIds: Schema.Array(ProviderInstanceId),
+      toProviderInstanceId: ProviderInstanceId,
+      fromModelSelections: Schema.optional(Schema.Array(ModelSelection)),
+      toModel: Schema.optional(Schema.String),
+      strategy: Schema.Literals([
+        "delta_since_target_last_seen",
+        "fork_delta_summary",
+        "full_thread_summary",
+        "checkpoint_summary",
+        "manual_context",
+      ]),
+      summary: Schema.optional(Schema.String),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("fork"),
+      source: Schema.Union([
+        Schema.Struct({ type: Schema.Literal("run"), threadId: ThreadId, runId: RunId }),
+        Schema.Struct({ type: Schema.Literal("node"), nodeId: NodeId }),
+        Schema.Struct({
+          type: Schema.Literal("provider_thread"),
+          providerThreadId: ProviderThreadId,
+          providerTurnId: Schema.optional(ProviderTurnId),
+        }),
+      ]),
+      targetThreadId: ThreadId,
+      providerThreadId: Schema.optional(ProviderThreadId),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("thread_created"),
+      targetThreadId: ThreadId,
+      targetRunId: Schema.NullOr(RunId),
+      targetProviderInstanceId: ProviderInstanceId,
+      targetModel: TrimmedNonEmptyString,
+    }),
+    Schema.Struct({
+      ...base,
+      ...OrchestrationV2SecretRequestFields,
+    }),
+    Schema.Struct({
+      ...base,
+      ...OrchestrationV2LinkRequestFields,
+    }),
+    Schema.Struct({
+      ...base,
+      ...OrchestrationV2FeedbackRequestFields,
+    }),
+    Schema.Struct({
+      ...base,
+      ...OrchestrationV2HandoffRequestFields,
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("subagent"),
+      subagentId: NodeId,
+      origin: Schema.Literals(["provider_native", "app_owned"]),
+      driver: ProviderDriverKind,
+      providerInstanceId: ProviderInstanceId,
+      childThreadId: Schema.NullOr(ThreadId),
+      remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+      prompt: Schema.String,
+      progress: Schema.optional(Schema.String),
+      result: Schema.NullOr(Schema.String),
+      /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from subagent `subagentId` or fetch via `getTurnItem`. */
+      promptOmitted: DedupedBodyMarker,
+      resultOmitted: DedupedBodyMarker,
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("dynamic_tool"),
+      toolName: Schema.NullOr(TrimmedNonEmptyString),
+      viewedImagePath: Schema.optional(TrimmedNonEmptyString),
+      input: Schema.Unknown,
+      output: Schema.optional(Schema.Unknown),
+      /** Set on the wire when output was withheld; fetch it with getTurnItem. */
+      outputOmitted: Schema.optional(Schema.Boolean),
+    }),
+  ]);
+}
+
+export const OrchestrationV2TurnItem = turnItemSchema(Schema.DateTimeUtc);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
 
 const isUnknownTurnItem = hasUnknownUnionTag(OrchestrationV2TurnItem.members, "type");
@@ -2375,6 +2410,9 @@ const OrchestrationV2EventBase = Schema.Struct({
   driver: Schema.optional(ProviderDriverKind),
   providerInstanceId: Schema.optional(ProviderInstanceId),
   rawEventId: Schema.optional(RawEventId),
+  // Ends runtime state no work is driving (restart recovery, Stop on something stale): the
+  // records change, the thread's activity time does not.
+  cleanup: Schema.optional(Schema.Literal(true)),
   occurredAt: Schema.DateTimeUtc,
 });
 
@@ -3143,246 +3181,7 @@ export const OrchestrationV2CheckpointRollbackRequestJson =
     requestedAt: Schema.DateTimeUtcFromString,
   }));
 
-const OrchestrationV2TurnItemJsonBaseFields = {
-  ...OrchestrationV2TurnItemBaseFields,
-  startedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-  completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-  updatedAt: Schema.DateTimeUtcFromString,
-} as const;
-
-export const OrchestrationV2TurnItemJson = Schema.Union([
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("notification"),
-    ...OrchestrationV2Notification.fields,
-    detailTruncated: Schema.optional(Schema.Boolean),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    ...OrchestrationV2CreationFields,
-    type: Schema.Literal("user_message"),
-    messageId: MessageId,
-    scheduledTaskId: Schema.optional(ScheduledTaskId),
-    senderThreadId: Schema.optional(ThreadId),
-    linkedSender: Schema.optional(OrchestrationV2LinkedSender),
-    idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
-    workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
-    freshContext: OrchestrationV2Run.fields.freshContext,
-    inputIntent: OrchestrationV2UserMessageInputIntent,
-    text: Schema.String,
-    context: Schema.optional(OrchestrationMessageContext),
-    attachments: Schema.Array(ChatAttachment),
-    modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("assistant_message"),
-    phase: Schema.optional(AssistantMessagePhase),
-    /** The provider sent this mid-turn, apart from the turn's answer. */
-    delivery: Schema.optional(Schema.Literal("async")),
-    messageId: MessageId,
-    text: Schema.String,
-    attachments: Schema.optional(Schema.Array(ChatAttachment)),
-    streaming: Schema.Boolean,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("reasoning"),
-    text: Schema.String,
-    streaming: Schema.Boolean,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("proposed_plan"),
-    planId: PlanId,
-    markdown: Schema.String,
-    streaming: Schema.Boolean,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("todo_list"),
-    planId: PlanId,
-    steps: Schema.Array(OrchestrationV2PlanStep),
-    explanation: Schema.optional(Schema.String),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("user_input_request"),
-    requestId: RuntimeRequestId,
-    questions: Schema.Array(OrchestrationV2UserInputQuestion),
-    questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
-    responseMode: Schema.optional(Schema.Literal("message")),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("file_change"),
-    fileName: TrimmedNonEmptyString,
-    additions: Schema.optional(NonNegativeInt),
-    deletions: Schema.optional(NonNegativeInt),
-    diffStr: Schema.optional(Schema.String),
-    oldStr: Schema.optional(Schema.String),
-    newStr: Schema.optional(Schema.String),
-    changes: Schema.optional(Schema.Array(OrchestrationV2FileChangeDetail)),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("command_execution"),
-    input: Schema.String,
-    output: Schema.optional(Schema.String),
-    /** Set on the wire when output was withheld; fetch it with getTurnItem. */
-    outputOmitted: Schema.optional(Schema.Boolean),
-    outputIndicatesFailure: Schema.optional(Schema.Boolean),
-    exitCode: Schema.optional(Schema.Int),
-    /** Set when the command is a monitor, so background work lists it as a monitor. */
-    monitor: Schema.optional(Schema.Boolean),
-    /** The provider wakes the agent when this command finishes after its turn. */
-    completionWake: Schema.optional(Schema.Literal("always")),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("file_search"),
-    pattern: Schema.optional(Schema.String),
-    results: Schema.optional(Schema.Array(OrchestrationV2FileSearchResult)),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("web_search"),
-    patterns: Schema.optional(Schema.Array(Schema.String)),
-    results: Schema.optional(Schema.Array(OrchestrationV2WebSearchResult)),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("approval_request"),
-    requestId: RuntimeRequestId,
-    requestKind: ProviderRequestKind,
-    prompt: Schema.optional(Schema.String),
-    reason: Schema.optional(Schema.String),
-    fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
-    appName: Schema.optional(Schema.String),
-    pushHooks: Schema.optional(ProviderApprovalPushHooks),
-    options: Schema.optional(Schema.Array(ProviderApprovalOption)),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("checkpoint"),
-    checkpointId: CheckpointId,
-    scopeId: CheckpointScopeId,
-    files: Schema.Array(OrchestrationV2CheckpointFileSummary),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("run_interrupt_request"),
-    message: Schema.String,
-    unresponsiveAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("run_interrupt_result"),
-    message: Schema.String,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("system_notice"),
-    message: Schema.String,
-    level: Schema.optional(OrchestrationV2SystemNoticeLevel),
-    mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("error"),
-    failure: OrchestrationV2ProviderFailure,
-    retry: Schema.optional(OrchestrationV2ProviderRetry),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("compaction"),
-    driver: Schema.NullOr(ProviderDriverKind),
-    summary: Schema.optional(Schema.String),
-    beforeTokenCount: Schema.optional(NonNegativeInt),
-    afterTokenCount: Schema.optional(NonNegativeInt),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("handoff"),
-    contextHandoffId: ContextHandoffId,
-    fromProviderThreadIds: Schema.Array(ProviderThreadId),
-    toProviderThreadId: ProviderThreadId,
-    fromProviderInstanceIds: Schema.Array(ProviderInstanceId),
-    toProviderInstanceId: ProviderInstanceId,
-    fromModelSelections: Schema.optional(Schema.Array(ModelSelection)),
-    toModel: Schema.optional(Schema.String),
-    strategy: Schema.Literals([
-      "delta_since_target_last_seen",
-      "fork_delta_summary",
-      "full_thread_summary",
-      "checkpoint_summary",
-      "manual_context",
-    ]),
-    summary: Schema.optional(Schema.String),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("fork"),
-    source: Schema.Union([
-      Schema.Struct({ type: Schema.Literal("run"), threadId: ThreadId, runId: RunId }),
-      Schema.Struct({ type: Schema.Literal("node"), nodeId: NodeId }),
-      Schema.Struct({
-        type: Schema.Literal("provider_thread"),
-        providerThreadId: ProviderThreadId,
-        providerTurnId: Schema.optional(ProviderTurnId),
-      }),
-    ]),
-    targetThreadId: ThreadId,
-    providerThreadId: Schema.optional(ProviderThreadId),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("thread_created"),
-    targetThreadId: ThreadId,
-    targetRunId: Schema.NullOr(RunId),
-    targetProviderInstanceId: ProviderInstanceId,
-    targetModel: TrimmedNonEmptyString,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    ...OrchestrationV2SecretRequestFields,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    ...OrchestrationV2LinkRequestFields,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    ...OrchestrationV2FeedbackRequestFields,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    ...OrchestrationV2HandoffRequestFields,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("subagent"),
-    subagentId: NodeId,
-    origin: Schema.Literals(["provider_native", "app_owned"]),
-    driver: ProviderDriverKind,
-    providerInstanceId: ProviderInstanceId,
-    childThreadId: Schema.NullOr(ThreadId),
-    remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
-    prompt: Schema.String,
-    progress: Schema.optional(Schema.String),
-    result: Schema.NullOr(Schema.String),
-  }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemJsonBaseFields,
-    type: Schema.Literal("dynamic_tool"),
-    toolName: Schema.NullOr(TrimmedNonEmptyString),
-    viewedImagePath: Schema.optional(TrimmedNonEmptyString),
-    input: Schema.Unknown,
-    output: Schema.optional(Schema.Unknown),
-    /** Set on the wire when output was withheld; fetch it with getTurnItem. */
-    outputOmitted: Schema.optional(Schema.Boolean),
-  }),
-]);
+export const OrchestrationV2TurnItemJson = turnItemSchema(Schema.DateTimeUtcFromString);
 export type OrchestrationV2TurnItemJson = typeof OrchestrationV2TurnItemJson.Type;
 
 export const OrchestrationV2ProjectedTurnItemJson = OrchestrationV2ProjectedTurnItem.mapFields(
@@ -4124,6 +3923,9 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    /** Who answered, stamped by the server. Absent when the responder is unknown. */
+    createdBy: Schema.optional(OrchestrationV2Actor),
+    creationSource: Schema.optional(OrchestrationV2CreationSource),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
@@ -4830,7 +4632,7 @@ export const OrchestrationV2OlderSettledThreadsPage = withCompactShellWire(
 export type OrchestrationV2OlderSettledThreadsPage =
   typeof OrchestrationV2OlderSettledThreadsPage.Type;
 
-/** Active and archived threads on a worktree path, including subagent children a shell may leave out. */
+/** Active and archived threads on a worktree path or in a folder inside it, including subagent children a shell may leave out. */
 export const OrchestrationV2WorktreeThreadIds = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
 });
@@ -5285,7 +5087,21 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
   index: Schema.optionalKey(NonNegativeInt),
   offset: Schema.optionalKey(Schema.Int),
   start: Schema.optionalKey(
-    Schema.Struct({ entryId: TrimmedNonEmptyString, occurrence: NonNegativeInt }),
+    Schema.Struct({
+      entryId: TrimmedNonEmptyString,
+      occurrence: NonNegativeInt,
+      /**
+       * The text around the hit to start at, as a message search snippet shows
+       * it. Find starts at the entry's hit that reads most like it instead of
+       * at `occurrence`, which older servers still use.
+       */
+      near: Schema.optionalKey(
+        Schema.Struct({
+          before: Schema.String.check(Schema.isMaxLength(256)),
+          after: Schema.String.check(Schema.isMaxLength(256)),
+        }),
+      ),
+    }),
   ),
 });
 export type OrchestrationV2SearchThreadInput = typeof OrchestrationV2SearchThreadInput.Type;

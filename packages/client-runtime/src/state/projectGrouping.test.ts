@@ -183,12 +183,22 @@ describe("buildProjectGroups", () => {
             isScratch: true,
             repositoryIdentity: null,
           }),
+          makeProject("scratch-reset", "/scratch/c", {
+            title: "No project",
+            hasCustomTitle: true,
+            isScratch: true,
+            repositoryIdentity: null,
+          }),
         ],
         settings: settings("repository"),
       },
       bracketed,
     );
-    expect(groups.map((group) => group.label)).toEqual(["[No project]", "Sketches"]);
+    expect(groups.map((group) => group.label)).toEqual([
+      "[No project]",
+      "Sketches",
+      "[No project]",
+    ]);
   });
 
   it("preserves every physical clone as a selectable member in repository modes", () => {
