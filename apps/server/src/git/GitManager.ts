@@ -3349,6 +3349,8 @@ export const make = Effect.gen(function* () {
     return result;
   });
 
+  // A user is waiting on these, so a host's background rate-limit pause must not refuse them.
+  const asUserAction = Effect.provideService(SourceControlRateLimit.Interactive, true);
   const createPullRequest: GitManager["Service"]["createPullRequest"] = Effect.fn(
     "GitManager.createPullRequest",
   )(function* (input) {
@@ -3376,7 +3378,7 @@ export const make = Effect.gen(function* () {
       });
     }
     return result;
-  });
+  }, asUserAction);
 
   /** A retry after a failed draft finds the PR it opened, so an open one is checked too. */
   const draftOpened = Effect.fn("GitManager.draftOpened")(
@@ -3901,9 +3903,6 @@ export const make = Effect.gen(function* () {
       yield* forgetPrLookupGitState(cwd);
     },
   );
-
-  // A user is waiting on these, so a host's background rate-limit pause must not refuse them.
-  const asUserAction = Effect.provideService(SourceControlRateLimit.Interactive, true);
 
   const resolvePullRequest: GitManager["Service"]["resolvePullRequest"] = Effect.fn(
     "resolvePullRequest",
