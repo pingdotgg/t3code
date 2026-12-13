@@ -14,6 +14,7 @@ export type ThreadTitleRegenerationStatus = typeof ThreadTitleRegenerationStatus
 export const ThreadTitleRegenerationOutcome = Schema.Struct({
   status: ThreadTitleRegenerationStatus,
   message: Schema.optional(Schema.String),
+  kind: Schema.optional(Schema.Literals(["initial", "regenerate"])),
 });
 export type ThreadTitleRegenerationOutcome = typeof ThreadTitleRegenerationOutcome.Type;
 

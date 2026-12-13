@@ -4,18 +4,25 @@ import { isListedThreadLineage } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 
+import { msg } from "gt-react";
+
 import { useComposerDraftStore } from "../composerDraftStore";
 import { createLiveRegion } from "../hooks/useLiveRegion";
+import { m } from "../i18n/messages";
 import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "../threadRoutes";
 import {
   type BackgroundThreadMemory,
   type BackgroundThreadSnapshot,
+  type InitialTitleFailureMemory,
   nextBackgroundThreadAnnouncement,
+  nextInitialTitleFailures,
   resolveBackgroundThreadRequest,
   resolveBackgroundThreadRunStatus,
+  resolveInitialTitleFailure,
 } from "./backgroundThreadAnnouncement";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 
 const backgroundThreadLiveRegion = createLiveRegion();
 const attachBackgroundThreadRegion = backgroundThreadLiveRegion.attach;
@@ -36,6 +43,7 @@ export function startBackgroundThreadAnnouncements(
   router: AnyRouter,
 ): () => void {
   let memory: BackgroundThreadMemory = new Map();
+  let initialTitleFailureMemory: InitialTitleFailureMemory = new Map();
   let openThreadKey = readOpenThreadKey(router);
 
   const update = () => {
@@ -55,11 +63,23 @@ export function startBackgroundThreadAnnouncements(
         runStatus: resolveBackgroundThreadRunStatus(thread),
         activeRunId: thread.runtime?.activeRunId ?? null,
         snoozed: effectiveSnoozed(thread, { now }),
+        initialTitleFailure: resolveInitialTitleFailure(thread),
       });
     }
     const next = nextBackgroundThreadAnnouncement(memory, snapshots, openThreadKey);
     memory = next.memory;
     if (next.announcement !== null) backgroundThreadLiveRegion.announce(next.announcement);
+    const titleFailures = nextInitialTitleFailures(initialTitleFailureMemory, snapshots);
+    initialTitleFailureMemory = titleFailures.memory;
+    for (const failure of titleFailures.failures) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Title generation failed.")),
+          description: failure.message ?? m(msg("Title generation failed.")),
+        }),
+      );
+    }
   };
 
   // The draft store changes on every keystroke; only a new open thread matters here.

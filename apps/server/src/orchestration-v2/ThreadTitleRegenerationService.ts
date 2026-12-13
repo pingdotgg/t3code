@@ -96,14 +96,11 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
-        ...(input.kind.type === "regenerate"
-          ? {
-              outcome: {
-                status: input.outcome.status,
-                ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
-              },
-            }
-          : {}),
+        outcome: {
+          status: input.outcome.status,
+          kind: input.kind.type,
+          ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
+        },
       })
       .pipe(Effect.asVoid);
 

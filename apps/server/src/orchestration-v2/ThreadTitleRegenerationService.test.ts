@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -938,6 +939,62 @@ describe("ThreadTitleRegenerationService", () => {
         assert.deepInclude(projection.thread.lastTitleRegeneration, {
           requestId,
           status: "failed",
+          kind: "regenerate",
+          message: "model unavailable",
+        });
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("records an initial failure instead of dropping it", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail: "Codex CLI command failed: model unavailable\n",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:initial-failure:create",
+          thread: "thread:title:initial-failure",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:initial-failure:message",
+          threadId,
+          text: "Some conversation",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:initial-failure:1",
+          threadId,
+        });
+        const fiber = yield* service
+          .execute({
+            threadId,
+            requestId,
+            kind: {
+              type: "initial",
+              messageId: MessageId.make("command:title:initial-failure:message:message"),
+            },
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("4 seconds");
+        yield* Fiber.join(fiber);
+
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.title, "Seed title");
+        assert.isNotOk(projection.thread.titleRegeneration);
+        assert.deepInclude(projection.thread.lastTitleRegeneration, {
+          requestId,
+          status: "failed",
+          kind: "initial",
           message: "model unavailable",
         });
       }).pipe(Effect.provide(harness.layer));
