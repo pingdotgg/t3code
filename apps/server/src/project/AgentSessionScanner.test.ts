@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -363,6 +364,88 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             git: null,
           },
         ]);
+      }),
+    );
+
+    it.effect("reads WSL projects that Claude Code for Windows recorded by share path", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-windows-profile-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-wsl-");
+        // claude.exe records a project inside the distro as its \\wsl.localhost share path.
+        const sharePath = `\\\\wsl.localhost\\Ubuntu${workspace.replaceAll("/", "\\")}`;
+
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "--wsl-localhost-Ubuntu-proj", "a.jsonl"),
+          contents: claudeSessionLine(sharePath),
+          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
+        });
+
+        const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...process.env,
+            WSL_DISTRO_NAME: "Ubuntu",
+          }),
+        );
+
+        expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+      }),
+    );
+
+    it.effect("reads Claude Code for Windows sessions by default, without WSL_DISTRO_NAME", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const wslHome = yield* makeTempDir("t3code-wsl-home-");
+        const windowsProfile = yield* makeTempDir("t3code-windows-profile-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-wsl-");
+        const sharePath = `\\\\wsl.localhost\\Ubuntu${workspace.replaceAll("/", "\\")}`;
+        yield* writeTranscript({
+          filePath: path.join(windowsProfile, ".claude", "projects", "--wsl-proj", "a.jsonl"),
+          contents: claudeSessionLine(sharePath),
+          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
+        });
+        const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
+          stdout,
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(code),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        });
+        // A systemd service on WSL gets neither variable.
+        const { CLAUDE_CONFIG_DIR: _, WSL_DISTRO_NAME: __, ...environment } = process.env;
+
+        const result = yield* runScan({
+          claudeHomePath: wslHome,
+          codexHomePath,
+          providerInstances: {
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: {},
+            },
+          },
+          processRunner: Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                input.command === "cmd.exe"
+                  ? output("C:\\Users\\me\r\n")
+                  : input.command === "wslpath" && input.args?.[1] === "/"
+                    ? output("\\\\wsl.localhost\\Ubuntu\\\n")
+                    : input.command === "wslpath" && input.args?.[1] === "C:\\Users\\me"
+                      ? output(`${windowsProfile}\n`)
+                      : output("", 1),
+              ),
+          }),
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, wslHome),
+          Effect.provideService(HostProcess.Environment, environment),
+        );
+
+        expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
       }),
     );
 
@@ -1584,6 +1667,59 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           codexHomePath,
           workspaceRoot: workspace,
         });
+
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual([sessionId]);
+      }),
+    );
+
+    it.effect("imports a WSL project's session that Claude Code for Windows recorded", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-windows-profile-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-wsl-");
+        const sharePath = `\\\\wsl$\\ubuntu${workspace.replaceAll("/", "\\")}`;
+        const sessionId = "windows-claude-session";
+        const contents = [
+          {
+            type: "user",
+            cwd: sharePath,
+            sessionId,
+            timestamp: "2026-08-24T10:00:00.000Z",
+            message: { role: "user", content: "Hello from Windows" },
+          },
+          {
+            type: "assistant",
+            sessionId,
+            timestamp: "2026-08-24T10:01:00.000Z",
+            message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+          },
+        ]
+          .map((record) => encodeTranscriptRecord(record))
+          .join("\n");
+        yield* writeTranscript({
+          filePath: path.join(
+            claudeHomePath,
+            "projects",
+            "--wsl-Ubuntu-proj",
+            `${sessionId}.jsonl`,
+          ),
+          contents,
+          mtimeMs: nowMs - 60 * 60 * 1000,
+        });
+
+        const threads = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...process.env,
+            WSL_DISTRO_NAME: "Ubuntu",
+          }),
+        );
 
         expect(threads.map((thread) => thread.providerSessionId)).toEqual([sessionId]);
       }),
