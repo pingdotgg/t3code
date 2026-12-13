@@ -36,7 +36,7 @@ import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
-import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
+import { CHECKPOINT_LOCAL_FILES_DETAIL, GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
@@ -84,13 +84,14 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 /**
- * The message clients see when a rollback fails. Only a held Git index lock
- * gets its own explanation; other reasons carry internal ids or raw Git
- * output, so they fall back to the generic message.
+ * Only forward safe messages. Other reasons carry internal ids or raw Git output.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
+  const conflict = restoreCause ?? error.cause;
+  if (isVcsProcessExitError(conflict) && conflict.detail === CHECKPOINT_LOCAL_FILES_DETAIL)
+    return CHECKPOINT_LOCAL_FILES_DETAIL;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
     : ROLLBACK_FAILED_MESSAGE;
@@ -147,21 +148,40 @@ export const layer: Layer.Layer<
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
 
-    // Merges `from` into `to` by renaming; an entry `to` already has stays as it is there.
+    // Never follow a checkout symlink or silently skip a collision. The original
+    // folder is the only copy of files left by an interrupted worktree removal.
     const moveMissingEntries = Effect.fn("orchestrationV2.checkpointRollback.moveMissingEntries")(
-      function* (from: string, to: string) {
+      function* (from: string, to: string, moved: Array<{ source: string; target: string }>) {
         const pending = [{ from, to }];
         for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
           for (const name of yield* fileSystem.readDirectory(next.from)) {
             const source = path.join(next.from, name);
             const target = path.join(next.to, name);
-            if (!(yield* fileSystem.exists(target))) {
-              yield* fileSystem.rename(source, target);
+            const existing = yield* fileSystem.lstat(target).pipe(
+              Effect.catchIf(
+                (error) => error.reason._tag === "NotFound",
+                () => Effect.succeed(null),
+              ),
+            );
+            if (existing === null) {
+              yield* Effect.uninterruptible(
+                fileSystem
+                  .rename(source, target)
+                  .pipe(Effect.tap(() => Effect.sync(() => moved.push({ source, target })))),
+              );
             } else if (
-              (yield* fileSystem.lstat(source)).type === "Directory" &&
-              (yield* fileSystem.lstat(target)).type === "Directory"
+              existing.type === "Directory" &&
+              (yield* fileSystem.lstat(source)).type === "Directory"
             ) {
               pending.push({ from: source, to: target });
+            } else {
+              return yield* new VcsProcessExitError({
+                operation: "checkpointRollback.moveMissingEntries",
+                command: "git worktree add",
+                cwd: to,
+                exitCode: 1,
+                detail: CHECKPOINT_LOCAL_FILES_DETAIL,
+              });
             }
           }
         }
@@ -179,10 +199,16 @@ export const layer: Layer.Layer<
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
       let setAside: { readonly worktreePath: string; readonly aside: string } | undefined;
+      const moved: Array<{ source: string; target: string }> = [];
       yield* Effect.addFinalizer(() => {
         if (setAside === undefined) return Effect.void;
         const { worktreePath, aside } = setAside;
-        return fileSystem.remove(worktreePath, { recursive: true, force: true }).pipe(
+        return Effect.forEach(
+          moved.toReversed(),
+          ({ source, target }) => fileSystem.rename(target, source),
+          { discard: true },
+        ).pipe(
+          Effect.andThen(fileSystem.remove(worktreePath, { recursive: true, force: true })),
           Effect.andThen(fileSystem.rename(path.join(aside, "folder"), worktreePath)),
           Effect.andThen(fileSystem.remove(aside, { recursive: true, force: true })),
           Effect.catchCause((cause) =>
@@ -434,6 +460,16 @@ export const layer: Layer.Layer<
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
 
+      if (setAside !== undefined) {
+        yield* moveMissingEntries(
+          path.join(setAside.aside, "folder"),
+          setAside.worktreePath,
+          moved,
+        );
+      }
+      const restore = { targets: restoreTargets, scopes: [scope, ...repositories] };
+      if (restoreFiles) yield* checkpoints.preflightRestore(restore);
+
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
         thread: context.thread,
@@ -458,12 +494,8 @@ export const layer: Layer.Layer<
       });
       if (setAside !== undefined) {
         const { aside } = setAside;
-        const recreated = setAside.worktreePath;
         setAside = undefined;
-        // The restore below resets tracked and untracked files, so ignored ones such as
-        // .env.local survive as in any file rewind; a failed move keeps the set-aside copy.
-        yield* moveMissingEntries(path.join(aside, "folder"), recreated).pipe(
-          Effect.andThen(fileSystem.remove(aside, { recursive: true, force: true })),
+        yield* fileSystem.remove(aside, { recursive: true, force: true }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Edit from here left a worktree folder set aside", {
               worktreePath,
@@ -494,7 +526,7 @@ export const layer: Layer.Layer<
               providerThreadTurns,
             });
       if (restoreFiles) {
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
+        yield* checkpoints.restore(restore);
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
       yield* threadCommands.withLock(

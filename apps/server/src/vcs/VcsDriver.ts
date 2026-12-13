@@ -56,6 +56,8 @@ export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   readonly fallbackToHead?: boolean;
+  /** Check for local files the restore would destroy, without modifying the index or worktree. */
+  readonly dryRun?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
 }

@@ -196,6 +196,8 @@ export interface CheckpointServiceV2Shape {
     readonly projectId: ProjectId;
     readonly worktreePath: string | null;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
+  /** Check all targets before changing the provider conversation or any checkout. */
+  readonly preflightRestore: CheckpointServiceV2Shape["restore"];
   readonly nestedScopePaths: (
     scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
   ) => Effect.Effect<NestedScopePaths>;
@@ -883,8 +885,11 @@ export const layer: Layer.Layer<
         Effect.provideService(Path.Path, path),
       );
 
-    const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
-      function* (input) {
+    const restore: (
+      input: Parameters<CheckpointServiceV2Shape["restore"]>[0],
+      dryRun?: boolean,
+    ) => Effect.Effect<void, CheckpointServiceV2Error> = Effect.fn("CheckpointService.restore")(
+      function* (input, dryRun = false) {
         type Target = (typeof input.targets)[number];
         const failed = (target: Target, cause: unknown) =>
           isCheckpointRestoreError(cause)
@@ -897,18 +902,27 @@ export const layer: Layer.Layer<
                 (checkpointId) =>
                   new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
               );
+        const nested = yield* resolveNestedScopePaths(input.scopes);
         for (const target of input.targets) {
           if (target.checkpoint.status !== "ready") {
             return yield* Effect.flip(
               failed(target, `Checkpoint status is ${target.checkpoint.status}.`),
             );
           }
-          const exists = yield* checkpointStore
-            .hasCheckpointRef({ cwd: target.scope.cwd, checkpointRef: target.checkpoint.ref })
-            .pipe(Effect.catch((cause) => Effect.flip(failed(target, cause))));
+          const ref = { cwd: target.scope.cwd, checkpointRef: target.checkpoint.ref };
+          const excludePaths = nested.get(target.scope.id);
+          const exists = yield* (
+            dryRun
+              ? checkpointStore.restoreCheckpoint({
+                  ...ref,
+                  dryRun: true,
+                  ...(excludePaths === undefined ? {} : { excludePaths }),
+                })
+              : checkpointStore.hasCheckpointRef(ref)
+          ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause))));
           if (!exists) return yield* Effect.flip(failed(target, "Checkpoint ref is unavailable."));
         }
-        const nested = yield* resolveNestedScopePaths(input.scopes);
+        if (dryRun) return;
         const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
         const unrecovered = new Set<string>();
@@ -1275,6 +1289,7 @@ export const layer: Layer.Layer<
         ),
       repositoryScopes,
       repositoryScopesIfReadable,
+      preflightRestore: (input) => restore(input, true),
       nestedScopePaths: resolveNestedScopePaths,
       captureBaseline,
       materializeBaselineCheckpoint,

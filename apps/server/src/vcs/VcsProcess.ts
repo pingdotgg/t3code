@@ -82,6 +82,9 @@ export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Backgrou
 export const GIT_INDEX_LOCKED_DETAIL =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 
+export const CHECKPOINT_LOCAL_FILES_DETAIL =
+  "Reverting files would overwrite local files or editor backups. Move them to a safe location or revert only the conversation.";
+
 export const CHECKPOINT_CAPTURE_OPERATION = "GitVcsDriver.checkpoints.captureCheckpoint";
 
 export const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [

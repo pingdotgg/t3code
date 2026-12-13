@@ -159,6 +159,7 @@ it.effect.each([
                 calls.push("files");
                 yield* fs.remove(otherFile).pipe(Effect.orDie);
               }),
+            preflightRestore: () => Effect.void,
           }),
           Layer.mock(EventSinkV2)({ write: () => Effect.succeed([]) }),
           Layer.mock(ProviderSessionManagerV2)({
@@ -590,6 +591,7 @@ it.effect(
               discardRepositorySnapshots: () => Effect.void,
               // A real restore leaves ignored files alone.
               restore: () => Effect.void,
+              preflightRestore: () => Effect.void,
             }),
             Layer.mock(EventSinkV2)({ write: () => Effect.succeed([]) }),
             Layer.mock(ProviderSessionManagerV2)({

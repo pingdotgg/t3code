@@ -61,6 +61,7 @@ interface Options {
   readonly projectIsRepository: boolean;
   /** The worktrees directory is reached through a symlink. */
   readonly symlinkedWorktrees?: boolean;
+  readonly onProviderRollback?: Effect.Effect<void>;
 }
 
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
@@ -181,7 +182,9 @@ const layerFor = (state: State, options: Options) => {
             open: () =>
               Effect.succeed({
                 rollbackThread: (input: { readonly providerThread: unknown }) =>
-                  Effect.succeed({ providerThread: input.providerThread }),
+                  Effect.as(options.onProviderRollback ?? Effect.void, {
+                    providerThread: input.providerThread,
+                  }),
               } as never),
           }),
           Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
@@ -632,6 +635,43 @@ it.live.each([{ label: "whose baseline is lost", runSnapshot: "ready" }] as cons
         });
       }),
     ),
+);
+
+it.live(
+  "an ignored recovery copy blocks rewind before the provider or another repository changes",
+  () => {
+    let rolledBack = false;
+    const onProviderRollback = Effect.sync(() => {
+      rolledBack = true;
+    });
+    return withThread({ projectIsRepository: true, onProviderRollback }, (thread) =>
+      Effect.gen(function* () {
+        const { path, folders, fileSystem, write, read, run } = thread;
+        const output = path.join(folders.web, "output");
+        const first = path.join(folders.shop, "first.txt");
+        yield* thread.turn(1, Effect.all([write(output, "file"), write(first, "before")]));
+        yield* thread.turn(2, Effect.all([write(output, "edited"), write(first, "after")]));
+        yield* run(folders.shop, "add", "first.txt");
+        yield* write(first, "unstaged");
+        yield* fileSystem.remove(output);
+        yield* write(path.join(output, "notes.txt"), "edited");
+        yield* run(folders.web, "add", "-A");
+        const backup = path.join(output, ".t3-save-notes.txt-123456");
+        yield* write(path.join(backup, ".gitignore"), "*\n");
+        yield* write(path.join(backup, "draft.previous"), "only copy");
+
+        const failed = yield* thread.rewind(1).pipe(Effect.flip);
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(failed),
+          VcsProcess.CHECKPOINT_LOCAL_FILES_DETAIL,
+        );
+        assert.isFalse(rolledBack);
+        assert.equal(yield* read(path.join(backup, "draft.previous")), "only copy");
+        assert.equal(yield* read(first), "unstaged");
+        assert.equal(yield* run(folders.shop, "show", ":first.txt"), "after");
+      }),
+    );
+  },
 );
 
 it.live("puts restored folders back when a later folder's restore fails", () =>
