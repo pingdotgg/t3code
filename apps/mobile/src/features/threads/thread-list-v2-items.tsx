@@ -220,6 +220,7 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
 };
 /** A row whose environment is checking in, so its content can be out of date. */
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+const FADED_CARD_STYLE = { opacity: 0.55 } as const;
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg({ context: "thread status, turn finished" })`Done`,
   icon: "checkmark.circle",
@@ -2277,27 +2278,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     />
   );
 
+  // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
+  const dimmedCardContent = (
+    <View style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
+      {cardContent}
+    </View>
+  );
+
   const fadedCardContent = props.outline ? (
     <View>
       <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
-        {fadeCard ? (
-          <View style={{ opacity: 0.55 }}>{cardContent}</View>
-        ) : syncDimmed ? (
-          <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
-        ) : (
-          cardContent
-        )}
+        {dimmedCardContent}
         {snoozedRow && snoozeWakeLabelText ? (
           <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
         ) : null}
       </View>
     </View>
-  ) : fadeCard ? (
-    <View style={{ opacity: 0.55 }}>{cardContent}</View>
-  ) : syncDimmed ? (
-    <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
   ) : (
-    cardContent
+    dimmedCardContent
   );
 
   const selectionCheckbox = selectionMode ? (
