@@ -253,10 +253,20 @@ export const layer: Layer.Layer<
           const { runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
             runIds: [run.id],
           });
-          const currentRun = runs[0];
-          if (currentRun === undefined || currentRun.activeAttemptId !== run.activeAttemptId) {
+          const storedRun = runs[0];
+          if (storedRun === undefined || storedRun.activeAttemptId !== run.activeAttemptId) {
             return;
           }
+          // A late delegated result can write its running snapshot while Git captures.
+          // Restore only the completion we observed for this same attempt, keeping newer fields.
+          const currentRun =
+            storedRun.status === "running" &&
+            run.activeAttemptId !== null &&
+            run.status === "completed" &&
+            run.completedAt !== null &&
+            rootNode.status === "completed"
+              ? { ...storedRun, status: run.status, completedAt: run.completedAt }
+              : storedRun;
           const legacyWaiting = currentRun.status === "waiting";
           if (
             !legacyWaiting &&
