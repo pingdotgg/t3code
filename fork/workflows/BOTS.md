@@ -16,6 +16,13 @@ owner ─► room thread ─► keeper ─► room workflow ─► one bot run a
 Three workflows, in `bot.ts`: `room-open`, `room` and `bot`. Their logic is in `lib/bot.mjs`, which `bot.test.ts`
 tests with `node --test`.
 
+**Installed by the server.** A release carries `fork/workflows` beside the server. With workflows on, at its start and
+whenever workflows are turned on, the server puts `bot.ts` and `lib/` into its workflows folder (the home's, or
+`T3CODE_WORKFLOWS`'s when that names a folder) and records what it put there in `.bundled-workflows.json`
+(`apps/server/src/fork/bundledWorkflows.ts`). A later release upgrades a file only while it is as the server left it: one
+someone edited stays theirs, and one they deleted stays gone. The Desk app's own server carries no `fork/workflows`, so
+it installs nothing.
+
 ## A bot
 
 A bot is its record in the workflow store, `bots/<name>`:
@@ -436,8 +443,8 @@ None of this has run on a zone yet: this is for a trial, by hand, watched, with 
 (see "Limits").
 
 1. Turn workflows on in the zone (Settings → Labs → Workflows).
-2. Copy `bot.ts` and `lib/` into the zone's workflows folder, `/home/invz-inv2a/.invincible-app/workflows/`, as the
-   zone's user, as the PR loop and the team are installed. The server reloads the folder.
+2. Nothing to copy: the server installs `bot.ts` and `lib/` into the zone's workflows folder itself (see above).
+   `.bundled-workflows.json` there lists what it put in.
 3. Check that a thread's agent reaches the zone's command and Node: in a full-access thread of the project on inv2a,
    have it run `command -v invapp-inv2a node`.
 4. Write a bot: `invapp-inv2a workflow store set bots/docs '{"project":"/home/invz-inv2a/projects/web","agent":{…,"ceiling":true},"instructions":"…"}'`.

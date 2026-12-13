@@ -1,0 +1,129 @@
+// @effect-diagnostics nodeBuiltinImport:off
+// The release's own workflows, the bots (fork/workflows/BOTS.md): a release carries fork/workflows beside the server,
+// so the server puts bot.ts and lib/ into its workflows folder itself rather than a person copying them in. It keeps
+// a record of what it put there (.bundled-workflows.json, which a leading dot keeps out of the loader), so a later
+// release upgrades only what is still as the server left it: a file someone edited stays theirs, and one they deleted
+// stays gone.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+const RECORD = ".bundled-workflows.json";
+/** As the loader tells a definitions file (WorkflowRuntime.ts, DEFINITION_FILE). */
+const SINGLE_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
+/** How far above the server's own file the release's root may be: src/fork, or dist, under apps/server. */
+const LEVELS_UP = 6;
+
+const InstalledRecord = Schema.Struct({ files: Schema.Record(Schema.String, Schema.String) });
+const decodeRecord = Schema.decodeUnknownOption(Schema.fromJsonString(InstalledRecord));
+const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(InstalledRecord));
+
+export interface InstallReport {
+  /** Files that weren't there, now put in. */
+  readonly installed: ReadonlyArray<string>;
+  /** Files still as the server left them, now the release's. */
+  readonly upgraded: ReadonlyArray<string>;
+  /** Files someone changed, left as they are. */
+  readonly kept: ReadonlyArray<string>;
+}
+
+const hash = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+/** The release's fork/workflows above `file` (the running server's own module), when it carries the bots. */
+export function bundledWorkflowsNear(file: string): Option.Option<string> {
+  let dir = NodePath.dirname(file);
+  for (let level = 0; level <= LEVELS_UP; level++) {
+    const candidate = NodePath.join(dir, "fork", "workflows");
+    if (NodeFS.existsSync(NodePath.join(candidate, "bot.ts"))) return Option.some(candidate);
+    const parent = NodePath.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return Option.none();
+}
+
+/** Puts the release's bot.ts and lib/ from `from` into the workflows folder `into`, by the rules above. */
+export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(function* (
+  from: string,
+  into: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const libFiles = (yield* fs.exists(path.join(from, "lib")))
+    ? (yield* fs.readDirectory(path.join(from, "lib"))).toSorted().map((name) => `lib/${name}`)
+    : [];
+  const files = ["bot.ts", ...libFiles];
+  const recordPath = path.join(into, RECORD);
+  const recorded = (yield* fs.exists(recordPath))
+    ? Option.match(decodeRecord(yield* fs.readFileString(recordPath)), {
+        onNone: () => ({}) as Readonly<Record<string, string>>,
+        onSome: (record) => record.files,
+      })
+    : {};
+  const next: Record<string, string> = { ...recorded };
+  const installed: Array<string> = [];
+  const upgraded: Array<string> = [];
+  const kept: Array<string> = [];
+  for (const file of files) {
+    const source = path.join(from, ...file.split("/"));
+    if ((yield* fs.stat(source)).type !== "File") continue;
+    const bytes = yield* fs.readFile(source);
+    const wanted = hash(bytes);
+    const target = path.join(into, ...file.split("/"));
+    if (!(yield* fs.exists(target))) {
+      // Put in before and gone now: someone took it out.
+      if (recorded[file] !== undefined) continue;
+      yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+      yield* fs.writeFile(target, bytes);
+      next[file] = wanted;
+      installed.push(file);
+      continue;
+    }
+    const present = hash(yield* fs.readFile(target));
+    if (present === wanted) {
+      next[file] = wanted;
+    } else if (recorded[file] === present) {
+      yield* fs.writeFile(target, bytes);
+      next[file] = wanted;
+      upgraded.push(file);
+    } else {
+      kept.push(file);
+    }
+  }
+  yield* fs.makeDirectory(into, { recursive: true });
+  yield* fs.writeFileString(recordPath, yield* encodeRecord({ files: next }));
+  return { installed, upgraded, kept } satisfies InstallReport;
+});
+
+/**
+ * At the server's start, and when workflows are turned on: the release's bots into the workflows folder. Never stops
+ * the server: a release without fork/workflows, or a folder that can't be written, is logged and passed over.
+ */
+export const installBundledWorkflowsHere = (into: string) =>
+  // T3CODE_WORKFLOWS may name one definitions file rather than a folder: then there's no folder to put them in.
+  SINGLE_FILE.test(NodePath.basename(into))
+    ? Effect.logDebug("The workflows are one file, so the release's bots aren't put in", { into })
+    : Option.match(bundledWorkflowsNear(NodeURL.fileURLToPath(import.meta.url)), {
+        onNone: () => Effect.logDebug("This release carries no bundled workflows", { into }),
+        onSome: (from) =>
+          installBundledWorkflows(from, into).pipe(
+            Effect.tap((report) =>
+              report.installed.length + report.upgraded.length + report.kept.length === 0
+                ? Effect.void
+                : Effect.logInfo("The release's bots in the workflows folder", { into, ...report }),
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning("The release's bots couldn't be put in the workflows folder", {
+                into,
+                cause,
+              }),
+            ),
+          ),
+      });
