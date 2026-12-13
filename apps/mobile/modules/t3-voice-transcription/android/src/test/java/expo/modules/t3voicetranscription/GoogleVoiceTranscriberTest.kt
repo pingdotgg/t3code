@@ -38,6 +38,12 @@ class GoogleVoiceTranscriberTest {
         emptyList(),
         "The beginning. The middle. Repeat this. Repeat this."
       ),
+      Triple(listOf("trovare", "e poi"), emptyList(), "trovare e poi"),
+      Triple(listOf("ora.", "In particolare"), emptyList(), "ora. In particolare"),
+      Triple(listOf("adesso."), listOf("Eh", "Ehm"), "adesso. Ehm"),
+      Triple(listOf("Ciao!", "È vero?", "Sì."), emptyList(), "Ciao! È vero? Sì."),
+      Triple(listOf("Prima. ", "Dopo."), emptyList(), "Prima. Dopo."),
+      Triple(listOf("Versione 3.", "14", "."), emptyList(), "Versione 3.14."),
       Triple(listOf("最初の文。", "次の文。"), emptyList(), "最初の文。次の文。"),
       Triple(
         listOf("The beginning."),

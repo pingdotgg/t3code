@@ -105,6 +105,21 @@ private fun isModelUnavailable(error: GenAiException): Boolean = when (error.err
   else -> false
 }
 
+private fun Char.isLatinLetter() =
+  isLetter() && Character.UnicodeScript.of(code) == Character.UnicodeScript.LATIN
+
+// ML Kit can omit the separator between utterances. Only repair the boundary,
+// keeping the recognizer's whitespace and scripts without word spaces intact.
+private fun StringBuilder.appendUtterance(utterance: String) {
+  val left = lastOrNull()
+  if (left != null && (left.isLatinLetter() || left in ".!?") &&
+    utterance.firstOrNull()?.isLatinLetter() == true
+  ) {
+    append(' ')
+  }
+  append(utterance)
+}
+
 internal suspend fun collectGoogleVoiceTranscript(
   responses: Flow<SpeechRecognizerResponse>
 ): String {
@@ -113,9 +128,8 @@ internal suspend fun collectGoogleVoiceTranscript(
   var completed = false
   responses.collect { response ->
     when (response) {
-      // Separators between final utterances are supplied by the SDK.
       is SpeechRecognizerResponse.FinalTextResponse -> {
-        text.append(response.text)
+        text.appendUtterance(response.text)
         partial = ""
       }
       is SpeechRecognizerResponse.PartialTextResponse -> partial = response.text
@@ -126,7 +140,8 @@ internal suspend fun collectGoogleVoiceTranscript(
   }
   requireCompleteAudio(completed) { "Speech recognition did not complete the recording." }
   // Some sessions complete with a trailing partial instead of another final event.
-  return text.append(partial).toString().trim()
+  text.appendUtterance(partial)
+  return text.toString().trim()
 }
 
 internal interface GoogleSpeechClient : Closeable {
