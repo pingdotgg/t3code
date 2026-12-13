@@ -38,7 +38,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
-import { openRouterHintOptions } from "./openRouterHints.ts";
+import {
+  OpenRouterTranscriptionCatalog,
+  openRouterHintOptions,
+  openRouterKeytermLimits,
+} from "./openRouterHints.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
 
@@ -148,6 +152,8 @@ const authorize = (provider: CloudSpeechProvider, key: string) =>
     : HttpClientRequest.bearerToken(Redacted.make(key));
 const OPENROUTER_CATALOG_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
+const OPENROUTER_TRANSCRIPTION_CATALOG_URL =
+  "https://openrouter.ai/api/v1/audio/transcriptions/models";
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isModelId = Schema.is(CloudSpeechModelId);
 const sameCredential = Schema.toEquivalence(SettingsSecretValue);
@@ -292,16 +298,19 @@ function openRouterBody(
   audio: ArrayBuffer,
   language: string,
   options: SpeechTranscriptionOptions,
+  keytermLimit: number | undefined,
 ) {
   const words = speechRecognitionWords(
     options.speechHints,
     options.speechCustomWords.map(({ term }) => term),
   );
-  const hintOptions = openRouterHintOptions(words);
+  const keyterms = keytermLimit === undefined ? [] : words.slice(0, keytermLimit);
+  const hintOptions = keytermLimit === undefined ? openRouterHintOptions(words) : undefined;
   return HttpClientRequest.bodyJsonUnsafe({
     model,
     input_audio: { data: Buffer.from(audio).toString("base64"), format: "wav" },
     ...(language !== "auto" ? { language } : {}),
+    ...(keyterms.length > 0 ? { keyterms } : {}),
     provider: { zdr: true, ...(hintOptions ? { options: hintOptions } : {}) },
   });
 }
@@ -391,6 +400,16 @@ export const layer = Layer.effect(
           orElse: () =>
             Effect.fail(new CloudSpeechError({ provider: "openrouter", reason: "unavailable" })),
         }),
+      ),
+      (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+    );
+    // Without this catalog, hints still go out as provider options, so its failure is not fatal.
+    const keytermLimits = yield* Effect.cachedWithTTL(
+      execute(HttpClientRequest.get(OPENROUTER_TRANSCRIPTION_CATALOG_URL)).pipe(
+        Effect.filterOrFail((response) => response.status >= 200 && response.status < 300),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterTranscriptionCatalog)),
+        Effect.map(openRouterKeytermLimits),
+        Effect.timeout("10 seconds"),
       ),
       (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
     );
@@ -832,6 +851,12 @@ export const layer = Layer.effect(
         const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
         if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
+        const keytermLimit =
+          provider === "openrouter"
+            ? (yield* keytermLimits.pipe(
+                Effect.orElseSucceed(() => new Map<string, number>()),
+              )).get(model!)
+            : undefined;
         const key = yield* resolveKey(
           source,
           (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
@@ -840,7 +865,7 @@ export const layer = Layer.effect(
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
           authorize(provider, key),
           provider === "openrouter"
-            ? openRouterBody(model!, audio, language, options)
+            ? openRouterBody(model!, audio, language, options, keytermLimit)
             : provider === "elevenlabs"
               ? elevenLabsAudioBody(audio, language, options)
               : audioBody(provider, audio, language, options),
