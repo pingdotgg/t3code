@@ -245,8 +245,12 @@ function wrapCommandForCompletion(
 ): string {
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
-    case "powershell":
-      return `$global:LASTEXITCODE = $null; & {\r${body}\r}; if ($null -ne $LASTEXITCODE) { $__t3c = $LASTEXITCODE } elseif ($?) { $__t3c = 0 } else { $__t3c = 1 }; Write-Host "${sentinel}$__t3c"`;
+    case "powershell": {
+      // PowerShell also reads typographic apostrophes as single quotes.
+      const script = `\r${body}\r$global:__t3ok = $?\r`.replace(/['\u2018-\u201b]/g, "$&$&");
+      // Parse the script at run time: a syntax error or a throw would otherwise drop the sentinel.
+      return `$global:LASTEXITCODE = $null; $global:__t3ok = $true; try { & ([scriptblock]::Create('${script}')); $__t3c = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($__t3ok) { 0 } else { 1 } } catch { $_ | Out-Host; $__t3c = 1 }; Write-Host "${sentinel}$__t3c"`;
+    }
     case "fish":
       return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
