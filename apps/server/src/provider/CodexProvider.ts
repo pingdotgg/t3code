@@ -596,16 +596,16 @@ export const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(
     input.deadlineMs,
     CODEX_CATALOG_REFRESH_TIMEOUT_MS,
   );
-  if (refreshed === undefined) {
-    yield* Effect.logWarning(
-      "Codex did not refresh its model catalog in time; using the cached catalog.",
-    );
-    return models;
-  }
-  return (
-    (yield* withCodexDiscoveryDeadline(requestAllCodexModels(input.client), input.deadlineMs)) ??
-    models
+  const current =
+    refreshed === undefined
+      ? undefined
+      : yield* withCodexDiscoveryDeadline(requestAllCodexModels(input.client), input.deadlineMs);
+  // A stale list can populate the picker. A turn needs a fresh list to confirm a missing model.
+  if (current !== undefined || input.requested !== undefined) return current;
+  yield* Effect.logWarning(
+    "Codex did not refresh its model catalog in time; using the cached catalog.",
   );
+  return models;
 });
 
 /** Set originator at spawn; the pre-initialize refresh otherwise overwrites shared cache with plain-CLI models. */
