@@ -257,9 +257,18 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.emit(Provider.turnRunning(parent)),
       Story.emit(Provider.turnCompleted(parent)),
       Story.when(Thread.archive(parent)),
-      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.call(Story.tag("parent", Provider.unloadThread), { threadId: parent }),
+      // The finished subagent is archived with its parent.
+      Story.call(Story.tag("child", Provider.unloadThread), { threadId: child }),
+      Story.succeed(Story.tag("child", Provider.unloadThread)),
+      Story.succeed(Story.tag("parent", Provider.unloadThread)),
+      // Once detached, the parent's release archives the delivered child natively.
+      Story.call(Provider.unloadThread, { threadId: child, archive: true }),
       Story.succeed(Provider.unloadThread),
       Story.projection(parent, (p) => {
+        assert.isNotNull(p.thread.archivedAt);
+      }),
+      Story.projection(child, (p) => {
         assert.isNotNull(p.thread.archivedAt);
       }),
     );
