@@ -12,9 +12,10 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon, InfoIcon, TriangleAlertIcon } from "lucide-react";
-import { useId, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
+import { OpenPopupRegistration } from "../ui/open-popups";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
@@ -96,6 +97,7 @@ export function ChatBannerLane(props: {
   return (
     <ChatWarningsControl
       environmentId={props.environmentId}
+      threadId={threadId}
       providerStatus={providerStatus}
       threadError={threadError}
       threadErrorClass={threadErrorClass}
@@ -108,6 +110,7 @@ export function ChatBannerLane(props: {
 
 function ChatWarningsControl(props: {
   environmentId: EnvironmentId;
+  threadId: ThreadId;
   providerStatus: ServerProvider | null;
   threadError: string | null;
   threadErrorClass: OrchestrationV2ProviderFailureClass | null;
@@ -119,11 +122,22 @@ function ChatWarningsControl(props: {
   const messages = useMessages();
   const reasonsId = useId();
   const canManageProviders = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
+  const [openState, setOpenState] = useState<{
+    readonly key: string;
+    readonly open: boolean;
+  } | null>(null);
+  const hasWarnings = providerStatus !== null || threadError !== null;
+  const currentKey = hasWarnings ? `${props.environmentId}\u0000${props.threadId}` : null;
+  if (openState !== null && openState.key !== currentKey) {
+    setOpenState(null);
+  }
+  const activeOpenState = currentKey !== null && openState?.key === currentKey ? openState : null;
+  const open = activeOpenState?.open === true;
+  const keepPopupMounted = activeOpenState !== null;
   const variants = [
     providerStatus ? getProviderStatusBannerVariant(providerStatus, canManageProviders) : null,
     threadError ? getThreadErrorBannerVariant(threadErrorClass, threadErrorCode) : null,
   ];
-  if (providerStatus === null && threadError === null) return null;
   const severity = variants.includes("error")
     ? "error"
     : variants.includes("warning")
@@ -147,41 +161,67 @@ function ChatWarningsControl(props: {
         ? gt`Show warnings`
         : gt`Show notices`;
   return (
-    <Popover>
-      <SharedTooltipTrigger
-        render={
-          <PopoverTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={label}
-                aria-describedby={reasonsId}
-                data-chat-warnings={severity}
-                className="ms-1 shrink-0"
-              />
-            }
-          />
-        }
-        label={
-          <div className="flex max-w-80 flex-col gap-1">
-            {reasons.map((reason) => (
-              <p key={reason} className="line-clamp-3 whitespace-pre-wrap">
-                {reason}
-              </p>
-            ))}
-          </div>
-        }
-      >
-        {severity === "error" ? (
-          <CircleAlertIcon className="text-error" />
-        ) : severity === "warning" ? (
-          <TriangleAlertIcon className="text-warning-foreground" />
-        ) : (
-          <InfoIcon className="text-muted-foreground" />
-        )}
-      </SharedTooltipTrigger>
-      {/* Errors used to announce as alerts over the timeline; the live region keeps that. */}
+    <>
+      {hasWarnings ? (
+        <Popover
+          open={open}
+          onOpenChange={(nextOpen) => {
+            if (currentKey === null) return;
+            setOpenState((prev) =>
+              nextOpen
+                ? { key: currentKey, open: true }
+                : prev?.key === currentKey
+                  ? { key: currentKey, open: false }
+                  : null,
+            );
+          }}
+        >
+          {open ? <OpenPopupRegistration /> : null}
+          <span className="ms-1 inline-flex shrink-0">
+            <SharedTooltipTrigger
+              render={
+                <PopoverTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={label}
+                      aria-describedby={reasonsId}
+                      data-chat-warnings={severity}
+                    />
+                  }
+                />
+              }
+              label={
+                <div className="flex max-w-80 flex-col gap-1">
+                  {reasons.map((reason) => (
+                    <p key={reason} className="line-clamp-3 whitespace-pre-wrap">
+                      {reason}
+                    </p>
+                  ))}
+                </div>
+              }
+            >
+              {severity === "error" ? (
+                <CircleAlertIcon className="text-error" />
+              ) : severity === "warning" ? (
+                <TriangleAlertIcon className="text-warning-foreground" />
+              ) : (
+                <InfoIcon className="text-muted-foreground" />
+              )}
+            </SharedTooltipTrigger>
+          </span>
+          <PopoverPopup keepMounted={keepPopupMounted} align="start" padding="compact" width="lg">
+            <div
+              inert={!open}
+              className="-mx-1 flex max-h-[min(32rem,calc(var(--available-height)-1rem))] flex-col gap-2 overflow-y-auto px-1"
+            >
+              {props.children}
+            </div>
+          </PopoverPopup>
+        </Popover>
+      ) : null}
+      {/* Errors used to announce as alerts over the timeline; an initially empty live region keeps that. */}
       <span
         id={reasonsId}
         className="sr-only"
@@ -189,11 +229,6 @@ function ChatWarningsControl(props: {
       >
         {reasons.join("\n")}
       </span>
-      <PopoverPopup align="start" padding="compact" width="lg">
-        <div className="-mx-1 flex max-h-[min(32rem,calc(var(--available-height)-1rem))] flex-col gap-2 overflow-y-auto px-1">
-          {props.children}
-        </div>
-      </PopoverPopup>
-    </Popover>
+    </>
   );
 }
