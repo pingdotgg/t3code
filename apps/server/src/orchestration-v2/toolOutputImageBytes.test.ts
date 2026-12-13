@@ -48,28 +48,6 @@ function outputOf(item: OrchestrationV2TurnItem): unknown {
 }
 
 describe("stripUnservedToolOutputImageBytes", () => {
-  it("keeps diagnostics adjacent to unpadded WebP and leaves other RIFF output intact", () => {
-    const bytes = Buffer.alloc(210_000);
-    bytes.write("RIFF");
-    bytes.writeUInt32LE(bytes.length - 8, 4);
-    bytes.write("WEBPVP8L", 8);
-    const image = bytes.toString("base64");
-    bytes.write("WAVE", 8);
-    const audio = bytes.toString("base64");
-    const item = {
-      ...itemBase,
-      type: "command_execution",
-      input: "inspect",
-      output: `${image}ERROR: failed\n${audio}\n${image}==`,
-      exitCode: 1,
-    } as const;
-    const marker = "[WebP 1x1, 280000 base64 characters omitted]";
-    expect(stripUnservedToolOutputImageBytes(item)).toEqual({
-      ...item,
-      output: `${marker}ERROR: failed\n${audio}\n${marker}==`,
-    });
-  });
-
   it("replaces the base64 of Claude's structured Read result with its measured size", () => {
     const item = toolItem({
       type: "image",

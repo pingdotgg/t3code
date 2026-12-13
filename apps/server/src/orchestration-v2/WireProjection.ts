@@ -366,8 +366,19 @@ function truncateDetail(
   return `${prefix}${TRUNCATION_MARKER}`;
 }
 
-/** Bound stored diffs to the client wire limit to avoid retaining invisible data in SQLite and heap. */
-export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+/** Detail views serve the head of command output and the output hub replays its tail; drop the middle. */
+function boundCommandOutput(output: string | undefined): string | undefined {
+  if (output === undefined || output.length <= 2 * MAX_ON_DEMAND_BYTES) return output;
+  const omitted = output.length - 2 * MAX_ON_DEMAND_BYTES;
+  return `${output.slice(0, MAX_ON_DEMAND_BYTES)}\n… ${omitted} characters omitted …\n${output.slice(-MAX_ON_DEMAND_BYTES)}`;
+}
+
+/** Bound stored bodies to what clients can be served to avoid retaining invisible data in SQLite and heap. */
+export function boundTurnItemForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type === "command_execution") {
+    const output = boundCommandOutput(item.output);
+    return output === item.output ? item : { ...item, output };
+  }
   if (item.type !== "file_change") return item;
   const { diffStr, oldStr, newStr } = item;
   const bounded = {

@@ -208,10 +208,12 @@ describe("Regressions: Provider Event Ingestion", () => {
     );
   });
 
-  it.effect("[PR #19316] stores a bounded copy of a large file-change diff", () => {
+  it.effect("[PR #19316, #54676] stores bounded copies of large diffs and command output", () => {
     const t1 = Thread.ref("large-diff");
     const largeDiff = `@@ -0,0 +1 @@\n${"+generated line\n".repeat(150_000)}`;
     const smallDiff = "@@ -1 +1 @@\n-old\n+new\n";
+    // `base64 image.png` wraps at 76 columns; any image printed to stdout lands here.
+    const largeOutput = `start\n${"iVBORw0KGgo".repeat(7).slice(0, 76).concat("\n").repeat(30_000)}end`;
     return story(
       Story.runningTurn(t1, "generate a big file"),
       Story.emit(
@@ -232,13 +234,22 @@ describe("Regressions: Provider Event Ingestion", () => {
           diffStr: smallDiff,
         }),
       ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "large-output",
+          type: "command_execution",
+          status: "completed",
+          input: "base64 image.png",
+          output: largeOutput,
+        }),
+      ),
       Story.events(t1, (events) => {
         const stored = events
           .filter((event) => event.type === "turn-item.updated")
           .map((event) => JSON.stringify(event))
           .join("");
-        assert.isAbove(largeDiff.length, 2_000_000);
-        assert.isBelow(stored.length, 100_000);
+        assert.isAbove(largeDiff.length + largeOutput.length, 4_000_000);
+        assert.isBelow(stored.length, 700_000);
       }),
       Story.projection(t1, (p) => {
         const diffOf = (id: string) => {
@@ -249,6 +260,13 @@ describe("Regressions: Provider Event Ingestion", () => {
         assert.isBelow(bounded.length, 40_000);
         assert.isTrue(largeDiff.startsWith(bounded.split("\n…")[0] ?? "-"));
         assert.equal(diffOf("small-diff"), smallDiff);
+        const output = p.turnItems.find((candidate) => candidate.id === "large-output");
+        assert.isTrue(
+          output?.type === "command_execution" &&
+            output.output!.length < 600_000 &&
+            output.output!.startsWith("start\n") &&
+            output.output!.endsWith("\nend"),
+        );
       }),
       Story.emit(Provider.turnCompleted(t1)),
     );
