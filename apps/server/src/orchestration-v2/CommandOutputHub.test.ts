@@ -290,6 +290,24 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("holds a running command's raw output, bounded, until it finishes", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const target = { threadId, itemId: ITEM_ID };
+      assert.isUndefined(yield* hub.current(target));
+      yield* hub.append({ ...target, chunk: "header\n" });
+      yield* hub.append({ ...target, chunk: `${"x".repeat(2047)}\n`.repeat(34) });
+      assert.equal(yield* hub.current(target), `header\n${`${"x".repeat(2047)}\n`.repeat(34)}`);
+      for (let chunk = 0; chunk < 6; chunk++) {
+        yield* hub.append({ ...target, chunk: "y".repeat(TERMINAL_OUTPUT_TAIL_CHARS) });
+      }
+      assert.equal(yield* hub.current(target), "y".repeat(TERMINAL_OUTPUT_TAIL_CHARS * 4));
+      yield* hub.finish(target);
+      assert.isUndefined(yield* hub.current(target));
+    }),
+  );
+
   it.effect("an interrupted command ends the stream with the output it printed", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;

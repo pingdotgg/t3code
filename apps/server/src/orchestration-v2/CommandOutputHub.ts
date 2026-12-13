@@ -53,6 +53,8 @@ export type CommandOutputTarget = OrchestrationV2SubscribeCommandOutputInput;
 
 export interface CommandOutputHubShape {
   readonly append: (input: CommandOutputTarget & { readonly chunk: string }) => Effect.Effect<void>;
+  /** A running command's raw output so far, bounded like a stored row's, for reads that do not subscribe. */
+  readonly current: (input: CommandOutputTarget) => Effect.Effect<string | undefined>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
   readonly subscribe: (
@@ -110,6 +112,7 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const tails = new Map<string, TerminalOutputScreenState>();
+  const raws = new Map<string, string>();
   const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
 
@@ -140,7 +143,16 @@ export const make = Effect.gen(function* () {
         for (const subscriber of subscribers.get(key) ?? []) subscriber.needsReplace = true;
       }
       const tail = appendTerminalOutputScreen(live ?? EMPTY_TERMINAL_OUTPUT_SCREEN, chunk);
+      const raw = (raws.get(key) ?? "") + chunk;
+      // Cutting only past a margin keeps a flood from copying the whole tail on every chunk.
+      raws.set(
+        key,
+        raw.length > MAX_FINAL_SOURCE_CHARS + TERMINAL_OUTPUT_TAIL_CHARS
+          ? raw.slice(-MAX_FINAL_SOURCE_CHARS)
+          : raw,
+      );
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
+        raws.delete(oldest);
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
           subscriber.needsReplace = true;
@@ -156,8 +168,12 @@ export const make = Effect.gen(function* () {
       const tail = tails.get(key);
       if (tail === undefined) return;
       tails.delete(key);
+      raws.delete(key);
       setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
     });
+
+  const current: CommandOutputHubShape["current"] = (target) =>
+    Effect.sync(() => raws.get(commandKey(target))?.slice(-MAX_FINAL_SOURCE_CHARS));
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
     Stream.unwrap(
@@ -311,7 +327,7 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  return CommandOutputHub.of({ append, finish, subscribe });
+  return CommandOutputHub.of({ append, current, finish, subscribe });
 });
 
 export const layer: Layer.Layer<

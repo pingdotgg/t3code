@@ -2178,11 +2178,18 @@ const make = Effect.gen(function* () {
         );
       },
     ),
-    getTurnItem: Effect.fn("ThreadManagementService.getTurnItem")(function (input) {
-      return ensureProjectionTranscript(input.threadId).pipe(
-        Effect.andThen(orchestrator.getTurnItem(input)),
-        Effect.map((item) => ({ item: item === null ? null : projectTurnItemForDetail(item) })),
-      );
+    getTurnItem: Effect.fn("ThreadManagementService.getTurnItem")(function* (input) {
+      yield* ensureProjectionTranscript(input.threadId);
+      const item = yield* orchestrator.getTurnItem(input);
+      if (item?.type !== "command_execution" || !isOrchestrationV2WorkActive(item.status)) {
+        return { item: item === null ? null : projectTurnItemForDetail(item) };
+      }
+      // A running command's row is stored when it starts, not as it prints.
+      const output = yield* sessions.liveCommandOutput({
+        threadId: item.threadId,
+        itemId: item.id,
+      });
+      return { item: projectTurnItemForDetail(output === undefined ? item : { ...item, output }) };
     }),
     getThreadRecords: Effect.fn("ThreadManagementService.getThreadRecords")(
       function (threadId, fields, filter) {

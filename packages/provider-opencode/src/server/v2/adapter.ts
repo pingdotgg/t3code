@@ -1161,6 +1161,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt?: DateTime.Utc;
         recoveredRunId?: RunId | null;
         published?: boolean;
+        /** The stored row has output, so clients that read output on demand know to ask. */
+        stored?: boolean;
       }
     >();
 
@@ -2123,7 +2125,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               nativeItemId: id,
             };
       // A stored row per poll would hold the whole retained tail; the hub keeps live output instead.
-      // The first row's output is streamed too, so the hub's tail starts where the row's does.
+      // What a row stores is streamed too, so the hub's tail starts where the row's does.
       const stream = (chunk: string) =>
         chunk.length === 0
           ? Effect.void
@@ -2139,7 +2141,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             });
       const unsent = shell.unsent ?? "";
       delete shell.unsent;
-      if (status === "running" && shell.published === true) return yield* stream(unsent);
+      if (
+        status === "running" &&
+        shell.published === true &&
+        (shell.stored === true || !shell.output.trim())
+      )
+        return yield* stream(unsent);
+      shell.stored = shell.output.trim().length > 0;
       if (shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined) {
         const updatedAt = yield* DateTime.now;
         yield* emit({
@@ -2168,7 +2176,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           },
         });
         shell.published = true;
-        if (status === "running") yield* stream(shell.output);
+        if (status === "running") yield* stream(unsent);
         return;
       }
       shell.turn.tools.set(shell.toolId, shell.tool);
@@ -2179,7 +2187,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
       shell.turn.tools.delete(shell.toolId);
       shell.published = true;
-      if (status === "running") yield* stream(shell.output);
+      if (status === "running") yield* stream(unsent);
     });
 
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {

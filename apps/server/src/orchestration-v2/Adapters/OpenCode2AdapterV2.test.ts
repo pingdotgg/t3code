@@ -1092,6 +1092,82 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
+  it.effect("stores a silent background shell's first output once, then streams", () =>
+    Effect.gen(function* () {
+      const shellID = "sh_quiet";
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        event("session.tool.input.started", { ...tool, name: "shell" }),
+        event("session.tool.called", {
+          ...tool,
+          name: "shell",
+          input: { command: "sleep 5; echo ready; sleep 600", background: true },
+          executed: false,
+        }),
+        event(
+          "session.tool.success",
+          {
+            ...tool,
+            content: [{ type: "text", text: "Launched" }],
+            metadata: { shellID },
+            executed: false,
+          },
+          undefined,
+          2,
+        ),
+        out("shell.output", "<any>"),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "", cursor: 0, size: 0, truncated: false },
+        }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        out("shell.output", { id: shellID, cursor: "0" }),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "ready\n", cursor: 6, size: 6, truncated: false },
+        }),
+        out("shell.output", { id: shellID, cursor: "6" }),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "tick\n", cursor: 11, size: 11, truncated: false },
+        }),
+      ]);
+      const terminal = yield* runtime.events.pipe(
+        Stream.filter((e) => e.type === "turn.terminal"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(withLineage(thread));
+      yield* Fiber.join(terminal);
+      const polled = yield* runtime.events.pipe(
+        Stream.filter(
+          (e) =>
+            e.type === "command_output.delta" ||
+            (e.type === "turn_item.updated" && e.turnItem.type === "command_execution"),
+        ),
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("2 seconds");
+      // A row without output is not marked as having any, so clients that read it on demand never ask.
+      assert.deepEqual(
+        (yield* Fiber.join(polled)).map((e) =>
+          e.type === "turn_item.updated" && e.turnItem.type === "command_execution"
+            ? { row: e.turnItem.output, status: e.turnItem.status }
+            : e.type === "command_output.delta"
+              ? { delta: e.chunk }
+              : null,
+        ),
+        [{ row: "ready\n", status: "running" }, { delta: "ready\n" }, { delta: "tick\n" }],
+      );
+    }),
+  );
+
   it.effect("stores a background shell's launch output once and streams it to live viewers", () =>
     Effect.gen(function* () {
       const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };

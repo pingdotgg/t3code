@@ -61,6 +61,7 @@ import { OrchestratorProjectionError } from "./Orchestrator.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
@@ -880,6 +881,37 @@ it.effect(
       expect(checkpointDetail.item).toMatchObject({ files: checkpointFiles });
       expect("filesOmitted" in (checkpointDetail.item ?? {})).toBe(false);
     }),
+);
+
+it.effect("serves a running command's live output on getTurnItem until it settles", () =>
+  Effect.gen(function* () {
+    const { services, eventSink } = yield* serveOrchestrationHttp(() => true);
+    const threadManagement = Context.get(services, ThreadManagementService.ThreadManagementService);
+    const hub = Context.get(services, CommandOutputHub.CommandOutputHub);
+    const command = items[0]!;
+    const write = (id: string, fields: object) =>
+      eventSink.write({
+        events: [
+          {
+            id: EventId.make(id),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...command, ...fields },
+          },
+        ],
+      });
+    const read = threadManagement
+      .getTurnItem({ threadId: thread.id, itemId: command.id })
+      .pipe(Effect.map(({ item }) => (item?.type === "command_execution" ? item.output : null)));
+    yield* write("live-running", { status: "running", completedAt: null, output: "ready\n" });
+    expect(yield* read).toBe("ready\n");
+    yield* hub.append({ threadId: thread.id, itemId: command.id, chunk: "ready\n" });
+    yield* hub.append({ threadId: thread.id, itemId: command.id, chunk: "tick\n" });
+    expect(yield* read).toBe("ready\ntick\n");
+    yield* write("live-settled", { status: "completed", output: "final\n" });
+    expect(yield* read).toBe("final\n");
+  }),
 );
 
 const decodeRun = Schema.decodeEffect(OrchestrationV2Run);

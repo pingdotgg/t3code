@@ -288,6 +288,8 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /** What a running command has printed so far; its row stores output only at lifecycle changes. */
+  readonly liveCommandOutput: CommandOutputHub.CommandOutputHubShape["current"];
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -3730,6 +3732,7 @@ export const layerWithOptions = (
               return exposedRuntime;
             }),
           ),
+        liveCommandOutput: commandOutput.current,
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
