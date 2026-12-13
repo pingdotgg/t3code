@@ -103,7 +103,9 @@ private final class ReadingWindow: NSObject {
             if view.textLayoutManager == nil {
                 let layout = view.layoutManager
                 let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-                frame = layout.boundingRect(forGlyphRange: glyphs, in: view.textContainer).intersection(extent)
+                let inset = view.textContainerInset
+                frame = layout.boundingRect(forGlyphRange: glyphs, in: view.textContainer)
+                    .offsetBy(dx: inset.left, dy: inset.top).intersection(extent)
             }
             let attributes = storage.attributes(at: range.location, effectiveRange: nil)
             if attributes[.chatAccessory] as? Bool == true {
@@ -140,17 +142,18 @@ private final class ReadingWindow: NSObject {
     private func enumerateLines(in view: UITextView, rect: CGRect, visit: @escaping (CGRect, NSRange) -> Void) {
         // The transcript supplies its own glyph layout. Asking a tool sheet for
         // that layout would permanently switch it out of TextKit 2.
+        let inset = view.textContainerInset
+        let region = rect.offsetBy(dx: -inset.left, dy: -inset.top)
         guard let layout = view.textLayoutManager, let content = layout.textContentManager else {
             let layout = view.layoutManager
-            let glyphs = layout.glyphRange(forBoundingRect: rect, in: view.textContainer)
+            let glyphs = layout.glyphRange(forBoundingRect: region, in: view.textContainer)
             layout.enumerateLineFragments(forGlyphRange: glyphs) { frame, _, _, line, _ in
-                visit(frame, layout.characterRange(forGlyphRange: line, actualGlyphRange: nil))
+                visit(frame.offsetBy(dx: inset.left, dy: inset.top),
+                      layout.characterRange(forGlyphRange: line, actualGlyphRange: nil))
             }
             return
         }
 
-        let inset = view.textContainerInset
-        let region = rect.offsetBy(dx: -inset.left, dy: -inset.top)
         let viewport = layout.textViewportLayoutController
         let first: any NSTextLocation
         if viewport.viewportBounds.intersects(region), let start = viewport.viewportRange?.location {

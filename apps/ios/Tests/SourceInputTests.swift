@@ -113,8 +113,7 @@ final class SourceInputTests: XCTestCase {
         editor.revealSelectionOnLayout()
         editor.frame.size = CGSize(width: 678, height: 134)
         editor.layoutIfNeeded()
-        let layout = try XCTUnwrap(editor.textLayoutManager)
-        layout.ensureLayout(for: try XCTUnwrap(layout.textContentManager).documentRange)
+        editor.layoutManager.ensureLayout(for: editor.textContainer)
         editor.contentOffset.y = caret().maxY - editor.bounds.height - 24
         editor.layoutIfNeeded()
         XCTAssertTrue(editor.bounds.contains(caret()))
