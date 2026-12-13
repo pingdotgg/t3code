@@ -213,6 +213,7 @@ export const CodexDriver: ProviderDriver<
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    let loginChanged = Deferred.makeUnsafe<void>();
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
       instanceId,
@@ -274,6 +275,7 @@ export const CodexDriver: ProviderDriver<
         environment,
         enabled,
         config: homeConfig,
+        viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
       },
       {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
@@ -491,7 +493,6 @@ export const CodexDriver: ProviderDriver<
         return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
       }),
     );
-    let loginChanged = Deferred.makeUnsafe<void>();
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
         // A running app-server can keep using the previous login after auth.json changes.
@@ -524,10 +525,7 @@ export const CodexDriver: ProviderDriver<
       snapshotForCwd,
       consumeResetCredit,
       auth,
-      orchestrationAdapter: {
-        ...orchestrationAdapter,
-        viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
-      },
+      orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,
     } satisfies ProviderInstance;
