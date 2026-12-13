@@ -709,6 +709,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("mic input audio device order priority preferred")],
   },
   {
+    id: "voice-prewarm-microphone",
+    title: msg("Warm up microphone on hover"),
+    to: "/settings/voice",
+    searchTerms: [msg("dictation delay first word pre-roll")],
+  },
+  {
     id: "dictation-shortcut-mode",
     title: msg("Dictation shortcut"),
     to: "/settings/voice",

@@ -2,13 +2,14 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { mSource, msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useRef, type PointerEvent, type MouseEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VoiceInputPill } from "./VoiceInputPill";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
   SILENT_LEVEL_HISTORY,
@@ -94,6 +95,7 @@ type SpeechControlsProps = {
   onStop(): void;
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
   onPrewarm?: (() => void) | undefined;
+  microphoneHover?: { enter(): void; leave(): void; press(): boolean } | undefined;
 };
 
 /**
@@ -104,6 +106,11 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
+  const pressed = useRef(false);
+  const hover = props.microphoneHover;
+  const detach = useStableCallback((button: HTMLButtonElement | null) => {
+    if (button) return hover?.leave;
+  });
   if (phase === "error" && !props.floatingStatus) return null;
   const download = props.rawAudio ? null : (props.download ?? null);
   const recording = phase === "recording";
@@ -128,7 +135,11 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             m,
           ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
-  const onClick = () => {
+  const onClick = (event: MouseEvent) => {
+    if (pressed.current && event.detail > 0) {
+      pressed.current = false;
+      return;
+    }
     if (recording) props.onStop();
     else if (idle && !props.disabled) props.onStart();
   };
@@ -137,6 +148,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
     <SharedTooltipTrigger
       render={
         <Button
+          ref={hover ? detach : undefined}
           type="button"
           size={props.size === "compact" ? "icon-xs" : "icon-sm"}
           variant="ghost"
@@ -144,8 +156,17 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording ? true : undefined}
           disabled={idle && props.disabled}
-          onPointerDown={keepFocus}
-          onPointerEnter={idle ? props.onPrewarm : undefined}
+          onPointerDown={(event) => {
+            keepFocus(event);
+            pressed.current =
+              event.pointerType === "mouse" && event.button === 0 && hover?.press() === true;
+          }}
+          onPointerEnter={(event) => {
+            if (idle) props.onPrewarm?.();
+            if (event.pointerType === "mouse" && event.buttons === 0) hover?.enter();
+          }}
+          onPointerLeave={hover?.leave}
+          onPointerCancel={hover?.leave}
           onFocus={idle ? props.onPrewarm : undefined}
           onClick={onClick}
           className="shrink-0"

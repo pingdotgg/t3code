@@ -50,6 +50,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 ## Microphones and testing
 
+- If dictation clips your first word, turn on **Settings → Voice → Advanced → Microphone → Warm up microphone on hover** on web or desktop. It’s off by default. After you grant microphone access, hovering over a dictation button activates the microphone. Pressing includes up to 300 ms of preceding audio in the recording sent to your chosen destination. Moving away without pressing discards the audio locally and releases the microphone. Hovering alone never sends audio. **Raw audio** recordings always start on press.
 - **Microphone priority**: Rank built-in, wired, Bluetooth, and CarPlay (iOS) devices—T3 Code uses the first connected device in the list. On web and desktop the list is in **Settings → Voice → Advanced → Microphone**; on mobile it is in **Settings → Voice**.
 - **Test**: Use **Test microphone** (local 10-second loopback, no transcription) to verify input, and **Test model** to preview raw transcription without cleanup.
 - Browser recording requires **HTTPS** or `localhost`—for plain-HTTP remote servers, use the desktop app.

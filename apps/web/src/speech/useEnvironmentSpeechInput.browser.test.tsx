@@ -1,6 +1,6 @@
 import { useLayoutEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -17,6 +17,7 @@ import {
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { ComposerSpeechControls } from "../components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
@@ -49,6 +50,8 @@ const mocks = vi.hoisted(() => ({
   selectionFails: false,
   platforms: [] as string[],
   microphoneRequests: [] as string[],
+  warmed: vi.fn(),
+  discarded: vi.fn(),
   transcribeCalls: [] as string[],
   cleanupCalls: [] as string[],
   cleanupDraft: vi.fn(),
@@ -194,6 +197,10 @@ function mockPlatform(
   mocks.platforms.push(environmentId);
   mocks.onLevel = input.onLevel;
   return {
+    prewarmMicrophone: (start: () => Promise<void>) => {
+      mocks.warmed();
+      return { cancel: mocks.discarded, press: start };
+    },
     recorder: {
       uri: `blob:${environmentId}`,
       prepareToRecordAsync: async () => {
@@ -250,6 +257,8 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.selectionFails = false;
   mocks.platforms = [];
   mocks.microphoneRequests = [];
+  mocks.warmed.mockClear();
+  mocks.discarded.mockClear();
   mocks.transcribeCalls = [];
   mocks.cleanupCalls = [];
   mocks.cleanupDraft.mockClear();
@@ -274,6 +283,7 @@ function Probe(props: {
   readonly projectName?: string;
   readonly cleanup?: boolean;
   readonly showWizard?: boolean;
+  readonly showButton?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
@@ -305,6 +315,18 @@ function Probe(props: {
     mocks.voice = value;
     mocks.renders++;
   });
+  if (props.showButton)
+    return (
+      <ComposerSpeechControls
+        state={value.state}
+        rawAudio={value.rawAudio}
+        microphoneHover={value.microphoneHover}
+        onStart={value.start}
+        onStop={value.stop}
+        onCancel={value.cancel}
+        onSkipPostProcessing={value.skipPostProcessing}
+      />
+    );
   return props.showWizard ? (
     <VoiceInputSetup
       {...value.setup}
@@ -318,6 +340,44 @@ function Probe(props: {
     />
   ) : null;
 }
+
+it("only warms on opt-in mouse hover, discards on exit, and records across mouse-up", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe showButton />);
+  const mic = screen.getByRole("button", { name: "Start voice input" });
+  await userEvent.hover(mic);
+  expect(mocks.warmed).not.toHaveBeenCalled();
+  await commands.resetPointer();
+  mocks.settings = { voicePrewarmMicrophone: true };
+  await screen.rerender(<Probe showButton />);
+  await expect.poll(() => mocks.voice.microphoneHover).toBeDefined();
+  mic.element().focus();
+  expect(mocks.warmed).not.toHaveBeenCalled();
+  await userEvent.hover(mic);
+  expect(mocks.warmed).toHaveBeenCalledOnce();
+  expect(mocks.recordingOptions).toEqual([]);
+  await commands.resetPointer();
+  expect(mocks.discarded).toHaveBeenCalledOnce();
+  await userEvent.hover(mic);
+  await commands.pointerDown();
+  try {
+    await expect.element(screen.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+  } finally {
+    await commands.pointerUp();
+  }
+  expect(mocks.voice.state.phase).toBe("recording");
+  expect(mocks.discarded).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: "Stop voice input" }));
+  expect(mocks.transcribeCalls).toEqual(["env-a"]);
+  await commands.resetPointer();
+  await userEvent.hover(mic);
+  await screen.rerender(<Probe showButton ownerKey="another-draft" />);
+  expect(mocks.discarded).toHaveBeenCalledTimes(2);
+  await commands.resetPointer();
+  await userEvent.hover(mic);
+  await screen.unmount();
+  expect(mocks.discarded).toHaveBeenCalledTimes(3);
+});
 
 function expectNoAudioSent() {
   expect(mocks.platforms).toEqual([]);
@@ -685,10 +745,20 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
 
 it("keeps a raw recording when the transcription connection changes", async () => {
   setup({ destination: "env-a" });
+  mocks.settings = { voicePrewarmMicrophone: true };
   const key = "t3code:voice-raw-audio:v1";
   localStorage.setItem(key, "true");
   try {
-    await using screen = await render(<Probe acceptsAudio />);
+    await using screen = await render(<Probe showButton />);
+    await vi.waitFor(() => expect(mocks.voice.microphoneHover).toBeDefined());
+    const mic = screen.getByRole("button", { name: "Start voice input" });
+    mic.element().focus();
+    await userEvent.hover(mic);
+    expect(mocks.warmed).toHaveBeenCalledOnce();
+    await screen.rerender(<Probe showButton acceptsAudio />);
+    expect(mocks.voice.microphoneHover).toBeUndefined();
+    expect(mocks.discarded).toHaveBeenCalledOnce();
+    await commands.resetPointer();
     await act(() => mocks.voice.start());
     expect(mocks.voice.state.phase).toBe("recording");
     mocks.connected.delete("env-a");

@@ -38,6 +38,7 @@ import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
+import type { MicrophoneWarmup } from "./browserPcmCapture";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
@@ -281,6 +282,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     press.settle();
   };
   const latestSetupRef = useRef(setup);
+  const hoverRef = useRef<MicrophoneWarmup | null>(null);
+  const cancelHover = useStableCallback(() => {
+    hoverRef.current?.cancel();
+    hoverRef.current = null;
+  });
   const latest = {
     input,
     clientSettings,
@@ -293,6 +299,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const latestRef = useRef(latest);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
+    if (
+      latestRef.current.input.ownerKey !== input.ownerKey ||
+      latestRef.current.destinationSession !== destinationSession
+    )
+      cancelHover();
     // Let a download or an already open setup dialog finish loading in the background.
     if (rawAudio && !latestRef.current.rawAudio && !setup.downloading && !setup.open)
       startRequestRef.current += 1;
@@ -708,6 +719,30 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           (cloudProvider !== undefined ||
             (status?.prepared === prepared && status.value?.supported !== false)));
   const { inline: inlineSetup, ...setupState } = setup;
+  const canWarmMicrophone =
+    clientSettings.voicePrewarmMicrophone &&
+    !rawAudio &&
+    destinationSession &&
+    input.presented !== false &&
+    !input.disabled &&
+    !busyElsewhere &&
+    state.phase === "idle" &&
+    !setup.downloading &&
+    (onDevice ||
+      cloudProvider ||
+      (currentStatus?.supported && currentStatus.state !== "missing-model"));
+  const enterHover = useStableCallback(() => {
+    if (!canWarmMicrophone || !document.hasFocus() || document.hidden) return;
+    cancelHover();
+    hoverRef.current = destinationSession.prewarmMicrophone(start);
+  });
+  const pressHover = useStableCallback(() => {
+    const hover = hoverRef.current;
+    if (!hover) return false;
+    hoverRef.current = null;
+    void hover.press();
+    return true;
+  });
   return {
     available:
       (rawAudio || destinationReady) &&
@@ -759,6 +794,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     freezesEditor: voiceInputBlocksSubmission(state),
     start,
     rawAudio,
+    microphoneHover: canWarmMicrophone
+      ? { enter: enterHover, leave: cancelHover, press: pressHover }
+      : undefined,
     prewarm: useStableCallback(() => {
       if (rawAudio || !grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle")
         return;
