@@ -78,6 +78,9 @@ function limitCell(member: LimitPoolMember, row: ReturnType<typeof access>, now:
   const scoped = account.driver === "claudeAgent" && isScoped(window);
   const blockers = row.empty.filter((empty) => {
     if (scoped) return true;
+    if (account.driver === "opencode" && window.id === "go_rolling") {
+      return empty.id === "go_weekly" || empty.id === "go_monthly";
+    }
     if (window.kind !== "session" || empty.kind !== "weekly") return false;
     if (account.driver === "antigravity") {
       return antigravityWindowGroup(empty).key === antigravityWindowGroup(window).key;
@@ -178,16 +181,12 @@ function ledgerRow(
     const member = w.columns[index];
     return member?.window ? limitCell(member, availability, now) : null;
   });
-  const remaining = cells.flatMap((cell) =>
-    cell && isGeneral(account, cell.window) ? [cell.remaining] : [],
-  );
   return {
     account,
     cells,
     ...availability,
     ready: availability.readyAt === 0,
     low: cells.some((cell) => cell && !cell.stale && cell.remaining <= 10),
-    headroom: Math.min(...remaining, 100),
   };
 }
 
@@ -286,7 +285,7 @@ function ledgerColumn(window: LimitPoolWindow, index: number, rows: readonly Led
 
 export type LedgerColumn = ReturnType<typeof ledgerColumn>;
 
-export function usageLimitLedger(pool: LimitPool, now: number) {
+export function usageLimitRows(pool: LimitPool, now: number) {
   const windows = displayLimitWindows(pool);
   // Compare like plans only. A monthly-only plan need not have a session or weekly limit.
   const byPlan = new Map<string | undefined, Set<string>>();
@@ -300,10 +299,15 @@ export function usageLimitLedger(pool: LimitPool, now: number) {
   const rows = pool.accounts.map((account, index) =>
     ledgerRow(account, index, windows, byPlan.get(account.plan), now),
   );
+  rows.sort((a, b) => a.readyAt - b.readyAt);
+  return { rows, windows };
+}
+
+export function usageLimitLedger(pool: LimitPool, now: number) {
+  const { rows, windows } = usageLimitRows(pool, now);
   const columns = windows.map((window, index) => ledgerColumn(window, index, rows));
   const next = columns
     .filter((column) => column.steps.length)
     .sort((a, b) => a.steps[0]!.at - b.steps[0]!.at)[0];
-  rows.sort((a, b) => a.readyAt - b.readyAt);
   return { rows, columns, next, ready: rows.filter((row) => row.ready).length };
 }

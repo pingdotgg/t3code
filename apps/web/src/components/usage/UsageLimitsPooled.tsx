@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ServerProvider, UsageProviderKind } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -14,7 +13,7 @@ import {
   formatResetsIn,
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useMessages } from "gt-react";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon } from "lucide-react";
+import { AlertTriangleIcon, ExternalLinkIcon } from "lucide-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { environmentPresentations } from "../../state/presentation";
 import { ensureLocalApi } from "../../localApi";
@@ -22,9 +21,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PROVIDER_PRESENTATION } from "./usageProviders";
-import { type LimitDisplay, UsageLimitLedger } from "./UsageLimitLedger";
+import { UsageLimitLedger } from "./UsageLimitLedger";
 
 type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 
@@ -53,112 +50,27 @@ function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
-/** A provider that already has limit bars keeps its external usage note behind an info button. */
-function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
-  return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
-        render={<Button size="icon-micro" variant="ghost-muted" aria-label={link.label} />}
-      >
-        <InfoIcon className="size-3.5" />
-      </PopoverTrigger>
-      <PopoverPopup
-        side="bottom"
-        align="start"
-        width="md"
-        padding="compact"
-        aria-label={link.label}
-      >
-        <div className="flex flex-col items-start gap-1.5 text-xs">
-          <p className="text-foreground">
-            <ExternalUsageMessage link={link} />
-          </p>
-          <p className="break-words text-muted-foreground">{link.accounts.join(", ")}</p>
-          <span className="-ms-2">
-            <ManageUsageButton link={link} />
-          </span>
-        </div>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-export function UsageLimitsSection({
-  selectedEnvironmentIds,
-  hiddenProviders,
-  display,
-  now: refreshedAt,
-}: {
-  readonly display: LimitDisplay;
-  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly now: number;
-}) {
+export function UsageLimitsSection({ now: refreshedAt }: { readonly now: number }) {
   const now = Math.max(refreshedAt, Date.parse(`${useNowMinute()}:00Z`));
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const hiddenDrivers = new Set<ServerProvider["driver"]>(
-    [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
-  );
-  const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
-  const selected = new Map(
-    [...presentations].flatMap(([id, presentation]) => {
-      if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
-      const config = presentation.serverConfig;
-      if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
-      return [
-        [
-          id,
-          {
-            ...presentation,
-            serverConfig: {
-              ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
-              usageLimitSources: config.usageLimitSources?.flatMap((source) => {
-                const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
-                  ? []
-                  : [{ ...source, accounts }];
-              }),
-            },
-          },
-        ] as const,
-      ];
-    }),
-  );
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
 
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const quotaSources = collectHttpQuotaSources(selected);
-  const notices = collectLimitNotices(selected, m, display.emails);
-  const externalLinks = collectExternalUsageLinks(selected, m);
-  const unplacedLinks = externalLinks.filter(
-    (link) => !pools.some((pool) => pool.driver === link.driver),
-  );
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const quotaSources = collectHttpQuotaSources(presentations);
+  const notices = collectLimitNotices(presentations, m);
+  const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex min-w-0 flex-col gap-6">
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <T>No provider on the selected environments reports subscription limits.</T>
-        </p>
+        <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
       ) : null}
       {pools.map((pool) => (
-        <UsageLimitLedger
-          key={pool.driver}
-          pool={pool}
-          now={now}
-          display={display}
-          links={externalLinks
-            .filter((link) => link.driver === pool.driver)
-            .map((link) => (
-              <ExternalUsageInfo key={link.url} link={link} />
-            ))}
-        />
+        <UsageLimitLedger key={pool.driver} pool={pool} now={now} />
       ))}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-2">
@@ -188,7 +100,7 @@ export function UsageLimitsSection({
           ))}
         </section>
       ))}
-      {unplacedLinks.map((link) => (
+      {externalLinks.map((link) => (
         <section
           key={`${link.driver}:${link.url}`}
           className="flex flex-wrap items-center justify-between gap-3"

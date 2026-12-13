@@ -12,6 +12,7 @@ import {
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitAccount,
   type LimitPool,
+  type LimitPoolWindow,
   type LimitPresentations,
   type LimitReading,
   providersWithLimits,
@@ -24,6 +25,7 @@ import {
 
 import {
   usageLimitLedger,
+  usageLimitRows,
   type LedgerCell,
   type LedgerColumn,
   type LedgerRow,
@@ -132,12 +134,17 @@ export function collectLimitNotices(
           resolve(msg`${{ source: label(environmentLabel, source.label) }}: No accounts reported.`),
         );
       }
-      for (const account of source.accounts) {
-        const name = failedAccounts.get(account);
-        if (name === undefined) continue;
-        const notice = limitsNotice(account.usageLimits, resolve);
-        const display = !revealEmails && name.includes("@") ? maskedEmail(name) : name;
-        notices.add(`${label(environmentLabel, source.label)} · ${display}: ${notice}`);
+      if (!failedAccounts.size) continue;
+      const failures = source.accounts.flatMap((account) => {
+        const displayName = failedAccounts.get(account);
+        if (displayName === undefined) return [];
+        const key = `${account.driver}:${account.id}:${account.workspaceId ?? ""}`;
+        return [{ key, displayName, email: account.email, limits: account.usageLimits }];
+      });
+      const names = ledgerAccountNames(failures, revealEmails, resolve);
+      for (const { key, limits } of failures) {
+        const notice = limitsNotice(limits, resolve);
+        notices.add(`${label(environmentLabel, source.label)} · ${names.get(key)}: ${notice}`);
       }
     }
   }
@@ -258,12 +265,14 @@ function maskedEmail(email: string) {
     : "••••••";
 }
 
+type AccountIdentity = Pick<LimitAccount, "key" | "displayName" | "email">;
+
 function ledgerAccountNames(
-  accounts: readonly LimitAccount[],
+  accounts: readonly AccountIdentity[],
   reveal: boolean,
   resolve: M = mFallback,
 ) {
-  const displayName = (account: LimitAccount) => {
+  const displayName = (account: AccountIdentity) => {
     const name = account.displayName?.trim();
     if (reveal && account.email) return account.email;
     if (name && !name.includes("@")) return name;
@@ -272,7 +281,7 @@ function ledgerAccountNames(
     return reveal ? email : maskedEmail(email);
   };
   // Equal masks need stable labels even when refreshes reorder the accounts by reset time.
-  const groups = new Map<string, LimitAccount[]>();
+  const groups = new Map<string, AccountIdentity[]>();
   for (const account of accounts) {
     const label = displayName(account);
     const group = groups.get(label);
@@ -291,7 +300,7 @@ function ledgerAccountNames(
   return names;
 }
 
-export function ledgerWindowLabel(
+function ledgerWindowLabel(
   window: Pick<ServerProviderUsageWindow, "id" | "label" | "kind" | "windowDurationMins">,
   resolve: M = mFallback,
 ) {
@@ -307,6 +316,28 @@ export function ledgerWindowLabel(
   return window.id.startsWith("seven_day_") ? window.label.replace(/^Weekly · /, "") : window.label;
 }
 
+function ledgerWindowCopy(window: LimitPoolWindow, pool: LimitPool, resolve: M) {
+  const details =
+    pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, resolve) : null;
+  return {
+    label: details?.label ?? ledgerWindowLabel(window.members[0]!.reported, resolve),
+    description: details?.description,
+  };
+}
+
+export function ledgerTable(pool: LimitPool, now: number, resolve: M = mFallback) {
+  const { rows, windows } = usageLimitRows(pool, now);
+  return {
+    rows,
+    fields: windows.map((window, index) => ({
+      window,
+      index,
+      ...ledgerWindowCopy(window, pool, resolve),
+    })),
+    names: ledgerAccountNames(pool.accounts, false, resolve),
+  };
+}
+
 export function ledgerDisplay(
   pool: LimitPool,
   now: number,
@@ -314,16 +345,10 @@ export function ledgerDisplay(
   resolve: M = mFallback,
 ) {
   const { columns, rows, next, ready } = usageLimitLedger(pool, now);
-  const fields = columns.map((column) => {
-    const { window } = column;
-    const details =
-      pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, resolve) : null;
-    return {
-      ...column,
-      label: details?.label ?? ledgerWindowLabel(window.members[0]!.reported, resolve),
-      description: details?.description,
-    };
-  });
+  const fields = columns.map((column) => ({
+    ...column,
+    ...ledgerWindowCopy(column.window, pool, resolve),
+  }));
   const names = ledgerAccountNames(pool.accounts, reveal, resolve);
   const scheduled = fields.filter((field) => field.steps.length > 0);
   return {
@@ -442,18 +467,18 @@ export function ledgerMachineValues(
     .join(" · ");
 }
 
-export function ledgerCellTiming(
+export function ledgerCellTimes(
   cell: LedgerCell,
   time: (at: number | null) => string,
   resolve: M = mFallback,
 ) {
-  if (cell.stale) return resolve(msg("Last reported"));
-  if (!cell.locked) return time(cell.at);
+  if (cell.stale) return [resolve(msg("Last reported"))] as const;
+  if (!cell.locked) return [time(cell.at)] as const;
   const unlock = Number.isFinite(cell.unlock)
     ? resolve(msg`Unlocks ${{ time: time(cell.unlock) }}`)
     : resolve(msg("Unlock time unknown"));
   const refill = cell.at === null ? time(null) : resolve(msg`Refills ${{ time: time(cell.at) }}`);
-  return `${unlock} · ${refill}`;
+  return [unlock, refill] as const;
 }
 
 export function ledgerLines(
@@ -502,7 +527,7 @@ export function ledgerLines(
       cell,
       flag,
       balance: ledgerBalance(cell, used, resolve),
-      stamp: ledgerCellTiming(cell, time, resolve),
+      stamp: ledgerCellTimes(cell, time, resolve).join(" · "),
       fill: usageLimitDisplayPercent(cell.remaining, used),
       tick: cell.timeLeft === null ? null : usageLimitDisplayPercent(cell.timeLeft, used),
     };
