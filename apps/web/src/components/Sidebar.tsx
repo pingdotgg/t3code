@@ -117,6 +117,7 @@ import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
   buildProjectGroups,
+  deriveProjectSortKeys,
   memberIconFallbacks,
   pickableProjectGroups,
   selectProjectGroupingSettings,
@@ -452,6 +453,8 @@ interface SidebarThreadPartitionInput {
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
+  /** Set to list active and working threads by project; see `deriveProjectSortKeys`. */
+  readonly projectSortKeys: ReadonlyMap<string, string> | null;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -507,6 +510,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  // Set when the inbox lists threads by project: each project's sort key.
+  readonly projectSortKeys: ReadonlyMap<string, string> | null;
 }) {
   const {
     projectScopeKey,
@@ -523,6 +528,7 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    projectSortKeys,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -578,6 +584,8 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
+    // Folders already list threads by project.
+    projectSortKeys: folderGroups === null ? projectSortKeys : null,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -733,6 +741,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    projectSortKeys,
   } = input;
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
@@ -752,6 +761,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     },
     workingShelfEnabled,
     sortActiveBySend,
+    projectSortKey:
+      projectSortKeys === null
+        ? undefined
+        : (thread) => projectSortKeys.get(`${thread.environmentId}:${thread.projectId}`),
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     overrideThread:
@@ -1118,6 +1131,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const sortThreadsByProject = useClientSettings(
+    (settings) => settings.sidebarSortThreadsByProject,
+  );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
@@ -1470,6 +1486,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    projectSortKeys: sortThreadsByProject
+      ? deriveProjectSortKeys(
+          projectGroups.map((group) => ({ key: group.projectKey, projects: group.memberProjects })),
+        )
+      : null,
   });
 
   const setThreadGroups = useSetThreadGroups();

@@ -41,6 +41,7 @@ import {
   steadyNavigationThreadShellsAtom,
   useThreadListOnScreen,
 } from "../../state/threads";
+import { useProjectSortKeys } from "./use-project-sort-keys";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
@@ -379,6 +380,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const projectSortKeys = useProjectSortKeys();
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
@@ -407,6 +409,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    projectSortKeys,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,

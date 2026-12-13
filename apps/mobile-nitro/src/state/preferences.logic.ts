@@ -285,6 +285,7 @@ const Preferences = Schema.Struct({
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
   workingShelfEnabled: Schema.Boolean,
+  sortThreadsByProject: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
   /** Set once the Labs page's unstable-features warning is accepted. */
   labsWarningAccepted: Schema.Boolean,
@@ -350,6 +351,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestSavedViews: [],
   issueSavedViews: [],
   workingShelfEnabled: true,
+  sortThreadsByProject: false,
   boringSidebarEnabled: false,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
@@ -485,6 +487,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
+    ),
+    sortThreadsByProject: fieldOr(
+      Schema.Boolean,
+      record.sortThreadsByProject,
+      DEFAULT_PREFERENCES.sortThreadsByProject,
     ),
     boringSidebarEnabled: fieldOr(
       Schema.Boolean,

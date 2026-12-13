@@ -191,6 +191,11 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly workingShelfEnabled?: boolean | undefined;
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
+  /**
+   * Set to list active and working threads by project: each project's threads next to each other,
+   * the project of the first thread first. Threads with no key keep their own place.
+   */
+  readonly projectSortKey?: ((thread: T) => string | undefined) | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
@@ -271,15 +276,19 @@ export function partitionThreadList<T extends PartitionableThread>(
 
   placePinnedGroups(pinned, active);
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
+  const byProject = (threads: readonly T[]) =>
+    input.projectSortKey ? sortThreadsByProject(threads, input.projectSortKey) : threads;
   const activeThreads = adjacentGroupMembers(
-    input.sortActiveBySend
-      ? sortWorkingThreadsBySend(active)
-      : workingShelfEnabled
-        ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-        : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
+    byProject(
+      input.sortActiveBySend
+        ? sortWorkingThreadsBySend(active)
+        : workingShelfEnabled
+          ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
+          : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
+    ),
     true,
   );
-  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
+  const workingThreads = adjacentGroupMembers(byProject(sortWorkingThreadsBySend(working)), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
@@ -304,6 +313,25 @@ export function partitionThreadList<T extends PartitionableThread>(
     ],
     nextSnoozeWakeAt,
   };
+}
+
+/**
+ * Lists each project's threads next to each other, keeping their order within the project. A
+ * project sits where its first thread sat, so the project with the latest activity leads. A thread
+ * with no key keeps its own place.
+ */
+export function sortThreadsByProject<T>(
+  threads: readonly T[],
+  projectKeyOf: (thread: T) => string | undefined,
+): readonly T[] {
+  const runs = new Map<string | T, T[]>();
+  for (const thread of threads) {
+    const key = projectKeyOf(thread) ?? thread;
+    const run = runs.get(key);
+    if (run === undefined) runs.set(key, [thread]);
+    else run.push(thread);
+  }
+  return runs.size === threads.length ? threads : [...runs.values()].flat();
 }
 
 function pushToSection<T>(

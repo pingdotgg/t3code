@@ -5,8 +5,11 @@ import {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
+import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
+import { deriveProjectSortKeys } from "@t3tools/client-runtime/state/project-grouping";
 import {
   getThreadListV2OrderedSection,
+  sortThreadsByProject,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
@@ -42,6 +45,7 @@ import {
 } from "../../state/threadList.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
 import {
+  environmentProjects,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingEnvironmentIdsAtom,
   useLiveThreadRows,
@@ -212,6 +216,21 @@ export function ThreadArrangementSheet() {
   const dropBusy = useAtomValue(threadDropBusyAtom);
   const workingShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.workingShelfEnabled);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const sortByProject = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.sortThreadsByProject && !prefs.boringSidebarEnabled,
+  );
+  const projectGroupingMode = useAtomValue(preferencesAtom, (prefs) => prefs.projectGroupingMode);
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const projectSortKeys = useMemo(
+    () =>
+      sortByProject
+        ? deriveProjectSortKeys(
+            buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode }),
+          )
+        : null,
+    [sortByProject, projects, projectGroupingMode],
+  );
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
@@ -230,21 +249,36 @@ export function ThreadArrangementSheet() {
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
+    const activeOrder = boringSidebarEnabled
+      ? sortWorkingThreadsBySend(active)
+      : workingShelfEnabled
+        ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
+        : active;
     return {
       pinned,
-      active: boringSidebarEnabled
-        ? sortWorkingThreadsBySend(active)
-        : workingShelfEnabled
-          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
-          : active,
+      active: projectSortKeys
+        ? [
+            ...sortThreadsByProject(activeOrder, (thread) =>
+              projectSortKeys.get(`${thread.environmentId}:${thread.projectId}`),
+            ),
+          ]
+        : activeOrder,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, configs, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  }, [
+    threads,
+    configs,
+    now,
+    pendingOrder,
+    workingShelfEnabled,
+    boringSidebarEnabled,
+    projectSortKeys,
+  ]);
 
   const visibleSettled = sections.settled.slice(0, settledVisibleCount);
   const settledCount = sections.settled.length;
-  const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
+  const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled || projectSortKeys !== null;
 
   const planners = useMemo(() => {
     const planner = (section: "pinned" | "active") => {

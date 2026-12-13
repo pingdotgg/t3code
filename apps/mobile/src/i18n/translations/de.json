@@ -2775,6 +2775,8 @@
   "8350874538c8d96b": "Wird von Einstellungen → Projekte verwendet.",
   "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Bereich „In Arbeit“",
+  "3aa5ea9d31989ce6": "Beim Sortieren nach Projekt stehen die Threads jedes Projekts beieinander, das Projekt mit der neuesten Aktivität zuerst. Checkouts eines Repositorys werden auf jedem Rechner und in jeder Sandbox zusammen sortiert.",
+  "614e19ae62a99b8b": "Threads nach Projekt sortieren",
   "bd96d1be6b0a3e4e": "Neue Threads",
   "9b342b6e545956b2": "Letztes Projekt verwenden",
   "79f104850584367f": "Neue Threads im zuletzt auf diesem Gerät verwendeten Projekt starten.",
@@ -13159,6 +13161,7 @@
   "c8c52fccfab3ed12": "Inaktive Tage",
   "bd1801b4c1402c9f": "Standards für automatisches Erledigen unterscheiden sich",
   "a39859173ceced06": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken in der Liste wieder nach oben, sobald sie dich brauchen. Solange das aktiv ist, werden aktive Threads nach Zeit sortiert und können nicht verschoben werden.",
+  "9950b7eba2e485bd": "Beim Sortieren nach Projekt stehen die Threads jedes Projekts beieinander, das Projekt mit der neuesten Aktivität zuerst. Checkouts eines Repositorys werden auf jedem Rechner und in jeder Sandbox zusammen sortiert.",
   "2099529d01580172": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "dd96626316161779": [["model"], " herunterladen?"],
   "99efdf5c165f63db": [

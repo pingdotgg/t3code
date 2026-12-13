@@ -53,7 +53,10 @@ import {
   toProjectFolderGroups,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  deriveProjectSortKeys,
+  pickableProjectGroups,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
@@ -774,7 +777,13 @@ function ChatsContent() {
   const layoutTime = threadListV2LayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
-  const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
+  const sortThreadsByProject = preferences.sortThreadsByProject && !boringSidebarEnabled;
+  const projectSortKeys = useMemo(
+    () => (sortThreadsByProject ? deriveProjectSortKeys(projectScopes) : null),
+    [sortThreadsByProject, projectScopes],
+  );
+  // Moves plan against the stored order, which a sort by project no longer shows.
+  const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled || sortThreadsByProject;
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
   const { projectFolders, folderScopeByKey } = useMemo(() => {
     if (!boringSidebarEnabled) {
@@ -874,6 +883,7 @@ function ChatsContent() {
         workingShelfEnabled,
         workingShelfExpanded,
         projectFolders,
+        projectSortKeys,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded,
@@ -897,6 +907,7 @@ function ChatsContent() {
       workingShelfEnabled,
       workingShelfExpanded,
       projectFolders,
+      projectSortKeys,
       inbox,
       snoozedShelfExpanded,
       settledShelfExpanded,

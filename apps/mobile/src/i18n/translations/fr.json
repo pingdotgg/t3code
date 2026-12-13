@@ -2818,6 +2818,8 @@
   "8350874538c8d96b": "Utilisé par Paramètres → Projets.",
   "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Section En cours",
+  "3aa5ea9d31989ce6": "Le tri par projet place les fils de chaque projet côte à côte, le projet le plus récemment actif en premier. Les copies d'un même dépôt sont triées ensemble, sur toute machine ou sandbox.",
+  "614e19ae62a99b8b": "Trier les fils par projet",
   "bd96d1be6b0a3e4e": "Nouveaux fils",
   "9b342b6e545956b2": "Utiliser le dernier projet",
   "79f104850584367f": "Démarre les nouveaux fils dans le dernier projet utilisé sur cet appareil.",
@@ -13182,6 +13184,7 @@
   "c8c52fccfab3ed12": "Jours d’inactivité",
   "bd1801b4c1402c9f": "Les valeurs par défaut de clôture automatique diffèrent",
   "a39859173ceced06": "Regroupe les fils en cours et en surveillance dans une section En cours. Ils reviennent en haut de la liste quand ils ont besoin de vous. Tant que l’option est activée, les fils actifs sont triés par date et ne peuvent pas être déplacés.",
+  "9950b7eba2e485bd": "Le tri par projet place les fils de chaque projet côte à côte, le projet le plus récemment actif en premier. Les copies d'un même dépôt sont triées ensemble, sur toute machine ou sandbox.",
   "2099529d01580172": "Les rapports sont envoyés à l'équipe S3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "dd96626316161779": ["Télécharger ", ["model"], " ?"],
   "99efdf5c165f63db": [

@@ -1079,6 +1079,8 @@ export function buildThreadListV2Items(input: {
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  /** Set to list active and working threads by project; see `deriveProjectSortKeys`. */
+  readonly projectSortKeys?: ReadonlyMap<string, string> | null;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -1119,6 +1121,11 @@ export function buildThreadListV2Items(input: {
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
     workingShelfEnabled,
     sortActiveBySend: projectFolders !== null,
+    // Folders already list threads by project.
+    projectSortKey:
+      projectFolders === null && input.projectSortKeys
+        ? (thread) => input.projectSortKeys?.get(`${thread.environmentId}:${thread.projectId}`)
+        : undefined,
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
     sortSettled: sortSettledThreadsReusingLast,

@@ -113,6 +113,7 @@ describe("decodePreferences", () => {
         },
       ],
       workingShelfEnabled: false,
+      sortThreadsByProject: true,
       boringSidebarEnabled: true,
       labsWarningAccepted: true,
       useLastProjectForNewThreads: false,

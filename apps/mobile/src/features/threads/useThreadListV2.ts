@@ -187,14 +187,17 @@ export function useThreadListV2(input: {
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  readonly projectSortKeys?: ReadonlyMap<string, string> | null;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
-  const { threads, workingShelfEnabled, projectFolders = null } = input;
-  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
+  const { threads, workingShelfEnabled, projectFolders = null, projectSortKeys = null } = input;
+  // Moves plan against the stored order, which a sort by project no longer shows.
+  const activeReorderDisabled =
+    workingShelfEnabled || projectFolders !== null || projectSortKeys !== null;
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -323,6 +326,7 @@ export function useThreadListV2(input: {
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
         projectFolders,
+        projectSortKeys,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -359,6 +363,7 @@ export function useThreadListV2(input: {
       workingShelfEnabled,
       input.workingShelfExpanded,
       projectFolders,
+      projectSortKeys,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,

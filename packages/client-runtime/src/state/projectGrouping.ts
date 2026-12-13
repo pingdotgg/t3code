@@ -375,6 +375,36 @@ export interface ProjectGroup<TProject extends EnvironmentProject = EnvironmentP
   readonly archived: boolean;
 }
 
+/**
+ * The key each project's threads sort under when the inbox lists threads by project, by
+ * `environmentId:projectId`. A group's members share one key, and groups of one repository share
+ * its key: checkouts of a repository on any machine or sandbox sort together, however their
+ * folders are grouped.
+ */
+export function deriveProjectSortKeys(
+  groups: ReadonlyArray<{
+    readonly key: string;
+    readonly projects: ReadonlyArray<
+      Pick<EnvironmentProject, "environmentId" | "id" | "repositoryIdentity">
+    >;
+  }>,
+): ReadonlyMap<string, string> {
+  const keys = new Map<string, string>();
+  for (const group of groups) {
+    const repositoryKey = group.projects
+      .map((project) =>
+        project.repositoryIdentity ? repositoryGroupingKeyOf(project.repositoryIdentity) : null,
+      )
+      .find((key): key is string => typeof key === "string" && key.length > 0);
+    // A NUL keeps group keys apart from repository keys.
+    const sortKey = repositoryKey ?? `\0group:${group.key}`;
+    for (const project of group.projects) {
+      keys.set(`${project.environmentId}:${project.id}`, sortKey);
+    }
+  }
+  return keys;
+}
+
 /** The groups a project picker offers: archived groups left out, pinned ones first. */
 export function pickableProjectGroups<
   TGroup extends { readonly pinned: boolean; readonly archived: boolean },

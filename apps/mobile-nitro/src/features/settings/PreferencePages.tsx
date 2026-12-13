@@ -147,6 +147,19 @@ export function GeneralScreen() {
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
       </GroupedSection>
+      <GroupedSection
+        footer={m(
+          msg(
+            "Sorting by project keeps each project's threads next to each other, the project with the latest activity first. Checkouts of one repository sort together on any machine or sandbox.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Sort threads by project"))}
+          value={preferences.sortThreadsByProject}
+          onChange={(sortThreadsByProject) => void savePreferences({ sortThreadsByProject })}
+        />
+      </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow
           title={m(msg("Use last project"))}

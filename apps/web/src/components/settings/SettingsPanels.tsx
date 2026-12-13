@@ -574,6 +574,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarSortThreadsByProject !==
+    DEFAULT_UNIFIED_SETTINGS.sidebarSortThreadsByProject
+      ? [gt`Sort threads by project`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -783,6 +787,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarSortThreadsByProject: DEFAULT_UNIFIED_SETTINGS.sidebarSortThreadsByProject,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1040,6 +1045,38 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("sort-threads-by-project")}
+          description={
+            <T>
+              Keep each project's threads together in the inbox, latest activity first. Checkouts of
+              one repository sort together on any machine or sandbox.
+            </T>
+          }
+          resetAction={
+            settings.sidebarSortThreadsByProject !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarSortThreadsByProject ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sort threads by project to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarSortThreadsByProject:
+                      DEFAULT_UNIFIED_SETTINGS.sidebarSortThreadsByProject,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarSortThreadsByProject}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarSortThreadsByProject: Boolean(checked) })
+              }
+              aria-label={gt`Sort threads by project`}
             />
           }
         />

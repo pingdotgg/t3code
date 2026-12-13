@@ -573,6 +573,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "sort-threads-by-project",
+    title: msg("Sort threads by project"),
+    to: "/settings/general",
+    searchTerms: [msg("order group repository sandbox inbox sidebar together")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

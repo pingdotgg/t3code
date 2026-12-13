@@ -2943,6 +2943,8 @@
   "8350874538c8d96b": "Used by Settings → Projects.",
   "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Sekcja robocza",
+  "3aa5ea9d31989ce6": "Sortowanie według projektu trzyma wątki każdego projektu obok siebie, zaczynając od projektu z najnowszą aktywnością. Kopie jednego repozytorium są sortowane razem na każdej maszynie i w każdym sandboksie.",
+  "614e19ae62a99b8b": "Sortuj wątki według projektu",
   "bd96d1be6b0a3e4e": "Nowe wątki",
   "9b342b6e545956b2": "Używaj ostatniego projektu",
   "79f104850584367f": "Rozpoczynaj nowe wątki w ostatnim projekcie, którego użyłeś na tym urządzeniu.",
@@ -14172,6 +14174,7 @@
   "c8c52fccfab3ed12": "Dni bezczynności",
   "bd1801b4c1402c9f": "Domyślne automatyczne dokańczanie różni się",
   "a39859173ceced06": "Składaj wątki robocze i monitorujące do Sekcji roboczej. Wracają na górę listy, gdy Cię potrzebują. Gdy to jest włączone, aktywne wątki są uporządkowane według czasu i nie można ich przenosić.",
+  "9950b7eba2e485bd": "Sortowanie według projektu trzyma wątki każdego projektu obok siebie, zaczynając od projektu z najnowszą aktywnością. Kopie jednego repozytorium są sortowane razem na każdej maszynie i w każdym sandboksie.",
   "2099529d01580172": "Raporty trafiają do zespołu S3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "dd96626316161779": ["Pobrać ", ["model"], "?"],
   "99efdf5c165f63db": [

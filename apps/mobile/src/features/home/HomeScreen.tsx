@@ -106,6 +106,7 @@ import {
   type ThreadListV2ShelfSpacerItem,
 } from "../threads/thread-list-shelf-anchor";
 import { useThreadListScrollAnchor } from "../threads/thread-list-scroll-anchor";
+import { useProjectSortKeys } from "../threads/use-project-sort-keys";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
@@ -529,6 +530,7 @@ export function HomeScreen(props: HomeScreenProps) {
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const projectSortKeys = useProjectSortKeys();
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
@@ -557,6 +559,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    projectSortKeys,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,

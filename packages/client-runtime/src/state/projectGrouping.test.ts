@@ -8,6 +8,7 @@ import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
+  deriveProjectSortKeys,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
   type ProjectGroupingSettings,
@@ -108,6 +109,31 @@ function settings(
     sidebarProjectGroupingOverrides: overrides,
   };
 }
+
+describe("deriveProjectSortKeys", () => {
+  it("sorts a repository's separate checkouts together and keeps an unrelated folder apart", () => {
+    const sandboxEnvironmentId = EnvironmentId.make("sandbox");
+    const local = makeProject("local", "/work/t3code");
+    const sandbox = makeProject("sandbox", "/work/t3code", { environmentId: sandboxEnvironmentId });
+    const notes = makeProject("notes", "/work/notes", { repositoryIdentity: null });
+    // Each checkout is its own folder, yet the sort still lists the repository's threads together.
+    const groups = buildProjectGroups({
+      projects: [local, sandbox, notes],
+      settings: settings("separate"),
+    });
+    expect(groups).toHaveLength(3);
+
+    const keys = deriveProjectSortKeys(
+      groups.map((group) => ({
+        key: group.key,
+        projects: group.members.map((member) => member.project),
+      })),
+    );
+    expect(keys.get(`${environmentId}:local`)).toBe("github.com/t3tools/t3code");
+    expect(keys.get(`${sandboxEnvironmentId}:sandbox`)).toBe("github.com/t3tools/t3code");
+    expect(keys.get(`${environmentId}:notes`)).not.toBe("github.com/t3tools/t3code");
+  });
+});
 
 describe("buildProjectGroups", () => {
   it.each(["repository"] as const)(

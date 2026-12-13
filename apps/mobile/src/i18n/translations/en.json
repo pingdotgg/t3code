@@ -2766,6 +2766,8 @@
   "8350874538c8d96b": "Used by Settings → Projects.",
   "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Working section",
+  "3aa5ea9d31989ce6": "Sorting by project keeps each project's threads next to each other, the project with the latest activity first. Checkouts of one repository sort together on any machine or sandbox.",
+  "614e19ae62a99b8b": "Sort threads by project",
   "bd96d1be6b0a3e4e": "New threads",
   "9b342b6e545956b2": "Use last project",
   "79f104850584367f": "Start new threads in the last project you used on this device.",
@@ -12901,6 +12903,7 @@
   "c8c52fccfab3ed12": "Inactive days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
   "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
+  "9950b7eba2e485bd": "Sorting by project keeps each project's threads next to each other, the project with the latest activity first. Checkouts of one repository sort together on any machine or sandbox.",
   "2099529d01580172": "Reports go to the S3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["Download ", ["model"], "?"],
   "99efdf5c165f63db": [

@@ -307,6 +307,8 @@ export function WorkingSectionSettings() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const sortThreadsByProject =
+    AsyncResult.isSuccess(preferences) && preferences.value.sortThreadsByProject === true;
 
   return (
     <View className="gap-3">
@@ -319,12 +321,27 @@ export function WorkingSectionSettings() {
             void savePreferences({ workingShelfEnabled: value });
           }}
         />
+        <SettingsSwitchRow
+          icon="list.bullet.indent"
+          label={gt`Sort threads by project`}
+          value={sortThreadsByProject}
+          onValueChange={(value) => {
+            void savePreferences({ sortThreadsByProject: value });
+          }}
+        />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
           Fold working and monitoring threads into a Working section. They return to the top of the
           list when they need you. While this is on, active threads are ordered by time and cannot
           be moved.
+        </T>
+      </Text>
+      <Text className="px-2 text-sm text-foreground-muted">
+        <T>
+          Sorting by project keeps each project's threads next to each other, the project with the
+          latest activity first. Checkouts of one repository sort together on any machine or
+          sandbox.
         </T>
       </Text>
     </View>

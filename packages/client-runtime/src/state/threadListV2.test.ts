@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
@@ -90,5 +90,40 @@ describe("buildThreadListV2Items", () => {
       "v2-settled-shelf",
       settledOpen!.id,
     ]);
+  });
+
+  it("lists active threads by project, one repository's checkouts together, latest first", () => {
+    const thread = (id: string, projectId: string, activeOrderKey: string) => ({
+      ...active!,
+      id: ThreadId.make(id),
+      projectId: ProjectId.make(projectId),
+      activeOrderKey,
+    });
+    const threads = [
+      thread("local-1", "local-checkout", "a0"),
+      thread("other-1", "other-repository", "a1"),
+      thread("sandbox-1", "sandbox-checkout", "a2"),
+      thread("local-2", "local-checkout", "a3"),
+    ];
+    const key = (projectId: string) => `${active!.environmentId}:${projectId}`;
+    const listed = (projectSortKeys: ReadonlyMap<string, string> | null) =>
+      buildThreadListV2Items({
+        threads,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        projectSortKeys,
+      }).items.map((item) => item.thread.id);
+
+    expect(listed(null)).toEqual(["local-1", "other-1", "sandbox-1", "local-2"]);
+    expect(
+      listed(
+        new Map([
+          [key("local-checkout"), "github.com/acme/app"],
+          [key("sandbox-checkout"), "github.com/acme/app"],
+          [key("other-repository"), "github.com/acme/other"],
+        ]),
+      ),
+    ).toEqual(["local-1", "sandbox-1", "local-2", "other-1"]);
   });
 });
