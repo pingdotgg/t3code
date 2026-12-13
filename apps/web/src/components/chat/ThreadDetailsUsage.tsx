@@ -181,18 +181,15 @@ export function ThreadDetailsUsage({
                   ) : null}
                 </span>
                 <span className="ms-auto flex shrink-0 items-center gap-2">
-                  <span className="flex items-center divide-x divide-foreground/20 text-xs tabular-nums group-aria-expanded/limits:hidden">
+                  <span className="flex items-center gap-3 text-xs tabular-nums group-aria-expanded/limits:hidden">
                     {summary.map(({ key, reading: { window, displayed, tone } }) => (
-                      <span
-                        key={key}
-                        className={cn("px-1.5 first:ps-0 last:pe-0", limitValueColor(tone))}
-                      >
+                      <span key={key} className={limitValueColor(tone)}>
                         <span className="sr-only">{window.label} </span>
                         {displayed}%
                       </span>
                     ))}
                     {summary.length < limits.length ? (
-                      <span className="ps-1.5 text-muted-foreground">
+                      <span className="text-muted-foreground">
                         +{limits.length - summary.length}
                       </span>
                     ) : null}
@@ -212,7 +209,7 @@ export function ThreadDetailsUsage({
                 </span>
               </CollapsibleTrigger>
               <CollapsiblePanel>
-                <div className="mx-1 flex flex-wrap gap-x-3 gap-y-1 overflow-clip pt-0.5">
+                <div className="mx-1 flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
                   {limits.map(({ key, reading }) => (
                     <LimitRow
                       key={key}
@@ -448,7 +445,7 @@ function LimitRow({
             }
             aria-describedby={details.length > 0 ? descriptionId : undefined}
             className={cn(
-              "relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-md px-2 py-1 text-foreground/80 outline-none before:absolute before:-start-1.5 before:h-4 before:w-px before:bg-foreground/20 hover:text-foreground hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
+              "relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-md px-2 py-1 text-foreground/80 outline-none hover:text-foreground hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
               wide ? "basis-full" : "basis-[45%]",
             )}
           />
