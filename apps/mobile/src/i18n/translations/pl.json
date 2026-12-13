@@ -3409,6 +3409,28 @@
   "fafccd7fbcb05edd": ["Download ", ["size"], " and use it for transcription?"],
   "44efb3045fac788d": "Cancel download",
   "ebaeeffa8f5c215f": "Use this model",
+  "bb69bfede12c1c8b": "Usuń",
+  "52326d7a70b668ee": ["Usunąć ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "Model zostanie usunięty ze środowiska ",
+    ["environment"],
+    ". Jeśli jest połączony z plikiem, oryginalny plik pozostanie na dysku."
+  ],
+  "2d3af88fb4399ee0": [
+    "Środowisko ",
+    ["environment"],
+    " przestanie używać pliku ",
+    ["path"],
+    ". Plik pozostanie na dysku."
+  ],
+  "17fa7b92208c0ff6": [
+    "W środowisku ",
+    ["environment"],
+    " zwolni się ",
+    ["size"],
+    " miejsca. Ponowne użycie modelu będzie wymagało ponownego pobrania."
+  ],
+  "3a77f85dc1edd82f": ["Usuń ", ["model"]],
   "1fb72ef67210fc7b": "Wprowadź nazwę dla tego konta.",
   "a51bc05af73b61af": [
     "Wprowadź folder konfiguracji ",
@@ -11354,6 +11376,7 @@
   "1650e6f8bef29cb7": ["Skopiuj adresy URL ", ["count"], " obrazów"],
   "0ace4a65809cf492": "Skopiuj odwołanie do modelu",
   "9b718218125680d9": "Udostępnij odwołanie do modelu",
+  "9fe5d463353fda2c": "Kopiuj myśl",
   "a4551afb9f8ca5db": "Cytuj",
   "121f65863c7ba81c": "Skopiuj",
   "7e1af7e45a4afe12": "Skopiuj kod",
