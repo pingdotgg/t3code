@@ -24,7 +24,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -108,9 +107,25 @@ const layerRegistry = Layer.succeed(
   ),
 );
 
-const layerInjectedRuntimeCatalog = Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-  resolve: () => Effect.die("the runtime is injected"),
-});
+const makeTestAcpRegistryCatalog = (
+  resolve: AcpRegistrySupport.AcpRegistryCatalog["Service"]["resolve"],
+): Layer.Layer<AcpRegistrySupport.AcpRegistryCatalog> =>
+  Layer.succeed(
+    AcpRegistrySupport.AcpRegistryCatalog,
+    AcpRegistrySupport.AcpRegistryCatalog.of({
+      search: () => Effect.die("unexpected catalog.search"),
+      prepare: () => Effect.die("unexpected catalog.prepare"),
+      refreshIndex: () => Effect.die("unexpected catalog.refreshIndex"),
+      invalidateIndex: () => Effect.die("unexpected catalog.invalidateIndex"),
+      inspect: () => Effect.die("unexpected catalog.inspect"),
+      resolve,
+      uninstallManagedBinary: () => Effect.die("unexpected catalog.uninstallManagedBinary"),
+    }),
+  );
+
+const layerInjectedRuntimeCatalog = makeTestAcpRegistryCatalog(() =>
+  Effect.die("the runtime is injected"),
+);
 
 const layerTest = Layer.mergeAll(
   IdAllocator.layer,
@@ -722,6 +737,26 @@ describe("AcpRegistryAdapterV2", () => {
       );
       const instanceId = ProviderInstanceId.make("acp-registry-stored-picks");
       let published: AcpRegistryLiveConfiguration | undefined;
+      const coordinatorLayer = Layer.effect(
+        AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
+        Effect.gen(function* () {
+          const base = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+          if (input.liveConfiguration !== undefined) {
+            yield* base.publishLiveConfiguration(instanceId, input.liveConfiguration);
+          }
+          return AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator.of({
+            ...base,
+            publishLiveConfiguration: (targetInstanceId, configuration) =>
+              base.publishLiveConfiguration(targetInstanceId, configuration).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    published = configuration;
+                  }),
+                ),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(AcpRegistryRuntimeCoordinator.layer));
       const adapter = yield* makeAcpRegistryAdapterV2({
         selfInvocation: yield* resolveSelfInvocation(),
         instanceId,
@@ -741,22 +776,7 @@ describe("AcpRegistryAdapterV2", () => {
           childProcessSpawner,
           fileSystem,
         }),
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            layerInjectedRuntimeCatalog,
-            Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
-              withForegroundStartup: (_startupKey, effect) => effect,
-              getLiveConfiguration: () =>
-                Effect.sync(() => Option.fromUndefinedOr(published ?? input.liveConfiguration)),
-              publishLiveConfiguration: (_instanceId, configuration) =>
-                Effect.sync(() => {
-                  published = configuration;
-                }),
-            }),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(Layer.mergeAll(layerInjectedRuntimeCatalog, coordinatorLayer)));
       const threadId = ThreadId.make("thread-acp-registry-stored-picks");
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "approval-required",
@@ -1260,16 +1280,14 @@ describe("AcpRegistryAdapterV2", () => {
           environment,
         }).pipe(
           Effect.provide(
-            Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-              resolve: (_settings, _cwd, launchEnvironment) => {
-                launched = launchEnvironment;
-                return Effect.fail(
-                  new AcpRegistrySupport.AcpRegistryError({
-                    reason: "runner_unavailable",
-                    detail: "Recorded the launch environment.",
-                  }),
-                );
-              },
+            makeTestAcpRegistryCatalog((_settings, _cwd, launchEnvironment) => {
+              launched = launchEnvironment;
+              return Effect.fail(
+                new AcpRegistrySupport.AcpRegistryError({
+                  reason: "runner_unavailable",
+                  detail: "Recorded the launch environment.",
+                }),
+              );
             }),
           ),
         );
@@ -1415,17 +1433,16 @@ describe("AcpRegistryAdapterV2", () => {
           }),
         }).pipe(
           Effect.provide(
-            Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-              resolve: () =>
-                Effect.succeed({
-                  distribution: "local" as const,
-                  spawn: {
-                    command: process.execPath,
-                    args: [mockAgentPath],
-                    env: { T3_ACP_SESSION_LIFECYCLE: "1", ...agentEnvironment },
-                  },
-                }),
-            }),
+            makeTestAcpRegistryCatalog(() =>
+              Effect.succeed({
+                distribution: "local" as const,
+                spawn: {
+                  command: process.execPath,
+                  args: [mockAgentPath],
+                  env: { T3_ACP_SESSION_LIFECYCLE: "1", ...agentEnvironment },
+                },
+              }),
+            ),
           ),
         );
         const modelSelection = { instanceId, model: "default" } as const;
@@ -1610,17 +1627,16 @@ describe("AcpRegistryAdapterV2", () => {
           environment: {},
         }).pipe(
           Effect.provide(
-            Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-              resolve: () =>
-                Effect.succeed({
-                  distribution: "local" as const,
-                  spawn: {
-                    command: process.execPath,
-                    args: [mockAgentPath],
-                    env: { T3_ACP_SESSION_LIFECYCLE: "1" },
-                  },
-                }),
-            }),
+            makeTestAcpRegistryCatalog(() =>
+              Effect.succeed({
+                distribution: "local" as const,
+                spawn: {
+                  command: process.execPath,
+                  args: [mockAgentPath],
+                  env: { T3_ACP_SESSION_LIFECYCLE: "1" },
+                },
+              }),
+            ),
           ),
         ),
       );
