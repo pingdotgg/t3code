@@ -1613,7 +1613,7 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
 // Words shows an escape's backslash in raw HTML, a link and a drive path's word, so those stay as written.
 const escapeEmphasis = (text: string) =>
   text.replace(
-    /<(?:[a-z][a-z\d-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?|\/[a-z][a-z\d-]*\s*|!---?|!--.*?--|\?.*?\?|![a-z][^>]*|!\[CDATA\[.*?\]\])>|(?<![\p{L}\p{N}])(?:(?:https?|ftp):\/\/|www\.|[a-z]:[\\/])[^\s<]*|(?<!\\)(\\*)([*_])/giu,
+    /<(?:[a-z][a-z\d-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?|\/[a-z][a-z\d-]*\s*|!---?|!--.*?--|\?.*?\?|![a-z][^>]*|!\[CDATA\[.*?\]\]|[a-z][a-z\d+.-]{1,31}:[^\s<>]*)>|(?:(?:(?<![a-z])(?:https?|ftp):\/\/|(?<![^\s(~*_])www\.)[\p{L}\p{N}][\p{L}\p{N}_.-]*(?![_.-]*[\p{L}\p{N}])(?<!_[\p{L}\p{N}-]*(?:\.[\p{L}\p{N}-]*)?)|(?<![\p{L}\p{N}])[a-z]:[\\/])[^\s<]*|(?<!\\)(\\*)([*_])/giu,
     (kept, slashes, mark) => (mark ? `${slashes}${slashes}\\${mark}` : kept),
   );
 

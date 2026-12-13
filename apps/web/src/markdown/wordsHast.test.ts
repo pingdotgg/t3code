@@ -341,7 +341,11 @@ describe("wordsHast", () => {
   });
 
   it("keeps escaped asterisks and underscores literal in a preview without touching formulas", () => {
-    const options = { math: true, extensions: thoughtPreviewMarkdown("Thought", "text") };
+    const options = {
+      math: true,
+      escapeHtml: true,
+      extensions: thoughtPreviewMarkdown("Thought", "text"),
+    };
     const plain = "Compare **/foo/**, build\\** and 2**3 * 4.";
     expect(wordsHtml(plain, options)).not.toBe(plain);
     expect(wordsHtml(escapeAsterisksOutsideMath(plain), options)).toBe(plain);
@@ -357,6 +361,7 @@ describe("wordsHast", () => {
       dunders,
       "Edit C:\\Users\\my_name\\_build and C:/a_b/*.ts now.",
       "Allow https://x.dev/api/* and __https://x.dev/a_b__ now.",
+      'Allow https://*.x.dev/a*b, https://{host}/a*b*c, http://my_host/a*b*c and "www.x.dev/a*b*c".',
       'Set <div data-testid="live_thought"> and <!-- fix_me --> now.',
       "<div>__init__.py</div> renders.",
     ]) {
@@ -364,6 +369,12 @@ describe("wordsHast", () => {
         text.replaceAll("<", "&#x3C;"),
       );
     }
+    expect(
+      wordsHtml(
+        escapeAsterisksOutsideMath("See <mailto:a_b@x.dev> and <ssh://x.dev/a_b>."),
+        options,
+      ),
+    ).toBe("See mailto:a_b@x.dev and ssh://x.dev/a_b.");
   });
 
   it("makes a saved file's Markdown inert", () => {
