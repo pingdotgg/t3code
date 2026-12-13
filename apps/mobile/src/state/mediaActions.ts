@@ -46,7 +46,10 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 export function useMediaActions(
   source: MediaActionsSource | undefined,
   onOpenFile?: () => void,
-  options?: { readonly getSaveImageSignal: () => AbortSignal },
+  options?: {
+    /** Lets a started save finish after the viewer closes; only its result UI stops with unmount. */
+    readonly keepSavingAfterClose?: boolean;
+  },
 ) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -79,7 +82,10 @@ export function useMediaActions(
     const request = new AbortController();
     controller.current = request;
     setBusy(kind);
-    const signal = kind === "save-image" && options ? options.getSaveImageSignal() : request.signal;
+    const signal =
+      kind === "save-image" && options?.keepSavingAfterClose
+        ? new AbortController().signal
+        : request.signal;
     return task(source, signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
