@@ -3162,9 +3162,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "agy-steer-ingest-" })),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
-      const instances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-        getInstance: () => Effect.undefined,
-      });
+      const instances = ProviderInstanceRegistry.layerEmpty;
       return Layer.mergeAll(
         database,
         stores,
