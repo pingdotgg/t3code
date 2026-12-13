@@ -94,12 +94,12 @@ change under `src/` or in a shared package keeps the fingerprint, and the instal
 this machine goes to `.nitro/build`, so the next one is incremental.
 
 Release builds compile part of the JavaScript into the binary, so they are not shared this way.
-`vp run typecheck` and `vp run test` are cached tasks: they replay when nothing they read changed.
+`vp run test` is a cached task: it replays when nothing it reads changed.
 
 ## Building
 
 - The SDK's Hermes compilers are macOS arm64 only, so native builds need an Apple Silicon Mac with
-  Xcode 27 and Bun. Linux can typecheck and bundle: `vp run typecheck`, `vp run bundle:check`.
+  Xcode 27 and Bun. Linux can type check and bundle: `vp run check` from the repo root, `vp run bundle:check`.
 - Run `nitro-ui prepare` after changing a `Modules/*/src/*.nitro.ts` spec.
 - Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
   `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
