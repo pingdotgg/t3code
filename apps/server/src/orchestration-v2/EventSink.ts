@@ -602,26 +602,23 @@ const layerBase: Layer.Layer<
       readonly projections: ReadonlyArray<Statement.Statement<unknown>>;
       readonly payloadLength: number;
     }
+    type ProgressResult = OrchestrationV2StoredEvent | undefined | SqlError.SqlError;
     interface ProgressGroup {
       readonly writes: ProgressWrite[];
       length: number;
-      readonly done: Deferred.Deferred<
-        ReadonlyArray<OrchestrationV2StoredEvent | undefined>,
-        SqlError.SqlError
-      >;
+      readonly done: Deferred.Deferred<ReadonlyArray<ProgressResult>, SqlError.SqlError>;
     }
     let waiting: ProgressGroup | undefined;
-    const commitProgress = (writes: ProgressWrite[]) =>
+    const commitProgress = (group: ProgressGroup) =>
       publishInOrder(
         (takeLane) =>
-          Effect.gen(function* () {
-            const highWater = yield* ProjectionStore.finishProgress(sql);
-            const rows: number[] = [];
-            return yield* NodeSqliteClient.atomicBatch(
-              sql,
-              () => {
-                if (waiting?.writes === writes) waiting = undefined;
+          NodeSqliteClient.withAtomicBatches(sql, (batch) =>
+            Effect.gen(function* () {
+              if (waiting === group) waiting = undefined;
+              const highWater = yield* ProjectionStore.finishProgress(sql);
+              const execute = (writes: ProgressWrite[]) => {
                 const statements: Statement.Statement<unknown>[] = [];
+                const rows: number[] = [];
                 for (const write of writes) {
                   statements.push(...write.prefix);
                   rows.push(statements.length);
@@ -629,27 +626,46 @@ const layerBase: Layer.Layer<
                   statements.push(...write.projections);
                 }
                 statements.push(highWater);
-                return statements;
-              },
-              takeLane,
-            ).pipe(
-              Effect.map((results) =>
-                writes.map(({ event }, i) => {
-                  const row = results[rows[i]!]![0] as
-                    | { sequence: number; ordinal?: number }
-                    | undefined;
-                  if (!row) return undefined;
-                  const normalized =
-                    event.type === "turn-item.updated" && row.ordinal !== undefined
-                      ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
-                      : event;
-                  return { sequence: row.sequence, commandId: null, event: normalized };
-                }),
-              ),
-            );
-          }),
-        (events) => {
-          const committed = events.filter((event) => event !== undefined);
+                return batch(statements).pipe(
+                  Effect.map((results) =>
+                    writes.map(({ event }, i) => {
+                      const row = results[rows[i]!]![0] as
+                        | { sequence: number; ordinal?: number }
+                        | undefined;
+                      if (!row) return undefined;
+                      const normalized =
+                        event.type === "turn-item.updated" && row.ordinal !== undefined
+                          ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
+                          : event;
+                      return { sequence: row.sequence, commandId: null, event: normalized };
+                    }),
+                  ),
+                );
+              };
+              yield* takeLane;
+              // Only a definite constraint rollback is safe to retry. Keep the writer
+              // until every member settles so a newer snapshot cannot overtake it.
+              return yield* execute(group.writes).pipe(
+                Effect.catchIf(
+                  (error) =>
+                    group.writes.length > 1 &&
+                    (error.reason._tag === "UniqueViolation" ||
+                      error.reason._tag === "ConstraintError"),
+                  () =>
+                    Effect.forEach(group.writes, (write) =>
+                      execute([write]).pipe(
+                        Effect.match({
+                          onFailure: (error) => error,
+                          onSuccess: (events) => events[0],
+                        }),
+                      ),
+                    ),
+                ),
+              );
+            }),
+          ),
+        (events: ReadonlyArray<ProgressResult>) => {
+          const committed = events.filter((event) => event !== undefined && "sequence" in event);
           return committed.length > 0 ? publishStoredEvents(committed, []) : Effect.void;
         },
       );
@@ -665,22 +681,13 @@ const layerBase: Layer.Layer<
       const index = group.writes.push(write) - 1;
       group.length += write.payloadLength;
       if (index === 0) {
-        const exit = yield* Effect.exit(commitProgress(group.writes));
+        const exit = yield* Effect.exit(commitProgress(group));
         if (waiting === group) waiting = undefined;
         Deferred.doneUnsafe(group.done, exit);
       }
-      return yield* Deferred.await(group.done).pipe(
-        Effect.map((events) => (events[index] ? [events[index]] : [])),
-        // A constraint abort rolled the whole group back. Isolate the bad event
-        // without retrying ambiguous connection or commit failures.
-        Effect.catchIf(
-          (error) =>
-            group.writes.length > 1 &&
-            (error.reason._tag === "UniqueViolation" || error.reason._tag === "ConstraintError"),
-          () =>
-            commitProgress([write]).pipe(Effect.map((events) => (events[0] ? [events[0]] : []))),
-        ),
-      );
+      const result = (yield* Deferred.await(group.done))[index];
+      if (SqlError.isSqlError(result)) return yield* result;
+      return result === undefined ? [] : [result];
     }, Effect.uninterruptible);
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (

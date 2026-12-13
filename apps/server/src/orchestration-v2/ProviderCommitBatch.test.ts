@@ -502,6 +502,47 @@ const blockFirstCommit = Effect.gen(function* () {
   return { started, release, block };
 });
 
+it.effect("serves a command's snapshots before resuming a cut batch", () =>
+  Effect.gen(function* () {
+    const writer = yield* blockFirstCommit;
+    const selected = yield* blockFirstCommit;
+    const recorder = yield* recordBatches(writer.block);
+    const start = (events: ProviderAdapter.ProviderAdapterV2Event[]) =>
+      recorder
+        .consume(
+          Stream.fromArray(events),
+          (raw) =>
+            recorder
+              .process(raw)
+              .pipe(Effect.andThen(raw === first ? selected.block : Effect.void)),
+          Effect.succeed(false),
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+    const first = event(0);
+    const leading = yield* start([event(-1)]);
+    yield* Deferred.await(writer.started);
+    const slow = yield* start([first, event(1), event(2)]);
+    yield* TestClock.adjust(0);
+    yield* Deferred.succeed(writer.release, undefined);
+    yield* Deferred.await(selected.started);
+    const urgent = snapshot("urgent", "urgent", "other-thread");
+    const other = yield* start([urgent]);
+    yield* TestClock.adjust(0);
+    const command = yield* recorder
+      .barrier(Effect.void, ["other-thread"], "command")
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(selected.release, undefined);
+    yield* Effect.forEach([leading, slow, other, command], Fiber.join, { discard: true });
+    assert.deepEqual((yield* Queue.takeAll(recorder.output)).flat(), [
+      event(-1),
+      first,
+      urgent,
+      event(1),
+      event(2),
+    ]);
+  }),
+);
+
 it.effect.each([
   { keys: ["a", "b", "a", "b", "a", "b"], kept: [0, 4, 5] },
   // A first appearance between two snapshots of an entity keeps the earlier snapshot.

@@ -284,16 +284,18 @@ it.effect("reuses a worker query after an iterator constraint failure", () =>
       assert.deepEqual(yield* insert("second"), [{ name: "second" }]);
       const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
       using messages = vi.spyOn(worker, "postMessage");
-      const failed = yield* SqliteClient.atomicBatch(sql, [insert("third"), insert("first")]).pipe(
-        Effect.flip,
-      );
+      const failed = yield* SqliteClient.withAtomicBatches(sql, (batch) =>
+        batch([insert("third"), insert("first")]),
+      ).pipe(Effect.flip);
       assert.equal(failed.reason._tag, "UniqueViolation");
       assert.equal(messages.mock.calls.length, 1);
       assert.deepEqual(
-        yield* SqliteClient.atomicBatch(sql, [
-          insert("rolled back"),
-          sql`DELETE FROM unique_entries WHERE name = 'rolled back'`,
-        ]),
+        yield* SqliteClient.withAtomicBatches(sql, (batch) =>
+          batch([
+            insert("rolled back"),
+            sql`DELETE FROM unique_entries WHERE name = 'rolled back'`,
+          ]),
+        ),
         [[{ name: "rolled back" }], []],
       );
       assert.equal(messages.mock.calls.length, 2);

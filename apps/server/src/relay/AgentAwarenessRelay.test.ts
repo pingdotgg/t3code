@@ -534,7 +534,7 @@ describe("AgentAwarenessRelay", () => {
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const pulls = yield* Queue.unbounded<void>();
-      const { relay, shellReads } = yield* makeTestRelay({
+      const { relay, shellReads, currentShell, publications } = yield* makeTestRelay({
         domainEvents: Stream.fromEffectRepeat(
           Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
         ),
@@ -600,8 +600,11 @@ describe("AgentAwarenessRelay", () => {
       yield* send(tool);
       assert.lengthOf(shellReads, 2);
       yield* send({ ...run, payload: { ...run.payload, status: "completed", completedAt: now } });
+      yield* Ref.set(currentShell, shell({ status: "completed" }));
       yield* send(tool);
-      assert.lengthOf(shellReads, 4);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
     }),
   );
 

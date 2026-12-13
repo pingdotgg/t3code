@@ -336,6 +336,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
                   !units.some(
                     (unit, index) =>
                       index >= taken &&
+                      (priority !== "command" || unit.job.stream === job.stream) &&
                       (jobs.has(unit.job) || unit.superseded.some((j) => jobs.has(j))),
                   )
                 )
@@ -394,9 +395,23 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       Effect.gen(function* () {
         const batch = nextBatch(yield* Clock.currentTimeMillis);
         if (batch === undefined) return yield* Queue.take(wake);
-        yield* backlog.release(batch.dequeued);
-        let units = batch.units;
-        while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
+        const taken = yield* commitPrefix(batch.units, batch.reason);
+        let released = batch.dequeued;
+        if (taken < batch.units.length) {
+          // A command may now need a different stream. Restore the unfinished jobs
+          // in enqueue order, including snapshots coalesced into a deferred unit.
+          for (const job of Array.from(pending).reverse()) {
+            if (job.queued) continue;
+            if (!job.stream.owner.active) {
+              yield* job.cancel;
+              continue;
+            }
+            job.queued = true;
+            job.stream.jobs.unshift(job);
+            released--;
+          }
+        }
+        yield* backlog.release(released);
       }),
     ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   }

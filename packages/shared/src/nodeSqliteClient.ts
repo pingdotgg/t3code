@@ -286,7 +286,8 @@ parentPort.on("message", (request) => {
       if (canceled()) break;
       statement.setReadBigInts(safeIntegers);
       let count = 0;
-      statement.setReturnArrays(values ?? false);
+      // Node 23.11 returns objects and has no array mode. Atomic batches use objects.
+      if (values || statement.setReturnArrays) statement.setReturnArrays(values ?? false);
       iterator = statement.iterate(...query.params);
       for (const row of iterator) {
         let rowBytes = 0;
@@ -323,14 +324,17 @@ parentPort.on("message", (request) => {
     try {
       iterator?.return();
     } catch {}
-    if (atomic && db.isTransaction) {
+    if (atomic && db.isTransaction !== false) {
       // Never lend a connection with a failed rollback to another writer.
       try {
         db.exec("ROLLBACK");
-      } catch {
-        try { db.close(); } catch {}
-        db = undefined;
-        parentPort.close();
+      } catch (rollback) {
+        // Older node:sqlite versions lack isTransaction, and SQLite can roll back on its own.
+        if (!/no transaction is active/i.test(rollback.message)) {
+          try { db.close(); } catch {}
+          db = undefined;
+          parentPort.close();
+        }
       }
     }
     // A failed iterator can report its previous SQLite error when the statement is reused.
@@ -341,37 +345,35 @@ parentPort.on("message", (request) => {
 `;
 
 const workerClients = new WeakSet<Client.SqlClient>();
-const BeforeAtomicWrite = Context.Reference<Effect.Effect<void> | undefined>(
-  "@t3tools/shared/nodeSqliteClient/BeforeAtomicWrite",
-  { defaultValue: () => undefined },
-);
+const AtomicWrite = Context.Reference<boolean>("@t3tools/shared/nodeSqliteClient/AtomicWrite", {
+  defaultValue: () => false,
+});
 
-/** Run a self-contained mutation. Acquire publication order while holding the writer permit. */
-export const atomicBatch = Effect.fn("SqliteClient.atomicBatch")(function* <
-  const S extends ReadonlyArray<Statement.Statement<unknown>>,
->(
+/** Hold one writer reservation across a failed batch and any ordered retries. */
+export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(function* <A, E, R>(
   sql: Client.SqlClient,
-  statements: S | (() => S),
-  beforeWrite: Effect.Effect<void> = Effect.void,
+  use: (batch: Client.SqlClient["batch"]) => Effect.Effect<A, E, R>,
 ) {
-  const makeBatch = () => sql.batch(typeof statements === "function" ? statements() : statements);
   if (
     !workerClients.has(sql) ||
     (yield* ReadOnly) ||
     Option.isSome(yield* Effect.serviceOption(sql.transactionService))
   ) {
-    return yield* sql.withTransaction(Effect.andThen(beforeWrite, Effect.suspend(makeBatch)));
+    return yield* sql.withTransaction(
+      Effect.suspend(() => use((statements) => sql.withTransaction(sql.batch(statements)))),
+    );
   }
-  if (typeof statements !== "function")
-    return yield* Effect.provideService(makeBatch(), BeforeAtomicWrite, beforeWrite);
-  // Let producers fill a group until its place in the writer queue comes up.
-  // The worker owns BEGIN/COMMIT. Bind the batch to the reservation without
-  // opening a second transaction or trying to acquire the permit again.
+  // The worker owns BEGIN/COMMIT. Bind only the submitted batches to the
+  // reservation so the caller cannot run other SQL outside their transactions.
   return yield* Effect.scoped(
     Effect.flatMap(sql.reserve, (connection) =>
-      makeBatch().pipe(
-        Effect.provideService(sql.transactionService, [connection, 0]),
-        Effect.provideService(BeforeAtomicWrite, beforeWrite),
+      use((statements) =>
+        sql
+          .batch(statements)
+          .pipe(
+            Effect.provideService(sql.transactionService, [connection, 0]),
+            Effect.provideService(AtomicWrite, true),
+          ),
       ),
     ),
   );
@@ -600,14 +602,12 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       ...(options.role === "writer" && {
         // SqlClient.batch already owns a span for the group.
         executeBatch: Effect.fnUntraced(function* (statements) {
-          const beforeWrite = yield* BeforeAtomicWrite;
-          if (beforeWrite !== undefined) {
+          if (yield* AtomicWrite) {
             const batch = statements.map(([sql, params]) => ({
               sql,
               params,
               cached: !hasLargeBinding(params),
             }));
-            yield* beforeWrite;
             return yield* request({ batch, atomic: true });
           }
           let batch: WorkerStatement[] = [];
