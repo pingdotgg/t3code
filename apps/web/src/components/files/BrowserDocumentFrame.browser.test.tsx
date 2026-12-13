@@ -103,6 +103,58 @@ describe("HtmlRenderDocument", () => {
     expect(onContentHeight).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a report's height until its images load", async () => {
+    const imageUrl = `${location.origin}/pending-report-image.png`;
+    using pageUrl = (() => {
+      const page = `<img src="${imageUrl}"><script>
+        parent.postMessage(${JSON.stringify(sizeChanged(400))}, "*");
+        parent.postMessage(${JSON.stringify(sizeChanged(200))}, "*");
+      </script>`;
+      const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
+      return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+    })();
+    const session = cdp();
+    const paused = vi.fn<(event: { requestId: string }) => void>();
+    session.on("Fetch.requestPaused", paused);
+    try {
+      await session.send("Fetch.enable", {
+        patterns: [{ urlPattern: "*/pending-report-image.png" }],
+      });
+      // Registered before the frame's listener, so resolve after this dispatch reaches it too.
+      const shrink = Promise.withResolvers<void>();
+      const listener = new AbortController();
+      using _listener = { [Symbol.dispose]: () => listener.abort() };
+      window.addEventListener(
+        "message",
+        (event) => {
+          if (event.data?.params?.height === 200) setTimeout(shrink.resolve);
+        },
+        { signal: listener.signal },
+      );
+      // The frame grows to fit, as the inline chat frame does.
+      const onContentHeight = vi.fn((height: number) => {
+        document.querySelector<HTMLIFrameElement>('iframe[title="Report"]')!.style.height =
+          `${height}px`;
+      });
+      await using _screen = await render(
+        <HtmlRenderDocument src={pageUrl.url} title="Report" onContentHeight={onContentHeight} />,
+      );
+
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledOnce());
+      await shrink.promise;
+      expect(onContentHeight.mock.calls).toEqual([[400]]);
+
+      await session.send("Fetch.fulfillRequest", {
+        requestId: paused.mock.calls[0]![0].requestId,
+        responseCode: 404,
+      });
+      await vi.waitFor(() => expect(onContentHeight.mock.calls).toEqual([[400], [200]]));
+    } finally {
+      session.off("Fetch.requestPaused", paused);
+      await session.send("Fetch.disable");
+    }
+  });
+
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {
     const issueUrl = "https://github.com/pingdotgg/t3code/issues/41939";
     const html = injectHtmlRenderBootstrap(
