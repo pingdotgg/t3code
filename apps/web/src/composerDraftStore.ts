@@ -227,7 +227,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   }
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
   const stored = baseline ? readStoredComposerDraftState() : null;
-  const local = partializeComposerDraftStoreState(value.state.capturedState, stored && baseline);
+  const local = partializeComposerDraftStoreState(value.state.capturedState, baseline, stored);
   const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = { text, local, merged };
@@ -504,6 +504,7 @@ export interface ComposerThreadDraftState {
   files: ComposerFileAttachment[];
   nonPersistedImageIds: string[];
   persistedAttachments: PersistedComposerImageAttachment[];
+  movedFromDraftKey?: string;
   terminalContexts: TerminalContextDraft[];
   previewAnnotations: PreviewAnnotationPayload[];
   reviewComments: ReviewCommentContext[];
@@ -2463,6 +2464,7 @@ function migratePersistedComposerDraftStoreState(
 export function partializeComposerDraftStoreState(
   state: ComposerDraftStoreState,
   baseline?: PersistedComposerDraftStoreState | null,
+  stored = baseline,
 ): PersistedComposerDraftStoreState {
   const mappedDraftKeys = new Set(
     Object.values(state.logicalProjectDraftThreadKeyByLogicalProjectKey),
@@ -2491,9 +2493,12 @@ export function partializeComposerDraftStoreState(
     // Keep the last save while an edit is encoding or failed. Only the write may
     // use these bytes: the live cache reuses data URLs by id on the next attempt.
     let attachments = draft.persistedAttachments;
-    if (baseline && attachments.length < draft.images.length) {
+    if (baseline && stored && attachments.length < draft.images.length) {
       let previous = baseline.draftsByThreadKey[threadKey]?.attachments;
-      if (!previous) {
+      // Until the move is saved, the queued edit owns the last copy, possibly updated in another tab.
+      if (draft.movedFromDraftKey && baseline.draftsByThreadKey[draft.movedFromDraftKey]) {
+        previous = stored.draftsByThreadKey[draft.movedFromDraftKey]?.attachments;
+      } else if (!previous) {
         const promoted = Object.entries(state.promotedDraftRedirects).find(
           ([, ref]) => scopedThreadKey(ref) === threadKey,
         );
@@ -4712,7 +4717,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   null)
                 : to.environmentId;
             const nextDestination = clearStaleFileUploadMetadata(
-              { ...destination, ...composerDraftContent(source) },
+              { ...destination, ...composerDraftContent(source), movedFromDraftKey: fromKey },
               destinationEnvironmentId,
             );
             // Moved images still use these blob URLs at the destination; do not revoke them.
