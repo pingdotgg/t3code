@@ -23451,5 +23451,11 @@
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
   "eaf3beb8101eccd9": "Nenhuma opção selecionada",
   "f5738dd4762a44ce": "Exibir texto de forma fluida",
-  "a1e82d802ace399e": "Exibe o texto à medida que chega, mesmo no meio de um parágrafo ou bloco de código."
+  "a1e82d802ace399e": "Exibe o texto à medida que chega, mesmo no meio de um parágrafo ou bloco de código.",
+  "6a1d62b29c4562f0": "Os recursos do Labs não são estáveis",
+  "d35a2f7b216acf35": "Tudo no Labs ainda está em desenvolvimento. Estes recursos podem mudar, quebrar ou sumir em qualquer atualização, e alguns agem sobre suas threads e máquinas.",
+  "66825eec862c9c1c": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
+  "454bb336dd9f898e": "Voltar",
+  "0cba1f5dd57f69fe": "Entendi",
+  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente."
 }

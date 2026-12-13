@@ -23550,5 +23550,11 @@
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
   "eaf3beb8101eccd9": "Aucune sélection",
   "f5738dd4762a44ce": "Afficher le texte en continu",
-  "a1e82d802ace399e": "Afficher le texte dès sa réception, même au milieu d’un paragraphe ou d’un bloc de code."
+  "a1e82d802ace399e": "Afficher le texte dès sa réception, même au milieu d’un paragraphe ou d’un bloc de code.",
+  "6a1d62b29c4562f0": "Les fonctionnalités Labs ne sont pas stables",
+  "d35a2f7b216acf35": "Tout ce qui se trouve dans Labs est encore en cours de développement. Ces fonctionnalités peuvent changer, cesser de fonctionner ou disparaître à chaque mise à jour, et certaines agissent sur vos fils et vos machines.",
+  "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
+  "454bb336dd9f898e": "Retour",
+  "0cba1f5dd57f69fe": "J’ai compris",
+  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez."
 }
