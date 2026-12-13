@@ -85,4 +85,38 @@ describe("UsageLimitRecoveryCard", () => {
       actions,
     );
   });
+
+  it.each([
+    ["codex", "Resumes"],
+    ["codex_alternate", "Resets"],
+  ])("with %s selected a resume scheduled on codex reads %s", (selected, verb) => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers({ now: 0 });
+    const resetAt = new Date(DAY_MS).toISOString();
+    const thread = failedThread(resetAt);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    act(() =>
+      root.render(
+        <UsageLimitRecoveryCard
+          thread={
+            {
+              ...thread,
+              limitRecovery: {
+                runId: "run-1",
+                resetAt,
+                autoResume: true,
+                providerInstanceId: "codex",
+              },
+              runtime: { ...thread.runtime, providerInstanceId: selected },
+            } as unknown as EnvironmentThreadShell
+          }
+          environmentId={"env-1" as EnvironmentId}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain(`${verb} `);
+    expect(container.textContent).toContain("Cancel auto-resume");
+  });
 });

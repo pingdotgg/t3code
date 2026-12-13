@@ -2,7 +2,10 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryAwaitsInstance,
+  limitRecoveryOwnsSnooze,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -44,9 +47,12 @@ export function UsageLimitRecoveryCard({
   const recovery = thread.limitRecovery;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
-  const displayAt =
+  const resumes =
     canSchedule &&
     scheduled &&
+    !limitRecoveryAwaitsInstance(recovery, thread.runtime?.providerInstanceId);
+  const displayAt =
+    resumes &&
     resetAt &&
     thread.snoozedUntil &&
     Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
@@ -66,7 +72,6 @@ export function UsageLimitRecoveryCard({
     !runId
   )
     return null;
-  const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt

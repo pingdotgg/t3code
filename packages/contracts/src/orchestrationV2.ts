@@ -506,6 +506,8 @@ export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2Provider
 export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
+  /** The limited run's instance, the only one recovery resumes on. Absent on older records. */
+  providerInstanceId: Schema.optional(ProviderInstanceId),
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),

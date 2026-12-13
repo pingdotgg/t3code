@@ -686,6 +686,19 @@ export function limitRecoveryOwnsSnooze(input: {
   );
 }
 
+/** Whether a scheduled resume waits for the thread to return to the instance that hit the limit. */
+export function limitRecoveryAwaitsInstance(
+  recovery: OrchestrationV2LimitRecovery | null | undefined,
+  selectedInstanceId: ProviderInstanceId | null | undefined,
+): boolean {
+  return (
+    recovery?.autoResume === true &&
+    recovery.providerInstanceId !== undefined &&
+    selectedInstanceId != null &&
+    recovery.providerInstanceId !== selectedInstanceId
+  );
+}
+
 export function threadRuntimeHasInterruptibleRun(
   runtime: ThreadStructureRuntime | null | undefined,
 ): boolean {

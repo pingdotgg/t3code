@@ -5131,6 +5131,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "provider switch",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5278,7 +5279,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
-      yield* orchestrator.autoArmLimitRecovery(automaticArm);
+      if (scenario === "provider switch") yield* orchestrator.dispatch(arm);
+      else yield* orchestrator.autoArmLimitRecovery(automaticArm);
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
       )!;
@@ -5335,6 +5337,50 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           ),
           Date.parse(resetAt),
         );
+      }
+      if (scenario === "provider switch") {
+        const select = (instanceId: typeof alternateInstanceId, step: string) =>
+          orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make(`recovery:select:${step}`),
+            threadId,
+            modelSelection: { instanceId, model: "gpt-5.5" },
+          });
+        const dueThread = Effect.gen(function* () {
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const due = yield* store.getLimitRecoveryCandidates({
+            now: yield* DateTime.now,
+            autoResume: false,
+            snooze: false,
+          });
+          return due.find((candidate) => candidate.id === threadId);
+        });
+        yield* select(alternateInstanceId, "away");
+        // Clients compare this with the selected instance to show the resume as waiting.
+        assert.deepInclude(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery,
+          {
+            autoResume: true,
+            providerInstanceId: modelSelection.instanceId,
+          },
+        );
+        // Arming while away is kept for the limited instance, not refused.
+        yield* orchestrator.dispatch({ ...arm, commandId: CommandId.make("recovery:rearm") });
+        yield* TestClock.adjust("1 minute");
+        assert.isUndefined(yield* dueThread);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery
+            ?.providerInstanceId,
+          modelSelection.instanceId,
+        );
+        yield* select(modelSelection.instanceId, "back");
+        const due = yield* dueThread;
+        assert.isTrue(due?.limitRecovery?.autoResume);
+        assert.equal(
+          limitRecoveryCommand(due!, false, DateTime.toEpochMillis(yield* DateTime.now))?.type,
+          "message.dispatch",
+        );
+        return;
       }
       yield* TestClock.adjust("1 minute");
       const resume = limitRecoveryCommand(

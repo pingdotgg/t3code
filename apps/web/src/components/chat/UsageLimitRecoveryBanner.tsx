@@ -4,11 +4,15 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
+  type ProviderInstanceId,
   type RunId,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryAwaitsInstance,
+  limitRecoveryOwnsSnooze,
+} from "@t3tools/client-runtime/state/thread-execution";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
@@ -33,6 +37,7 @@ type RecoveryProps = {
   requestPending: boolean;
   snoozedUntil: string | null;
   recovery: OrchestrationV2LimitRecovery | null;
+  selectedInstanceId: ProviderInstanceId | null;
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
@@ -48,7 +53,14 @@ function parseEpochMs(isoDate: string | null): number | null {
 function limitRecoveryScheduleState(
   props: Pick<
     RecoveryProps,
-    "runId" | "resetAt" | "stoppedAt" | "settled" | "requestPending" | "recovery" | "snoozedUntil"
+    | "runId"
+    | "resetAt"
+    | "stoppedAt"
+    | "settled"
+    | "requestPending"
+    | "recovery"
+    | "selectedInstanceId"
+    | "snoozedUntil"
   >,
 ) {
   // The server refuses recovery changes while a request is pending.
@@ -61,7 +73,8 @@ function limitRecoveryScheduleState(
     canSchedule &&
     props.recovery?.runId === props.runId &&
     props.recovery.resetAt === props.resetAt &&
-    props.recovery.autoResume;
+    props.recovery.autoResume &&
+    !limitRecoveryAwaitsInstance(props.recovery, props.selectedInstanceId);
   const displayAt =
     resumes &&
     props.resetAt &&
