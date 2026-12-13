@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -11,8 +12,10 @@ import {
   type EnvironmentId,
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
+  type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
+import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
@@ -38,10 +41,11 @@ interface McpSignInTarget {
 }
 
 const NOT_SIGNED_IN = Atom.make(false);
+const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
 
 /**
  * apps/mobile's sign-in notice row: a system notice naming an MCP server that needs a sign-in
- * opens the sign-in sheet, until the server is signed in. Null for any other row.
+ * opens the sign-in sheet, until the server is signed in or turned off. Null for any other row.
  */
 export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2TurnItem) {
   const canSignIn = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
@@ -55,6 +59,9 @@ export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2
           noticeAt: DateTime.toEpochMillis(notice.updatedAt),
         }),
   );
+  const settings = useAtomValue(
+    notice === null ? NO_SETTINGS : serverEnvironment.settingsValueAtom(environmentId),
+  );
   if (!canSignIn || notice?.mcpSignIn === undefined || notice.providerThreadId === null) {
     return null;
   }
@@ -63,7 +70,8 @@ export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2
     providerThreadId: notice.providerThreadId,
     server: notice.mcpSignIn.server,
   };
-  return { signedIn, open: () => openMcpSignInSheet({ environmentId, target }) };
+  const turnedOff = settings !== null && isAgentMcpServerOff(settings, target.server);
+  return { signedIn, turnedOff, open: () => openMcpSignInSheet({ environmentId, target }) };
 }
 
 type SheetTarget = { readonly environmentId: EnvironmentId; readonly target: McpSignInTarget };
@@ -128,9 +136,14 @@ function McpSignIn(props: {
   const theme = useTheme();
   const m = useMessages();
   const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const dismissedServers = useAtomValue(
-    serverEnvironment.settingsValueAtom(props.environmentId),
-  )?.dismissedMcpSignIns;
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const dismissedServers = settings?.dismissedMcpSignIns;
+  // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
+  // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const ownServer =
+    settings != null &&
+    !isT3McpServer(settings, props.target.server) &&
+    !props.target.server.includes(".");
   const [url, setUrl] = useState<string | null>(null);
   const callbackUrl = useRef("");
   const [hasCallback, setHasCallback] = useState(false);
@@ -244,9 +257,39 @@ function McpSignIn(props: {
           onPress={() => void finish()}
         />
       ) : null}
-      {canDismiss &&
-      dismissedServers !== undefined &&
-      !dismissedServers.includes(props.target.server) ? (
+      {canDismiss && settings != null && ownServer ? (
+        <Button
+          label={m(msg("Turn off"))}
+          tone="secondary"
+          fullWidth
+          disabled={busy}
+          onPress={async () => {
+            setBusy(true);
+            setError(null);
+            const result = await writeAgentMcpServerOff(
+              props.environmentId,
+              settings.disabledAgentMcpServers,
+              { server: props.target.server, off: true },
+              (disabledAgentMcpServers) =>
+                runAtomCommand(
+                  appAtomRegistry,
+                  serverEnvironment.updateSettings,
+                  {
+                    environmentId: props.environmentId,
+                    input: { patch: { disabledAgentMcpServers } },
+                  },
+                  quiet,
+                ),
+            );
+            if (closed()) return;
+            setBusy(false);
+            if (result._tag === "Success") close();
+            else failed(result);
+          }}
+        />
+      ) : canDismiss &&
+        dismissedServers !== undefined &&
+        !dismissedServers.includes(props.target.server) ? (
         <Button
           label={m(msg("Don't ask again"))}
           tone="secondary"
