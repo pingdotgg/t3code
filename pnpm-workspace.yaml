@@ -101,7 +101,7 @@ catalog:
   micromark-extension-directive: 4.0.0
   micromark-util-character: 2.1.1
   micromark-util-decode-string: 2.0.1
-  micromark-util-types: 2.0.2
+  micromark-util-types: 2.0.3
   rehype-raw: 7.0.0
   rehype-sanitize: 6.0.0
   remark-breaks: 4.0.0
@@ -113,6 +113,11 @@ catalog:
   unified: 11.0.5
 
 overrides:
+  prosemirror-view: 1.42.9
+  prosemirror-model: 1.25.12
+  prosemirror-transform: 1.12.4
+  mdast-util-from-markdown: 2.1.0
+  micromark-util-types: "catalog:"
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2
@@ -127,6 +132,7 @@ overrides:
   alchemy: "catalog:"
   expo-audio: 58.0.12
   expo-network: 58.0.5
+  expo-observe: 58.0.19
   "@clerk/expo-native-components": 1.0.0
   "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.23
@@ -305,6 +311,7 @@ patchedDependencies:
   # Preserve resume for runs saved before 1.5.4. Report startup phases and keep background
   # shells alive for the host. Refresh model lists on a miss and clone marketplace caches sparsely.
   "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
+  expo-observe@58.0.19: patches/expo-observe@58.0.19.patch
   # A failed Artifacts.cached effect hangs every later caller: https://github.com/alchemy-run/alchemy/issues/2981
   alchemy@2.0.0-beta.85: patches/alchemy@2.0.0-beta.85.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.

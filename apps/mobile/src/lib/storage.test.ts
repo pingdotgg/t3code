@@ -185,6 +185,45 @@ describe("mobile connection storage", () => {
     });
   });
 
+  it("persists collapsed Pinned and Active sections", async () => {
+    const preferences = {
+      threadListPinnedShelfExpanded: false,
+      threadListActiveShelfExpanded: false,
+    };
+    await expect(savePreferencesPatch(preferences)).resolves.toEqual(preferences);
+    await expect(loadPreferences()).resolves.toEqual(preferences);
+  });
+
+  it("reconciles fallback preferences after SQLite recovers", async () => {
+    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
+    await mocks.setItemAsync(
+      "t3code.preferences.fallback",
+      JSON.stringify({
+        payload: JSON.stringify({ baseFontSize: 19 }),
+        updatedAt: 20,
+      }),
+    );
+
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 19 });
+    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });
+    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+  });
+
+  it("ignores a stale fallback when its previous deletion failed", async () => {
+    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
+    await mocks.setItemAsync(
+      "t3code.preferences.fallback",
+      JSON.stringify({
+        payload: JSON.stringify({ baseFontSize: 19 }),
+        updatedAt: 20,
+      }),
+    );
+
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 21 });
+    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
+    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+  });
+
   it("keeps SQLite authoritative when stale legacy preferences remain", async () => {
     mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
     await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 19 }));

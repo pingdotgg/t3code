@@ -142,21 +142,18 @@ export function useRightPanelSurfaceClose(input: {
     terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m);
   const closeSurfaces = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
-    closeAfterAgentBrowserConfirmation(toClose, () => {
-      const labels = readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
-        ? toClose.flatMap((surface) =>
-            surface.kind === "terminal" ? surface.terminalIds.map(labelFor) : [],
-          )
-        : [];
-      const [first, ...rest] = labels;
-      if (first === undefined) {
-        finishClose(toClose);
-        return;
-      }
+    const labels = readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
+      ? toClose.flatMap((surface) =>
+          surface.kind === "terminal" ? surface.terminalIds.map(labelFor) : [],
+        )
+      : [];
+    const close = () => closeAfterAgentBrowserConfirmation(toClose, () => finishClose(toClose));
+    const [first, ...rest] = labels;
+    if (first === undefined) close();
+    else
       void confirmTerminalClose([first, ...rest], view).then((confirmed) => {
-        if (confirmed) finishClose(toClose);
+        if (confirmed) close();
       });
-    });
   };
 
   const closeSurface = useStableCallback((surface: RightPanelSurface) => {

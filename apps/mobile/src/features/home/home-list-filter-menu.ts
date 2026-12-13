@@ -2,6 +2,7 @@ import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/pres
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import { msg } from "gt-react-native";
 
@@ -42,6 +43,7 @@ export function homeListFilterEnvironments(
 export interface HomeListFilterMenuProject {
   readonly key: string;
   readonly label: string;
+  readonly project: EnvironmentProject;
 }
 
 export function buildHomeListFilterMenuItems(

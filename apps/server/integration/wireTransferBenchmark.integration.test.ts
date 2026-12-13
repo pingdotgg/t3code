@@ -169,6 +169,7 @@ import * as AcpRegistrySessions from "../src/provider/AcpRegistrySessions.ts";
 import * as AntigravityInstallation from "../src/provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "../src/provider/CodexInstallation.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
+import * as UnifiedPushNotifications from "../src/relay/UnifiedPushNotifications.ts";
 import * as ModelManifest from "../src/provider/ModelManifest.ts";
 import * as ProviderAuthService from "../src/provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "../src/provider/providerInstallation.ts";
@@ -1310,6 +1311,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerUnusedServices = Layer.mergeAll(
         Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
         Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(UnifiedPushNotifications.UnifiedPushNotifications)({}),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
         Layer.mock(SecretCheck.SecretCheck)({}),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),

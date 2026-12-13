@@ -16,18 +16,21 @@ export interface ComposerSendPresentation {
 
 const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
   queue: msg({ context: "verb, sends the message after the current turn" })`Queue`,
+  "next-tool": msg({ context: "sends the message after the next tool call" })`After next tool`,
   steer: msg({ context: "verb, sends the message into the running turn" })`Steer`,
   restart: msg({ context: "verb, restarts the turn with the message" })`Restart`,
 };
 
 export const FOLLOW_UP_ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
   queue: msg({ context: "verb, send after the current turn" })`Queue`,
+  "next-tool": msg({ context: "sends the message after the next tool call" })`After next tool`,
   steer: msg("Steer now"),
   restart: msg("Restart turn"),
 };
 
 export const FOLLOW_UP_ACTION_SUBTITLE: Record<ActiveTurnComposerAction, string> = {
   queue: msg("Run after the current turn"),
+  "next-tool": msg("Run after the agent's next tool call"),
   steer: msg("Interrupt what the agent is doing"),
   restart: msg("Start the turn over with this message"),
 };

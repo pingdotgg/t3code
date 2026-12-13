@@ -6696,13 +6696,6 @@
   "0bafdf01b3799538": "提交",
   "2d786f6466f42ba1": "中止",
   "809d74fd98dd8b0f": "检出功能分支并继续",
-  "cfb1a85746fe42a4": "正在加星…",
-  "567b7f461cf778d0": "感谢你的加星！",
-  "db949852ac5b4c41": "这对 T3 Code 的发展很有帮助。",
-  "3c5be802ccc64b05": "打开 GitHub",
-  "dd3a8796f47ecdb8": "喜欢 T3 Code 吗？",
-  "99020a2649fd8ba8": "在 GitHub 上给我们一颗星，让我们知道！",
-  "0bd1b8f50cb4b363": "在 GitHub 上加星",
   "a9c009ddc444e832": "忽略",
   "6df5a5badc04a75a": "此电脑已停用",
   "ae659281075cedc6": "尚未连接电脑",
@@ -8848,16 +8841,11 @@
   "786e36352b17e2bf": "上一题",
   "1c536540feb64924": "更新排队消息",
   "1649ccefd902d891": "压缩后发送",
-  "cafb1572aed1f86a": "加入队列",
   "5021defe00a6ff4a": "引导当前执行",
   "e192542627d83ad6": "发送消息",
   "dfbb301a7642e809": "环境已断开",
   "a8ecaafbda7d8e05": "正在更新排队消息",
   "14d579e8d08575cc": "正在发送消息",
-  "3faf4beb96e42f0d": ["点击以引导，", ["modifier"], "+点击或按 ", ["shortcut"], " 以加入队列"],
-  "4af9786a4a690041": ["点击以引导，", ["modifier"], "+点击以加入队列"],
-  "1d299a360bcea728": ["点击以加入队列，", ["modifier"], "+点击或按 ", ["shortcut"], " 以引导"],
-  "6535a3ef7ba9a4f6": ["点击以加入队列，", ["modifier"], "+点击以引导"],
   "5bd30d8401172eb3": ["先总结 ", ["tokens"], " token 的历史记录，再发送"],
   "b0ddc339e97e7f96": ["发送前压缩 ", ["tokens"], " token 的历史记录"],
   "5f76b92791b4a117": ["下次发送时保留全部 ", ["tokens"], " token。"],
@@ -9484,36 +9472,20 @@
       }
     ]
   ],
-  "6b837ae5c11a4055": ["排队消息 ", ["position"], "/", ["total"], "，尚未发送"],
   "6c0182b471cc57c5": ["用此消息开始一个轮次 (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["跳过压缩并发送此消息 (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["将此命令移到队列最前面 (", ["shortcut"], ")"],
-  "a2ec16acb81847b5": ["发送到当前轮次 (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "用这条消息开始新一轮",
   "181c55b9cc91f9b9": "跳过压缩并发送这条消息",
   "145ee126152c5479": "将此命令移到队列最前面",
-  "e22cc8c6ea3fcab1": "发送到当前这一轮",
   "916d94493a523a44": "取消编辑排队消息",
   "a9c0add2f73225a3": ["在输入框中编辑 (", ["shortcut"], ")"],
   "36a859115a6595f4": "在输入框中编辑",
   "d636ea8968d17cf4": "编辑排队消息",
   "2dc9aa6d357cd5bd": "移除排队消息",
   "c40dd083ef2241c1": "收起",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["显示全部 ", ["count"], " 条排队消息"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "自动化",
   "5582011065039481": "智能体",
-  "d506b798402041ab": "立即发送",
-  "0a390286be34ef82": "正在保存",
-  "aa48b4d278b7fae5": "正在输入框中编辑",
-  "49414ffb9aed57ab": "从队列中移除",
   "de5c52c3f47ff209": "由 T3 Code 发送",
   "ded43a280aed9f20": "打开会话",
   "7635dd64bbbe10ec": "打开自动化",
@@ -14665,11 +14637,11 @@
   "27c561953cf60eb0": "无法加载已归档会话",
   "e15dec65e9af7991": "没有已归档会话",
   "d0091af66f464127": "正在检查已连接的环境。",
-  "de02a440be900529": "你归档的会话会保留在这里，并可随时恢复。",
-  "478049513e5dde48": "归档会话",
-  "f0e943bdf993c7da": "通过侧边栏中的会话菜单。",
-  "96e36e0333af5535": "已搞定的会话",
-  "ce399c8daf2eb57c": "已从“已搞定”中清除。",
+  "de02a440be900529": "Threads you archive stay here and can be restored at any time.",
+  "478049513e5dde48": "Archive a thread",
+  "f0e943bdf993c7da": "From its menu in the sidebar.",
+  "96e36e0333af5535": "Settled threads",
+  "ce399c8daf2eb57c": "Cleared from Settled.",
   "5792186af998d39a": [
     "归档于 ",
     {
@@ -14786,7 +14758,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -16000,9 +15980,6 @@
   "82af8a0e0d14fc69": "自定义搜索 URL",
   "31d7676b713825e4": "用 %s 代表搜索词。",
   "a34a786b38317a5a": "请输入包含 %s 的 http 或 https URL。在此之前，搜索将使用 DuckDuckGo。",
-  "990d57f287b68a18": "点击 pull request 链接时在 T3 Code 中打开。关闭后会像其他链接一样，在 Git 托管平台上打开。",
-  "7db68e9926f245ec": "重置在 T3 Code 中打开 PR 为默认值",
-  "90aa1603550454ad": "在 T3 Code 中打开 PR",
   "62017ef7b25bf4cd": "部分环境未保存设备设置",
   "1fa14cc049b3d8bc": ["无法更新 ", ["environments"], "。"],
   "b54d5742ca89d371": "更新",
@@ -16504,10 +16481,7 @@
   "0be6b2546df12f66": "停止",
   "7dbd7e8943e8931f": "正在打开麦克风…",
   "efa31f38b611e912": "无法播放此录音，请重新录音。",
-  "5e863511e8af63b1": "iPhone 和 iPad",
   "9c44d877725e13a7": "从手机或平板电脑连接你的服务器。",
-  "a70037f5ab490816": [["store"], " 链接"],
-  "cdcdc54a444a3636": "用手机相机扫描。",
   "3f2d35c74165d3fb": [
     "我们不建议在 T3 Code 中管理多个 ",
     {
@@ -17822,7 +17796,6 @@
     " + Enter 可对单条消息执行相反操作。"
   ],
   "37efd4f10442a105": "重置后续消息行为为默认值",
-  "a30cf22729b62ba6": "加入队列",
   "e8b66ff2206124b3": "引导当前执行",
   "1559fec0d1a30de3": "子智能体和侧聊",
   "0b70e2dcdd9de738": [
@@ -17910,7 +17883,6 @@
   "83ca942c7163904f": "将不同环境中的相同仓库合并显示。",
   "609da998ca13521e": "侧边栏项目选择器和命令面板中的项目排序。",
   "b4c541137a76b351": "将正在执行和监控的会话折叠到“工作中”分组。需要你处理时，它们会回到收件箱顶部。实验功能中的简洁侧边栏不显示此分组。",
-  "e815f49e5abedcfd": "取消置顶会话前询问。",
   "41210f99adeeba78": "点击会话行内的归档按钮后，需再次点击才会归档。",
   "84f3d2cefc8d2a74": "删除会话及其聊天记录前询问。",
   "ca169211b232a6c4": "在关闭终端并停止其中运行的进程之前进行询问。",
@@ -19814,7 +19786,7 @@
   "4a474a930795b92a": "命令 菜单 美元 $ 斜杠 /",
   "6f260bda07e34519": "输入框 富文本 tiptap 粗体 斜体 markdown 样式 所见即所得",
   "6aa85bf2d9d5f5e1": "enter 回车 command ctrl 多行 提示词 换行 输入框",
-  "f4746c09bca05263": "排队 引导 运行中 轮次 发送 默认行为 输入框",
+  "f4746c09bca05263": "queue steer running turn send default behavior composer",
   "638e14382e89a758": "子智能体 侧聊 关联会话 单击 右侧面板 侧边面板 主视图 command ctrl 中键单击",
   "dc537c6650e2c7b3": "已安装 cli 版本 更新 可用 codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "恢复 运行中 活跃 中断 工作 重启 重新启动 机器 崩溃 桌面 更新 自动",
@@ -19839,7 +19811,6 @@
   "57e546f4a6e5972e": "t3 命令",
   "53950e7deed2d40e": "cli 终端 shell 路径 安装 命令行",
   "91b2507cf21becbe": "移动应用",
-  "9fd00997254ee3c0": "手机 平板 iPhone iPad iOS Android App Store Google Play 二维码 QR",
   "85f5f7c3376675f8": "欢迎页",
   "52cc0414cbdbfbcf": "引导 设置 首次运行 入门 智能体 导入 项目",
   "c3bdc69d53bbc007": "隐私政策",
@@ -20035,8 +20006,6 @@
   "ec7b0cdfbad3781b": "最近搜索",
   "864ca44018ff0359": "清除搜索记录",
   "fb3e47fd490abb12": "清除会话搜索",
-  "dc86c8aff6df73a3": ["在当前项目中新建会话：Shift+点击（", ["shortcut"], "）"],
-  "632c589328065f7f": "在当前项目中新建会话：Shift+单击",
   "0470729a34dd357e": [
     "这台机器内存不足，此智能体占用了 ",
     ["usage"],
@@ -20112,56 +20081,6 @@
   "6bf3499c98fc67f2": "已唤醒",
   "467c8192b9726ba6": "恢复会话",
   "9e8470dfcf1004d6": "搞定",
-  "a50ebf873ed7e8af": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "已搞定，",
-        "other": ["已搞定 ", ["count"], " 个，"]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "稍后处理，",
-        "other": ["稍后处理 ", ["count"], " 个，"]
-      }
-    ]
-  ],
-  "926bd643c8c1d1a2": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "已取消置顶，",
-        "other": ["已取消置顶 ", ["count"], " 个，"]
-      }
-    ]
-  ],
-  "4642a70079b3f5cd": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "已归档，",
-        "other": ["已归档 ", ["count"], " 个，"]
-      }
-    ]
-  ],
-  "3b1a59d8d8eeee6f": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "已丢弃，",
-        "other": ["已丢弃 ", ["count"], " 个，"]
-      }
-    ]
-  ],
   "74285ef9addd8e87": [["seconds"], " 秒后重启"],
   "c277f3ed47d88909": "正在重启",
   "5d4ce58a69bafd3b": "正在下载",
@@ -21830,7 +21749,15 @@
   "1d0c0c1419decff5": "置顶",
   "aefb74928bd5de6a": "搞定",
   "4412f47232ce48f8": "移交",
-  "079c938b15263152": [["count", "plural", { "other": [["shown"], "个包含拉取请求的线程"] }]],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["shown"], "个包含拉取请求的线程"]
+      }
+    ]
+  ],
   "41c31c6ea26aba37": "整理",
   "cdba86ce40c29852": "交接",
   "1957ad8996a70911": [
@@ -21856,5 +21783,143 @@
   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
   "4dfea773d58f15a8": ["输入：", ["tokens"]],
   "a9de1f058a7e1f55": ["输出：", ["tokens"]],
-  "eaf3beb8101eccd9": "未选择任何选项"
+  "eaf3beb8101eccd9": "未选择任何选项",
+  "c7353b29fcf465d5": "Send and start a new thread",
+  "869c945b2317a24b": "Queue after current turn",
+  "8347904d53f30374": "Queue after next tool call",
+  "17d442cec95503f6": "Steer immediately",
+  "2bdf5e6e7f115090": "Start thread in background",
+  "c54e1e3ab0a0dddc": "Ask anything, @tag files/folders, $use skills, or / for commands",
+  "d6a4a876b609672c": "Ask for changes, send follow-ups, or attach images",
+  "ef2f3cd95f739947": "Implement plan",
+  "66c52d7f87b9abab": ["Implement ", ["title"]],
+  "329d38419390cf5b": "Open in T3 Code",
+  "3e34d01dac983ef2": ["Archive all (", ["count"], ")"],
+  "61829ef1b90377f1": [
+    "Archive all ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " settled thread"],
+        "other": [["count"], " settled threads"]
+      }
+    ],
+    "?"
+  ],
+  "65a678412d9b514b": "Could not archive all settled threads",
+  "0668b3bd5fce7e7a": ["Pinned (", ["count"], ")"],
+  "5b81d6e3b7f9f2ed": ["Active (", ["count"], ")"],
+  "4d2348a8e9adf834": "Watching PRs",
+  "d915f2be619ba7c3": "Clipboard API is unavailable while copying terminal link.",
+  "f2fa560907f533ad": "Failed to copy terminal link to the clipboard.",
+  "4d24641af5e55afe": "Unable to copy terminal link",
+  "baeb36fecc110592": "Clipboard API is unavailable while copying terminal path.",
+  "89f03dd87de948fc": "Failed to copy terminal path to the clipboard.",
+  "a09c9193c40be188": "Unable to copy terminal path",
+  "eb2a3dfbf3e1cb8b": "This pull request is not available in T3 Code",
+  "32d29f61a923ef41": "Mode",
+  "8fe6b03f498ac196": "聊天",
+  "d57c58936ed55487": "计划",
+  "490bceab2c824996": "计划",
+  "6a06b15bc1608169": "构建",
+  "07d225dd405d3055": "Plan ready",
+  "76cb91308fd86d8d": "Interrupting",
+  "0b70cb45bd25bf11": "Sending...",
+  "eb8a8ef7ee0168b7": "Refine",
+  "1c689ac05b7619aa": "Implement",
+  "1e2258de85872989": "Implementation actions",
+  "df7cbb3006d3e0f0": "Implement in a new thread",
+  "33b260eb39b50500": "Credits remaining",
+  "9d2eace234ca45ef": ["Context for ", ["model"], " compacts automatically when needed."],
+  "2d6b69433d8adfb7": ["Context window ", ["percentage"], " used"],
+  "4376844b31638931": ["Context window ", ["tokens"], " tokens used"],
+  "dc603f5047028d44": "Context window usage",
+  "b732cd7f92f30f56": "Context Window",
+  "20ead14b9cbf54ea": "Total processed",
+  "bb131215712faa48": "Compact context",
+  "74d98c1162580070": "Cancel retry",
+  "1de12e9cfca348dc": "Collapse queued messages",
+  "5eea2ccfa49287fa": "Expand queued messages",
+  "bc053a9f16c5dbbb": "Queue paused while editing",
+  "c09b6412569ba3c9": "排队中",
+  "ff19cc8d20c822cd": "Reorder queued message (drag, or press the arrow keys)",
+  "6ab83701a24d315e": "Saving queued message",
+  "a5bc4d037465b8be": "Run after current turn",
+  "580b9c47c564f1cc": "Steer after next tool call",
+  "41da74707fc029cc": "After tool",
+  "94671a0d15480d1b": "After turn",
+  "a1c34ea59ab1e006": ["Send as a steer instead (", ["shortcut"], ")"],
+  "00027d94bb6b2405": "Send as a steer instead",
+  "30acc752519ca54c": "Send now",
+  "f2809f486e9d9f43": "引导",
+  "c868b348e6b2f4b0": "Remove from queue",
+  "bfd486e22b698ac1": "Editing queued message:",
+  "fb7373da29ed2f9e": "Viewing image",
+  "8c5a1dc62d882c27": "Viewed image",
+  "ef002484d01a9e73": "撤回此引导",
+  "4eee9644b4c26d7a": "撤回此引导并在输入框中编辑",
+  "ac9846de104dbc5a": "请等待附件准备完成后再撤回此引导。",
+  "d3d926ebf84e8183": "撤回前，请先在输入框中为此引导的附件腾出空间。",
+  "ffcb1c9beec83fec": "无法撤回引导。",
+  "fb2a21609106322d": "Switch this thread into plan mode",
+  "0c40f93cd2ec8bba": "Switch this thread back to normal build mode",
+  "18d8ba6638a3fac2": "Your message was restored to its draft.",
+  "bc26a5ba95afff44": "Failed to send plan follow-up.",
+  "f8f5840c4772f720": "Could not start implementation thread",
+  "19b5a4139e1cbf9c": "An error occurred while creating the new thread.",
+  "4e258c6be9afd956": "Could not pause the queue for editing. The message may have already started.",
+  "d01dcae0e9b3570c": "Could not cancel the edit. Try again after reconnecting.",
+  "dd2d8e238f0fa6ee": "Could not return the queued message to the composer.",
+  "a1cf50ddc345b7f3": "Search archived threads",
+  "7396d44bd1e6a2d7": "清除搜索",
+  "367fab878cfd0424": "No matching threads",
+  "f7278aa0efcf92b6": "Try another thread title, branch, project, or environment.",
+  "733f2678bd120c7e": "Archived threads will appear here.",
+  "ad22e37a69e2a168": "Where pull request and merge request links open. Right-click a link to choose a destination for just that time.",
+  "a79b203800693676": "Reset pull request link target to default",
+  "33f5a8db8137348a": "Open pull requests in",
+  "7d5de78f2fd38c62": "Only viewed images",
+  "1ac90b311e8bfeea": "Machine for threads without a project",
+  "0799b0e9d9786780": "Context window indicator",
+  "16dc23b38286d7a8": "Legacy",
+  "97a92c54385f9d21": "Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode.",
+  "4159b0022f3afed5": "Plan mode (legacy)",
+  "3d4f2b61c0ef2f53": "Shows context window usage as a circular indicator in the composer.",
+  "feee53766759a920": "Context window indicator (legacy)",
+  "7cf30a789bcc4ecf": "Choose where threads without a project start on this device. The selected machine must be connected.",
+  "718407097a11f260": "Reset machine for threads without a project to default",
+  "56f1a33153288b3b": "自动",
+  "74f17ae01b3c5212": "Unavailable machine",
+  "a9804bce6c39b85a": [["label"], " (not connected)"],
+  "cb6fd0c6e9cd242e": "Ask before unpinning a thread from the pinned section.",
+  "fec644d35633da73": "Start new threads in the background with Enter or the send button. Ctrl/⌘+Enter does the opposite; turning this off reverses those actions.",
+  "2e6584f148a61b20": "Reset start threads in background to default",
+  "02512f2c681c1470": "Start threads in background",
+  "2a7de60e7883ddb6": "Queue after turn",
+  "d915e1b8e644e2b2": "Queue after next tool",
+  "1fd6e7f677d74183": "Generate a concise title from the first message in a new thread.",
+  "2916d8389ca3421d": "Reset automatic thread titles to default",
+  "577b276157d72b94": "Generate thread titles automatically",
+  "b8dcc983a0b38919": "Rename temporary worktree branches from the first message in a new thread.",
+  "8d3e2d8636a0bc81": "Reset automatic branch names to default",
+  "880baf54db1c1d44": "Generate branch names automatically",
+  "4a9b65796b6a30df": "new thread enter send stay draft foreground",
+  "66eb215f3e705af1": "default preferred machine environment no project scratch desktop laptop remote",
+  "a3c6a953aab0a745": "queue follow up steer next tool call after current turn immediately send default composer",
+  "aead73ce96e8652a": "phone tablet Android nightly APK Obtainium",
+  "ae9cf093751245e6": "build plan composer old",
+  "85f6844380054d58": "composer meter usage tokens circle old",
+  "10ae8f4c7b79efc5": "Automatic thread titles",
+  "9db905de3c69c6f4": "disable generate first message rename thread",
+  "32f16d9f90107322": "Automatic branch names",
+  "269c17a3bc959b5c": "disable generate rename worktree temporary feature branch",
+  "7d7617b3c8478789": "Drafts",
+  "05b6087135b701a4": ["Drafts (", ["count"], ")"],
+  "abad91510c3a1ad6": [["working"], " 个运行中，", ["waiting"], " 个等待中"],
+  "c0b6ea35d89569cf": ["Choose another project: right-click or Shift+click (", ["shortcut"], ")"],
+  "a3f2e10fd8368b85": "Choose another project: right-click or Shift+click",
+  "1b93abf8f0582d3d": "背景",
+  "ec862d197fafa23c": "Credits",
+  "49414ffb9aed57ab": "Remove from queue"
 }

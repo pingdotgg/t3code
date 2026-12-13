@@ -31,6 +31,11 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   grantedEnvironments: new Set<string>(),
   connectionState: "connected",
+  running: false,
+  editDraft: {
+    text: "Updated queued message",
+    attachments: [] as DraftComposerImageAttachment[],
+  },
   draft: {
     text: "Keep my draft",
     attachments: [] as DraftComposerImageAttachment[],
@@ -140,10 +145,21 @@ vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
 }));
 vi.mock("./queued-run-edit", async () => ({
   ...(await import("./queued-edit-draft-key")),
-  useQueuedRunEdit: () => null,
+  useQueuedRunEdit: () => state.queuedEdit,
   getQueuedRunEdit: () => state.queuedEdit,
+  endQueuedRunEdit: () => {
+    state.queuedEdit = null;
+  },
   keptQueuedEditAttachments: () => [],
-  startQueuedRunEditSave: () => () => true,
+  startQueuedRunEditSave: () => {
+    const edit = state.queuedEdit;
+    if (edit === null) return null;
+    return (saved: boolean) => {
+      if (state.queuedEdit !== edit) return false;
+      if (saved) state.queuedEdit = null;
+      return true;
+    };
+  },
   resolveQueuedEditPayload: () => ({ attachments: [] }),
 }));
 vi.mock("./preferences", async () => {
@@ -164,7 +180,19 @@ vi.mock("./session", () => ({
 }));
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
-    selectedThread: state.thread,
+    selectedThread: {
+      ...state.thread,
+      runtime: state.running
+        ? {
+            status: "running",
+            activeRunId: "active-run",
+            providerInstanceId: "codex",
+            providerName: "codex",
+            lastError: null,
+            updatedAt: "2026-09-05T00:00:00.000Z",
+          }
+        : null,
+    },
     selectedThreadCreation: null,
     selectedEnvironmentRuntime: {
       connectionState: state.connectionState,
@@ -183,7 +211,7 @@ vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     environmentThreadDetails: {
-      queueWorkflowAtom: () => Atom.make(null),
+      queueWorkflowAtom: () => Atom.make({ canPromoteToSteer: state.running }),
       checkpointSummariesAtom: () => Atom.make([]),
       sequenceAtom: () => Atom.make(0),
       pendingRequestsAtom: () => Atom.make(state.pendingRequests),
@@ -215,13 +243,14 @@ vi.mock("./use-composer-drafts", async () => {
   return {
     composerDraftsAtom: Atom.make({}),
     composerContextImportsAtom: Atom.make({}),
-    getComposerDraftSnapshot: () => state.draft,
+    getComposerDraftSnapshot: (key: string) =>
+      key.includes("~queued-edit~") ? state.editDraft : state.draft,
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
     clearComposerDraft: state.clearDraft,
-    setComposerDraftText: (_key: string, text: string) => {
-      state.draft.text = text;
+    setComposerDraftText: (key: string, text: string) => {
+      (key.includes("~queued-edit~") ? state.editDraft : state.draft).text = text;
     },
     updateComposerDraftSettings: state.updateSettings,
     ensureComposerDraftsLoaded: () => {},
@@ -280,6 +309,9 @@ beforeEach(() => {
   state.compactModel = null;
   state.compactDueAt = "";
   state.thread.latestRun = null;
+  state.running = false;
+  state.queuedEdit = null;
+  state.editDraft = { text: "Updated queued message", attachments: [] };
   state.projection = null;
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
@@ -300,6 +332,51 @@ beforeEach(() => {
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
+  state.editQueuedRun.mockResolvedValue(AsyncResult.success(undefined));
+});
+
+describe("mobile queued-message edits", () => {
+  it.each([false, true])(
+    "ignores a saved edit's repeated submit with late text: %s",
+    async (lateText) => {
+      state.grantedEnvironments.add("secondary");
+      state.running = true;
+      state.queuedEdit = {
+        runId: RunId.make("queued-run"),
+        messageId: MessageId.make("queued-message"),
+        originalText: "Original queued message",
+        existingAttachments: [],
+      };
+      const editor = useThreadComposerState(NO_SIDE_CHATS);
+      expect(await editor.onSendMessage("steer")).toBeNull();
+      expect(state.editQueuedRun).toHaveBeenCalledWith({
+        environmentId: "secondary",
+        input: {
+          threadId: "thread",
+          runId: "queued-run",
+          text: "Updated queued message",
+          // A message that does not follow the thread's selection keeps its own model.
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          edit: { messageId: "queued-message", attachments: [] },
+        },
+      });
+      expect(state.queuedEdit).toBeNull();
+
+      // A native text event and keyboard submission can still be delivered from
+      // the editor that just saved, before React replaces its callbacks.
+      if (lateText) editor.onChangeDraftMessage("Updated queued message");
+      expect(await editor.onSendMessage("steer")).toBeNull();
+      expect(state.enqueue).not.toHaveBeenCalled();
+      expect(state.draft.text).toBe("Keep my draft");
+      expect(state.editQueuedRun).toHaveBeenCalledTimes(1);
+
+      // The next render belongs to the normal draft and can submit it normally.
+      expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage("queue")).toBe("message");
+      expect(state.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Keep my draft", dispatchMode: "queue" }),
+      );
+    },
+  );
 });
 
 describe("mobile task permissions", () => {
@@ -333,7 +410,11 @@ describe("mobile task permissions", () => {
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
     composer.onChangeDraftMessage("Edited locally");
+    composer.onUpdateInteractionMode("plan");
     expect(state.draft.text).toBe("Edited locally");
+    expect(state.updateSettings).toHaveBeenCalledWith("secondary:thread", {
+      interactionMode: "plan",
+    });
   });
 
   it("compacts a stale thread before sending unless kept or a fresh session is armed", async () => {

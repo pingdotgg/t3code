@@ -34,7 +34,8 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { rewindToMessage } from "./chatViewSend";
+import { rewindToMessage, withdrawSteerToComposer } from "./chatViewSend";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
@@ -91,6 +92,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     reportFailure: false,
   });
   const forkThreadFromRun = useAtomCommand(threadEnvironment.forkFromRun, {
+    reportFailure: false,
+  });
+  const withdrawSteer = useAtomCommand(orchestrationEnvironment.withdrawSteer, {
     reportFailure: false,
   });
 
@@ -235,9 +239,43 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     void onRevertToTurnCountStable(targetTurnCount, messageId);
   };
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
+
+  const onWithdrawSteer = async (messageId: MessageId) => {
+    if (!activeThread || activeEnvironmentUnavailable) return;
+    const message = timelineMessages.find((candidate) => candidate.id === messageId);
+    if (!message || message.role !== "user") return;
+    setThreadError(activeThread.id, null);
+    const withdrawn = await withdrawSteerToComposer({
+      message,
+      environmentId,
+      threadId: activeThread.id,
+      draftTarget: composerDraftTarget,
+      composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
+      createAssetUrl: createAttachmentAssetUrl,
+      withdrawSteer,
+    });
+    if (withdrawn.error !== null) {
+      setThreadError(activeThread.id, withdrawn.error);
+      return;
+    }
+    if (currentRouteThreadKeyRef.current === routeThreadKey) {
+      promptRef.current = withdrawn.prompt;
+      composerRef.current?.resetCursorState({
+        prompt: withdrawn.prompt,
+        cursor: withdrawn.prompt.length,
+      });
+      requestAnimationFrame(() => {
+        if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
+      });
+    }
+  };
+  const onWithdrawSteerStable = useStableCallback((messageId: MessageId) => {
+    void onWithdrawSteer(messageId);
+  });
   return {
     onConfirmRevertStable,
     onForkFromRunStable,
     onRevertTimelineTurnStable,
+    onWithdrawSteerStable,
   };
 }

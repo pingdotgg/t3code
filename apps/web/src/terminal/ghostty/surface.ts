@@ -9,6 +9,7 @@ import {
   collectWrappedTerminalLinkLine,
   extractTerminalLinks,
   type TerminalLinkMatch,
+  isTerminalUrl,
 } from "../../terminal-links";
 import {
   GHOSTTY_CELL_WIDE,
@@ -584,7 +585,7 @@ export interface GhosttyTerminalSurfaceOptions {
    */
   readonly onLinkHover?: (text: string | null, ...fallbackTexts: string[]) => void;
   /** The host must prevent the default menu; native Paste cannot reach a canvas terminal. */
-  readonly onContextMenu?: (event: MouseEvent) => void;
+  readonly onContextMenu?: (event: MouseEvent, link: string | null) => void;
 }
 
 export class GhosttyTerminalSurface {
@@ -1897,7 +1898,11 @@ export class GhosttyTerminalSurface {
         this.canvas.releasePointerCapture(event.pointerId);
       }
       if (event.type !== "pointercancel") {
-        if (link && isSameTerminalLink(link, this.linkAt(event.clientX, event.clientY, true))) {
+        if (
+          link &&
+          (isTerminalUrl(link.text) || !event.shiftKey) &&
+          isSameTerminalLink(link, this.linkAt(event.clientX, event.clientY, true))
+        ) {
           this.activateLink(link, event, validation);
         }
       }
@@ -1982,7 +1987,7 @@ export class GhosttyTerminalSurface {
       event.preventDefault();
       return;
     }
-    this.options.onContextMenu?.(event);
+    this.options.onContextMenu?.(event, this.linkAt(event.clientX, event.clientY)?.text ?? null);
   };
 
   private readonly onScrollbarPointerDown = (event: PointerEvent) => {

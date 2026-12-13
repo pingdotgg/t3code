@@ -28,6 +28,7 @@ type TimelineRunAttempt = Pick<OrchestrationV2RunAttempt, "runId" | "rootNodeId"
 type TimelineTurnItem = Pick<OrchestrationV2TurnItem, "type" | "runId" | "nodeId"> & {
   readonly status?: OrchestrationV2TurnItem["status"];
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  readonly withdrawn?: true | undefined;
 };
 
 function isOrchestrationV2SupersededInterrupt(input: {
@@ -60,6 +61,11 @@ function isOrchestrationV2SupersededInterrupt(input: {
   return !hasMatchingRequest;
 }
 
+// A steer the user took back before the agent read it; its text went back to the composer.
+function isWithdrawnSteer(item: TimelineTurnItem): boolean {
+  return item.type === "user_message" && item.withdrawn === true;
+}
+
 // A run that started received its queued input, even if recovery cancelled it later.
 function isHeldRun(run: TimelineRun): boolean {
   return run.status === "queued" || (run.status === "cancelled" && run.startedAt == null);
@@ -72,6 +78,7 @@ export function isOrchestrationV2TurnItemVisible(input: {
   readonly items: ReadonlyArray<TimelineTurnItem>;
 }): boolean {
   const { item } = input;
+  if (isWithdrawnSteer(item)) return false;
   if (
     item.runId !== null &&
     input.runs.some((run) => run.id === item.runId && run.status === "rolled_back")
@@ -117,7 +124,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
     if (roots === undefined) supersededRoots.set(attempt.runId, (roots = new Set()));
     roots.add(attempt.rootNodeId);
   }
-  if (statuses.size === 0 && supersededRoots.size === 0) return () => true;
+  if (statuses.size === 0 && supersededRoots.size === 0) return (item) => !isWithdrawnSteer(item);
   const interruptRuns = new Set<TimelineTurnItem["runId"]>();
   if (supersededRoots.size > 0) {
     for (const item of input.items) {
@@ -128,7 +135,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
   }
   return (item) => {
     const status = item.runId === null ? undefined : statuses.get(item.runId);
-    if (status === "rolled_back") return false;
+    if (status === "rolled_back" || isWithdrawnSteer(item)) return false;
     if (
       (status === "queued" || status === "cancelled") &&
       item.type === "user_message" &&

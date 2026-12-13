@@ -69,6 +69,7 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -567,6 +568,19 @@ it.effect(
     }).pipe(Effect.provide(layerRecordingTools(calls)));
   },
 );
+
+it("limits pull request linking guidance to task-related work", () => {
+  const { link_pull_request, list_thread_pull_requests } = PullRequestsToolkit.tools;
+  expect(link_pull_request.description).toContain(
+    "PRs implementing this thread's requested changes",
+  );
+  expect(link_pull_request.description).toContain(
+    "Do not link PRs touched only for incidental maintenance, such as release-note metadata",
+  );
+  expect(list_thread_pull_requests.description).toContain(
+    "Do not link PRs touched only for incidental maintenance",
+  );
+});
 
 it.effect("bounds large ARIA trees without dropping every server locator", () =>
   Effect.scoped(

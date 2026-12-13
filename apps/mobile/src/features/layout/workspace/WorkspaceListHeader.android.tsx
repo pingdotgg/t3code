@@ -1,8 +1,9 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
+import { useIsFocused, useNavigation, useNavigationState } from "@react-navigation/native";
+import { BackHandler, Keyboard, StatusBar, type TextInputInstance } from "react-native";
 
+import { useEnvironmentIdentification } from "../../../state/environmentIdentification";
 import { AppBar } from "../../../components/ui/AppBar";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
@@ -16,6 +17,8 @@ import {
 
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const gt = useGT();
+  const { artworkStage } = useEnvironmentIdentification();
+  const isFocused = useIsFocused();
   const navigation = useNavigation();
   const workspace = useWorkspaceTabControls();
   const threadsSelected = useWorkspaceTabsSelector((state) => state.selectedTab === "threads");
@@ -69,48 +72,52 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
   return (
-    <AppBar
-      title="T3 Code"
-      titleContent={
-        <WorkspaceBrandTitle
-          accessibilityLabel={props.accessibilityLabel}
-          onOpenEnvironments={props.onOpenEnvironments}
-        />
-      }
-      search={{
-        inputRef: searchInputRef,
-        value: search.value,
-        onChangeText: onSearchQueryChange,
-        placeholder: search.placeholder,
-        accessibilityLabel: search.accessibilityLabel,
-        active: searching,
-        onOpen: openSearch,
-        onClose: closeSearch,
-        onSubmit: () => searchHistory.remember(search.value),
-        onClear: () => searchHistory.remember(search.value),
-      }}
-      menus={
-        connectionState.hasConnections
-          ? [
-              {
-                title: gt`Filter threads`,
-                icon: workspaceListFilterIcon(props.filter.customized),
-                items: [
-                  ...props.filter.items,
-                  ...(searchHistory.menu
-                    ? [
-                        {
-                          id: "search-history",
-                          title: searchHistory.menu.title,
-                          items: searchHistory.menu.items,
-                        },
-                      ]
-                    : []),
-                ],
-              },
-            ]
-          : undefined
-      }
-    />
+    <>
+      {artworkStage && isFocused ? <StatusBar barStyle="light-content" /> : null}
+      <AppBar
+        title="T3 Code"
+        titleContent={
+          <WorkspaceBrandTitle
+            accessibilityLabel={props.accessibilityLabel}
+            onOpenEnvironments={props.onOpenEnvironments}
+          />
+        }
+        search={{
+          inputRef: searchInputRef,
+          value: search.value,
+          onChangeText: onSearchQueryChange,
+          placeholder: search.placeholder,
+          accessibilityLabel: search.accessibilityLabel,
+          active: searching,
+          onOpen: openSearch,
+          onClose: closeSearch,
+          onSubmit: () => searchHistory.remember(search.value),
+          onClear: () => searchHistory.remember(search.value),
+        }}
+        menus={
+          connectionState.hasConnections
+            ? [
+                {
+                  title: gt`Filter threads`,
+                  icon: workspaceListFilterIcon(props.filter.customized),
+                  items: [
+                    ...props.filter.items,
+                    ...(searchHistory.menu
+                      ? [
+                          {
+                            id: "search-history",
+                            title: searchHistory.menu.title,
+                            items: searchHistory.menu.items,
+                          },
+                        ]
+                      : []),
+                  ],
+                  renderActionIcon: props.filter.renderActionIcon,
+                },
+              ]
+            : undefined
+        }
+      />
+    </>
   );
 }

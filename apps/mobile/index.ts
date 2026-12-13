@@ -10,7 +10,7 @@ import "./src/features/observability/observe";
 import { waitForEarlyStartup } from "./src/startup";
 import { registerRootComponent } from "expo";
 import { createElement, useEffect, useState, type ComponentType } from "react";
-import { LogBox } from "react-native";
+import { AppRegistry, LogBox } from "react-native";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   LogBox.ignoreAllLogs();
@@ -52,3 +52,8 @@ function LaunchRoot() {
 }
 
 registerRootComponent(LaunchRoot);
+AppRegistry.registerHeadlessTask("T3LocalConnection", () => {
+  const { androidLocalConnectionTask } =
+    require("./src/features/agent-awareness/androidNotifications") as typeof import("./src/features/agent-awareness/androidNotifications");
+  return androidLocalConnectionTask;
+});

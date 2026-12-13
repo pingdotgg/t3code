@@ -3,13 +3,16 @@ import type { ViewStyle } from "react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
+import { flattenThemeColor, themeColorWithAlpha } from "../../lib/mobileTheme";
 
-export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-3 py-2.5";
+export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "min-h-14 justify-center px-3 py-2.5";
 export const THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[37px] pr-3";
 export const THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[30px] pr-3";
 export const THREAD_LIST_V2_ROW_DIVIDERS = false;
 export const THREAD_LIST_V2_SIDEBAR_ROW_STYLE = {
   borderRadius: 20,
+  minHeight: 56,
+  justifyContent: "center",
   paddingHorizontal: 12,
   paddingVertical: 10,
 } satisfies ViewStyle;
@@ -45,11 +48,20 @@ export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  hasUnsentDraft = false,
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
   const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
+  const rowBackgroundColor = selected
+    ? selectedBackgroundColor
+    : hasUnsentDraft
+      ? flattenThemeColor(
+          themeColorWithAlpha(theme["--color-warning-foreground"], 0.08),
+          backgroundColor,
+        )
+      : backgroundColor;
   const style: ViewStyle = {
-    backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
+    backgroundColor: rowBackgroundColor,
     borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
   };
   const swipeContainerStyle = THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE;
@@ -75,6 +87,6 @@ export function getThreadListV2RowAppearance(
     cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
     swipeBackgroundColor: backgroundColor,
-    providerIconSurfaceColor: selected ? selectedBackgroundColor : backgroundColor,
+    providerIconSurfaceColor: rowBackgroundColor,
   };
 }

@@ -131,14 +131,17 @@ function SidebarUpdateArchitectureWarningContent() {
 
   if (!visible || !description) return null;
 
+  // Floats over the thread list, so the translucent warning tint needs an opaque base.
   return (
-    <Alert variant="warning">
-      <TriangleAlertIcon />
-      <AlertTitle>
-        <T>Intel build on Apple Silicon</T>
-      </AlertTitle>
-      <AlertDescription>{description}</AlertDescription>
-    </Alert>
+    <div className="rounded-xl bg-sidebar">
+      <Alert variant="warning">
+        <TriangleAlertIcon />
+        <AlertTitle>
+          <T>Intel build on Apple Silicon</T>
+        </AlertTitle>
+        <AlertDescription>{description}</AlertDescription>
+      </Alert>
+    </div>
   );
 }
 

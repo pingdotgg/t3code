@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   hasUnseenCompletion,
@@ -13,12 +14,16 @@ import {
   shouldRecedeThreadListRow,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
-  shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
+  archiveSettledThreadEntries,
+  isSidebarNestedLinkClick,
+  belongsInSidebarWorkingShelf,
+  isSidebarEnvironmentDisconnected,
+  shouldShowCollapsedSidebarThread,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
   sidebarMarkerId,
@@ -27,12 +32,14 @@ import {
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   shouldNavigateAfterThreadPark,
+  shouldCreateNewThreadInCurrentProject,
   type SidebarListItem,
   type SidebarListMarker,
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   threadGroupDestinations,
+  countWorkingShelfStatuses,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -45,13 +52,70 @@ import {
   adjacentGroupMembers,
   placePinnedGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
+
+describe("archiveSettledThreadEntries", () => {
+  it("archives the entire section with bounded concurrent requests", async () => {
+    const entries = Array.from({ length: 548 }, (_, index) => `thread-${index}`);
+    const archived: string[] = [];
+    let release!: () => void;
+    let started!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const firstStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let active = 0;
+    let maxActive = 0;
+    const operation = archiveSettledThreadEntries({
+      entries,
+      archive: async (entry) => {
+        archived.push(entry);
+        active++;
+        maxActive = Math.max(maxActive, active);
+        started();
+        await pending;
+        active--;
+        return AsyncResult.success(undefined);
+      },
+    });
+    await firstStarted;
+    const firstWave = archived.length;
+    release();
+    expect(await operation).toBeNull();
+    expect(firstWave).toBe(8);
+    expect(maxActive).toBe(8);
+    expect(archived).toEqual(entries);
+  });
+  it("drains in-flight requests and leaves later threads intact after a failed archive", async () => {
+    const archived: string[] = [];
+    const failure = AsyncResult.failure(Cause.fail(new Error("Archive failed")));
+    expect(
+      await archiveSettledThreadEntries({
+        entries: Array.from({ length: 20 }, (_, index) => `thread-${index}`),
+        archive: async (entry) => {
+          archived.push(entry);
+          return failure;
+        },
+      }),
+    ).toBe(failure);
+    expect(archived).toEqual(Array.from({ length: 8 }, (_, index) => `thread-${index}`));
+  });
+});
 
 describe("deleteSelectedThreadEntries", () => {
   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
@@ -112,6 +176,100 @@ describe("withoutRemovedCheckout", () => {
     { why: "a removed worktree", thread: worktree, isRepo: false, project: null, to: removed },
   ])("$why", ({ thread, isRepo, project, to }) => {
     expect(withoutRemovedCheckout(thread, { isRepo }, project)).toEqual(to);
+  });
+});
+
+describe("hasUnseenCompletion", () => {
+  it("does not mark a PR-watch update Done", () => {
+    expect(
+      hasUnseenCompletion({
+        latestRun: { ...makeLatestRun(), completionSilent: true },
+        lastVisitedAt: "2026-03-09T10:04:00.000Z",
+      }),
+    ).toBe(false);
+  });
+  it("keeps Done and Input visible in collapsed sections, while other unselected rows collapse", () => {
+    expect(
+      shouldShowCollapsedSidebarThread({ status: "ready", isUnread: true, isActive: false }),
+    ).toBe(true);
+    expect(
+      shouldShowCollapsedSidebarThread({ status: "input", isUnread: false, isActive: false }),
+    ).toBe(true);
+    expect(
+      shouldShowCollapsedSidebarThread({ status: "ready", isUnread: false, isActive: false }),
+    ).toBe(false);
+    for (const status of ["working", "waiting", "failed", "limited", "approval"] as const) {
+      expect(shouldShowCollapsedSidebarThread({ status, isUnread: true, isActive: false })).toBe(
+        false,
+      );
+      expect(shouldShowCollapsedSidebarThread({ status, isUnread: false, isActive: true })).toBe(
+        true,
+      );
+    }
+  });
+});
+
+describe("isSidebarNestedLinkClick", () => {
+  const linkTarget = {
+    closest: (selector: string) => (selector === "a[href]" ? ({} as Element) : null),
+  } as unknown as EventTarget;
+
+  it("ignores row clicks that originated on a nested link", () => {
+    expect(isSidebarNestedLinkClick(linkTarget)).toBe(true);
+  });
+
+  it("walks up from a text node to the enclosing link", () => {
+    expect(isSidebarNestedLinkClick({ parentElement: linkTarget } as unknown as EventTarget)).toBe(
+      true,
+    );
+  });
+
+  it("leaves ordinary row clicks alone", () => {
+    expect(isSidebarNestedLinkClick({ closest: () => null } as unknown as EventTarget)).toBe(false);
+    expect(isSidebarNestedLinkClick(null)).toBe(false);
+  });
+});
+
+describe("countWorkingShelfStatuses", () => {
+  it("splits the shelf the way its rows label themselves", () => {
+    const runtime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    };
+    const thread = {
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      latestRun: makeLatestRun(),
+      runtime,
+    };
+
+    expect(
+      countWorkingShelfStatuses([
+        thread,
+        { ...thread, runtime: { ...runtime, status: "preparing" as const } },
+        { ...thread, blockedOnThreadWait: true },
+        { ...thread, runtime: { ...runtime, status: "idle" as const } },
+      ]),
+    ).toEqual({ working: 2, waiting: 2 });
+  });
+});
+
+describe("shouldCreateNewThreadInCurrentProject", () => {
+  it("opens the picker on shift+click in a multi-project setup", () => {
+    expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(false);
+  });
+
+  it("creates directly on a plain click in a multi-project setup", () => {
+    expect(shouldCreateNewThreadInCurrentProject(false, 2, 2)).toBe(true);
+  });
+
+  it("creates directly on any click with a single project", () => {
+    expect(shouldCreateNewThreadInCurrentProject(false, 1, 1)).toBe(true);
+    expect(shouldCreateNewThreadInCurrentProject(true, 1, 1)).toBe(true);
   });
 });
 
@@ -454,14 +612,48 @@ describe("navigation after parking a thread", () => {
   );
 });
 
+describe("async questions during active work", () => {
+  it("shows Input in Active until the question is answered, then returns to Working", () => {
+    const source = {
+      ...makeThreadFixture().source,
+      latestRunId: RunId.make("run-async-question"),
+      activeRunId: RunId.make("run-async-question"),
+      status: "running" as const,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("async-question"),
+        kind: "user_input" as const,
+        blocking: false,
+        createdAt: DateTime.makeUnsafe("2026-10-20T19:32:22.337Z"),
+      },
+    };
+    const thread = presentThreadShell(localEnvironmentId, source);
+    const status = resolveThreadListStatus(thread);
+    expect(thread.runtime?.status).toBe("running");
+    expect(isSidebarThreadWorking(thread)).toBe(false);
+    expect(status).toBe("input");
+    expect(shouldShowCollapsedSidebarThread({ status, isUnread: false, isActive: false })).toBe(
+      true,
+    );
+    expect(resolveThreadStatusPill({ thread })?.label).toBe("Awaiting Input");
+
+    const answered = presentThreadShell(localEnvironmentId, {
+      ...source,
+      pendingRuntimeRequest: null,
+    });
+    expect(isSidebarThreadWorking(answered)).toBe(true);
+    expect(resolveThreadListStatus(answered)).toBe("working");
+  });
+});
+
 describe("unseen completion with background work", () => {
   it.each([
     {
       roster: "dev server",
       task: { kind: "command" },
-      status: "ready",
-      receded: false,
-      pill: "Completed",
+      status: "background",
+      topStatus: "background",
+      receded: true,
+      pill: "Background",
     },
     {
       roster: "awaited command",
@@ -495,6 +687,13 @@ describe("unseen completion with background work", () => {
     ).toBe(expected.receded);
     expect(isSidebarThreadWorking(thread)).toBe(expected.receded);
     expect(resolveThreadStatusPill({ thread })).toMatchObject({ label: expected.pill });
+    if (expected.status === "background") {
+      expect(resolveThreadStatusPill({ thread })?.pulse).toBe(false);
+      expect(thread.runtime?.status).toBe("completed");
+      expect(resolveThreadListStatus({ ...thread, pendingBackgroundTasks: [] })).toBe("ready");
+      expect(isSidebarThreadWorking({ ...thread, pendingBackgroundTasks: [] })).toBe(false);
+      expect(resolveThreadListStatus({ ...thread, hasPendingApprovals: true })).toBe("approval");
+    }
   });
 });
 
@@ -539,6 +738,37 @@ describe("Working shelf (beta)", () => {
         runtime: { ...runtime, status: "failed" as const, lastError: "boom" },
       }),
     ).toBe(false);
+  });
+
+  it.each([
+    ["connected", false],
+    ["connecting", false],
+    ["reconnecting", false],
+    ["offline", true],
+    ["error", true],
+    ["unsupported", true],
+    ["available", true],
+  ] as const)("lists threads outside the shelf on a %s environment: %s", (phase, disconnected) => {
+    expect(isSidebarEnvironmentDisconnected(phase)).toBe(disconnected);
+  });
+
+  it("lists a running thread outside the shelf while its environment is disconnected", () => {
+    const thread = { ...idle, runtime, environmentId: localEnvironmentId };
+    const shelve = (disconnected: ReadonlyArray<EnvironmentId>, enabled = true) =>
+      belongsInSidebarWorkingShelf(thread, {
+        enabled,
+        disconnectedEnvironmentIds: new Set(disconnected),
+        isWorking: isSidebarThreadWorking,
+      });
+
+    expect(shelve([])).toBe(true);
+    expect(shelve(isSidebarEnvironmentDisconnected("connected") ? [localEnvironmentId] : [])).toBe(
+      true,
+    );
+    expect(shelve([localEnvironmentId])).toBe(false);
+    expect(shelve([])).toBe(true);
+    expect(shelve([EnvironmentId.make("environment-other")])).toBe(true);
+    expect(shelve([], false)).toBe(false);
   });
 
   describe("sortInboxThreadsByReturn", () => {
@@ -587,6 +817,8 @@ describe("Working shelf (beta)", () => {
       row("a2", "active"),
       marker("working-header"),
       row("w1", "working"),
+      marker("watching-header"),
+      row("pr1", "watching"),
       marker("settled-header"),
       row("s1", "settled"),
     ];
@@ -599,6 +831,8 @@ describe("Working shelf (beta)", () => {
         activeOrder: ["a1", "a2", "p1"],
       });
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
+      expect(resolveSidebarDropTarget(items, "a1", "pr1")).toBeNull();
+      expect(resolveSidebarDropVerb("active", "watching")).toBeNull();
     });
 
     describe("thread groups", () => {
@@ -1071,12 +1305,12 @@ describe("groupSidebarThreadsByProject", () => {
 });
 
 describe("shouldCreateNewThreadInCurrentProject", () => {
-  it("opens the picker when several projects are open, or only archived ones exist", () => {
-    expect(shouldCreateNewThreadInCurrentProject(false, 2, 3)).toBe(false);
-    expect(shouldCreateNewThreadInCurrentProject(false, 0, 2)).toBe(false);
+  it("keeps plain clicks in context and opens the picker on shift-click with multiple open projects", () => {
+    expect(shouldCreateNewThreadInCurrentProject(false, 2, 3)).toBe(true);
+    expect(shouldCreateNewThreadInCurrentProject(false, 0, 2)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(false, 1, 3)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(false, 0, 0)).toBe(true);
-    expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
+    expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(false);
   });
 });
 

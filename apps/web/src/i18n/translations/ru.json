@@ -8004,13 +8004,6 @@
   "0bafdf01b3799538": "Закоммитить",
   "2d786f6466f42ba1": "Прервать",
   "809d74fd98dd8b0f": "Переключиться на feature-ветку и продолжить",
-  "cfb1a85746fe42a4": "Ставим звезду…",
-  "567b7f461cf778d0": "Спасибо за звезду!",
-  "db949852ac5b4c41": "Это правда помогает T3 Code расти.",
-  "3c5be802ccc64b05": "Открыть GitHub",
-  "dd3a8796f47ecdb8": "Нравится T3 Code?",
-  "99020a2649fd8ba8": "Поставьте нам звезду на GitHub!",
-  "0bd1b8f50cb4b363": "Звезда на GitHub",
   "a9c009ddc444e832": "Закрыть",
   "6df5a5badc04a75a": "Этот компьютер выключен",
   "ae659281075cedc6": "Компьютер не подключён",
@@ -10530,32 +10523,11 @@
   "786e36352b17e2bf": "Назад",
   "1c536540feb64924": "Обновить сообщение в очереди",
   "1649ccefd902d891": "Сжать и отправить",
-  "cafb1572aed1f86a": "Поставить в очередь",
   "5021defe00a6ff4a": "Скорректировать агента",
   "e192542627d83ad6": "Отправить сообщение",
   "dfbb301a7642e809": "Окружение отключено",
   "a8ecaafbda7d8e05": "Обновление сообщения в очереди",
   "14d579e8d08575cc": "Отправка сообщения",
-  "3faf4beb96e42f0d": [
-    "Нажмите, чтобы скорректировать; ",
-    ["modifier"],
-    "+нажатие или ",
-    ["shortcut"],
-    " — в очередь"
-  ],
-  "4af9786a4a690041": ["Нажмите, чтобы скорректировать; ", ["modifier"], "+нажатие — в очередь"],
-  "1d299a360bcea728": [
-    "Нажмите, чтобы поставить в очередь; ",
-    ["modifier"],
-    "+нажатие или ",
-    ["shortcut"],
-    " — скорректировать"
-  ],
-  "6535a3ef7ba9a4f6": [
-    "Нажмите, чтобы поставить в очередь; ",
-    ["modifier"],
-    "+нажатие — скорректировать"
-  ],
   "5bd30d8401172eb3": ["Свести историю (", ["tokens"], " токенов) и отправить"],
   "b0ddc339e97e7f96": ["Сжать историю (", ["tokens"], " токенов) перед отправкой"],
   "5f76b92791b4a117": ["Следующая отправка сохранит все токены (", ["tokens"], ")."],
@@ -11230,39 +11202,20 @@
       }
     ]
   ],
-  "6b837ae5c11a4055": ["Сообщение в очереди ", ["position"], " из ", ["total"], ", не отправлено"],
   "6c0182b471cc57c5": ["Начать ход с этим сообщением (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Пропустить сжатие и отправить сообщение (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Переместить эту команду в начало очереди (", ["shortcut"], ")"],
-  "a2ec16acb81847b5": ["Отправить в текущий ход (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Начать ход с этим сообщением",
   "181c55b9cc91f9b9": "Пропустить сжатие и отправить сообщение",
   "145ee126152c5479": "Переместить эту команду в начало очереди",
-  "e22cc8c6ea3fcab1": "Отправить в текущий ход",
   "916d94493a523a44": "Отменить редактирование сообщения в очереди",
   "a9c0add2f73225a3": ["Редактировать в поле ввода (", ["shortcut"], ")"],
   "36a859115a6595f4": "Редактировать в поле ввода",
   "d636ea8968d17cf4": "Редактировать сообщение в очереди",
   "2dc9aa6d357cd5bd": "Удалить сообщение из очереди",
   "c40dd083ef2241c1": "Показать меньше",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Показать всю очередь (", ["count"], ")"],
-        "many": ["Показать всю очередь (", ["count"], ")"],
-        "one": ["Показать всю очередь (", ["count"], ")"],
-        "other": ["Показать всю очередь (", ["count"], ")"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Автоматизация",
   "5582011065039481": "Агент",
-  "d506b798402041ab": "Отправить сейчас",
-  "0a390286be34ef82": "Сохранение",
-  "aa48b4d278b7fae5": "Редактируется в поле ввода",
-  "49414ffb9aed57ab": "Убрать из очереди",
   "de5c52c3f47ff209": "Отправлено T3 Code",
   "ded43a280aed9f20": "Открыть тред",
   "7635dd64bbbe10ec": "Открыть автоматизацию",
@@ -16970,11 +16923,11 @@
   "27c561953cf60eb0": "Не удалось загрузить архивные треды",
   "e15dec65e9af7991": "Нет архивных тредов",
   "d0091af66f464127": "Проверка подключённых окружений.",
-  "de02a440be900529": "Архивированные треды остаются здесь и могут быть восстановлены в любой момент.",
-  "478049513e5dde48": "Архивируйте тред",
-  "f0e943bdf993c7da": "Из его меню на боковой панели.",
-  "96e36e0333af5535": "Разобранные треды",
-  "ce399c8daf2eb57c": "Убран из разобранных.",
+  "de02a440be900529": "Threads you archive stay here and can be restored at any time.",
+  "478049513e5dde48": "Archive a thread",
+  "f0e943bdf993c7da": "From its menu in the sidebar.",
+  "96e36e0333af5535": "Settled threads",
+  "ce399c8daf2eb57c": "Cleared from Settled.",
   "5792186af998d39a": [
     "Архивирован ",
     {
@@ -17098,7 +17051,12 @@
     [
       "count",
       "plural",
-      { "few": "секунды", "many": "секунд", "one": "секунда", "other": "секунды" }
+      {
+        "few": "секунды",
+        "many": "секунд",
+        "one": "секунда",
+        "other": "секунды"
+      }
     ]
   ],
   "ec045fc4902f8611": "Интервал проверки провайдеров",
@@ -18459,9 +18417,6 @@
   "82af8a0e0d14fc69": "Свой URL поиска",
   "31d7676b713825e4": "Укажите %s на месте поискового запроса.",
   "a34a786b38317a5a": "Введите URL http или https, содержащий %s. До этого поиск идёт через DuckDuckGo.",
-  "990d57f287b68a18": "Ссылка на пул-реквест открывает его в T3 Code. Выключите, чтобы открывать такие ссылки как обычные, на вашем git-хостинге.",
-  "7db68e9926f245ec": "Сбросить открытие пул-реквестов в T3 Code к значению по умолчанию",
-  "90aa1603550454ad": "Открывать пул-реквесты в T3 Code",
   "62017ef7b25bf4cd": "Настройки устройств сохранены не во всех окружениях",
   "1fa14cc049b3d8bc": ["Не удалось обновить ", ["environments"], "."],
   "b54d5742ca89d371": "Обновить",
@@ -18986,10 +18941,7 @@
   "0be6b2546df12f66": "Стоп",
   "7dbd7e8943e8931f": "Открытие микрофона…",
   "efa31f38b611e912": "Не удалось воспроизвести запись. Попробуйте записать снова.",
-  "5e863511e8af63b1": "iPhone и iPad",
   "9c44d877725e13a7": "Подключайтесь к серверу с телефона или планшета.",
-  "a70037f5ab490816": ["Ссылка на ", ["store"]],
-  "cdcdc54a444a3636": "Отсканируйте камерой телефона.",
   "3f2d35c74165d3fb": [
     "Мы не рекомендуем управлять несколькими аккаунтами ",
     {
@@ -20399,7 +20351,6 @@
     " + Enter, чтобы сделать наоборот для одного сообщения."
   ],
   "37efd4f10442a105": "Сбросить поведение дополнительных сообщений к значению по умолчанию",
-  "a30cf22729b62ba6": "Очередь",
   "e8b66ff2206124b3": "Корректировка",
   "1559fec0d1a30de3": "Субагенты и боковые чаты",
   "0b70e2dcdd9de738": [
@@ -20491,7 +20442,6 @@
   "83ca942c7163904f": "Объединяет одинаковые репозитории из разных окружений.",
   "609da998ca13521e": "Порядок проектов в меню выбора проекта на боковой панели и в палитре команд.",
   "b4c541137a76b351": "Сворачивает выполняющиеся и отслеживающие треды в раздел «В работе». Они возвращаются наверх входящих, когда требуется ваше участие. В простой боковой панели из раздела «Эксперименты» раздела «В работе» нет.",
-  "e815f49e5abedcfd": "Запрашивает подтверждение перед откреплением треда.",
   "41210f99adeeba78": "Требует повторного нажатия на кнопку архивации в строке, прежде чем тред будет архивирован.",
   "84f3d2cefc8d2a74": "Запрашивает подтверждение перед удалением треда и его истории.",
   "ca169211b232a6c4": "Спрашивать перед закрытием терминалов и остановкой запущенных в них процессов.",
@@ -22530,7 +22480,7 @@
   "4a474a930795b92a": "меню команд доллар $ слеш /",
   "6f260bda07e34519": "поле ввода форматирование tiptap жирный курсив markdown стили wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return command ctrl многострочный промпт новая строка поле ввода",
-  "f4746c09bca05263": "очередь корректировка выполняющийся ход отправить поведение по умолчанию поле ввода",
+  "f4746c09bca05263": "queue steer running turn send default behavior composer",
   "638e14382e89a758": "субагент боковой чат привязанный тред щелчок правая панель боковая панель основное окно command ctrl средняя кнопка",
   "dc537c6650e2c7b3": "установленные cli версии новее доступно codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "возобновить выполняющаяся активная прерванная работа перезапуск перезагрузка компьютер сбой обновление десктоп автоматически",
@@ -22555,7 +22505,6 @@
   "57e546f4a6e5972e": "Команда t3",
   "53950e7deed2d40e": "cli терминал оболочка путь установка командная строка",
   "91b2507cf21becbe": "Мобильное приложение",
-  "9fd00997254ee3c0": "телефон планшет iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Страница приветствия",
   "52cc0414cbdbfbcf": "онбординг настройка первый запуск начало работы агенты импорт проекты",
   "c3bdc69d53bbc007": "Политика конфиденциальности",
@@ -22842,8 +22791,6 @@
   "ec7b0cdfbad3781b": "Недавние поисковые запросы",
   "864ca44018ff0359": "Очистить историю поиска",
   "fb3e47fd490abb12": "Очистить поиск тредов",
-  "dc86c8aff6df73a3": ["Новый тред в текущем проекте: Shift+клик (", ["shortcut"], ")"],
-  "632c589328065f7f": "Новый тред в текущем проекте: Shift+клик",
   "0470729a34dd357e": [
     "Использует ",
     ["usage"],
@@ -22931,71 +22878,6 @@
   "6bf3499c98fc67f2": "Проснулся",
   "467c8192b9726ba6": "Вернуть тред из разобранных",
   "9e8470dfcf1004d6": "Разобрать тред",
-  "a50ebf873ed7e8af": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Разобран,",
-        "few": ["Разобрано: ", ["count"], ","],
-        "many": ["Разобрано: ", ["count"], ","],
-        "one": ["Разобрано: ", ["count"], ","],
-        "other": ["Разобрано: ", ["count"], ","]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Отложен,",
-        "few": ["Отложено: ", ["count"], ","],
-        "many": ["Отложено: ", ["count"], ","],
-        "one": ["Отложено: ", ["count"], ","],
-        "other": ["Отложено: ", ["count"], ","]
-      }
-    ]
-  ],
-  "926bd643c8c1d1a2": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Откреплён,",
-        "few": ["Откреплено: ", ["count"], ","],
-        "many": ["Откреплено: ", ["count"], ","],
-        "one": ["Откреплено: ", ["count"], ","],
-        "other": ["Откреплено: ", ["count"], ","]
-      }
-    ]
-  ],
-  "4642a70079b3f5cd": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Архивирован,",
-        "few": ["Архивировано: ", ["count"], ","],
-        "many": ["Архивировано: ", ["count"], ","],
-        "one": ["Архивировано: ", ["count"], ","],
-        "other": ["Архивировано: ", ["count"], ","]
-      }
-    ]
-  ],
-  "3b1a59d8d8eeee6f": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Отброшен,",
-        "few": ["Отброшено: ", ["count"], ","],
-        "many": ["Отброшено: ", ["count"], ","],
-        "one": ["Отброшено: ", ["count"], ","],
-        "other": ["Отброшено: ", ["count"], ","]
-      }
-    ]
-  ],
   "74285ef9addd8e87": ["перезапуск через ", ["seconds"], " с"],
   "c277f3ed47d88909": "перезапуск",
   "5d4ce58a69bafd3b": "загрузка",
@@ -24937,5 +24819,143 @@
   "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
   "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Ничего не выбрано"
+  "eaf3beb8101eccd9": "Ничего не выбрано",
+  "c7353b29fcf465d5": "Send and start a new thread",
+  "869c945b2317a24b": "Queue after current turn",
+  "8347904d53f30374": "Queue after next tool call",
+  "17d442cec95503f6": "Steer immediately",
+  "2bdf5e6e7f115090": "Start thread in background",
+  "c54e1e3ab0a0dddc": "Ask anything, @tag files/folders, $use skills, or / for commands",
+  "d6a4a876b609672c": "Ask for changes, send follow-ups, or attach images",
+  "ef2f3cd95f739947": "Implement plan",
+  "66c52d7f87b9abab": ["Implement ", ["title"]],
+  "329d38419390cf5b": "Open in T3 Code",
+  "3e34d01dac983ef2": ["Archive all (", ["count"], ")"],
+  "61829ef1b90377f1": [
+    "Archive all ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " settled thread"],
+        "other": [["count"], " settled threads"]
+      }
+    ],
+    "?"
+  ],
+  "65a678412d9b514b": "Could not archive all settled threads",
+  "0668b3bd5fce7e7a": ["Pinned (", ["count"], ")"],
+  "5b81d6e3b7f9f2ed": ["Active (", ["count"], ")"],
+  "4d2348a8e9adf834": "Watching PRs",
+  "d915f2be619ba7c3": "Clipboard API is unavailable while copying terminal link.",
+  "f2fa560907f533ad": "Failed to copy terminal link to the clipboard.",
+  "4d24641af5e55afe": "Unable to copy terminal link",
+  "baeb36fecc110592": "Clipboard API is unavailable while copying terminal path.",
+  "89f03dd87de948fc": "Failed to copy terminal path to the clipboard.",
+  "a09c9193c40be188": "Unable to copy terminal path",
+  "eb2a3dfbf3e1cb8b": "This pull request is not available in T3 Code",
+  "32d29f61a923ef41": "Mode",
+  "8fe6b03f498ac196": "Чат",
+  "d57c58936ed55487": "План",
+  "490bceab2c824996": "План",
+  "6a06b15bc1608169": "Сборка",
+  "07d225dd405d3055": "Plan ready",
+  "76cb91308fd86d8d": "Interrupting",
+  "0b70cb45bd25bf11": "Sending...",
+  "eb8a8ef7ee0168b7": "Refine",
+  "1c689ac05b7619aa": "Implement",
+  "1e2258de85872989": "Implementation actions",
+  "df7cbb3006d3e0f0": "Implement in a new thread",
+  "33b260eb39b50500": "Credits remaining",
+  "9d2eace234ca45ef": ["Context for ", ["model"], " compacts automatically when needed."],
+  "2d6b69433d8adfb7": ["Context window ", ["percentage"], " used"],
+  "4376844b31638931": ["Context window ", ["tokens"], " tokens used"],
+  "dc603f5047028d44": "Context window usage",
+  "b732cd7f92f30f56": "Context Window",
+  "20ead14b9cbf54ea": "Total processed",
+  "bb131215712faa48": "Compact context",
+  "74d98c1162580070": "Cancel retry",
+  "1de12e9cfca348dc": "Collapse queued messages",
+  "5eea2ccfa49287fa": "Expand queued messages",
+  "bc053a9f16c5dbbb": "Queue paused while editing",
+  "c09b6412569ba3c9": "В очереди",
+  "ff19cc8d20c822cd": "Reorder queued message (drag, or press the arrow keys)",
+  "6ab83701a24d315e": "Saving queued message",
+  "a5bc4d037465b8be": "Run after current turn",
+  "580b9c47c564f1cc": "Steer after next tool call",
+  "41da74707fc029cc": "After tool",
+  "94671a0d15480d1b": "After turn",
+  "a1c34ea59ab1e006": ["Send as a steer instead (", ["shortcut"], ")"],
+  "00027d94bb6b2405": "Send as a steer instead",
+  "30acc752519ca54c": "Send now",
+  "f2809f486e9d9f43": "Корректировка",
+  "c868b348e6b2f4b0": "Remove from queue",
+  "bfd486e22b698ac1": "Editing queued message:",
+  "fb7373da29ed2f9e": "Viewing image",
+  "8c5a1dc62d882c27": "Viewed image",
+  "ef002484d01a9e73": "Отозвать корректировку",
+  "4eee9644b4c26d7a": "Отозвать корректировку и изменить её в поле ввода",
+  "ac9846de104dbc5a": "Дождитесь подготовки вложений, прежде чем отозвать эту корректировку.",
+  "d3d926ebf84e8183": "Освободите в поле ввода место для вложений этой корректировки, прежде чем отозвать её.",
+  "ffcb1c9beec83fec": "Не удалось отозвать корректировку.",
+  "fb2a21609106322d": "Switch this thread into plan mode",
+  "0c40f93cd2ec8bba": "Switch this thread back to normal build mode",
+  "18d8ba6638a3fac2": "Your message was restored to its draft.",
+  "bc26a5ba95afff44": "Failed to send plan follow-up.",
+  "f8f5840c4772f720": "Could not start implementation thread",
+  "19b5a4139e1cbf9c": "An error occurred while creating the new thread.",
+  "4e258c6be9afd956": "Could not pause the queue for editing. The message may have already started.",
+  "d01dcae0e9b3570c": "Could not cancel the edit. Try again after reconnecting.",
+  "dd2d8e238f0fa6ee": "Could not return the queued message to the composer.",
+  "a1cf50ddc345b7f3": "Search archived threads",
+  "7396d44bd1e6a2d7": "Очистить поиск",
+  "367fab878cfd0424": "No matching threads",
+  "f7278aa0efcf92b6": "Try another thread title, branch, project, or environment.",
+  "733f2678bd120c7e": "Archived threads will appear here.",
+  "ad22e37a69e2a168": "Where pull request and merge request links open. Right-click a link to choose a destination for just that time.",
+  "a79b203800693676": "Reset pull request link target to default",
+  "33f5a8db8137348a": "Open pull requests in",
+  "7d5de78f2fd38c62": "Only viewed images",
+  "1ac90b311e8bfeea": "Machine for threads without a project",
+  "0799b0e9d9786780": "Context window indicator",
+  "16dc23b38286d7a8": "Legacy",
+  "97a92c54385f9d21": "Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode.",
+  "4159b0022f3afed5": "Plan mode (legacy)",
+  "3d4f2b61c0ef2f53": "Shows context window usage as a circular indicator in the composer.",
+  "feee53766759a920": "Context window indicator (legacy)",
+  "7cf30a789bcc4ecf": "Choose where threads without a project start on this device. The selected machine must be connected.",
+  "718407097a11f260": "Reset machine for threads without a project to default",
+  "56f1a33153288b3b": "Автоматически",
+  "74f17ae01b3c5212": "Unavailable machine",
+  "a9804bce6c39b85a": [["label"], " (not connected)"],
+  "cb6fd0c6e9cd242e": "Ask before unpinning a thread from the pinned section.",
+  "fec644d35633da73": "Start new threads in the background with Enter or the send button. Ctrl/⌘+Enter does the opposite; turning this off reverses those actions.",
+  "2e6584f148a61b20": "Reset start threads in background to default",
+  "02512f2c681c1470": "Start threads in background",
+  "2a7de60e7883ddb6": "Queue after turn",
+  "d915e1b8e644e2b2": "Queue after next tool",
+  "1fd6e7f677d74183": "Generate a concise title from the first message in a new thread.",
+  "2916d8389ca3421d": "Reset automatic thread titles to default",
+  "577b276157d72b94": "Generate thread titles automatically",
+  "b8dcc983a0b38919": "Rename temporary worktree branches from the first message in a new thread.",
+  "8d3e2d8636a0bc81": "Reset automatic branch names to default",
+  "880baf54db1c1d44": "Generate branch names automatically",
+  "4a9b65796b6a30df": "new thread enter send stay draft foreground",
+  "66eb215f3e705af1": "default preferred machine environment no project scratch desktop laptop remote",
+  "a3c6a953aab0a745": "queue follow up steer next tool call after current turn immediately send default composer",
+  "aead73ce96e8652a": "phone tablet Android nightly APK Obtainium",
+  "ae9cf093751245e6": "build plan composer old",
+  "85f6844380054d58": "composer meter usage tokens circle old",
+  "10ae8f4c7b79efc5": "Automatic thread titles",
+  "9db905de3c69c6f4": "disable generate first message rename thread",
+  "32f16d9f90107322": "Automatic branch names",
+  "269c17a3bc959b5c": "disable generate rename worktree temporary feature branch",
+  "7d7617b3c8478789": "Drafts",
+  "05b6087135b701a4": ["Drafts (", ["count"], ")"],
+  "abad91510c3a1ad6": ["Работает: ", ["working"], ", ожидает: ", ["waiting"]],
+  "c0b6ea35d89569cf": ["Choose another project: right-click or Shift+click (", ["shortcut"], ")"],
+  "a3f2e10fd8368b85": "Choose another project: right-click or Shift+click",
+  "1b93abf8f0582d3d": "Фон",
+  "ec862d197fafa23c": "Credits",
+  "49414ffb9aed57ab": "Remove from queue"
 }

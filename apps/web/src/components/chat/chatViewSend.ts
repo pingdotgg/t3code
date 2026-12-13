@@ -1,7 +1,9 @@
 import {
   CommandId,
   type EnvironmentId,
+  type MessageId,
   type ModelSelection,
+  type ProviderInteractionMode,
   type ScopedThreadRef,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -42,6 +44,7 @@ import { getComposerPromptInjectionState, getComposerProviderState } from "./com
 import {
   formatOutgoingPrompt,
   getAntigravitySendBlockReason,
+  resolveComposerInteractionMode,
   cloneComposerImageForRetry,
   type ComposerSendSnapshot,
   readFileAsDataUrl,
@@ -60,6 +63,7 @@ import {
   terminalContextDraftFromRecord,
   terminalContextReference,
 } from "../../lib/composerContextRecords";
+import { createLocalSubmissionQueue } from "../../lib/localSubmissionQueue";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
@@ -73,13 +77,18 @@ const draftSendStateByRouteKey = new Map<
   string,
   {
     readonly sendInFlight: { current: boolean };
+    readonly submissions: ReturnType<typeof createLocalSubmissionQueue>;
     readonly uncertainSubmissions: { current: Map<string, ThreadId> };
   }
 >();
 export function draftSendState(routeKey: string) {
   let state = draftSendStateByRouteKey.get(routeKey);
   if (!state) {
-    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
+    state = {
+      sendInFlight: { current: false },
+      submissions: createLocalSubmissionQueue(),
+      uncertainSubmissions: { current: new Map() },
+    };
     draftSendStateByRouteKey.set(routeKey, state);
   }
   return state;
@@ -179,93 +188,40 @@ export async function startFanoutThread(input: {
  * and attachments back in the composer draft. Returns the restored prompt, or the
  * error to show; on error the draft is untouched.
  */
-export async function rewindToMessage(input: {
+/**
+ * Fetches a sent message's attachments so its text and files can go back into the composer.
+ * Throws with `errors` when the composer cannot take them; `apply` puts them there.
+ */
+async function prepareComposerRestore(input: {
+  readonly threadId: ThreadId;
   readonly message: ChatMessage;
   readonly environmentId: EnvironmentId;
-  readonly routeThreadRef: ScopedThreadRef;
-  readonly threadId: ThreadId;
-  readonly turnCount: number;
-  readonly restoreFiles: boolean;
-  readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly composerHasPendingAttachments: boolean;
   readonly createAssetUrl: Parameters<
     typeof prepareRevertedMessageAttachments
   >[0]["createAssetUrl"];
-  readonly revertThreadCheckpoint: (value: {
-    environmentId: EnvironmentId;
-    input: {
-      commandId: CommandId;
-      threadId: ThreadId;
-      turnCount: number;
-      restoreFiles: boolean;
-      checkpointId?: string;
-      scopeId?: string;
-    };
-  }) => Promise<AtomCommandResult<unknown, unknown>>;
-}): Promise<
-  | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string }
-> {
+  readonly errors: { readonly pendingAttachments: string; readonly noRoom: string };
+}): Promise<() => string> {
   const { message, environmentId, draftTarget } = input;
-  try {
-    if (input.composerHasPendingAttachments) {
-      throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
-    }
-    const connection = readPreparedConnection(environmentId);
-    if (!connection) throw new Error(m(msg("The environment is not connected.")));
-    const files = await prepareRevertedMessageAttachments({
-      message,
-      environmentId,
-      httpBaseUrl: connection.httpBaseUrl,
-      createAssetUrl: input.createAssetUrl,
-    });
+  if (input.composerHasPendingAttachments) throw new Error(input.errors.pendingAttachments);
+  const connection = readPreparedConnection(environmentId);
+  if (!connection) throw new Error(m(msg("The environment is not connected.")));
+  const files = await prepareRevertedMessageAttachments({
+    message,
+    environmentId,
+    httpBaseUrl: connection.httpBaseUrl,
+    createAssetUrl: input.createAssetUrl,
+  });
+  const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+  if (
+    (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+  ) {
+    throw new Error(input.errors.noRoom);
+  }
+  return () => {
     const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(draftTarget);
-    if (
-      (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
-      throw new Error(
-        m(msg("Make room for this message's attachments in the composer before rewinding.")),
-      );
-    }
-    const commandId = CommandId.make(randomUUID());
-    const unrestored = await waitForRevertedMessage(
-      input.routeThreadRef,
-      input.turnCount,
-      commandId,
-      async () => {
-        const result = await input.revertThreadCheckpoint({
-          environmentId,
-          input: {
-            commandId,
-            threadId: input.threadId,
-            turnCount: input.turnCount,
-            restoreFiles: input.restoreFiles,
-            ...(input.checkpoint === undefined
-              ? {}
-              : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
-          },
-        });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      },
-    );
-    if (unrestored.length > 0) {
-      toastManager.add({
-        type: "warning",
-        title: m(msg("Some repositories were not rewound")),
-        description: m(
-          msg`${plural(
-            { count: unrestored.length },
-            {
-              one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`,
-              other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.`,
-            },
-          )}`,
-        ),
-      });
-    }
     const images: ComposerImageAttachment[] = [];
     const restoredFiles: ComposerFileAttachment[] = [];
     const chipsByAttachmentId = new Map<string, string>();
@@ -372,10 +328,132 @@ export async function rewindToMessage(input: {
     }
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
-    return { error: null, prompt: nextPrompt };
+    return nextPrompt;
+  };
+}
+
+export async function rewindToMessage(input: {
+  readonly message: ChatMessage;
+  readonly environmentId: EnvironmentId;
+  readonly routeThreadRef: ScopedThreadRef;
+  readonly threadId: ThreadId;
+  readonly turnCount: number;
+  readonly restoreFiles: boolean;
+  readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
+  readonly draftTarget: ScopedThreadRef | DraftId;
+  readonly composerHasPendingAttachments: boolean;
+  readonly createAssetUrl: Parameters<
+    typeof prepareRevertedMessageAttachments
+  >[0]["createAssetUrl"];
+  readonly revertThreadCheckpoint: (value: {
+    environmentId: EnvironmentId;
+    input: {
+      commandId: CommandId;
+      threadId: ThreadId;
+      turnCount: number;
+      restoreFiles: boolean;
+      checkpointId?: string;
+      scopeId?: string;
+    };
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+}): Promise<
+  | { readonly error: string; readonly prompt?: never }
+  | { readonly error: null; readonly prompt: string }
+> {
+  const { environmentId } = input;
+  try {
+    const restore = await prepareComposerRestore({
+      ...input,
+      errors: {
+        pendingAttachments: m(msg("Wait for attachments to finish preparing before rewinding.")),
+        noRoom: m(
+          msg("Make room for this message's attachments in the composer before rewinding."),
+        ),
+      },
+    });
+    const commandId = CommandId.make(randomUUID());
+    const unrestored = await waitForRevertedMessage(
+      input.routeThreadRef,
+      input.turnCount,
+      commandId,
+      async () => {
+        const result = await input.revertThreadCheckpoint({
+          environmentId,
+          input: {
+            commandId,
+            threadId: input.threadId,
+            turnCount: input.turnCount,
+            restoreFiles: input.restoreFiles,
+            ...(input.checkpoint === undefined
+              ? {}
+              : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
+          },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      },
+    );
+    if (unrestored.length > 0) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Some repositories were not rewound")),
+        description: m(
+          msg`${plural(
+            { count: unrestored.length },
+            {
+              one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`,
+              other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.`,
+            },
+          )}`,
+        ),
+      });
+    }
+    return { error: null, prompt: restore() };
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
+    };
+  }
+}
+
+/** Takes back a steer the agent has not read and puts it back into the composer. */
+export async function withdrawSteerToComposer(input: {
+  readonly message: ChatMessage;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly draftTarget: ScopedThreadRef | DraftId;
+  readonly composerHasPendingAttachments: boolean;
+  readonly createAssetUrl: Parameters<
+    typeof prepareRevertedMessageAttachments
+  >[0]["createAssetUrl"];
+  readonly withdrawSteer: (value: {
+    environmentId: EnvironmentId;
+    input: { threadId: ThreadId; messageId: MessageId };
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+}): Promise<
+  | { readonly error: string; readonly prompt?: never }
+  | { readonly error: null; readonly prompt: string }
+> {
+  try {
+    const restore = await prepareComposerRestore({
+      ...input,
+      errors: {
+        pendingAttachments: m(
+          msg("Wait for attachments to finish preparing before taking back this steer."),
+        ),
+        noRoom: m(
+          msg("Make room for this steer's attachments in the composer before taking it back."),
+        ),
+      },
+    });
+    const result = await input.withdrawSteer({
+      environmentId: input.environmentId,
+      input: { threadId: input.threadId, messageId: input.message.id },
+    });
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    return { error: null, prompt: restore() };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : m(msg("Failed to take back the steer.")),
     };
   }
 }
@@ -438,6 +516,7 @@ export function restoreComposerDraft(
 export interface MultipleModelTarget {
   readonly selection: ModelSelection;
   readonly text: string;
+  readonly interactionMode: ProviderInteractionMode;
 }
 
 /**
@@ -448,8 +527,10 @@ export function resolveMultipleModelTargets(input: {
   readonly selections: ReadonlyArray<ModelSelection>;
   readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly messageText: string;
+  readonly planModeEnabled: boolean;
+  readonly interactionMode: ProviderInteractionMode;
 }): Array<MultipleModelTarget | { readonly error: string }> {
-  const { messageText } = input;
+  const { messageText, planModeEnabled } = input;
   return input.selections.map((selection) => {
     const provider = input.providerInstanceEntries.find(
       (entry) => entry.instanceId === selection.instanceId,
@@ -465,6 +546,7 @@ export function resolveMultipleModelTargets(input: {
       models: provider.models,
       modelOptions: selection.options,
       promptInjectionState: getComposerPromptInjectionState(messageText),
+      planModeEnabled,
     });
     return {
       selection: createModelSelection(
@@ -479,6 +561,11 @@ export function resolveMultipleModelTargets(input: {
         effort: providerState.promptEffort,
         text: messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
       }),
+      interactionMode: resolveComposerInteractionMode({
+        planModeEnabled,
+        provider: provider.snapshot,
+        interactionMode: input.interactionMode,
+      }).interactionMode,
     };
   });
 }

@@ -314,7 +314,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
                     allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+                      ? ClaudeResetCredits.readClaudeSubscriptionUsage(configDir, version)
                       : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -377,21 +377,31 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         yield* Ref.set(lastGoodCapabilities, undefined);
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }
-      if (!capabilities.usage) {
+      // The subscription read needs Claude's sign-in token, which T3 reads only with usage access.
+      const subscriptionUsage =
+        usesSavedOAuth &&
+        capabilities.usage?.rate_limits_available !== false &&
+        version &&
+        (yield* usageAccess)
+          ? yield* ClaudeResetCredits.readClaudeSubscriptionUsage(configDir, version)
+          : undefined;
+      const usage = capabilities.usage?.rate_limits
+        ? capabilities.usage
+        : (subscriptionUsage?.response ?? capabilities.usage);
+      if (!usage) {
         return {
           usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" }),
           ...(auth ? { auth } : {}),
         };
       }
       const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
-        response: capabilities.usage,
-        checkedAt: capabilities.usageCheckedAt ?? checkedAt,
+        response: usage,
+        checkedAt:
+          usage === subscriptionUsage?.response
+            ? checkedAt
+            : (capabilities.usageCheckedAt ?? checkedAt),
       });
-      // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-      const resetCredits =
-        usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-          : undefined;
+      const resetCredits = subscriptionUsage?.resetCredits;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
         ...(auth ? { auth } : {}),

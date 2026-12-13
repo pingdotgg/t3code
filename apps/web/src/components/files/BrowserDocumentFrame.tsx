@@ -48,7 +48,9 @@ import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
+import { useClientSettings } from "~/hooks/useSettings";
 import { readLocalApi } from "~/localApi";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 
@@ -385,13 +387,18 @@ export function HtmlRenderDocument(props: {
     },
   );
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
+  const pullRequestLinksOpenInApp = useClientSettings(
+    (settings) => settings.pullRequestLinkTarget === "app",
+  );
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
   const open = useEffectEvent((url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
-    if (modifiers.metaKey || modifiers.ctrlKey) {
-      void readLocalApi()
-        ?.shell.openExternal(url)
-        .catch((cause: unknown) => console.error(cause));
+    const localApi = readLocalApi();
+    // A PR link set to open in the system browser skips the in-app browser too.
+    const systemPullRequest =
+      !pullRequestLinksOpenInApp && sourceControlClients.parseChangeRequestUrl(url) !== null;
+    if (modifiers.metaKey || modifiers.ctrlKey || (systemPullRequest && localApi !== undefined)) {
+      void localApi?.shell.openExternal(url).catch((cause: unknown) => console.error(cause));
       return;
     }
     const event = {
@@ -401,7 +408,9 @@ export function HtmlRenderDocument(props: {
     };
     if (
       props.threadRef !== undefined &&
-      (openChangeRequestLink(event, url, undefined, props.threadRef.environmentId) ||
+      // Commit links still open in the workspace's Diff tab.
+      ((!systemPullRequest &&
+        openChangeRequestLink(event, url, undefined, props.threadRef.environmentId)) ||
         openIssueLink(event, url, props.threadRef.environmentId))
     ) {
       return;

@@ -1,4 +1,5 @@
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
+import { FoldedMessageHeader, useScheduledTaskTitle } from "./UserMessagePresentation";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -8,7 +9,6 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
-  type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
 } from "@t3tools/contracts";
@@ -21,8 +21,6 @@ import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
@@ -40,15 +38,14 @@ import ChatMarkdown from "../ChatMarkdown";
 import {
   ArrowRightIcon,
   CalendarClockIcon,
-  ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
-  type LucideIcon,
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  XIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -495,55 +492,6 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         </div>
       ) : null}
     </div>
-  );
-}
-
-export function useScheduledTaskTitle(
-  environmentId: EnvironmentId,
-  scheduledTaskId: ScheduledTaskId | undefined,
-): string | undefined {
-  const tasksQuery = useEnvironmentQuery(
-    scheduledTaskId ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
-  );
-  return tasksQuery.data?.tasks.find((task) => task.id === scheduledTaskId)?.title;
-}
-
-export function FoldedMessageHeader(props: {
-  icon: LucideIcon;
-  label: string;
-  /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
-  fitLabel?: boolean;
-  summary: string;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const Icon = props.icon;
-  return (
-    <button
-      type="button"
-      aria-expanded={props.expanded}
-      data-scroll-anchor-ignore
-      onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
-    >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
-      <span
-        className={cn(
-          "shrink-0 text-muted-foreground",
-          props.fitLabel !== true && "max-w-1/2 truncate",
-        )}
-      >
-        {props.label}
-      </span>
-      {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
-      <ChevronDownIcon
-        className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
-          props.expanded && "rotate-180",
-        )}
-      />
-    </button>
   );
 }
 
@@ -1056,6 +1004,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
           unread={row.projectedItem?.item.status === "pending"}
+          onWithdraw={
+            ctx.onWithdrawSteer === undefined
+              ? undefined
+              : () => ctx.onWithdrawSteer?.(row.message.id)
+          }
         />
       ) : null}
       {mediaAboveText ? (
@@ -1282,12 +1235,15 @@ const ACTIONS_REVEAL_CLASS_NAME =
 function UserMessageIntentMarker({
   intent,
   unread,
+  onWithdraw,
 }: {
   readonly intent: "steer" | "promoted_queued_to_steer";
   readonly unread: boolean;
+  /** Absent hides taking back an unread steer. */
+  readonly onWithdraw?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  return (
+  const marker = (
     <SharedTooltipTrigger
       render={
         <div
@@ -1308,6 +1264,27 @@ function UserMessageIntentMarker({
         ? gt`Steer · waiting to be read`
         : gt({ context: "noun, a message that steers the running turn" })`Steer`}
     </SharedTooltipTrigger>
+  );
+  if (!unread || onWithdraw === undefined) return marker;
+  return (
+    <div className="flex items-center justify-end gap-0.5">
+      {marker}
+      <SharedTooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-micro"
+            variant="ghost-muted"
+            onClick={onWithdraw}
+            aria-label={gt`Take back this steer`}
+            data-user-message-withdraw-steer=""
+          />
+        }
+        label={gt`Take back this steer and edit it in the composer`}
+      >
+        <XIcon />
+      </SharedTooltipTrigger>
+    </div>
   );
 }
 

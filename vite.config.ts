@@ -275,6 +275,7 @@ const EFFECT_RULES = {
 } as const;
 
 export default defineConfig({
+  assetsInclude: ["**/*.wasm"],
   run: {
     cache: taskCacheConfig,
     tasks: {

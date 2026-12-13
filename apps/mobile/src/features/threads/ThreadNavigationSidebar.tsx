@@ -1,5 +1,6 @@
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { useGT, useMessages } from "gt-react-native";
+import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -91,7 +92,9 @@ import {
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
+  ThreadListV2SectionDivider,
   ThreadListV2WorkingShelfHeader,
+  ThreadListV2WatchingShelfHeader,
 } from "./thread-list-v2-items";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
@@ -117,6 +120,8 @@ import { useThreadSearchHistory } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadListSelection } from "./ThreadListSelectionBar";
 
+/** The sidebar list: flat v2 rows with queued tasks spliced in, plus a
+    settled "Show more" pager row. */
 type SidebarListItem =
   | ThreadListV2ListItem
   | ThreadListV2ShelfSpacerItem
@@ -148,6 +153,7 @@ interface ThreadNavigationSidebarProps {
   readonly searchQuery: string;
 }
 
+/** iOS gives this sidebar an inert native stack so its column owns a real navigation bar. */
 export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
   return (
     <ThreadPrDemandProvider visible={props.visible}>
@@ -166,7 +172,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const drawerColor = materialTheme["--color-drawer"];
-
   const insets = useSafeAreaInsets();
   const barInset = useBarInset();
   const { fabSize } = useAndroidControlSizing();
@@ -255,6 +260,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   ).map((scope) => ({
     key: scope.key,
     label: scope.title,
+    project: scope.representative,
   }));
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -321,6 +327,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
   const {
     loaded: shelfPreferencesLoaded,
+    pinnedShelfExpanded,
+    activeShelfExpanded,
+    togglePinnedShelf,
+    toggleActiveShelf,
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,
@@ -329,10 +339,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
+    watchingShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleWatchingShelf,
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
@@ -396,10 +408,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    watchingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
     toggledGroupKeys,
+    pinnedShelfExpanded,
+    activeShelfExpanded,
   });
   const visibleThreads = threadListV2Items.flatMap((item) =>
     item.type === "v2-thread" ? [item.item.thread] : [],
@@ -557,6 +572,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         );
         return (
           <ThreadListV2PendingRow
+            rowLayout={rowLayout}
             pendingTask={item.pendingTask}
             selected={
               activeNewTask?.pendingKey === item.pendingTask.key ||
@@ -589,6 +605,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         const thread = item.item.thread;
         const threadKey = scopedThreadKey(thread.environmentId, thread.id);
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
+        // Only Home consumes trailing dividers; sidebar rows use tonal containers.
         const rowPermissions =
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
@@ -708,6 +725,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
         });
+      case "v2-section":
+        return (
+          <ThreadListV2SectionDivider
+            label={item.label}
+            count={item.count}
+            expanded={item.expanded}
+            disabled={item.disabled}
+            onToggle={item.label === "Pinned" ? togglePinnedShelf : toggleActiveShelf}
+            pane="sidebar"
+          />
+        );
       case "v2-working-shelf":
         return (
           <ThreadListV2WorkingShelfHeader
@@ -715,6 +743,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             disabled={item.disabled}
             expanded={item.expanded}
             onToggle={toggleWorkingShelf}
+            pane="sidebar"
+          />
+        );
+      case "v2-watching-shelf":
+        return (
+          <ThreadListV2WatchingShelfHeader
+            count={item.count}
+            disabled={item.disabled}
+            expanded={item.expanded}
+            onToggle={toggleWatchingShelf}
             pane="sidebar"
           />
         );
@@ -762,6 +800,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
       filter={{
         customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
+        renderActionIcon: (action, size) => {
+          const project = projectFilterOptions.find(
+            (item) => action.id === `project:${item.key}`,
+          )?.project;
+          return project ? (
+            <ProjectFavicon {...project} projectTitle={project.title} size={size} />
+          ) : null;
+        },
         items: buildHomeListFilterMenuItems(
           {
             environments,
@@ -945,7 +991,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     </View>
   );
 }
-
 const styles = StyleSheet.create({
   threadList: {
     flex: 1,

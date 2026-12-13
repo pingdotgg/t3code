@@ -15,6 +15,7 @@ import {
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
+  type ServerProviderCredits,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 
@@ -358,10 +359,19 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
+  const balanceSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
   const merge = (key: string, next: LimitAccount) => {
-    // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
+    const previousBalance = balanceSources.get(key);
+    if (
+      next.limits.credits !== undefined &&
+      (!previousBalance ||
+        Date.parse(next.limits.checkedAt) > Date.parse(previousBalance.limits.checkedAt))
+    ) {
+      balanceSources.set(key, next);
+    }
+    // Hub redemption also clears its routing cooldown; the displayed balance follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
       next.redeem &&
@@ -422,6 +432,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
         ...winner.limits,
+        ...(balanceSources.has(key) ? { credits: balanceSources.get(key)!.limits.credits } : {}),
         ...(creditSource?.limits.resetCredits
           ? { resetCredits: creditSource.limits.resetCredits }
           : { resetCredits: undefined }),
@@ -853,7 +864,18 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? "Could not read limits.";
   }
-  return limits.windows.length === 0 ? "No limits reported." : null;
+  return limits.windows.length === 0 && !limits.credits ? "No limits reported." : null;
+}
+
+const creditBalanceFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+export function formatCreditBalance(credits: ServerProviderCredits): string {
+  if (credits.unlimited) return "Unlimited";
+  if (credits.balance === undefined) return credits.hasCredits ? "Unavailable" : "0";
+  const balance = credits.balance.trim() ? Number(credits.balance) : Number.NaN;
+  return Number.isFinite(balance)
+    ? creditBalanceFormatter.format(Math.ceil(balance))
+    : "Unavailable";
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {

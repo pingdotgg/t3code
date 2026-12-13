@@ -204,6 +204,83 @@ describe("file embeds in native thread and file Markdown", () => {
     expect(converted.fileHrefs.size).toBe(0);
     expect(resolveMarkdownMediaPreview("./sound.mp3", input)?.kind).toBe("audio");
   });
+
+  it("renders captioned and paired images as separate native media blocks", async () => {
+    const source =
+      '**Dark** ![Dark](./dark.png "Preview")\n\n**Light and narrow** ![Light](./light.png) ![Narrow][portrait]\n\n[portrait]: ./narrow.png';
+    const rendered = markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX);
+    expect(rendered).toBe(
+      '**Dark**\n\n![Dark](./dark.png "Preview")\n\n**Light and narrow**\n\n![Light](./light.png)\n\n![Narrow][portrait]\n\n[portrait]: ./narrow.png',
+    );
+    const imageBlocks = (await parseMarkdown(rendered)).children?.filter(
+      (block) =>
+        block.type === "Paragraph" &&
+        block.children?.length === 1 &&
+        block.children[0]?.type === "Image",
+    );
+    expect(imageBlocks).toHaveLength(3);
+    for (const source of [
+      "`![icon](./icon.png)`",
+      "```md\nCaption ![icon](./icon.png)\n```",
+      "[![thumbnail](./image.png)](https://example.com)",
+      "| Icon |\n| --- |\n| ![icon](./icon.png) |",
+    ]) {
+      expect(markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX)).toBe(source);
+    }
+  });
+
+  it("uses audio filenames in file previews and draft workspaces", () => {
+    const draft = { ...input, threadId: undefined, workspaceRoot: "/repo/docs" };
+    const converted = markdownWithFileEmbeds("![sound](./sound.mp3)", (href) =>
+      markdownFileEmbedLabel(href, draft, false),
+    );
+    expect(assets(converted.markdown)).toMatchObject([
+      { type: "link", url: "./sound.mp3", children: [{ value: "sound.mp3" }] },
+    ]);
+    expect(resolveMarkdownMediaPreview("./sound.mp3", draft)?.source).toMatchObject({
+      resource: { _tag: "draft-workspace-file", cwd: "/repo/docs", path: "/repo/docs/./sound.mp3" },
+    });
+  });
+
+  it("keeps captured images on the image path and documents on filename links", () => {
+    const captured = { ...input, captured: true };
+    const converted = markdownWithFileEmbeds(
+      "![photo](./photo.png)\n\n![clip](./clip.mp4)\n\n![sheet](./report.csv)",
+      (href, standalone) => markdownFileEmbedLabel(href, captured, standalone),
+    );
+    expect(assets(converted.markdown)).toMatchObject([
+      { type: "image", url: "./photo.png" },
+      { type: "image", url: "./clip.mp4" },
+      { type: "link", url: "./report.csv", children: [{ value: "report.csv" }] },
+    ]);
+    expect(resolveMarkdownMediaPreview("./report.csv", captured)).toBeNull();
+  });
+
+  it("preserves table structure and filename punctuation", () => {
+    const source = "| file |\n| --- |\n| ![sheet](./report%5B1%5D%26%7C.csv) |";
+    const converted = markdownWithFileEmbeds(source, (href, standalone) =>
+      markdownFileEmbedLabel(href, input, standalone),
+    );
+    expect(parseMarkdownDocument(converted.markdown).children[0]?.type).toBe("table");
+    expect(assets(converted.markdown)).toMatchObject([
+      { type: "link", url: "./report%5B1%5D%26%7C.csv", children: [{ value: "report[1]&|.csv" }] },
+    ]);
+  });
+
+  it("keeps authored positions, signed URLs, and code examples literal", () => {
+    const href = "https://cdn.example.com/report%23one%2520.csv?name=&lt;&signature=a%2fb";
+    const source = `![report](<${href.replaceAll("&", "\\&")}>)\n\n![source](./main.tf#L42C3)\n\n\`![sheet](./literal.csv)\`\n\n\`\`\`md\n![sheet](./fenced.csv)\n\`\`\``;
+    const converted = markdownWithFileEmbeds(source, (url, standalone) =>
+      markdownFileEmbedLabel(url, input, standalone),
+    );
+    expect(assets(converted.markdown)).toMatchObject([
+      { type: "link", url: href, children: [{ value: "report#one%20.csv" }] },
+      { type: "link", url: "./main.tf#L42C3", children: [{ value: "main.tf · L42:C3" }] },
+    ]);
+    expect(converted.markdown).toContain("`![sheet](./literal.csv)`");
+    expect(converted.markdown).toContain("```md\n![sheet](./fenced.csv)\n```");
+    expect(converted.fileHrefs.has(href)).toBe(true);
+  });
 });
 
 describe("Windows paths in native Markdown", () => {

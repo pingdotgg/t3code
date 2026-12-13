@@ -72,7 +72,8 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <Popover>
-      <div className="group/host-pressure relative mx-(--sidebar-row-content-inset) shrink-0">
+      {/* The notice floats over the thread list, so its translucent tint needs an opaque base. */}
+      <div className="group/host-pressure relative shrink-0 rounded-lg bg-sidebar">
         <SharedTooltipTrigger
           render={
             <PopoverTrigger

@@ -202,6 +202,10 @@
       "types": "./src/markdownImages.ts",
       "default": "./src/markdownImages.ts"
     },
+    "./cited-media": {
+      "types": "./src/citedMedia.ts",
+      "default": "./src/citedMedia.ts"
+    },
     "./media-reference": {
       "types": "./src/mediaReference.ts",
       "default": "./src/mediaReference.ts"

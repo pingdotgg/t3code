@@ -359,8 +359,23 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
   // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
-  const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
+  const changedFiles = lines(
+    "diff",
+    "--name-only",
+    "--no-renames",
+    base,
+    "--",
+    ".",
+    ":(exclude).repos",
+  );
+  const untrackedFiles = lines(
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "--",
+    ".",
+    ":(exclude).repos",
+  );
   const listChangedFiles = Effect.gen(function* () {
     return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
   });
@@ -400,6 +415,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       "--no-textconv",
       base,
       "--",
+      ".",
+      ":(exclude).repos",
     ]);
     // Raw bytes of changed files too: .gitattributes normalizes line endings in
     // the diff, but the formatter reads the file as it is on disk.

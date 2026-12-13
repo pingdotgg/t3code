@@ -61,6 +61,8 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     shelfPreferencesLoaded: true,
     workingShelfEnabled: true,
     workingShelfExpanded: false,
+    pinnedShelfExpanded: true,
+    activeShelfExpanded: true,
     snoozedShelfExpanded: false,
     settledShelfExpanded: true,
     selectedThreadKey: null,
@@ -341,6 +343,8 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       shelfPreferencesLoaded: true,
       workingShelfEnabled: props.workingShelfEnabled,
       workingShelfExpanded: false,
+      pinnedShelfExpanded: true,
+      activeShelfExpanded: true,
       snoozedShelfExpanded: false,
       settledShelfExpanded: false,
       selectedThreadKey: null,
@@ -377,12 +381,12 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     canMoveDown: false,
   });
 
-  // First 10 hosts have no pinned rows: becoming ready keeps layout, items, presets, and provider resolver identical.
+  // First 10 hosts have no pinned rows: becoming ready keeps layout, presets, and provider resolver
+  // identical. Their active rows can reorder beside the Working shelf, so items update.
   for (let index = 0; index < 10; index += 1) {
     await act(async () => registry.set(connectedAtom, hostIds.slice(0, index + 1)));
     const current = seen.at(-1)!;
     expect(current.list.layout).toBe(initial.list.layout);
-    expect(current.list.items).toBe(initial.list.items);
     expect(current.list.olderSettledShelf.unloadedCount).toBe(
       initial.list.olderSettledShelf.unloadedCount,
     );
@@ -412,7 +416,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     canMoveDown: false,
   });
   expect(pinnedRow(allReady.list.items, hostIds[0]!, "thread-1-0")).toMatchObject({
-    reorderSupported: false,
+    reorderSupported: true,
   });
 
   // With the working shelf off, active rows can reorder: disconnecting a host keeps layout stable and updates items.
@@ -546,6 +550,8 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       shelfPreferencesLoaded: true,
       workingShelfEnabled: props.workingShelfEnabled,
       workingShelfExpanded: false,
+      pinnedShelfExpanded: true,
+      activeShelfExpanded: true,
       snoozedShelfExpanded: true,
       settledShelfExpanded: true,
       selectedThreadKey: null,
@@ -566,7 +572,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   const root = createRoot(document.createElement("div"));
   using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
 
-  // Working shelf on: only the single online pinned row supports reorder (even though canMoveUp/Down are false).
+  // Working shelf on: the single online pinned row and the online active row support reorder.
   await act(async () =>
     root.render(
       <RegistryContext value={registry}>
@@ -582,7 +588,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   );
   expect(reorderFlags()).toEqual({
     "single-pinned": true,
-    "online-active": false,
+    "online-active": true,
     "online-settled": false,
     "online-snoozed": false,
     "offline-active": false,
@@ -610,7 +616,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
     "offline-active": false,
   });
 
-  // Filtered to offline host with working shelf on: online single-pin reconnect does not rebuild items.
+  // Filtered to offline host with working shelf on: the visible rows stay equal when the online host reconnects.
   await act(async () =>
     root.render(
       <RegistryContext value={registry}>
@@ -639,7 +645,11 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       </RegistryContext>,
     ),
   );
-  expect(latest!.items).toBe(filteredBefore);
+  expect(
+    latest!.items.every((item, index) =>
+      threadListV2ListItemsAreEqual(filteredBefore[index]!, item),
+    ),
+  ).toBe(true);
 
   // Filtered to offline host with working shelf off: item equality still holds when the online host reconnects.
   await act(async () =>

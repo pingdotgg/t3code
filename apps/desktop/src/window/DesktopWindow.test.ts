@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -245,6 +246,7 @@ function layerTest(input: {
   readonly destroyAll?: Effect.Effect<void>;
   readonly onWindowCreate?: Effect.Effect<void>;
   readonly openedExternalUrls?: unknown[];
+  readonly copiedTexts?: string[];
   readonly onCopyText?: (text: string) => Effect.Effect<void>;
   readonly onPopupTemplate?: (input: ElectronMenu.ElectronMenuTemplateInput) => Effect.Effect<void>;
   readonly previewZoomReapplies?: number[];
@@ -358,7 +360,12 @@ function layerTest(input: {
               return true;
             }),
           openSystemSettings: () => Effect.succeed(true),
-          copyText: input.onCopyText ?? (() => Effect.void),
+          copyText:
+            input.onCopyText ??
+            ((text) =>
+              Effect.sync(() => {
+                input.copiedTexts?.push(text);
+              })),
           showItemInFolder: () => Effect.void,
         } satisfies ElectronShell.ElectronShell["Service"]),
         layerElectronTheme,
@@ -392,6 +399,66 @@ const captureOne = DesktopSnapShotId.make("11111111-1111-4111-8111-111111111111"
 const captureTwo = DesktopSnapShotId.make("22222222-2222-4222-8222-222222222222");
 
 describe("DesktopWindow", () => {
+  it.effect.each([
+    ["mailto:support@example.com", "Copy Email Address", "support@example.com"],
+    [
+      "MAILTO:help%2Bdesk@example.com?subject=Support&body=Hello",
+      "Copy Email Address",
+      "help+desk@example.com",
+    ],
+    [
+      "mailto:first@example.com,second@example.com",
+      "Copy Email Address",
+      "first@example.com,second@example.com",
+    ],
+    [
+      "https://example.com/contact?subject=Support",
+      "Copy Link",
+      "https://example.com/contact?subject=Support",
+    ],
+  ] as const)(
+    "copies the link destination without selecting text: %s",
+    ([linkURL, label, expected]) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const popup = yield* Deferred.make<ElectronMenu.ElectronMenuTemplateInput>();
+        const copied = yield* Deferred.make<string>();
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          const contextMenu = fakeWindow.webContentsListeners.get("context-menu");
+          assert.isDefined(contextMenu);
+          contextMenu!(
+            { preventDefault: vi.fn() },
+            {
+              linkURL,
+              mediaType: "none",
+              editFlags: { canCopy: false },
+            },
+          );
+          const { template } = yield* Deferred.await(popup);
+          const item = template.find((entry) => entry.label === label);
+          assert.isDefined(item);
+          assert.notEqual(item?.enabled, false);
+          assert.isDefined(item?.click);
+          item!.click!({} as Electron.MenuItem, fakeWindow.window, {} as Electron.KeyboardEvent);
+          assert.equal(yield* Deferred.await(copied), expected);
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              window: fakeWindow.window,
+              createCount,
+              mainWindow,
+              onPopupTemplate: (menu) => Effect.asVoid(Deferred.succeed(popup, menu)),
+              onCopyText: (text) => Effect.asVoid(Deferred.succeed(copied, text)),
+            }),
+          ),
+        );
+      }),
+  );
+
   it("restores bounds only when the window fits within a connected display", () => {
     const persistedBounds = { x: 2040, y: 80, width: 1320, height: 880 };
     const displays = [
@@ -525,7 +592,7 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect("leaves Cmd+W to the renderer and blocks repeated presses", () =>
+  it.effect("leaves Cmd+W to the renderer without intercepting Ctrl+W terminal input", () =>
     Effect.gen(function* () {
       const fakeWindow = makeFakeBrowserWindow();
       const createCount = yield* Ref.make(0);
@@ -551,26 +618,27 @@ describe("DesktopWindow", () => {
           type: "keyDown",
           isAutoRepeat: true,
           key: "W",
-          meta: true,
-          control: false,
+          meta: false,
+          control: true,
           alt: false,
           shift: false,
         };
         beforeInput(event, input);
-        assert.isTrue(prevented);
+        assert.isFalse(prevented);
 
         prevented = false;
         beforeInput(event, { ...input, isAutoRepeat: false });
         assert.isFalse(prevented);
 
-        prevented = false;
-        beforeInput(event, { ...input, meta: false });
-        assert.isFalse(prevented);
-
         assert.deepEqual(
           fakeWindow.setIgnoreMenuShortcuts.mock.calls.map(([ignore]) => ignore),
-          [true, true, false],
+          [false, false],
         );
+        beforeInput(event, { ...input, meta: true, control: false, isAutoRepeat: false });
+        assert.isFalse(prevented);
+        assert.isTrue(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+        beforeInput(event, { ...input, meta: true, control: false });
+        assert.isTrue(prevented);
         beforeInput(event, { ...input, key: "r", isAutoRepeat: false });
         assert.isFalse(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
       }).pipe(Effect.provide(layer));

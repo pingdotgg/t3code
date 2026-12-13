@@ -143,6 +143,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 accessibilityLabel: menu.title,
                 customized: icon?.endsWith(".fill") === true,
                 actions: menuActionsFromAppBarItems(menu.items),
+                renderActionIcon: menu.renderActionIcon,
                 onSelect: (id) => selectMenuItem(menu.items, id),
               }
             : undefined
@@ -157,6 +158,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       actions={menuActionsFromAppBarItems(menu.items)}
       title={menu.status ?? menu.title}
       onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
+      renderActionIcon={menu.renderActionIcon}
     >
       {(open) => (
         <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />

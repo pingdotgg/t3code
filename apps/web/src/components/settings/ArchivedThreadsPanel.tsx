@@ -2,6 +2,9 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m as resolveMessage } from "~/i18n/messages";
+import { SearchIcon, XIcon } from "lucide-react";
+import { createArchivedThreadSearchMatcher } from "@t3tools/client-runtime/state/threads";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX, CheckCheckIcon, Trash2Icon } from "lucide-react";
@@ -91,6 +94,7 @@ export function ArchivedThreadsPanel() {
   const gt = useGT();
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
+  const [searchQuery, setSearchQuery] = useState("");
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -100,7 +104,6 @@ export function ArchivedThreadsPanel() {
     isLoading: isLoadingArchive,
     refresh: refreshArchivedThreads,
   } = useArchivedThreadSnapshots(scope.environmentIds);
-
   const { groups: archivedGroups, hasMultipleEnvironments } = (() => {
     const selectedProjectKeys =
       scope.kind === "project" || scope.kind === "checkout"
@@ -115,7 +118,14 @@ export function ArchivedThreadsPanel() {
               selectedProjectKeys.has(`${environmentId}:${project.id}`),
           )
           .map(
-            (project) => [`${environmentId}:${project.id}`, { ...project, environmentId }] as const,
+            (project) =>
+              [
+                `${environmentId}:${project.id}`,
+                {
+                  ...project,
+                  environmentId,
+                },
+              ] as const,
           ),
       ),
     );
@@ -146,7 +156,6 @@ export function ArchivedThreadsPanel() {
         ),
       ),
     );
-
     const archivedProjects = Array.from(projectsByEnvironmentAndId.values());
     const groups = new Map<
       string,
@@ -181,22 +190,37 @@ export function ArchivedThreadsPanel() {
         }
       }
     }
-    const sortedGroups = [];
+    const sortedGroups = Array.from(groups, ([key, group]) => ({
+      ...group,
+      key,
+      threads: group.threads.toSorted((left, right) => {
+        const leftKey = left.archivedAt ?? left.createdAt;
+        const rightKey = right.archivedAt ?? right.createdAt;
+        return rightKey.localeCompare(leftKey) || right.id.localeCompare(left.id);
+      }),
+    }));
+    return {
+      groups: sortedGroups,
+      hasMultipleEnvironments,
+    };
+  })();
+  const filteredGroups = (() => {
+    const matchesSearch = createArchivedThreadSearchMatcher(searchQuery);
+    const environmentLabels = new Map(
+      environments.map((environment) => [environment.environmentId, environment.label]),
+    );
+    const filtered = [];
     let firstRow = 0;
-    for (const [key, group] of groups) {
-      sortedGroups.push({
-        ...group,
-        key,
-        firstRow,
-        threads: group.threads.toSorted((left, right) => {
-          const leftKey = left.archivedAt ?? left.createdAt;
-          const rightKey = right.archivedAt ?? right.createdAt;
-          return rightKey.localeCompare(leftKey) || right.id.localeCompare(left.id);
-        }),
-      });
-      firstRow += group.threads.length;
+    for (const { threads, ...group } of archivedGroups) {
+      const { project } = group;
+      const matchingThreads = threads.filter((thread) =>
+        matchesSearch(thread, project, environmentLabels.get(project.environmentId) ?? null),
+      );
+      if (matchingThreads.length === 0) continue;
+      filtered.push({ ...group, firstRow, threads: matchingThreads });
+      firstRow += matchingThreads.length;
     }
-    return { groups: sortedGroups, hasMultipleEnvironments };
+    return filtered;
   })();
 
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
@@ -320,9 +344,9 @@ export function ArchivedThreadsPanel() {
   };
 
   const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
-  return (
-    <SettingsPageContainer className={empty ? "min-h-full" : ""}>
-      {empty ? (
+  if (empty)
+    return (
+      <SettingsPageContainer className="min-h-full">
         <SettingsSection
           id={searchableSetting("archive").id}
           title={searchableSetting("archive").title}
@@ -349,7 +373,44 @@ export function ArchivedThreadsPanel() {
             </PageEmptyTiles>
           </PageEmptyState>
         </SettingsSection>
-      ) : archivedGroups.length === 0 ? (
+      </SettingsPageContainer>
+    );
+
+  return (
+    <SettingsPageContainer>
+      <InputGroup>
+        <InputGroupAddon>
+          <SearchIcon aria-hidden className="size-3.5" />
+        </InputGroupAddon>
+        <InputGroupInput
+          type="search"
+          size="sm"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            if (searchQuery.length > 0) setSearchQuery("");
+            else event.currentTarget.blur();
+          }}
+          placeholder={gt`Search archived threads`}
+          aria-label={gt`Search archived threads`}
+        />
+        {searchQuery.length > 0 && (
+          <InputGroupAddon align="inline-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={gt`Clear search`}
+              onClick={() => setSearchQuery("")}
+            >
+              <XIcon aria-hidden />
+            </Button>
+          </InputGroupAddon>
+        )}
+      </InputGroup>
+      {filteredGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={searchableSetting("archive").title}
@@ -364,14 +425,25 @@ export function ArchivedThreadsPanel() {
                 )}
                 {isLoadingArchive
                   ? gt`Loading archived threads`
-                  : gt`Could not load archived threads`}
+                  : archiveError
+                    ? gt`Could not load archived threads`
+                    : archivedGroups.length > 0
+                      ? gt`No matching threads`
+                      : gt`No archived threads`}
               </span>
             }
-            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
+            description={
+              isLoadingArchive
+                ? gt`Checking connected environments.`
+                : (archiveError ??
+                  (archivedGroups.length > 0
+                    ? gt`Try another thread title, branch, project, or environment.`
+                    : gt`Archived threads will appear here.`))
+            }
           />
         </SettingsSection>
       ) : (
-        archivedGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (
+        filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (
           <SettingsSection
             key={key}
             id={index === 0 ? searchableSetting("archive").id : undefined}

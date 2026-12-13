@@ -16,6 +16,7 @@ import {
   type ComposerTrigger,
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
+  shouldHandleComposerMenuKey,
 } from "../../composer-logic";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
 import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
@@ -37,12 +38,15 @@ export function composerCommandKeyHandler(input: {
   readonly keybindings: ChatComposerProps["keybindings"];
   readonly getShortcutContext: ChatComposerProps["getShortcutContext"];
   readonly sendShortcut: ChatComposerProps["settings"]["sendShortcut"];
+  readonly startThreadsInBackground: boolean;
+  readonly onEditLatestQueuedMessage: ChatComposerProps["onEditLatestQueuedMessage"];
   readonly composerRichTextEnabled: ChatComposerProps["settings"]["composerRichTextEnabled"];
   readonly routeKind: ChatComposerProps["routeKind"];
   readonly phase: ChatComposerProps["phase"];
   readonly canSteer: boolean;
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
   readonly isSoftwareKeyboardOpen: boolean;
+  readonly planModeUiEnabled: boolean;
   readonly isLiteralPendingAnswer: boolean;
   readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
   readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
@@ -72,6 +76,7 @@ export function composerCommandKeyHandler(input: {
   readonly setComposerTrigger: (trigger: ComposerTrigger | null) => void;
   readonly setComposerHighlightedItemId: Dispatch<SetStateAction<string | null>>;
   readonly dismissComposerTrigger: (trigger: ComposerTrigger | null) => void;
+  readonly toggleInteractionMode: () => void;
   readonly nudgeComposerMenuHighlight: (key: "ArrowDown" | "ArrowUp") => void;
   readonly onSelectComposerItem: (item: ComposerCommandItem) => void;
   readonly resolveActiveComposerTrigger: () => { trigger: ComposerTrigger | null };
@@ -95,12 +100,15 @@ export function composerCommandKeyHandler(input: {
     keybindings,
     getShortcutContext,
     sendShortcut,
+    startThreadsInBackground,
+    onEditLatestQueuedMessage,
     composerRichTextEnabled,
     routeKind,
     phase,
     canSteer,
     followUpBehavior,
     isSoftwareKeyboardOpen,
+    planModeUiEnabled,
     isLiteralPendingAnswer,
     readPromptHistory,
     canRecallPromptHistory,
@@ -118,6 +126,7 @@ export function composerCommandKeyHandler(input: {
     setComposerTrigger,
     setComposerHighlightedItemId,
     dismissComposerTrigger,
+    toggleInteractionMode,
     nudgeComposerMenuHighlight,
     onSelectComposerItem,
     resolveActiveComposerTrigger,
@@ -162,6 +171,12 @@ export function composerCommandKeyHandler(input: {
         ? recalled.position
         : null;
     if (position === null && currentPrompt.length > 0) return false;
+    if (
+      direction === "backward" &&
+      currentPrompt.length === 0 &&
+      onEditLatestQueuedMessage(event.repeat)
+    )
+      return true;
 
     if (direction === "forward") {
       pendingPromptHistoryRef.current = null;
@@ -237,10 +252,14 @@ export function composerCommandKeyHandler(input: {
       isDraftThread: routeKind === "draft",
       isRunning: phase === "running" || phase === "connecting",
       sendShortcut,
+      startThreadsInBackground,
       prompt: promptRef.current,
     });
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
-      return applyListEdit(event, listOutdentForTab);
+      if (applyListEdit(event, listOutdentForTab)) return true;
+      if (!planModeUiEnabled) return false;
+      toggleInteractionMode();
+      return true;
     }
     // Only menu-navigation keys need the pre-edit trigger; ordinary typing updates suggestions post-edit.
     const trigger =
@@ -264,12 +283,7 @@ export function composerCommandKeyHandler(input: {
       dismissComposerTrigger(trigger);
       return true;
     }
-    if (
-      menuIsActive &&
-      !event.shiftKey &&
-      (submissionIntent === null ||
-        (submissionIntent === "foreground" && !event.metaKey && !event.ctrlKey))
-    ) {
+    if (menuIsActive && !event.shiftKey && shouldHandleComposerMenuKey(event, submissionIntent)) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
       if (

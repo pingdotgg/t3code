@@ -127,6 +127,15 @@ describe("searchSettings", () => {
     ).toEqual(["network-access", "connections-environment"]);
   });
 
+  it("lists thread confirmations in panel order", () => {
+    expect(searchSettings("confirmation").map((item) => item.id)).toEqual([
+      "unpin-confirmation",
+      "archive-confirmation",
+      "delete-confirmation",
+      "terminal-close-confirmation",
+    ]);
+  });
+
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,
@@ -167,6 +176,13 @@ describe("searchSettings", () => {
     expect(searchSettings("copy link")[0]).toMatchObject({
       id: "keybinding-thread.copyReference",
       to: "/settings/keybindings",
+    });
+  });
+
+  it("routes where pull requests open to diffs", () => {
+    expect(searchSettings("open pull requests in")[0]).toMatchObject({
+      id: "pull-request-link-target",
+      to: "/settings/diffs",
     });
   });
 

@@ -46,7 +46,7 @@ import {
   type PendingApproval,
   deriveTimelineEntriesFromVisibleTurnItems,
 } from "../../session-logic";
-import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { ViewedImageTimelineRow } from "./TimelineRowParts";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -1836,23 +1836,65 @@ describe("MessagesTimeline attachments", () => {
           {
             threadRef: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") },
             workspaceRoot: "/repo",
+            timelineEntries: [],
             onImageExpand,
           } as never
         }
       >
-        <ViewedImagesTimelineRow
-          row={{
-            kind: "viewed-images",
-            id: "viewed",
-            createdAt: CREATED_AT,
-            images: ["/repo/first.png", "/repo/second.png", "/repo/third.png"].map((path) => ({
-              path,
-              pending: false,
-            })),
-          }}
-        />
+        <div data-image-gallery>
+          {["first.png", "second.png", "third.png"].map((name) => (
+            <ViewedImageTimelineRow
+              key={name}
+              row={{
+                kind: "viewed-image",
+                id: name,
+                createdAt: CREATED_AT,
+                entry: { id: name, tone: "tool", createdAt: CREATED_AT, label: name },
+                imagePath: `/repo/${name}`,
+                active: false,
+              }}
+            />
+          ))}
+        </div>
       </TimelineRowCtx>,
     );
+    for (const name of ["first.png", "second.png", "third.png"]) {
+      await screen
+        .getByRole("button", { name: new RegExp(`Viewed image.*${name.replace(".", "\\.")}`) })
+        .click();
+    }
+    await screen.getByRole("button", { name: "Preview second.png" }).click();
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        index: 1,
+        images: ["first.png", "second.png", "third.png"].map((name) =>
+          expect.objectContaining({ name }),
+        ),
+      }),
+    );
+  });
+
+  it("opens a viewed image with its collapsed siblings in the gallery", async () => {
+    stubbedAsset.url =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const onImageExpand = vi.fn<ComponentProps<typeof MessagesTimeline>["onImageExpand"]>();
+    const read = (name: string) =>
+      work(`read-${name}`, {
+        label: `Read ${name}`,
+        toolTitle: "Read",
+        tone: "tool",
+        itemType: "dynamic_tool",
+        toolLifecycleStatus: "completed",
+        viewedImagePath: `/repo/${name}`,
+      });
+    await using screen = await renderTimeline(
+      [read("first.png"), read("second.png"), read("third.png")],
+      { onImageExpand, workspaceRoot: "/repo" },
+    );
+    await click(screen.button(/^Viewed image.*second\.png/));
     await screen.getByRole("button", { name: "Preview second.png" }).click();
     expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

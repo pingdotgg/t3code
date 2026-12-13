@@ -8,6 +8,7 @@ import {
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
+  sidebarRowShowsItem,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowLayout,
@@ -90,5 +91,15 @@ describe.each([
         );
       }
     }
+  });
+});
+
+describe("mobile thread row defaults", () => {
+  it("hides the branch until someone places it on a line", () => {
+    const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
+    expect(sidebarRowShowsItem(layout, "branch")).toBe(false);
+    expect(sidebarRowShowsItem(moveSidebarRowToken(layout, "branch", "bottom", 0), "branch")).toBe(
+      true,
+    );
   });
 });

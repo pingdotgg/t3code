@@ -8077,13 +8077,6 @@
   "0bafdf01b3799538": "Commit",
   "2d786f6466f42ba1": "Przerwij",
   "809d74fd98dd8b0f": "Checkoutnij gałąź funkcjonalności i kontynuuj",
-  "cfb1a85746fe42a4": "Dodawanie gwiazdki…",
-  "567b7f461cf778d0": "Dzięki za gwiazdkę!",
-  "db949852ac5b4c41": "To naprawdę pomaga T3 Code rosnąć.",
-  "3c5be802ccc64b05": "Otwórz GitHuba",
-  "dd3a8796f47ecdb8": "Podoba Ci się T3 Code?",
-  "99020a2649fd8ba8": "Daj nam gwiazdkę na GitHubie, żebyśmy wiedzieli!",
-  "0bd1b8f50cb4b363": "Daj gwiazdkę na GitHubie",
   "a9c009ddc444e832": "Zamknij",
   "6df5a5badc04a75a": "Ten komputer jest wyłączony",
   "ae659281075cedc6": "Brak podłączonego komputera",
@@ -10609,28 +10602,11 @@
   "786e36352b17e2bf": "Poprzednie",
   "1c536540feb64924": "Zaktualizuj wiadomość w kolejce",
   "1649ccefd902d891": "Skompaktuj i wyślij",
-  "cafb1572aed1f86a": "Dodaj wiadomość do kolejki",
   "5021defe00a6ff4a": "Steruj",
   "e192542627d83ad6": "Prześlij wiadomość",
   "dfbb301a7642e809": "Środowisko rozłączone",
   "a8ecaafbda7d8e05": "Aktualizowanie wiadomości w kolejce",
   "14d579e8d08575cc": "Przesyłanie wiadomości",
-  "3faf4beb96e42f0d": [
-    "Kliknij, aby sterować; ",
-    ["modifier"],
-    "+klik albo ",
-    ["shortcut"],
-    ", aby dodać do kolejki"
-  ],
-  "4af9786a4a690041": ["Kliknij, aby sterować; ", ["modifier"], "+klik, aby dodać do kolejki"],
-  "1d299a360bcea728": [
-    "Kliknij, aby dodać do kolejki; ",
-    ["modifier"],
-    "+klik albo ",
-    ["shortcut"],
-    ", aby sterować"
-  ],
-  "6535a3ef7ba9a4f6": ["Kliknij, aby dodać do kolejki; ", ["modifier"], "+klik, aby sterować"],
   "5bd30d8401172eb3": ["Podsumuj ", ["tokens"], " tokenów historii, a następnie wyślij"],
   "b0ddc339e97e7f96": ["Skompaktuj ", ["tokens"], " tokenów historii przed wysłaniem"],
   "5f76b92791b4a117": ["Następne wysłanie zachowa wszystkie ", ["tokens"], " tokenów."],
@@ -11302,39 +11278,20 @@
       }
     ]
   ],
-  "6b837ae5c11a4055": ["Wiadomość w kolejce ", ["position"], " z ", ["total"], ", niewysłana"],
   "6c0182b471cc57c5": ["Rozpocznij turę tą wiadomością (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Pomiń kompaktowanie i wyślij tę wiadomość (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Przenieś to polecenie na początek kolejki (", ["shortcut"], ")"],
-  "a2ec16acb81847b5": ["Wyślij do bieżącej tury (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Rozpocznij turę tą wiadomością",
   "181c55b9cc91f9b9": "Pomiń kompaktowanie i wyślij tę wiadomość",
   "145ee126152c5479": "Przenieś to polecenie na początek kolejki",
-  "e22cc8c6ea3fcab1": "Wyślij do bieżącej tury",
   "916d94493a523a44": "Anuluj edycję wiadomości w kolejce",
   "a9c0add2f73225a3": ["Edytuj w kompozytorze (", ["shortcut"], ")"],
   "36a859115a6595f4": "Edytuj w kompozytorze",
   "d636ea8968d17cf4": "Edytuj wiadomość w kolejce",
   "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
   "c40dd083ef2241c1": "Pokaż mniej",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Pokaż wszystkie ", ["count"], " w kolejce"],
-        "many": ["Pokaż wszystkie ", ["count"], " w kolejce"],
-        "one": ["Pokaż wszystkie ", ["count"], " w kolejce"],
-        "other": ["Pokaż wszystkie ", ["count"], " w kolejce"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Automatyzacja",
   "5582011065039481": "Agent",
-  "d506b798402041ab": "Wyślij teraz",
-  "0a390286be34ef82": "Zapisywanie",
-  "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
-  "49414ffb9aed57ab": "Usuń z kolejki",
   "de5c52c3f47ff209": "Wysłane przez T3 Code",
   "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
@@ -17170,11 +17127,11 @@
   "27c561953cf60eb0": "Nie udało się wczytać zarchiwizowanych wątków",
   "e15dec65e9af7991": "Brak zarchiwizowanych wątków",
   "d0091af66f464127": "Sprawdzanie połączonych środowisk.",
-  "de02a440be900529": "Zarchiwizowane wątki pozostają tutaj i można je przywrócić w dowolnym momencie.",
-  "478049513e5dde48": "Zarchiwizuj wątek",
-  "f0e943bdf993c7da": "Z jego menu na pasku bocznym.",
-  "96e36e0333af5535": "Dokończone wątki",
-  "ce399c8daf2eb57c": "Usunięte z Dokończonych.",
+  "de02a440be900529": "Threads you archive stay here and can be restored at any time.",
+  "478049513e5dde48": "Archive a thread",
+  "f0e943bdf993c7da": "From its menu in the sidebar.",
+  "96e36e0333af5535": "Settled threads",
+  "ce399c8daf2eb57c": "Cleared from Settled.",
   "5792186af998d39a": [
     "Zarchiwizowano ",
     {
@@ -17298,7 +17255,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -18658,9 +18620,6 @@
   "82af8a0e0d14fc69": "Niestandardowy adres URL wyszukiwania",
   "31d7676b713825e4": "Użyj %s tam, gdzie mają trafić szukane hasła.",
   "a34a786b38317a5a": "Podaj adres http lub https zawierający %s. Do tego czasu wyszukiwania używają DuckDuckGo.",
-  "990d57f287b68a18": "Kliknięcie linku pull request otwiera go w T3 Code. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
-  "7db68e9926f245ec": "Resetuj otwieranie pull requestów w T3 Code do wartości domyślnej",
-  "90aa1603550454ad": "Otwieraj pull requesty w T3 Code",
   "62017ef7b25bf4cd": "Ustawienia urządzenia niezapisane na wszystkich środowiskach",
   "1fa14cc049b3d8bc": ["Nie udało się zaktualizować ", ["environments"], "."],
   "b54d5742ca89d371": "Aktualizuj",
@@ -19186,10 +19145,7 @@
   "0be6b2546df12f66": "Zatrzymaj",
   "7dbd7e8943e8931f": "Otwieranie mikrofonu…",
   "efa31f38b611e912": "Nie udało się odtworzyć tego nagrania. Spróbuj nagrać ponownie.",
-  "5e863511e8af63b1": "iPhone i iPad",
   "9c44d877725e13a7": "Połącz się ze swoim serwerem z telefonu lub tabletu.",
-  "a70037f5ab490816": ["Link ", ["store"]],
-  "cdcdc54a444a3636": "Zeskanuj aparatem telefonu.",
   "3f2d35c74165d3fb": [
     "Nie zalecamy zarządzania wieloma kontami ",
     {
@@ -20579,7 +20535,6 @@
     " + Enter, aby zrobić odwrotność dla jednej wiadomości."
   ],
   "37efd4f10442a105": "Zresetuj zachowanie kontynuacji do domyślnego",
-  "a30cf22729b62ba6": "Kolejkuj",
   "e8b66ff2206124b3": "Steruj",
   "1559fec0d1a30de3": "Subagenci i rozmowy boczne",
   "0b70e2dcdd9de738": [
@@ -20671,7 +20626,6 @@
   "83ca942c7163904f": "Łącz pasujące repozytoria między środowiskami.",
   "609da998ca13521e": "Kolejność projektów w selektorze projektów na pasku bocznym i palecie poleceń.",
   "b4c541137a76b351": "Zwiń wątki robocze i monitorowane do sekcji roboczej. Wracają na górę skrzynki odbiorczej, gdy potrzebują Cię. Nudny pasek boczny w Laboratorium nie ma sekcji roboczej.",
-  "e815f49e5abedcfd": "Pytaj przed odpięciem wątku z sekcji przypiętych.",
   "41210f99adeeba78": "Wymagaj drugiego kliknięcia akcji archiwizacji w wierszu, zanim wątek zostanie zarchiwizowany.",
   "84f3d2cefc8d2a74": "Pytaj przed usunięciem wątku i jego historii czatu.",
   "ca169211b232a6c4": "Pytaj przed zamknięciem terminali i zatrzymaniem ich działających procesów.",
@@ -22706,7 +22660,7 @@
   "4a474a930795b92a": "menu komend dolar $ ukośnik /",
   "6f260bda07e34519": "composer rich text tiptap pogrubienie kursywa markdown stylizowany wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return komenda ctrl wielolinijkowy prompt nowa linia composer",
-  "f4746c09bca05263": "kolejka steruj uruchomione tura wyślij domyślne zachowanie composer",
+  "f4746c09bca05263": "queue steer running turn send default behavior composer",
   "638e14382e89a758": "podagent czat boczny powiązany wątek kliknięcie prawy panel panel boczny widok główny komenda ctrl środkowe kliknięcie",
   "dc537c6650e2c7b3": "zainstalowane wersje cli nowsza dostępna codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "wznów uruchomione aktywne przerwane praca restart ponowne uruchomienie maszyna awaria pulpit aktualizacja automatycznie",
@@ -22731,7 +22685,6 @@
   "57e546f4a6e5972e": "komenda t3",
   "53950e7deed2d40e": "cli terminal shell ścieżka instalacja wiersz poleceń",
   "91b2507cf21becbe": "Aplikacja mobilna",
-  "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Strona powitalna",
   "52cc0414cbdbfbcf": "onboarding konfiguracja pierwsze uruchomienie zaczynamy agenci import projekty",
   "c3bdc69d53bbc007": "Polityka prywatności",
@@ -23024,8 +22977,6 @@
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
   "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
-  "dc86c8aff6df73a3": ["Nowy wątek w bieżącym projekcie: Shift+klik (", ["shortcut"], ")"],
-  "632c589328065f7f": "Nowy wątek w bieżącym projekcie: Shift+klik",
   "0470729a34dd357e": [
     "Zajmuje ",
     ["usage"],
@@ -23113,66 +23064,6 @@
   "6bf3499c98fc67f2": "Obudzony",
   "467c8192b9726ba6": "Cofnij dokończenie wątku",
   "9e8470dfcf1004d6": "Dokończ wątek",
-  "a50ebf873ed7e8af": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Dokończone,",
-        "few": ["Dokończone ", ["count"], ","],
-        "many": ["Dokończone ", ["count"], ","],
-        "other": ["Dokończone ", ["count"], ","]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Uśpione,",
-        "few": ["Uśpione ", ["count"], ","],
-        "many": ["Uśpione ", ["count"], ","],
-        "other": ["Uśpione ", ["count"], ","]
-      }
-    ]
-  ],
-  "926bd643c8c1d1a2": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Odpięte,",
-        "few": ["Odpięte ", ["count"], ","],
-        "many": ["Odpięte ", ["count"], ","],
-        "other": ["Odpięte ", ["count"], ","]
-      }
-    ]
-  ],
-  "4642a70079b3f5cd": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Zarchiwizowane,",
-        "few": ["Zarchiwizowane ", ["count"], ","],
-        "many": ["Zarchiwizowane ", ["count"], ","],
-        "other": ["Zarchiwizowane ", ["count"], ","]
-      }
-    ]
-  ],
-  "3b1a59d8d8eeee6f": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Odrzucone,",
-        "few": ["Odrzucone ", ["count"], ","],
-        "many": ["Odrzucone ", ["count"], ","],
-        "other": ["Odrzucone ", ["count"], ","]
-      }
-    ]
-  ],
   "74285ef9addd8e87": ["uruchamia się ponownie za ", ["seconds"], " s"],
   "c277f3ed47d88909": "ponowne uruchamianie",
   "5d4ce58a69bafd3b": "pobieranie",
@@ -25090,5 +24981,143 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "c7353b29fcf465d5": "Send and start a new thread",
+  "869c945b2317a24b": "Queue after current turn",
+  "8347904d53f30374": "Queue after next tool call",
+  "17d442cec95503f6": "Steer immediately",
+  "2bdf5e6e7f115090": "Start thread in background",
+  "c54e1e3ab0a0dddc": "Ask anything, @tag files/folders, $use skills, or / for commands",
+  "d6a4a876b609672c": "Ask for changes, send follow-ups, or attach images",
+  "ef2f3cd95f739947": "Implement plan",
+  "66c52d7f87b9abab": ["Implement ", ["title"]],
+  "329d38419390cf5b": "Open in T3 Code",
+  "3e34d01dac983ef2": ["Archive all (", ["count"], ")"],
+  "61829ef1b90377f1": [
+    "Archive all ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " settled thread"],
+        "other": [["count"], " settled threads"]
+      }
+    ],
+    "?"
+  ],
+  "65a678412d9b514b": "Could not archive all settled threads",
+  "0668b3bd5fce7e7a": ["Pinned (", ["count"], ")"],
+  "5b81d6e3b7f9f2ed": ["Active (", ["count"], ")"],
+  "4d2348a8e9adf834": "Watching PRs",
+  "d915f2be619ba7c3": "Clipboard API is unavailable while copying terminal link.",
+  "f2fa560907f533ad": "Failed to copy terminal link to the clipboard.",
+  "4d24641af5e55afe": "Unable to copy terminal link",
+  "baeb36fecc110592": "Clipboard API is unavailable while copying terminal path.",
+  "89f03dd87de948fc": "Failed to copy terminal path to the clipboard.",
+  "a09c9193c40be188": "Unable to copy terminal path",
+  "eb2a3dfbf3e1cb8b": "This pull request is not available in T3 Code",
+  "32d29f61a923ef41": "Mode",
+  "8fe6b03f498ac196": "Czat",
+  "d57c58936ed55487": "Planowanie",
+  "490bceab2c824996": "Planowanie",
+  "6a06b15bc1608169": "Buduj",
+  "07d225dd405d3055": "Plan ready",
+  "76cb91308fd86d8d": "Interrupting",
+  "0b70cb45bd25bf11": "Sending...",
+  "eb8a8ef7ee0168b7": "Refine",
+  "1c689ac05b7619aa": "Implement",
+  "1e2258de85872989": "Implementation actions",
+  "df7cbb3006d3e0f0": "Implement in a new thread",
+  "33b260eb39b50500": "Credits remaining",
+  "9d2eace234ca45ef": ["Context for ", ["model"], " compacts automatically when needed."],
+  "2d6b69433d8adfb7": ["Context window ", ["percentage"], " used"],
+  "4376844b31638931": ["Context window ", ["tokens"], " tokens used"],
+  "dc603f5047028d44": "Context window usage",
+  "b732cd7f92f30f56": "Context Window",
+  "20ead14b9cbf54ea": "Total processed",
+  "bb131215712faa48": "Compact context",
+  "74d98c1162580070": "Cancel retry",
+  "1de12e9cfca348dc": "Collapse queued messages",
+  "5eea2ccfa49287fa": "Expand queued messages",
+  "bc053a9f16c5dbbb": "Queue paused while editing",
+  "c09b6412569ba3c9": "W kolejce",
+  "ff19cc8d20c822cd": "Reorder queued message (drag, or press the arrow keys)",
+  "6ab83701a24d315e": "Saving queued message",
+  "a5bc4d037465b8be": "Run after current turn",
+  "580b9c47c564f1cc": "Steer after next tool call",
+  "41da74707fc029cc": "After tool",
+  "94671a0d15480d1b": "After turn",
+  "a1c34ea59ab1e006": ["Send as a steer instead (", ["shortcut"], ")"],
+  "00027d94bb6b2405": "Send as a steer instead",
+  "30acc752519ca54c": "Send now",
+  "f2809f486e9d9f43": "Steruj",
+  "c868b348e6b2f4b0": "Remove from queue",
+  "bfd486e22b698ac1": "Editing queued message:",
+  "fb7373da29ed2f9e": "Viewing image",
+  "8c5a1dc62d882c27": "Viewed image",
+  "ef002484d01a9e73": "Wycofaj to sterowanie",
+  "4eee9644b4c26d7a": "Wycofaj to sterowanie i edytuj je w polu wiadomości",
+  "ac9846de104dbc5a": "Zanim wycofasz to sterowanie, poczekaj, aż załączniki zostaną przygotowane.",
+  "d3d926ebf84e8183": "Zanim wycofasz to sterowanie, zrób w polu wiadomości miejsce na jego załączniki.",
+  "ffcb1c9beec83fec": "Nie udało się wycofać sterowania.",
+  "fb2a21609106322d": "Switch this thread into plan mode",
+  "0c40f93cd2ec8bba": "Switch this thread back to normal build mode",
+  "18d8ba6638a3fac2": "Your message was restored to its draft.",
+  "bc26a5ba95afff44": "Failed to send plan follow-up.",
+  "f8f5840c4772f720": "Could not start implementation thread",
+  "19b5a4139e1cbf9c": "An error occurred while creating the new thread.",
+  "4e258c6be9afd956": "Could not pause the queue for editing. The message may have already started.",
+  "d01dcae0e9b3570c": "Could not cancel the edit. Try again after reconnecting.",
+  "dd2d8e238f0fa6ee": "Could not return the queued message to the composer.",
+  "a1cf50ddc345b7f3": "Search archived threads",
+  "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
+  "367fab878cfd0424": "No matching threads",
+  "f7278aa0efcf92b6": "Try another thread title, branch, project, or environment.",
+  "733f2678bd120c7e": "Archived threads will appear here.",
+  "ad22e37a69e2a168": "Where pull request and merge request links open. Right-click a link to choose a destination for just that time.",
+  "a79b203800693676": "Reset pull request link target to default",
+  "33f5a8db8137348a": "Open pull requests in",
+  "7d5de78f2fd38c62": "Only viewed images",
+  "1ac90b311e8bfeea": "Machine for threads without a project",
+  "0799b0e9d9786780": "Context window indicator",
+  "16dc23b38286d7a8": "Legacy",
+  "97a92c54385f9d21": "Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode.",
+  "4159b0022f3afed5": "Plan mode (legacy)",
+  "3d4f2b61c0ef2f53": "Shows context window usage as a circular indicator in the composer.",
+  "feee53766759a920": "Context window indicator (legacy)",
+  "7cf30a789bcc4ecf": "Choose where threads without a project start on this device. The selected machine must be connected.",
+  "718407097a11f260": "Reset machine for threads without a project to default",
+  "56f1a33153288b3b": "Automatycznie",
+  "74f17ae01b3c5212": "Unavailable machine",
+  "a9804bce6c39b85a": [["label"], " (not connected)"],
+  "cb6fd0c6e9cd242e": "Ask before unpinning a thread from the pinned section.",
+  "fec644d35633da73": "Start new threads in the background with Enter or the send button. Ctrl/⌘+Enter does the opposite; turning this off reverses those actions.",
+  "2e6584f148a61b20": "Reset start threads in background to default",
+  "02512f2c681c1470": "Start threads in background",
+  "2a7de60e7883ddb6": "Queue after turn",
+  "d915e1b8e644e2b2": "Queue after next tool",
+  "1fd6e7f677d74183": "Generate a concise title from the first message in a new thread.",
+  "2916d8389ca3421d": "Reset automatic thread titles to default",
+  "577b276157d72b94": "Generate thread titles automatically",
+  "b8dcc983a0b38919": "Rename temporary worktree branches from the first message in a new thread.",
+  "8d3e2d8636a0bc81": "Reset automatic branch names to default",
+  "880baf54db1c1d44": "Generate branch names automatically",
+  "4a9b65796b6a30df": "new thread enter send stay draft foreground",
+  "66eb215f3e705af1": "default preferred machine environment no project scratch desktop laptop remote",
+  "a3c6a953aab0a745": "queue follow up steer next tool call after current turn immediately send default composer",
+  "aead73ce96e8652a": "phone tablet Android nightly APK Obtainium",
+  "ae9cf093751245e6": "build plan composer old",
+  "85f6844380054d58": "composer meter usage tokens circle old",
+  "10ae8f4c7b79efc5": "Automatic thread titles",
+  "9db905de3c69c6f4": "disable generate first message rename thread",
+  "32f16d9f90107322": "Automatic branch names",
+  "269c17a3bc959b5c": "disable generate rename worktree temporary feature branch",
+  "7d7617b3c8478789": "Drafts",
+  "05b6087135b701a4": ["Drafts (", ["count"], ")"],
+  "abad91510c3a1ad6": ["Pracuje: ", ["working"], ", czeka: ", ["waiting"]],
+  "c0b6ea35d89569cf": ["Choose another project: right-click or Shift+click (", ["shortcut"], ")"],
+  "a3f2e10fd8368b85": "Choose another project: right-click or Shift+click",
+  "1b93abf8f0582d3d": "Tło",
+  "ec862d197fafa23c": "Credits",
+  "49414ffb9aed57ab": "Remove from queue"
 }

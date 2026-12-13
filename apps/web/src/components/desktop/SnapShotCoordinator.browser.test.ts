@@ -243,6 +243,7 @@ describe("snapshot destination ownership", () => {
     };
     let routeIsDraft = true;
     vi.mocked(useHandleNewThread).mockImplementation(() => ({
+      preferredProjectRef: null,
       activeDraftThread: routeIsDraft ? store.getDraftSession(draftId) : null,
       activeThread: null,
       defaultProjectRef: projectRef,

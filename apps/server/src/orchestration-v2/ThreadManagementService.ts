@@ -18,6 +18,8 @@ import {
   MessageId,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
+  OrchestrationV2WithdrawSteerError,
+  type OrchestrationV2WithdrawSteerInput,
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
@@ -84,7 +86,7 @@ import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
-export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
+export type ThreadManagementSendMode = "auto" | "queue" | "next-tool" | "steer" | "restart";
 
 export interface ThreadManagementProvenance {
   readonly createdBy: OrchestrationV2Actor;
@@ -553,6 +555,10 @@ export interface ThreadManagementServiceShape {
   readonly stopWorkflow: (
     input: OrchestrationV2StopWorkflowInput,
   ) => Effect.Effect<void, OrchestrationV2StopWorkflowError>;
+  /** Takes back a steer the agent has not read, so its sender can edit or drop it. */
+  readonly withdrawSteer: (
+    input: OrchestrationV2WithdrawSteerInput,
+  ) => Effect.Effect<void, OrchestrationV2WithdrawSteerError>;
   /**
    * Kills the thread's agent for a provider that no longer responds, then ends
    * its turn as interrupted. Never kills a process other working threads share.
@@ -959,9 +965,10 @@ const make = Effect.gen(function* () {
     } else {
       dispatchMode = {
         type:
-          mode === "queue" || (startsNewTurn && steerableRun !== undefined)
+          mode === "queue" || mode === "next-tool" || (startsNewTurn && steerableRun !== undefined)
             ? "queue_after_active"
             : "start_immediately",
+        ...(mode === "next-tool" ? { afterNextTool: true } : {}),
       };
     }
 
@@ -1905,6 +1912,54 @@ const make = Effect.gen(function* () {
     (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
   );
 
+  const withdrawSteer: ThreadManagementServiceShape["withdrawSteer"] = Effect.fn(
+    "ThreadManagementService.withdrawSteer",
+  )(
+    function* (input) {
+      const fail = (reason: OrchestrationV2WithdrawSteerError["reason"], cause?: unknown) =>
+        new OrchestrationV2WithdrawSteerError({
+          ...input,
+          reason,
+          ...(cause === undefined ? {} : { cause }),
+        });
+      const records = yield* orchestrator
+        .getThreadRecords(input.threadId, ["turnItems", "providerThreads"], {
+          turnItemTypes: ["user_message"],
+          turnItemStatuses: ["pending"],
+        })
+        .pipe(Effect.mapError((cause) => fail("unavailable", cause)));
+      const item = records.turnItems.find(
+        (candidate) =>
+          candidate.type === "user_message" &&
+          candidate.messageId === input.messageId &&
+          (candidate.inputIntent === "steer" ||
+            candidate.inputIntent === "promoted_queued_to_steer"),
+      );
+      if (records.thread.deletedAt !== null || item === undefined) {
+        return yield* fail("already-read");
+      }
+      const providerThread = records.providerThreads.find(
+        (candidate) =>
+          candidate.id === item.providerThreadId && candidate.appThreadId === input.threadId,
+      );
+      if (providerThread?.providerSessionId == null) return yield* fail("unavailable");
+      const runtime = yield* sessions
+        .get(providerThread.providerSessionId)
+        .pipe(Effect.mapError((cause) => fail("unavailable", cause)));
+      if (Option.isNone(runtime)) return yield* fail("unavailable");
+      if (runtime.value.withdrawSteer === undefined) return yield* fail("unsupported");
+      // Bounded so a provider that never answers cannot hold the thread lock.
+      const withdrawn = yield* runtime.value
+        .withdrawSteer({ providerThread, messageId: input.messageId })
+        .pipe(
+          Effect.timeout("15 seconds"),
+          Effect.mapError((cause) => fail("withdraw-failed", cause)),
+        );
+      if (!withdrawn) return yield* fail("already-read");
+    },
+    (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
+  );
+
   const awaitBackgroundTasks: ThreadManagementServiceShape["awaitBackgroundTasks"] = Effect.fn(
     "ThreadManagementService.awaitBackgroundTasks",
   )(function* (input) {
@@ -2230,6 +2285,7 @@ const make = Effect.gen(function* () {
     interruptThread,
     stopDelegatedTasks,
     stopWorkflow,
+    withdrawSteer,
     forceStopThread,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,

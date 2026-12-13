@@ -2,6 +2,7 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { isThreadCompletionSilent } from "@t3tools/shared/agentAwareness";
 import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
   ThreadLinkedPullRequest,
@@ -90,6 +91,8 @@ export interface ThreadRunSummary {
   readonly requestedAt: string | null;
   readonly startedAt: string | null;
   readonly completedAt: string | null;
+  /** Background PR-watch updates and empty responses do not mark the thread Done. */
+  readonly completionSilent?: boolean;
   readonly assistantMessageId: MessageId | null;
   /**
    * The run is still open, but its provider turn already ended, so nothing is
@@ -351,6 +354,7 @@ export function presentThreadShell(
                 : null
               : nullableIso(thread.latestRunCompletedAt),
           assistantMessageId: null,
+          ...(isThreadCompletionSilent(thread) ? { completionSilent: true } : {}),
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
   const waitsOnUserAction = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);

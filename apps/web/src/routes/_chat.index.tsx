@@ -1,6 +1,7 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -21,36 +22,50 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
-
+import { useUiStateStore } from "~/uiStateStore";
+import { defaultProjectFallbackReadyAtom } from "../state/projects";
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
-
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
-
   return <IndexDraftLanding />;
 }
-
 function IndexDraftLanding() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const handleNewThread = useNewThreadHandler();
+  const lastNewThreadProjectRef = useUiStateStore((store) => store.lastNewThreadProjectRef);
+  const fallbackReady = useAtomValue(
+    defaultProjectFallbackReadyAtom(
+      lastNewThreadProjectRef ? scopedProjectKey(lastNewThreadProjectRef) : null,
+    ),
+  );
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
   const startedAttemptRef = useRef<number | null>(null);
-  const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
-
+  const [startState, setStartState] = useState({
+    failed: false,
+    retryRequest: 0,
+  });
   const mostRecentProject =
-    sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
-      threads,
-      "updated_at",
-    )[0] ?? null;
+    projects.find(
+      (project) =>
+        project.archivedAt == null &&
+        project.environmentId === lastNewThreadProjectRef?.environmentId &&
+        project.id === lastNewThreadProjectRef.projectId,
+    ) ??
+    (fallbackReady
+      ? (sortScopedProjectsForSidebar(
+          projects.filter((project) => project.archivedAt == null),
+          threads,
+          "updated_at",
+        )[0] ?? null)
+      : null);
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -64,17 +79,25 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
-    void handleNewThread(projectRef, { replace: true })
+    void handleNewThread(projectRef, {
+      replace: true,
+      rememberProject: false,
+    })
       .then((opened) => {
         if (opened === null) {
-          setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
+          setStartState((state) => ({
+            ...state,
+            retryRequest: state.retryRequest + 1,
+          }));
         }
       })
       .catch(() => {
-        setStartState((state) => ({ ...state, failed: true }));
+        setStartState((state) => ({
+          ...state,
+          failed: true,
+        }));
       });
   }, [attempt, handleNewThread, mostRecentProject]);
-
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError
@@ -90,7 +113,6 @@ function IndexDraftLanding() {
   // A pending environment cannot prove the workspace is empty.
   return bootstrapped ? <NoProjectsHero /> : null;
 }
-
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
   const gt = useGT();
   const contentArea = workspaceAreaProps("home", 1, gt({ context: "the home screen" })`Home`);
@@ -120,7 +142,6 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
     </SidebarInset>
   );
 }
-
 export const Route = createFileRoute("/_chat/")({
   component: ChatIndexRouteView,
 });

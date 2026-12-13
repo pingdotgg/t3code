@@ -1660,8 +1660,8 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
       return <SentMessageEntry text={entry.text} />;
-    case "viewed-images":
-      return <ViewedImagesEntry images={entry.images} />;
+    case "viewed-image":
+      return <ViewedImagesEntry images={[{ path: entry.imagePath, pending: false }]} />;
     case "html-render":
       return <HtmlRenderEntry entry={entry} />;
     case "mcp-app":
@@ -1679,7 +1679,7 @@ function SentMessageEntry(props: { readonly text: string }) {
 }
 
 function ViewedImagesEntry(props: {
-  readonly images: Extract<ThreadFeedEntry, { type: "viewed-images" }>["images"];
+  readonly images: ReadonlyArray<{ readonly path: string; readonly pending: boolean }>;
 }) {
   const { threadRef } = useActions();
   return <ViewedImages threadRef={threadRef} images={props.images} />;

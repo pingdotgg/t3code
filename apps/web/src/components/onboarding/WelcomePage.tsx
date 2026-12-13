@@ -1576,6 +1576,7 @@ function AgentInstallTerminal({
             terminalId={terminalId}
             terminalLabel={gt`Set up ${{ agent }}`}
             cwd={cwd}
+            panelWorkspaceRoot={cwd}
             providerInstanceId={providerInstanceId}
             advancedTypography={advancedTypography}
             onSessionExited={onClose}

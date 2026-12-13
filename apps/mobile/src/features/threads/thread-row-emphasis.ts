@@ -7,6 +7,9 @@ export function shouldFadeThreadRow(input: {
 }): boolean {
   return (
     !input.selected &&
-    (input.status === "preparing" || input.status === "working" || input.status === "waiting")
+    (input.status === "preparing" ||
+      input.status === "working" ||
+      input.status === "background" ||
+      input.status === "waiting")
   );
 }

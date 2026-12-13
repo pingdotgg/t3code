@@ -23,6 +23,7 @@ export interface ComposerSendPresentation {
 
 const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
   queue: msg({ context: "verb, sends the message after the current turn" })`Queue`,
+  "next-tool": msg({ context: "sends the message after the next tool call" })`After next tool`,
   steer: msg({ context: "verb, sends the message into the running turn" })`Steer`,
   restart: msg({ context: "verb, restarts the turn with the message" })`Restart`,
 };

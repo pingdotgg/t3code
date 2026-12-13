@@ -1,4 +1,5 @@
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import { hasBackgroundCommand } from "./threadInbox.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -10,6 +11,7 @@ export type ThreadListStatus =
   | "request"
   | "preparing"
   | "working"
+  | "background"
   | "waiting"
   | "failed"
   | "limited"
@@ -38,6 +40,8 @@ export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompl
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   const completedAt = thread.latestRun?.completedAt;
   if (!completedAt) return false;
+  // A silent completion, such as a PR-watch update, never marks the thread Done.
+  if (thread.latestRun?.completionSilent) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
     return false;
   }
@@ -74,6 +78,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   ) {
     return "working";
   }
+  if (hasBackgroundCommand(thread)) return "background";
   if (thread.runtime?.status === "idle") {
     return "waiting";
   }
@@ -108,7 +113,12 @@ export function shouldRecedeThreadListRow(input: {
   ) {
     return false;
   }
-  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
+  if (
+    input.status === "preparing" ||
+    input.status === "working" ||
+    input.status === "background" ||
+    input.status === "waiting"
+  ) {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {

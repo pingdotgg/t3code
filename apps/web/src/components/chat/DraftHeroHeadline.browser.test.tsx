@@ -12,7 +12,9 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { resolveThreadActionProjectRef } from "~/lib/chatThreadActions";
 import { getRouter } from "~/router";
+import { useUiStateStore } from "~/uiStateStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -111,4 +113,46 @@ it("lays a right-to-left project name out right to left in the project tooltip",
     expect(tooltip.element().closest("[data-slot='tooltip-popup']")).not.toBeNull();
   });
   expect(tooltip.element().closest("[dir]")?.getAttribute("dir")).toBe("rtl");
+});
+
+it("shows the selected project icon and remembers the project for the next new thread", async () => {
+  const projectId = ProjectId.make("project-picker");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: projectId, title: "Picker example" }],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const previousProject = useUiStateStore.getState().lastNewThreadProjectRef;
+  using _projectPreference = {
+    [Symbol.dispose]: () => useUiStateStore.setState({ lastNewThreadProjectRef: previousProject }),
+  };
+
+  const draft = DraftId.make("draft-project-picker");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draft}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await page.getByRole("combobox", { name: "render", exact: true }).click();
+  await page.getByRole("option", { name: /Picker example/ }).click();
+  const trigger = page.getByRole("combobox", { name: "Picker example", exact: true });
+  await expect.element(trigger).toBeVisible();
+  expect(trigger.element().querySelector('[data-slot="project-monogram"]')).not.toBeNull();
+
+  expect(
+    resolveThreadActionProjectRef({
+      activeDraftThread: null,
+      activeThread: scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID),
+      preferredProjectRef: useUiStateStore.getState().lastNewThreadProjectRef,
+      defaultProjectRef: null,
+      handleNewThread: async () => {},
+    }),
+  ).toEqual(scopeProjectRef(ENVIRONMENT_ID, projectId));
 });

@@ -1,4 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
+import { renderEnvironmentHeaderBackground } from "../../../components/EnvironmentArtwork";
+import { useEnvironmentIdentification } from "../../../state/environmentIdentification";
 import { useRef } from "react";
 import type { SearchBarCommands } from "react-native-screens";
 
@@ -23,6 +25,7 @@ function SidebarColumnHeader(
 ) {
   const gt = useGT();
   const m = useMessages();
+  const { artworkStage } = useEnvironmentIdentification();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
   const searchHistory = useThreadSearchHistory(
@@ -71,7 +74,7 @@ function SidebarColumnHeader(
 
   return (
     <NativeStackScreenOptions
-      optionsVersion={[items, sidebar.width]}
+      optionsVersion={[items, sidebar.width, artworkStage]}
       options={{
         ...getConnectionAwareBrandHeaderOptions({
           headerWidth: sidebar.width,
@@ -80,6 +83,8 @@ function SidebarColumnHeader(
           fallbackTitleStyle: { fontSize: 18, fontWeight: "800" },
           resolve: m,
         }),
+        headerBackground: artworkStage ? renderEnvironmentHeaderBackground : undefined,
+        headerTintColor: artworkStage ? "white" : undefined,
         headerSearchBarOptions: {
           ref: searchBarRef,
           autoCapitalize: "none",

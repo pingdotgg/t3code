@@ -15,6 +15,7 @@ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
+import { isMutableAssetResource } from "@t3tools/client-runtime/state/assets";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import { MediaActions, type MediaActionSource, useMediaActions } from "../media/MediaActions";
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -185,21 +186,36 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             : {}),
         }
       : previewItem;
+  const imageAsset =
+    item?.type !== "video" &&
+    editedImage === undefined &&
+    isMutableAssetResource(item?.actionsSource?.asset?.resource ?? null)
+      ? item?.actionsSource?.asset
+      : undefined;
+  const imageAssetUrl = useAssetUrlState(
+    imageAsset?.environmentId ?? null,
+    imageAsset?.resource ?? null,
+  );
+  const imageSrc =
+    imageAsset && imageAssetUrl._tag === "Success"
+      ? imageAssetUrl.url + (item?.srcFragment ?? item?.src?.match(/#.*$/)?.[0] ?? "")
+      : (item?.src ?? null);
   const source: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",
     name: item?.name ?? gt`Media`,
     src: item?.src ?? null,
   };
+  const resolvedSource = imageAsset ? { ...source, src: imageSrc } : source;
   const openFile = source.onOpenFile;
   const actionsSource: MediaActionSource = openFile
     ? {
-        ...source,
+        ...resolvedSource,
         onOpenFile: () => {
           openFile();
           close();
         },
       }
-    : source;
+    : resolvedSource;
 
   const exitEdit = () => {
     // Commit saving: false before focusing so the draw button is enabled in the DOM.
@@ -345,7 +361,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   className="h-[min(var(--media-height),40rem)] w-[min(var(--media-width),42rem)] transition-opacity duration-140 ease-out starting:opacity-0 rounded-lg border border-border/70 bg-background p-4 text-xs leading-5 shadow-2xl motion-reduce:transition-none"
                 />
               ) : null
-            ) : item.src === null || failedImageSrc === item.src ? (
+            ) : imageSrc === null ||
+              failedImageSrc === imageSrc ||
+              (imageAsset && imageAssetUrl._tag === "Failure") ? (
               <ExpandedMediaFailure>
                 <p>
                   {openOriginalLink
@@ -357,8 +375,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             ) : (
               <ZoomableImage
                 ref={zoomableImageRef}
-                key={`${index}:${item.src}`}
-                src={item.src}
+                key={`${index}:${imageSrc}`}
+                src={imageSrc}
                 name={item.name}
                 mimeType={itemMimeType(item)}
                 onError={() => {

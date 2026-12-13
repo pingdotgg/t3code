@@ -2,6 +2,7 @@ import { type LiveActivity } from "expo-widgets";
 import {
   configureAndroidAgentNotifications,
   clearAndroidAgentNotifications,
+  getAndroidPushState,
 } from "./androidNotifications";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
@@ -338,7 +339,6 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
           logRegistrationError("native push token lookup failed", error);
         }),
       ),
-      Effect.orElseSucceed(() => null),
     );
     const lookedUpPushToken =
       token?.type === Platform.OS && typeof token.data === "string" && token.data.trim().length > 0
@@ -716,6 +716,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
   input: RegisterDeviceInput = {},
   expectedGeneration = deviceRegistrationGeneration,
 ): Effect.fn.Return<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
+  if (Platform.OS === "android" && getAndroidPushState().transport !== "fcm") return;
   if (!canRegisterPushNotifications()) {
     return;
   }

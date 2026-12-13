@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 
 import {
   getThemeColorsForMode,
@@ -18,6 +19,7 @@ import {
   CUSTOM_THEMES_STORAGE_KEY,
   createVividThemeColors,
   themeColorToHex,
+  themeAllowsSidebarArtwork,
   toCanonicalThemeColor,
   THEME_FILE_VERSION,
   themeIdFromName,
@@ -55,6 +57,10 @@ describe("theme files", () => {
   it("gives canonically equivalent names the same id", () => {
     expect(themeIdFromName("Cafe\u0301 Noir")).toBe(themeIdFromName("Caf\u00e9 Noir"));
     expect(themeIdFromName("\u30c6\u3099\u30de")).toBe(themeIdFromName("\u30c7\u30de"));
+  });
+
+  it.each(BUILT_IN_THEMES)("allows environment artwork with $label", (theme) => {
+    expect(themeAllowsSidebarArtwork(theme.id)).toBe(true);
   });
 
   it("derives readable, distinctive vivid palettes from exact seeds", () => {

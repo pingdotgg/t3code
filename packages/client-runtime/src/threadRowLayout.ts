@@ -291,6 +291,12 @@ export function withoutSidebarRowItem(
 
 export type SidebarRowVisibleLine = Exclude<SidebarRowLine, "hidden">;
 
+export function sidebarRowShowsItem(layout: SidebarRowLayout, id: SidebarRowItemId): boolean {
+  return (["top", "middle", "bottom"] as const).some((line) =>
+    layout[line].some((token) => token.id === id),
+  );
+}
+
 /**
  * What each line of a thread row holds, or null when it folds away. A line with nothing but
  * agents and spacers folds, and its agents join the title's line. A kept line holds its place

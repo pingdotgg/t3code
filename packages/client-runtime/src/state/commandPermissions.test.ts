@@ -18,6 +18,7 @@ import {
   AuthSourceControlWriteScope,
   ThreadId,
   EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
   ScheduledTaskId,
   WS_METHODS,
   type AuthSessionState,
@@ -67,6 +68,31 @@ const setup = Effect.gen(function* () {
 });
 
 describe("command permissions", () => {
+  it.effect.each([
+    WS_METHODS.notificationsGetConfig,
+    WS_METHODS.notificationsSubscribe,
+    WS_METHODS.notificationsUnsubscribe,
+  ])("requires thread read access for %s", (method) =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const permission = createCommandPermissions(runtime, method);
+      registry.set(sessions(env), AsyncResult.success(grant(false)));
+      expect(registry.get(permission.permissionAtom(env))).toBe(false);
+      expect((yield* permission.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
+        "EnvironmentAuthorizationError",
+      );
+      registry.set(
+        sessions(env),
+        AsyncResult.success({
+          ...grant(false),
+          scopes: [AuthOrchestrationReadScope],
+          permissions: [AuthOrchestrationReadScope],
+        }),
+      );
+      expect(registry.get(permission.permissionAtom(env))).toBe(true);
+      yield* permission.authorize(registry, env);
+    }).pipe(Effect.scoped),
+  );
   it.effect("requires the destination read grant to refresh providers", () =>
     Effect.gen(function* () {
       const registry = yield* setup;
@@ -148,7 +174,7 @@ describe("command permissions", () => {
     }),
   );
 
-  it.effect.each([WS_METHODS.scheduledTasksDelete])(
+  it.effect.each([WS_METHODS.scheduledTasksDelete, ORCHESTRATION_V2_WS_METHODS.withdrawSteer])(
     "uses the target grant for both availability and execution of %s",
     (method) =>
       Effect.gen(function* () {

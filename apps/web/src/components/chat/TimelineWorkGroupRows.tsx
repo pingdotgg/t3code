@@ -2,13 +2,8 @@ import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
-import {
-  liveThoughtLine,
-  resolveViewedImageAsset,
-  workEntriesViewedImagePaths,
-} from "@t3tools/client-runtime/work-log/presentation";
+import { liveThoughtLine } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
-import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
@@ -19,7 +14,6 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
-import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
@@ -39,7 +33,6 @@ import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
   WorkGroupViewCtx,
-  type WorkGroupViewedImage,
   type TimelineWorkEntry,
   type TimelineRow,
 } from "./timelineRowContext";
@@ -94,7 +87,6 @@ export const WorkGroupSection = memo(function WorkGroupSection({
         key={`${routeThreadKey}:${anchorKey}`}
         anchorKey={anchorKey}
         entries={nonEmptyEntries}
-        groupedEntries={groupedEntries}
         workspaceRoot={workspaceRoot}
       />
     );
@@ -129,60 +121,13 @@ const groupedWorkEntryHeight = 28;
 const workGroupOverflowAllowance = 2 * groupedWorkEntryHeight;
 const workGroupOverflowAllowanceVar = "--work-group-overflow-allowance";
 
-// The thumbnail strip below the group is its own virtualized row, so the gallery an expanded
-// entry opens is built from the same entries rather than from the strip's mounted images.
-function useWorkGroupViewedImages(
-  groupedEntries: ReadonlyArray<TimelineWorkEntry>,
-): ReadonlyArray<WorkGroupViewedImage> {
-  const { threadRef, workspaceRoot, activeThreadEnvironmentId } = use(TimelineRowCtx);
-  const gt = useGT();
-  const fallbackName = gt({ context: "fallback name of an image without alt text" })`image`;
-  const viewed = threadRef
-    ? workEntriesViewedImagePaths(groupedEntries).flatMap((path) => {
-        const asset = resolveViewedImageAsset(path, {
-          threadId: threadRef.threadId,
-          workspaceRoot,
-        });
-        return asset ? [{ path, asset }] : [];
-      })
-    : [];
-  const environmentId = threadRef?.environmentId ?? activeThreadEnvironmentId;
-  const urls = useAssetUrls(
-    environmentId,
-    viewed.map(({ asset }) => asset.resource),
-  );
-  return viewed.map(({ path, asset }, index) => {
-    const url = urls[index];
-    if (!url) return { path, item: null };
-    const src = url + asset.srcFragment;
-    const name = asset.alt.trim() || fallbackName;
-    return {
-      path,
-      item: {
-        src,
-        name,
-        actionsSource: assetMediaActionsSource({
-          environmentId,
-          resource: asset.resource,
-          kind: "image",
-          name: asset.alt || fallbackName,
-          src,
-          workspaceRoot,
-        }),
-      },
-    };
-  });
-}
-
 function ExpandedWorkGroupEntries({
   anchorKey,
   entries,
-  groupedEntries,
   workspaceRoot,
 }: {
   anchorKey: string;
   entries: TimelineWorkEntry[];
-  groupedEntries: ReadonlyArray<TimelineWorkEntry>;
   workspaceRoot: string | undefined;
 }) {
   const { workGroupViewState: viewState, onToggleWorkEntry } = use(TimelineRowCtx);
@@ -206,10 +151,8 @@ function ExpandedWorkGroupEntries({
     });
   }
 
-  const viewedImages = useWorkGroupViewedImages(groupedEntries);
   const groupView = {
     state: viewState,
-    viewedImages,
     onToggleEntry: () => onToggleWorkEntry(anchorKey),
   };
   const updateScrollFades = useStableCallback(() => {

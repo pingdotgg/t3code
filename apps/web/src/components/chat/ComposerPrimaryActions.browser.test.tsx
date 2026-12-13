@@ -17,6 +17,9 @@ import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerP
 
 function setup() {
   return {
+    showPlanFollowUpPrompt: false,
+    promptHasText: false,
+    onImplementPlanInNewThread: vi.fn(),
     compact: true,
     canOperateThread: true,
     pendingAction: null,
@@ -185,4 +188,29 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   await act(() => send.click());
   expect(onSend).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Send message" }).element()).toBe(send);
+});
+
+it("previews the alternate action only for the modifier that sends it on macOS", async () => {
+  using _platform = (() => {
+    const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    return { [Symbol.dispose]: () => spy.mockRestore() };
+  })();
+  const props = { ...setup(), followUpBehavior: "steer" as const, hasSendableContent: true };
+  await using screen = await render(<ComposerPrimaryActions {...props} />);
+  const press = (type: "keydown" | "keyup", key: string) =>
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+    });
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+
+  await press("keydown", "Control");
+  // Ctrl+Enter resolves no binding on macOS, so it steers; the button must not promise a queue.
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await press("keyup", "Control");
+
+  await press("keydown", "Meta");
+  await expect
+    .element(screen.getByRole("button", { name: "Queue after current turn" }))
+    .toBeVisible();
+  await press("keyup", "Meta");
 });

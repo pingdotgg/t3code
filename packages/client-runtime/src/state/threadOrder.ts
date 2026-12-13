@@ -2,10 +2,12 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
+import { inboxActiveOrder } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
   activeOrderKeyAt,
   activeSortKeys,
+  type ActiveOrder,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
   planPinnedReorder,
@@ -57,6 +59,7 @@ export type OrderRow = Pick<
   | "activeOrderKey"
   | "createdAt"
   | "unsettledAt"
+  | "latestRun"
   | "pinnedAt"
 > &
   // A group member's move is dated, so it does not drag members created before it.
@@ -110,6 +113,13 @@ function resolveStep(
     : { movedId, destination: { targetId: rowId(ordered[last]!), placement: "after" } };
 }
 
+export function activeRowAnchor(
+  workingShelfEnabled: boolean,
+  returnedAt: (row: OrderRow) => number | undefined,
+): ActiveOrder<OrderRow> | undefined {
+  return workingShelfEnabled ? inboxActiveOrder(returnedAt) : undefined;
+}
+
 export interface PendingThreadOrder {
   readonly section: "pinned" | "active";
   readonly orderedIds: readonly string[];
@@ -141,9 +151,10 @@ function sortKeys(
   rows: readonly OrderRow[],
   section: PendingThreadOrder["section"],
   context: readonly OrderRow[] = rows,
+  activeOrder?: ActiveOrder<OrderRow>,
 ): ReadonlyMap<OrderRow, string | null> {
   return section === "active"
-    ? activeSortKeys(rows, undefined, context)
+    ? activeSortKeys(rows, activeOrder, context)
     : new Map(rows.map((row) => [row, storedKey(row, section)]));
 }
 
@@ -152,6 +163,7 @@ export function createThreadMovePlanner(input: {
   readonly allThreads?: readonly OrderRow[];
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly activeAnchor?: ActiveOrder<OrderRow> | undefined;
 }) {
   const orderedIds = input.ordered.map(rowId);
   // Hidden rows keep their stored key: only stored keys can collide with a write.
@@ -159,7 +171,7 @@ export function createThreadMovePlanner(input: {
     ...(input.allThreads ?? input.ordered).map(
       (row) => [rowId(row), storedKey(row, input.section)] as const,
     ),
-    ...[...sortKeys(input.ordered, input.section, input.allThreads)].map(
+    ...[...sortKeys(input.ordered, input.section, input.allThreads, input.activeAnchor)].map(
       ([row, key]) => [rowId(row), key] as const,
     ),
   ]);
@@ -200,6 +212,7 @@ export function computeThreadMoveAvailability(input: {
   readonly allThreads?: readonly OrderRow[];
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly activeAnchor?: ActiveOrder<OrderRow> | undefined;
   readonly pendingOrder?: PendingThreadOrder | null;
 }): Map<string, ThreadMoveAvailability> {
   const result = new Map<string, ThreadMoveAvailability>();
@@ -223,7 +236,7 @@ export function computeThreadMoveAvailability(input: {
     keysById.set(id, storedKey(row, input.section));
     if (input.reorderableEnvironmentIds.has(row.environmentId)) writableIds.add(id);
   }
-  for (const [row, key] of sortKeys(rows, input.section, input.allThreads)) {
+  for (const [row, key] of sortKeys(rows, input.section, input.allThreads, input.activeAnchor)) {
     keysById.set(rowId(row), key);
   }
   const reservedKeys = new Set<string>();

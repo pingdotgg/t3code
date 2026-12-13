@@ -60,6 +60,7 @@ import {
 import type {
   EnvironmentId,
   MessageId,
+  ProviderInteractionMode,
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
@@ -152,6 +153,7 @@ import {
   getComposerDraftSnapshot,
   setFreshSessionPending,
   insertComposerDraftText,
+  mergeComposerDraftContent,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
@@ -198,6 +200,7 @@ import type {
   PendingUserInput,
   ThreadFeedEntry,
   ThreadFeedLatestRun,
+  ThreadFeedMessage,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
@@ -308,6 +311,7 @@ export interface ThreadDetailScreenProps {
   readonly composerDraftKey: string | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
+  readonly canWithdrawSteers?: boolean;
   readonly isSavingQueuedEdit: boolean;
   readonly onCancelQueuedRunEdit: () => void;
   readonly onRemoveQueuedEditAttachment: (attachmentId: string) => void;
@@ -331,7 +335,7 @@ export interface ThreadDetailScreenProps {
   readonly onAttachPreviewFile?: AttachPreviewFile;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
   readonly onRemoveDraftImage: (imageId: string) => void;
-  readonly onStopThread: () => void;
+  readonly onStopThread: () => void | Promise<unknown>;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
   readonly missingWorkspace?: ReturnType<typeof useMissingWorkspace>;
@@ -348,6 +352,7 @@ export interface ThreadDetailScreenProps {
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
+  readonly onUpdateThreadInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
   readonly onRespondToApproval: ApprovalResponder;
   readonly onSelectUserInputOption: (
     requestId: RuntimeRequestId,
@@ -638,6 +643,9 @@ function ThreadDetailBody(
     reportFailure: false,
   });
   const unsnoozeThread = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
+  const withdrawSteer = useAtomCommand(orchestrationEnvironment.withdrawSteer, {
+    reportFailure: false,
+  });
   const unsettleThread = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
   const canTriageThread = !useEnvironmentScopeDenied(
     props.environmentId,
@@ -1524,6 +1532,28 @@ function ThreadDetailBody(
     }
   };
 
+  const handleWithdrawSteer = async (message: ThreadFeedMessage) => {
+    const scope = threadScope.current.signal;
+    const result = await withdrawSteer({
+      environmentId: props.environmentId,
+      input: { threadId: props.selectedThread.id, messageId: message.id },
+    });
+    if (result._tag === "Failure") {
+      Dialog.alert(
+        gt`Could not take back steer`,
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Please try again.`,
+      );
+      return;
+    }
+    if (props.composerDraftKey === null) return;
+    await mergeComposerDraftContent(props.composerDraftKey, {
+      text: message.text,
+      ...(message.context === undefined ? {} : { context: message.context }),
+      attachments: [],
+    });
+    if (!scope.aborted) composerEditorRef.current?.focus();
+  };
+
   const collapseComposer = () => {
     composerEditorRef.current?.blur();
   };
@@ -1730,6 +1760,14 @@ function ThreadDetailBody(
                       isProviderSubagent || pendingMessageEditBlocked
                         ? null
                         : handleEditPendingMessage
+                    }
+                    onWithdrawSteer={
+                      props.canWithdrawSteers === true &&
+                      canTriageThread &&
+                      !isProviderSubagent &&
+                      !pendingMessageEditBlocked
+                        ? (message) => void handleWithdrawSteer(message)
+                        : null
                     }
                     contentPresentation={props.contentPresentation}
                     syncing={props.syncing}
@@ -2135,6 +2173,7 @@ function ThreadDetailBody(
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}
                         compactBeforeSend={props.compactBeforeSend ?? null}
+                        selectedThreadDetailRef={props.selectedThreadDetailRef}
                         hasCompactableConversation={
                           hasCompactableConversation && !props.isCompacting
                         }
@@ -2203,6 +2242,7 @@ function ThreadDetailBody(
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
+                        onUpdateInteractionMode={props.onUpdateThreadInteractionMode}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />

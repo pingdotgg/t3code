@@ -12765,11 +12765,7 @@
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
   "5d10a3131a8d5949": "Automatización",
   "4fb2612d7b539d95": "No se pudo reanudar la cola",
-  "88fd7892a67d9bac": "Abre este mensaje en el cuadro de mensaje para editarlo",
-  "b5e9dcc6e500bf20": ["Enviar ahora, mensaje en cola ", ["number"]],
-  "2ef0a0cae25e2ffd": "Cola en pausa",
   "62180f6d3648fd2f": "No hay mensajes esperando en esta cola.",
-  "d506b798402041ab": "Enviar ahora",
   "93588122692ad0be": "Abriendo hilo…",
   "9950fe1527269349": "Entorno no añadido",
   "1ff116090cdf42cb": "Añádelo para abrir este hilo.",
@@ -13582,7 +13578,14 @@
   "3399ff8d8652ca56": "Los hilos se quedan en sus listas actuales.",
   "4ae50f4e814f3569": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Mantén pulsado un hilo para añadirlo a un grupo, o el encabezado de un grupo para renombrarlo o desagruparlo.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo"],
+        "other": [["shown"], " hilos"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -14166,5 +14169,142 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "a222c114c285f269": "En segundo plano",
+  "1c1db1238b5ffde1": "Tras la próxima herramienta",
+  "00b000f90f9c0cb4": "Se ejecuta tras la próxima llamada a una herramienta del agente",
+  "038e90044e6d954e": ["T3 Code (D3SOX), Threads, ", ["stage"]],
+  "ca4d23fef1ca2774": "T3 Code (D3SOX), Threads",
+  "fcaa36b73596516f": ["Open in ", ["product"]],
+  "e23a337ce7f03a2c": "Open in system browser",
+  "4544d273fa32fc35": "Could not cancel the edit",
+  "476db60b94e0aa39": "Try again after reconnecting.",
+  "af9307daa2825458": "Waiting for host connection",
+  "0a10ee07affb5c37": "Host registration failed",
+  "c13d3891146a6baf": "Could not load this device's identity",
+  "82da94bdabc8cef3": "Update this host to enable UnifiedPush",
+  "d4de1e8f035eb048": "Registering with distributor",
+  "d1314eb2102b93e8": "Registered",
+  "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
+  "6695b76e97426e7a": "This will move the thread out of your pinned section.",
+  "cb229b43f61ffe5a": "Desfijar",
+  "827ddb85cad86932": "This connection cannot read threads",
+  "6fbeab981cf6e545": "Could not change notification settings.",
+  "e7f4dfc20535a6de": "Notification delivery",
+  "c955aa214fde6d11": "Local notifications use the app's connection. UnifiedPush uses an installed distributor. FCM requires a build with Firebase configured.",
+  "d844ad622573552e": "Local",
+  "3cfb8bf4deb0d26b": "Delivery",
+  "08f1a328fd7e8f8a": "Install a UnifiedPush distributor",
+  "ef156c851cbc8736": "Install and open a distributor such as ntfy, then return here to enable notifications.",
+  "52975a2cb2949d1c": "Setup guide",
+  "5d74761563437b4c": "UnifiedPush distributor",
+  "549c25b95316b00e": "Choose the app that will deliver T3 notifications.",
+  "bab06643e05ab9d1": "Agent notifications",
+  "7bafea7c739075b3": "Device notifications",
+  "accaadd170b422f0": "Encrypted delivery through your distributor. No Google services or T3 Connect account required.",
+  "e958b0a00e568eab": "Alerts through the app's connection. Enable Background connection to keep receiving them after switching apps.",
+  "5e59366ea6bcfdb6": "Background connection",
+  "a8bb17e1b565baba": "Keep receiving updates after switching apps. Shows an ongoing notification and stops when you remove T3 from recents.",
+  "fb11ebb892bdad6d": "Live agent progress",
+  "0dcd675be5852c48": "Show working agents and input requests in an ongoing activity card.",
+  "5a0edae1458978bb": "Distributor",
+  "8d4d8703385830cb": "Hosts",
+  "1bdfdd6ce4488646": "Connect a host to register for notifications.",
+  "a82d59c127abac72": "After current turn",
+  "36962be6e719c405": "After next tool call",
+  "0a27581775947dd3": "Wait for the next tool to finish, then steer the active turn. If the turn ends first, run next.",
+  "33f5a8db8137348a": "Open pull requests in",
+  "648e40cb098b5ff2": "System browser",
+  "33c81d85741a960e": "Open links with your device's default app.",
+  "329f832539dc6b89": "View pull requests inside T3 Code.",
+  "c0a1dd39d55d53c3": [
+    "FCM requires a build with Firebase and ",
+    ["product"],
+    " configured. Choose Local or UnifiedPush to receive notifications without Google services."
+  ],
+  "3ab816eed991790d": "Confirmations",
+  "9bbc5272ef9e9c14": "Confirm thread unpinning",
+  "cb6fd0c6e9cd242e": "Ask before unpinning a thread from the pinned section.",
+  "b122c62650b0eca7": "Add a name, prompt, project, model, valid schedule, and base branch or checkout path if needed.",
+  "3b929c20d12e6145": "Beta: Tool calls in chat",
+  "16dc23b38286d7a8": "Antiguo",
+  "dd0fa7cc18f73baf": "Plan Mode",
+  "7d5de78f2fd38c62": "Only viewed images",
+  "8bb424e9f3a01fd4": "Zen",
+  "1bccb0de253434b9": "Opt into retired interfaces kept for compatibility. Plan Mode restores the Build/Plan control; otherwise every task runs in Build mode.",
+  "99843bd011e2313e": "unpin",
+  "b218682ea0587125": "pin confirmation",
+  "74d98c1162580070": "Cancel retry",
+  "1b4c1dab1dd3676b": "Steer when the next tool finishes",
+  "039b9dcd72767b16": "No se pudo retirar la redirección",
+  "edd51efb34ab9806": ["Viewed image: ", ["path"]],
+  "aa5b523b5a774902": "Double tap to hide the image preview.",
+  "eb563b3a27f46297": "Double tap to show the image preview.",
+  "ef002484d01a9e73": "Retirar esta redirección",
+  "12be225177a06b8b": "Viewed image",
+  "1ceb4af01c9f0a58": "This attachment cannot be restored.",
+  "e26b6fa14112cf60": "Reconnect the environment to restore attachments.",
+  "e9bda1a963089bf4": "Could not restore an attachment.",
+  "36ad068f2b6071eb": "Could not remove the queued message.",
+  "bc4ef29208c1ea17": "Could not return the queued message",
+  "bc053a9f16c5dbbb": "Queue paused while editing",
+  "a5bc4d037465b8be": "Run after current turn",
+  "580b9c47c564f1cc": "Steer after next tool call",
+  "e7ab23c2e739bbcc": "Sends after next tool call. Opens this message in the composer for editing",
+  "c8b93ffa50ab1907": "Sends after current turn. Opens this message in the composer for editing",
+  "41da74707fc029cc": "After tool",
+  "94671a0d15480d1b": "After turn",
+  "4afbd7ef486fe191": ["Send message ", ["number"], " now"],
+  "f7d8a20af18858dc": ["Steer with message ", ["number"], " now"],
+  "50561e963ae0994d": "Watching PRs",
+  "64789e4ebf48f6d8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread watching pull requests"],
+        "other": [["count"], " threads watching pull requests"]
+      }
+    ]
+  ],
+  "4e98bf74b261dd93": "Collapses the threads watching pull requests.",
+  "70a4b1b6cca5479d": "Expands the threads watching pull requests.",
+  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pinned thread"],
+        "other": [["count"], " pinned threads"]
+      }
+    ]
+  ],
+  "9a31e58c08c70b10": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread"],
+        "other": [["count"], " active threads"]
+      }
+    ]
+  ],
+  "6aee314692865189": "Expands the pinned threads.",
+  "fba35dcd2aeebbfe": "Collapses the pinned threads.",
+  "05acec9a1fd483f2": "Expands the active threads.",
+  "0b1eb5be7c387328": "Collapses the active threads.",
+  "edb38fdc9f7c97fa": "Unsent draft",
+  "8540dc6007e018c9": "unsent draft",
+  "b43ed152123f19ae": "Switch to plan mode",
+  "ecba6274d5774fc3": "Switch to default mode",
+  "f9d12d9c59f5dc2f": [["account"], " · Credits remaining"],
+  "b2980343bebcb171": "Credits remaining",
+  "33b260eb39b50500": "Credits remaining",
+  "2f0c483a5aea8b35": "Artwork",
+  "3763f25f4f2e0b26": "Pill",
+  "ba30007427030d21": "None",
+  "1c5bd1c48e01c189": "Environment identification",
+  "b3976c9787134fd1": "Selected",
+  "9d8f1703083f98a3": "Choose how Dev and Nightly environments are identified."
 }
