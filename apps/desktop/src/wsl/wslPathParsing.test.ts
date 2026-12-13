@@ -83,6 +83,12 @@ describe("wslUncPathToLinuxPath", () => {
     }
   });
 
+  it("keeps trailing whitespace that is part of the picked folder's name", () => {
+    expect(wslUncPathToLinuxPath("\\\\wsl.localhost\\Ubuntu\\home\\me\\demo ")).toBe(
+      "/home/me/demo ",
+    );
+  });
+
   it("rejects invalid distro names and non-WSL paths", () => {
     expect(wslUncPathToLinuxPath("\\\\wsl.localhost\\bad!name\\home")).toBeNull();
     expect(wslUncPathToLinuxPath("\\\\wsl.localhost\\..\\home")).toBeNull();
