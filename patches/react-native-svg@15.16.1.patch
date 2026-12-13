@@ -38,6 +38,62 @@ index 8c796236f9f4b58717ac3fbab65e33d11ba032f2..d886e13d2cd1390a396716ecf4a37920
      markerTransform.preRotate(degrees);
  
      boolean useStrokeWidth = "strokeWidth".equals(mMarkerUnits);
+diff --git a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java b/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
+index 06095e45f25703137cc9c6c7b75ab77264550a0b..fae7993c41778770a123170ea3bd172efe683aac 100644
+--- a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
++++ b/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
+@@ -369,15 +369,22 @@ class VirtualViewManager<V extends VirtualView> extends ViewGroupManager<Virtual
+     node.setResponsible(responsible);
+   }
+ 
++  // SVG allows values React Native has no equivalent for, such as "all" and "stroke". Treat them as
++  // auto, as iOS does; valueOf alone throws and crashes the app.
++  static PointerEvents parsePointerEvents(@Nullable String pointerEvents) {
++    if (pointerEvents == null) {
++      return PointerEvents.AUTO;
++    }
++    try {
++      return PointerEvents.valueOf(pointerEvents.toUpperCase(Locale.US).replace("-", "_"));
++    } catch (IllegalArgumentException e) {
++      return PointerEvents.AUTO;
++    }
++  }
++
+   @ReactProp(name = ViewProps.POINTER_EVENTS)
+   public void setPointerEvents(V view, @Nullable String pointerEventsStr) {
+-    if (pointerEventsStr == null) {
+-      view.setPointerEvents(PointerEvents.AUTO);
+-    } else {
+-      PointerEvents pointerEvents =
+-          PointerEvents.valueOf(pointerEventsStr.toUpperCase(Locale.US).replace("-", "_"));
+-      view.setPointerEvents(pointerEvents);
+-    }
++    view.setPointerEvents(parsePointerEvents(pointerEventsStr));
+   }
+ 
+   @ReactProp(name = "name")
+diff --git a/android/src/main/java/com/horcrux/svg/SvgViewManager.java b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
+index 1ee4622a147c3a834963073d2cc2d22a13f0e05e..f4c697482fbde37ae7cf554dc33cbf00b9782956 100644
+--- a/android/src/main/java/com/horcrux/svg/SvgViewManager.java
++++ b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
+@@ -27,7 +27,6 @@ import com.facebook.react.views.view.ReactViewGroup;
+ import com.facebook.react.views.view.ReactViewManager;
+ import java.lang.reflect.InvocationTargetException;
+ import java.lang.reflect.Method;
+-import java.util.Locale;
+ import javax.annotation.Nonnull;
+ import javax.annotation.Nullable;
+ 
+@@ -158,8 +157,7 @@ class SvgViewManager extends ReactViewManager
+       if (superclass != null) {
+         Method method = superclass.getDeclaredMethod("setPointerEvents", PointerEvents.class);
+         method.setAccessible(true);
+-        method.invoke(
+-            view, PointerEvents.valueOf(pointerEventsStr.toUpperCase(Locale.US).replace("-", "_")));
++        method.invoke(view, VirtualViewManager.parsePointerEvents(pointerEventsStr));
+       }
+     } catch (IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
+       e.printStackTrace();
 diff --git a/android/src/main/java/com/horcrux/svg/TSpanView.java b/android/src/main/java/com/horcrux/svg/TSpanView.java
 index b6e0a3892eb5416b1badf447d4f8c4e4baef828c..4660fb4b7b49ec44e78fb413a543dd5f9f93ed6a 100644
 --- a/android/src/main/java/com/horcrux/svg/TSpanView.java
