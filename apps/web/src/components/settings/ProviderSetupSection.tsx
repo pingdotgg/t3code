@@ -29,7 +29,7 @@ import { SettingsRow } from "./settingsLayout";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { getProviderVersionLabel } from "./providerStatus";
-import { textDirection } from "~/textDirection";
+import { POP_DIRECTIONAL_ISOLATE, textDirection, textDirectionIsolate } from "~/textDirection";
 
 interface ProviderSetupSectionProps {
   readonly environmentId: EnvironmentId;
@@ -232,10 +232,11 @@ function ProviderSetupActions({
     !runtimeVersion &&
     (installation?.source === "managed" ||
       (installation?.source == null && provider.driver === "antigravity"));
+  const environment = `${textDirectionIsolate(environmentLabel)}${environmentLabel}${POP_DIRECTIONAL_ISOLATE}`;
   const withEnvironment = (detail: string, version?: string | null) =>
-    [enabled && environmentLabel, version, detail].filter(Boolean).join(" · ");
+    [enabled && environment, version, detail].filter(Boolean).join(" · ");
   const runtimeDescription = installActive
-    ? gt`Installing on ${{ environment: environmentLabel }}…`
+    ? gt`Installing on ${{ environment }}…`
     : installed
       ? usesCustomBinary
         ? withEnvironment(
@@ -243,10 +244,10 @@ function ProviderSetupActions({
             versionLabel,
           )
         : !versionLabel
-          ? gt`Installed on ${{ environment: environmentLabel }}.`
+          ? gt`Installed on ${{ environment }}.`
           : managedFallback
             ? withEnvironment(gt`Managed by T3 Code.`, versionLabel)
-            : gt`Installed on ${{ environment: environmentLabel }} (${{ version: versionLabel }}).`
+            : gt`Installed on ${{ environment }} (${{ version: versionLabel }}).`
       : usesCustomBinary
         ? enabled
           ? withEnvironment(gt`The configured ${{ name }} binary is unavailable.`)
@@ -261,7 +262,7 @@ function ProviderSetupActions({
               ? withEnvironment(
                   gt`Not installed (${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download).`,
                 )
-              : gt`Not installed on ${{ environment: environmentLabel }}.`;
+              : gt`Not installed on ${{ environment }}.`;
 
   async function runCommand<A, E>(
     label: string,
@@ -295,7 +296,7 @@ function ProviderSetupActions({
 
   async function removeRuntime() {
     const confirmed = await ensureLocalApi().dialogs.confirm(
-      gt`Remove the downloaded Antigravity runtime from ${{ environment: environmentLabel }}? Google sign-in and thread history are kept.`,
+      gt`Remove the downloaded Antigravity runtime from ${{ environment }}? Google sign-in and thread history are kept.`,
     );
     if (confirmed) {
       await runCommand(gt`Removing runtime`, () => removeInstall(target));
