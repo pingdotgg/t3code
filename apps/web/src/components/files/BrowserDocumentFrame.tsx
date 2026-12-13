@@ -438,7 +438,8 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       pendingHeight.current = height;
-      if (loaded) flushHeight();
+      // Readers can expand a section while an image is still downloading.
+      if (loaded || height >= frame.clientHeight) flushHeight();
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
