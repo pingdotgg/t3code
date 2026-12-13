@@ -42,7 +42,10 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
-import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import {
+  nextLocalHour,
+  scheduleTimeZoneLabel,
+} from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { MessageResolver } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
@@ -1042,57 +1045,62 @@ function TaskForm({
           />
         </SettingsSection>
 
-        <SettingsSection
-          title={gt`Destination`}
-          footer={
-            draft.threadMode === "new_thread"
-              ? t("Each run starts a new thread.")
-              : [
-                  t(
-                    draft.threadMode === "continue"
-                      ? "Runs continue one conversation."
-                      : "Runs share one thread, each in a fresh session without earlier runs' context.",
-                  ),
-                  draft.threadId === null ? t("The first run starts the thread.") : null,
-                  t("Deleting it also deletes this task."),
-                ]
-                  .filter(Boolean)
-                  .join(" ")
-          }
-        >
-          {offersThreadModes ? (
-            <SelectRow
-              label={gt`Runs go to`}
-              value={m(THREAD_MODE_LABELS[draft.threadMode])}
-              actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                (mode) => ({
-                  id: mode,
-                  title: m(THREAD_MODE_LABELS[mode]),
-                  state: draft.threadMode === mode ? "on" : undefined,
-                }),
-              )}
-              onSelect={(id) => {
-                if (id === "new_thread")
-                  setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
-                else if (id === "continue" || id === "fresh_session")
-                  setDraft((current) => ({ ...current, threadMode: id }));
-              }}
-            />
-          ) : null}
-          {!offersThreadModes || draft.threadMode !== "new_thread" ? (
-            <PickerRow
-              label={gt`Thread`}
-              borderTop={offersThreadModes}
-              value={
-                draft.threadId === null && draft.threadMode !== "new_thread"
-                  ? t("Started by the first run")
-                  : destinationLabel
-              }
-              onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
-              disabled={!draft.projectId || saving || dictationPending || environmentUnavailable}
-            />
-          ) : null}
-        </SettingsSection>
+        {offersThreadModes || draft.threadMode !== "new_thread" ? (
+          <SettingsSection
+            title={gt`Destination`}
+            footer={
+              draft.threadMode === "new_thread"
+                ? t("Each run starts a new thread.")
+                : [
+                    t(
+                      draft.threadMode === "continue"
+                        ? "Runs continue one conversation."
+                        : "Runs share one thread, each in a fresh session without earlier runs' context.",
+                    ),
+                    draft.threadId === null ? t("The first run starts the thread.") : null,
+                    t("Deleting it also deletes this task."),
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+            }
+          >
+            {offersThreadModes ? (
+              <SelectRow
+                label={gt`Runs go to`}
+                value={m(THREAD_MODE_LABELS[draft.threadMode])}
+                actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
+                  (mode) => ({
+                    id: mode,
+                    title: m(THREAD_MODE_LABELS[mode]),
+                    state: draft.threadMode === mode ? "on" : undefined,
+                  }),
+                )}
+                onSelect={(id) => {
+                  if (id === "new_thread")
+                    setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
+                  else if (id === "continue" || id === "fresh_session")
+                    setDraft((current) => ({ ...current, threadMode: id }));
+                }}
+              />
+            ) : null}
+            {draft.threadMode !== "new_thread" ? (
+              <PickerRow
+                label={gt`Thread`}
+                borderTop={offersThreadModes}
+                value={destinationLabel}
+                onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
+                // Without thread modes there is no way back to a new thread each run, so stay read-only.
+                disabled={
+                  !offersThreadModes ||
+                  !draft.projectId ||
+                  saving ||
+                  dictationPending ||
+                  environmentUnavailable
+                }
+              />
+            ) : null}
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection title={t("Workspace")}>
           <SelectRow
@@ -1188,7 +1196,7 @@ function TaskForm({
                     mode,
                     runAt:
                       mode === "once" && !current.schedule.runAt
-                        ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
+                        ? nextLocalHour(Date.now()).toISOString()
                         : current.schedule.runAt,
                   },
                 }));

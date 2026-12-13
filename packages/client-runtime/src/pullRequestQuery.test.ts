@@ -4,6 +4,7 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
   pullRequestMenuFilters,
+  typedAuthorsConflict,
 } from "./pullRequestQuery.ts";
 
 describe("reading qualifiers out of a typed query", () => {
@@ -119,6 +120,30 @@ describe("changing a menu filter after typing its qualifier", () => {
     expect(
       applyPullRequestFilterChange("author:alice author:bob fix", {}, { author: "me" }),
     ).toEqual({ query: "fix", filters: { author: "me" } });
+    expect(
+      applyPullRequestFilterChange(
+        "author:alice author:bob fix",
+        { author: "me" },
+        { author: "me" },
+      ),
+    ).toEqual({ query: "fix", filters: { author: "me" } });
+  });
+
+  it("resets a stored author hidden behind conflicting typed authors", () => {
+    const menu = { author: "me" };
+    const typed = parsePullRequestQuery("author:alice author:bob fix").filters;
+    // The menu shows no author here, so Reset is offered only because the typed authors conflict.
+    expect(pullRequestMenuFilters(typed, menu).author).toBeUndefined();
+    expect(typedAuthorsConflict(typed)).toBe(true);
+    expect(typedAuthorsConflict(parsePullRequestQuery("author:alice fix").filters)).toBe(false);
+    expect(applyPullRequestFilterChange("author:alice author:bob fix", menu, {})).toEqual({
+      query: "author:alice author:bob fix",
+      filters: { author: "me" },
+    });
+    expect(applyPullRequestFilterChange("author:alice author:bob fix", menu, {}, true)).toEqual({
+      query: "fix",
+      filters: {},
+    });
   });
 
   it("shows typed qualifiers in place of the stored menu values", () => {
@@ -140,6 +165,11 @@ describe("changing a menu filter after typing its qualifier", () => {
     expect(pullRequestMenuFilters(parsePullRequestQuery("author:OctoCat").filters, {}).author).toBe(
       "OctoCat",
     );
+    expect(
+      pullRequestMenuFilters(parsePullRequestQuery("author:alice author:bob").filters, {
+        author: "me",
+      }).author,
+    ).toBeUndefined();
   });
 });
 
@@ -156,5 +186,11 @@ describe("combining the menu filters with a typed query", () => {
       author: "alice",
     });
     expect(combinePullRequestFilters({ draft: "hide" }, {})).toEqual({ draft: "hide" });
+    expect(
+      combinePullRequestFilters(
+        { author: "me" },
+        parsePullRequestQuery("author:alice author:bob").filters,
+      ),
+    ).toStrictEqual({});
   });
 });
