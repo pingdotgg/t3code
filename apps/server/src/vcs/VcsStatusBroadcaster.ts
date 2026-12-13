@@ -258,7 +258,7 @@ export const layerAutoPullPolicy = Layer.effect(
   }),
 );
 
-function remoteRefreshFailureDelay(
+export function remoteRefreshFailureDelay(
   consecutiveFailures: number,
   configuredInterval: Duration.Duration,
 ) {
