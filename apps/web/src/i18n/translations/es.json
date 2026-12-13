@@ -23446,5 +23446,9 @@
   "66825eec862c9c1c": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
   "454bb336dd9f898e": "Volver",
   "0cba1f5dd57f69fe": "Entendido",
-  "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo."
+  "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo.",
+  "c5b01dc6acae64de": "Grabar mensaje de voz",
+  "ebb224caf3ce941c": "Adjunta el audio original al borrador. El modelo lo recibirá cuando envíes el mensaje.",
+  "e17faad3b5383fbb": "Adjuntar grabación",
+  "7d80a1e3d9090852": "No se pudo adjuntar la grabación."
 }

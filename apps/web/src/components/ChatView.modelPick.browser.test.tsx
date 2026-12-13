@@ -12,6 +12,7 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   dispatchedCommands,
   installFakeEnvironment,
@@ -42,7 +43,17 @@ it("a model picked for an existing thread reaches the server before any message 
     ...threadWithHistory("thread-model-alias", 1),
     modelSelection: { ...stored, model: "gpt-5-codex" },
   };
-  using _environment = installFakeEnvironment([thread, aliasThread], { acceptCommands: true });
+  const provider = {
+    ...CODEX_PROVIDER,
+    models: CODEX_PROVIDER.models.map((model) => ({
+      ...model,
+      supportsAudioInput: model.slug === stored.model,
+    })),
+  };
+  using _environment = installFakeEnvironment([thread, aliasThread], {
+    acceptCommands: true,
+    providers: [provider],
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -57,6 +68,19 @@ it("a model picked for an existing thread reaches the server before any message 
   });
   await expect.element(page.getByText("Answer 0 for thread-model-pick.")).toBeVisible();
 
+  // Dismissing the recorder while the system permission prompt is open must release a late stream.
+  const record = page.getByRole("button", { name: "Record voice message" });
+  const permission = Promise.withResolvers<MediaStream>();
+  using microphone = vi
+    .spyOn(navigator.mediaDevices, "getUserMedia")
+    .mockReturnValue(permission.promise);
+  await record.click();
+  await vi.waitFor(() => expect(microphone).toHaveBeenCalledOnce());
+  await userEvent.keyboard("{Escape}");
+  const stop = vi.fn();
+  permission.resolve({ getTracks: () => [{ stop }] } as unknown as MediaStream);
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+
   const modelSets = () =>
     dispatchedCommands().filter((command) => command.type === "thread.model-selection.set");
 
@@ -70,6 +94,8 @@ it("a model picked for an existing thread reaches the server before any message 
       }),
     ]),
   );
+
+  await expect.element(record).not.toBeInTheDocument();
 
   // A thread stored under an alias keeps its options when its canonical model is picked.
   await userEvent.keyboard("{Escape}");

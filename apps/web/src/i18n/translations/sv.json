@@ -23287,5 +23287,9 @@
   "66825eec862c9c1c": "Slå bara på det du vill prova. Du kan stänga av dem här senare.",
   "454bb336dd9f898e": "Tillbaka",
   "0cba1f5dd57f69fe": "Jag förstår",
-  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen."
+  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
+  "c5b01dc6acae64de": "Spela in röstmeddelande",
+  "ebb224caf3ce941c": "Bifoga originalljudet till utkastet. Modellen får det när du skickar meddelandet.",
+  "e17faad3b5383fbb": "Bifoga inspelning",
+  "7d80a1e3d9090852": "Det gick inte att bifoga inspelningen."
 }

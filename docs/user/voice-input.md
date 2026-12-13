@@ -2,6 +2,12 @@
 
 Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
 
+## Send a voice message
+
+On web and desktop, select a model that accepts audio and choose **Record voice message** (the waveform beside Send). Choose **Stop recording** to listen back, record again or discard it. **Attach recording** uploads the audio to the chat environment as a file in your draft. You can add text or remove the file before sending. The model gets the original audio when you send.
+
+The microphone button and `mod+shift+d` still dictate text. The transcription settings below apply to dictation only.
+
 ## Choose where audio goes
 
 - **Web and desktop**: When T3 Code runs on the computer you are using (the desktop app, or a browser on `localhost`), the first microphone press picks that computer, downloads its speech model once, and keeps your audio there. Anywhere else, nothing is recorded or sent until you choose a destination in **Settings → Voice → Transcribe with**, which is also where you change it:

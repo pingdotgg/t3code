@@ -23554,5 +23554,9 @@
   "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
   "454bb336dd9f898e": "Retour",
   "0cba1f5dd57f69fe": "J’ai compris",
-  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez."
+  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
+  "c5b01dc6acae64de": "Enregistrer un message vocal",
+  "ebb224caf3ce941c": "Joignez l’audio original à votre brouillon. Le modèle le recevra à l’envoi du message.",
+  "e17faad3b5383fbb": "Joindre l’enregistrement",
+  "7d80a1e3d9090852": "Impossible de joindre l’enregistrement."
 }

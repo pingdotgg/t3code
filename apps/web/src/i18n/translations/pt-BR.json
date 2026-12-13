@@ -23455,5 +23455,9 @@
   "66825eec862c9c1c": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
   "454bb336dd9f898e": "Voltar",
   "0cba1f5dd57f69fe": "Entendi",
-  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente."
+  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
+  "c5b01dc6acae64de": "Gravar mensagem de voz",
+  "ebb224caf3ce941c": "Anexe o áudio original ao rascunho. O modelo vai recebê-lo quando você enviar a mensagem.",
+  "e17faad3b5383fbb": "Anexar gravação",
+  "7d80a1e3d9090852": "Não foi possível anexar a gravação."
 }

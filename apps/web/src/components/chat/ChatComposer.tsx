@@ -188,6 +188,7 @@ import {
   ComposerSpeechControls,
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
+import { ComposerVoiceMessage } from "./ComposerVoiceMessage";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -3604,6 +3605,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
 
+  const attachVoiceMessage = useStableCallback(stageComposerAttachments);
+  const canRecordVoiceMessage =
+    !hiddenThread &&
+    !dictationDisabled &&
+    !voiceInputActive &&
+    !speechInput.busyElsewhere &&
+    !activePendingUserInput &&
+    !composerSendHeld &&
+    multipleModelSelections === null &&
+    supportsAttachmentUploads &&
+    fileStagingLimit !== null &&
+    selectedProviderModels.some(
+      (model) => model.slug === selectedModel && model.supportsAudioInput,
+    );
+
   const addComposerAttachmentsAndFocus = (files: File[]) => {
     const draftKey = attachmentTargetKeyRef.current;
     // Inserting a chip refocuses the editor after the draft renders. Intake can finish after a
@@ -4966,6 +4982,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
                     {speechControls}
+                    {canRecordVoiceMessage ? (
+                      <ComposerVoiceMessage
+                        key={attachmentTargetKey}
+                        onAttach={attachVoiceMessage}
+                      />
+                    ) : null}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}
