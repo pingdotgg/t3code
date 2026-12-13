@@ -532,6 +532,60 @@ describe("MessagesTimeline work rows", () => {
     expect(Math.max(...distances)).toBeLessThan(50);
   });
 
+  it("keeps the latest reply in view when earlier turns load while a streaming follow animates", async () => {
+    const props = { ...baseProps(), isWorking: true };
+    const runId = RunId.make("live-run");
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
+    const latest = [
+      message("Latest prompt", {}, "latest-prompt"),
+      message("Streaming reply\n\n".repeat(30), { role: "assistant", runId }, "latest-reply"),
+    ];
+    await using screen = await render(<MessagesTimeline {...props} timelineEntries={latest} />, {
+      container,
+    });
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(distanceFromEnd()).toBeLessThan(2);
+      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+    });
+
+    using scrollTo = vi.spyOn(viewport, "scrollTo");
+    const streamed = [
+      ...latest,
+      message("Next paragraph\n\n".repeat(10), { role: "assistant", runId }, "streamed-reply"),
+    ];
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={streamed} />);
+    await vi.waitFor(() =>
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
+    );
+    expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+
+    const distances: number[] = [];
+    const sample = () => distances.push(Math.round(distanceFromEnd()));
+    viewport.addEventListener("scroll", sample);
+    onTestFinished(() => viewport.removeEventListener("scroll", sample));
+    const earlier = Array.from({ length: 20 }, (_, index) =>
+      message(
+        `Earlier turn ${index}\n\n${"earlier detail\n\n".repeat(6)}`,
+        { role: index % 2 === 0 ? "user" : "assistant" },
+        `earlier-${index}`,
+      ),
+    );
+    await screen.rerender(
+      <MessagesTimeline {...props} timelineEntries={[...earlier, ...streamed]} />,
+    );
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBeGreaterThan(3000);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+
+    expect(Math.max(...distances)).toBeLessThan(50);
+  });
+
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");

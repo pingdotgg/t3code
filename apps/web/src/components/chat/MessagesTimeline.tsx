@@ -1388,6 +1388,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       flushSync(() => void list.scrollToEnd({ animated: false }));
     });
   });
+  // A smooth follow already in flight still makes Legend skip anchoring the prepend and leave
+  // the end behind; supersede it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Legend's in-flight end scroll is external state that must be replaced before paint.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const state = historyPrepended ? list?.getState() : undefined;
+    if (!list || !state?.isFollowingEnd || state.distanceFromEnd <= 1) return;
+    queueMicrotask(() => {
+      if (listRef.current !== list) return;
+      flushSync(() => void list.scrollToEnd({ animated: false }));
+    });
+  }, [historyPrepended, listRef]);
   const pinEndOnViewportResize = useStableCallback(
     (event: { nativeEvent: { layout: { width: number; height: number } } }) => {
       const { width, height } = event.nativeEvent.layout;
