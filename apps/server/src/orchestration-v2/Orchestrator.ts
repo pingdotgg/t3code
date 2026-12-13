@@ -11458,6 +11458,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const subagentFollowupRuns = Effect.fnUntraced(function* (
+    run: OrchestrationV2Run,
+    pending: ReadonlyArray<OrchestrationV2DomainEvent>,
+  ) {
+    if (run.status === "queued") return [run];
+    // A composer message can release the queue without a native continuation id.
+    const released = new Map<RunId, OrchestrationV2Run>();
+    for (const event of pending) {
+      if (
+        event.type === "run.updated" &&
+        event.payload.status === "queued" &&
+        event.payload.queueHeld === false
+      )
+        released.set(event.payload.id, event.payload);
+    }
+    const automatic = run.usageLimitContinuationOfRunId !== undefined;
+    if (!automatic && released.size === 0) return [run];
+
+    const { runs } = yield* projectionStore.getThreadRecords(run.threadId, ["runs"], {
+      runStatuses: ["queued"],
+      includeLatestExecutedRun: true,
+    });
+    const source = latestExecutedRun(runs);
+    if (source?.status !== "failed") return [run];
+
+    // A nested result may name a run far older than the retry. Bind its held wake
+    // to the retry before promotion drops the hold. Leave other tasks' wakes alone.
+    const held = runs.filter(
+      (row) =>
+        row.status === "queued" &&
+        row.queueHeld &&
+        row.queueHoldOwner?.reason === "usage_limit" &&
+        row.queueHoldOwner.runId === source.id &&
+        (row.delegatedTaskId === undefined || row.delegatedTaskId === source.delegatedTaskId),
+    );
+    // An automatic retry of a scheduled prompt remains independent across repeated limits.
+    let origin = source;
+    while (automatic && origin.delegatedTaskId === undefined) {
+      const previousId = origin.usageLimitContinuationOfRunId ?? origin.restartContinuationOfRunId;
+      if (previousId === undefined) break;
+      const previous = yield* projectionStore.getRun(run.threadId, previousId);
+      if (!previous || previous.ordinal >= origin.ordinal) break;
+      origin = previous;
+    }
+    const { messages } = yield* projectionStore.getThreadRecords(run.threadId, ["messages"], {
+      messageIds: [origin.userMessageId, ...held.map((row) => row.userMessageId)],
+    });
+    if (
+      automatic &&
+      messages.some((m) => m.id === origin.userMessageId && m.scheduledTaskId !== undefined)
+    )
+      return [];
+    const wakes = new Set(messages.filter((m) => m.delegatedCompletion).map((m) => m.id));
+    return [
+      run,
+      ...held
+        .filter((wake) => wakes.has(wake.userMessageId))
+        .map((wake) => released.get(wake.id) ?? wake),
+    ];
+  });
+
   const recordSubagentFollowup = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -11564,6 +11625,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const taskRuns = yield* subagentFollowupRuns(run, pending);
+    if (taskRuns.length === 0) return;
     const owner = followUpOwnerRun(parent.runs);
     if (owner === null || owner.rootNodeId === null) return;
     const ownerRecords = yield* projectionStore
@@ -11662,41 +11725,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         },
       });
-    }
-    // A nested result may name a run far older than the retry. Bind its held wake
-    // to the retry before promotion drops the hold. Scheduled and user work stay separate.
-    const taskRuns = [run];
-    const source = run.usageLimitContinuationOfRunId ?? run.manualContinuationOfRunId;
-    if (source !== undefined) {
-      const held = (yield* projectionStore.getHeldQueuedRuns(child.id)).filter(
-        (row) =>
-          row.queueHoldOwner?.reason === "usage_limit" && row.queueHoldOwner.runId === source,
-      );
-      if (held.length > 0) {
-        const { messages, runs } = yield* projectionStore.getThreadRecords(
-          child.id,
-          ["runs", "messages"],
-          {
-            runIds: [source],
-            messageIds: held.map((row) => row.userMessageId),
-            delegatedTaskMessagesOnly: true,
-          },
-        );
-        const wakes = new Set(messages.filter((m) => m.delegatedCompletion).map((m) => m.id));
-        for (const wake of held) {
-          if (!wakes.has(wake.userMessageId)) continue;
-          if (
-            wake.delegatedTaskId !== undefined &&
-            wake.delegatedTaskId !== runs[0]?.delegatedTaskId
-          )
-            continue;
-          // A manual continuation already released the queue in this batch.
-          const update = pending.findLast(
-            (event) => event.type === "run.updated" && event.payload.id === wake.id,
-          );
-          taskRuns.push(update?.type === "run.updated" ? update.payload : wake);
-        }
-      }
     }
     for (const taskRun of taskRuns) {
       yield* emitEvent({
@@ -17362,7 +17390,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const task = options.task;
         const status: OrchestrationV2Subagent["status"] =
           childRun.status === "queued"
-            ? childRun.queueHeld === true
+            ? childRun.queueHeld === true && childRun.queueHoldOwner?.reason !== "usage_limit"
               ? "idle"
               : "pending"
             : childRun.status === "waiting"
@@ -19977,16 +20005,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             { messageRoles: ["user"] },
           )
           .pipe(mapDispatchError(command));
-        const followUpRun = child.runs
-          .filter((run) => run.delegatedTaskId === input.taskId)
-          .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+        const followUpRuns = delegatedTaskRuns(child, input.taskId);
+        const followUpRun = delegatedTaskResultRun(followUpRuns);
         const unsettled =
           followUpRun === undefined
             ? child.thread.forkedFrom?.type === "node" &&
               child.thread.forkedFrom.nodeId === input.taskId &&
               progressAfterTurn(child).state !== "result_available"
             : delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
-              delegatedTaskAwaitsWork(delegatedTaskRuns(child, input.taskId), child);
+              delegatedTaskAwaitsWork(followUpRuns, child);
         yield* threadDispatch.withLock(
           command.threadId,
           Effect.gen(function* () {

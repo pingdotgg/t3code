@@ -418,11 +418,13 @@ export function delegatedTaskResultRun(
   const awaited = taskRuns.filter((run) => {
     if (cancelledBeforeStart(run)) return false;
     if (run.status !== "queued" || !run.queueHeld) return true;
-    // The retry can finish before its checkpoint releases the held wake.
+    // Only a failure in this task can replace its pending wake with a quota warning.
+    // An intervening scheduled turn can hit a separate limit.
     const owner = run.queueHoldOwner;
     return (
       owner?.reason === "usage_limit" &&
-      taskRuns.some((retry) => retry.usageLimitContinuationOfRunId === owner.runId)
+      run.delegatedTaskId !== undefined &&
+      !taskRuns.some((failed) => failed.id === owner.runId)
     );
   });
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
