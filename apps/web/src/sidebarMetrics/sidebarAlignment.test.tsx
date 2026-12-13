@@ -46,28 +46,19 @@ await vi.hoisted(async () => {
   window.Element.prototype.getAnimations = () => [];
 });
 
-// The Cue build: its flags and surfaces, and the Tasks feature's
-// navigation. Its run count badges load data, so they stay out; they sit at
-// the right end of a row and do not move the left edges measured here.
 // `product.upstreamSurfaces` switches to upstream's surfaces for one render.
 const product = vi.hoisted(() => ({ upstreamSurfaces: false }));
 vi.mock("../product/productEntry", async () => {
   const { composeExperimentalWebFeatures } = await import("../product/WebProduct");
-  const { TASKS_WEB_FEATURE } = await import("@t3tools/tasks-web/feature");
   const { CUE_PRODUCT_FLAGS, CUE_PRODUCT_SURFACES, UPSTREAM_PRODUCT_SURFACES } =
     await import("@t3tools/shared/productFlags");
-  const tasksFeature: import("../product/WebFeature").ExperimentalWebFeatureContribution =
-    TASKS_WEB_FEATURE;
-  const { threadRowAccessory: _row, chatHeaderAccessory: _header, ...tasks } = tasksFeature;
-  const composed = composeExperimentalWebFeatures(
-    [
-      {
-        ...tasks,
-        navigation: (tasks.navigation ?? []).map(({ accessory: _accessory, ...item }) => item),
-      },
-    ],
-    { flags: CUE_PRODUCT_FLAGS, surfaces: CUE_PRODUCT_SURFACES },
-  );
+  const { TASKS_WEB_FEATURE } = await import("@t3tools/tasks-web/feature");
+  // Run count badges require a live connection and sit outside the measured columns.
+  const { threadRowAccessory: _row, chatHeaderAccessory: _header, ...tasks } = TASKS_WEB_FEATURE;
+  const composed = composeExperimentalWebFeatures([tasks], {
+    flags: CUE_PRODUCT_FLAGS,
+    surfaces: CUE_PRODUCT_SURFACES,
+  });
   return {
     WEB_PRODUCT: {
       ...composed,
@@ -78,6 +69,8 @@ vi.mock("../product/productEntry", async () => {
   };
 });
 vi.mock("@tanstack/react-router", () => ({
+  useMatches: (options: { select: (matches: ReadonlyArray<{ pathname: string }>) => string }) =>
+    options.select([{ pathname: "/tasks" }]),
   useLocation: (options: { select: (location: { pathname: string }) => string }) =>
     options.select({ pathname: "/tasks" }),
   useNavigate: () => () => undefined,
@@ -126,6 +119,7 @@ vi.mock("../hooks/useScratchProject", () => ({
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 
+import { GTProvider } from "gt-react";
 import tailwindcss from "@tailwindcss/vite";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { createServer } from "vite-plus";
@@ -177,7 +171,7 @@ const PROJECTS = [
 const THREAD_TITLES = ["Review the release", "Port the sidebar", "Plan the cutover"];
 
 function threadRow(title: string, index: number): SidebarCompactThreadRowProps {
-  const at = new Date(Date.now() - (index + 1) * 60 * 60 * 1000).toISOString();
+  const at = new Date(Date.UTC(2026, 0, 1, 12 - index)).toISOString();
   const noop = () => undefined;
   return {
     thread: {
@@ -223,7 +217,7 @@ function ThreadSidebarUnderTest() {
   return (
     <>
       <SidebarChromeHeader isElectron={false} />
-      <SidebarContent>
+      <SidebarContent className="min-h-full">
         <SidebarGroup className="z-[1] -mb-(--sidebar-content-inset)">
           <SidebarThreadHeader
             hasProjects
@@ -243,10 +237,12 @@ function ThreadSidebarUnderTest() {
             activeSearchResultIndex={0}
             onClearSearch={noop}
           />
+        </SidebarGroup>
+        <SidebarGroup className="z-[1] -mb-(--sidebar-content-inset)">
           <ProductSidebarNavigation />
           <SidebarProjectsSection projectGroups={PROJECTS} onAddProject={noop} loaded />
         </SidebarGroup>
-        <SidebarGroup className="flex-1" role="presentation">
+        <SidebarGroup className="flex-1" role="presentation" data-sidebar-thread-list="">
           <DndContext>
             <SortableContext items={[]}>
               <ul role="presentation" className="relative flex flex-1 flex-col gap-px">
@@ -318,7 +314,11 @@ async function renderMarkup(element: ReactElement): Promise<string> {
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(element);
+    root.render(
+      <GTProvider locale="en" translations={{}}>
+        {element}
+      </GTProvider>,
+    );
   });
   const html = container.innerHTML;
   await act(async () => root.unmount());
@@ -385,7 +385,7 @@ function measureRows(names: ReadonlyArray<string>): MeasuredRow[] {
       bottom: rect.bottom - sidebar.top,
     };
   };
-  const leaves = [...document.querySelectorAll("span, input")].filter(
+  const leaves = [...document.querySelectorAll('[data-slot="sidebar-inner"] span')].filter(
     (element) => element.childElementCount === 0,
   );
   return names.map((name) => {
@@ -438,9 +438,8 @@ function measureHeader(): MeasuredHeader {
   };
 }
 
-const NAV = ["Tasks", "Workers"];
 const PROJECT_ROWS = ["All projects", "Cue", "No project", "More"];
-const ROWS = ["Search", ...NAV, "Projects", ...PROJECT_ROWS, "Threads", ...THREAD_TITLES];
+const ROWS = ["Search", "Projects", ...PROJECT_ROWS, "Threads", ...THREAD_TITLES];
 
 /** The space between each row and the next, rounded to 0.1px. */
 const gapsBetween = (rows: ReadonlyArray<MeasuredRow>) =>
@@ -471,7 +470,7 @@ describe.skipIf(browser === null)("sidebar alignment (real layout in Chromium)",
     );
     rows = new Map((await page.evaluate(measureRows, ROWS)).map((row) => [row.name, row]));
     header = await page.evaluate(measureHeader);
-  }, 60_000);
+  });
 
   afterAll(async () => {
     await page?.close();
@@ -494,9 +493,7 @@ describe.skipIf(browser === null)("sidebar alignment (real layout in Chromium)",
   });
 
   it("spaces the rows of every section alike, the thread rows included", () => {
-    const rowGaps = [NAV, PROJECT_ROWS, THREAD_TITLES].flatMap((names) =>
-      gapsBetween(names.map(row)),
-    );
+    const rowGaps = [PROJECT_ROWS, THREAD_TITLES].flatMap((names) => gapsBetween(names.map(row)));
     expect(new Set(rowGaps)).toEqual(new Set([rowGaps[0]]));
     expect(rowGaps[0]).toBeGreaterThan(0);
     // A section header sits the same row gap above its first row.
@@ -504,18 +501,18 @@ describe.skipIf(browser === null)("sidebar alignment (real layout in Chromium)",
     expect(gapsBetween([row("Threads"), row(THREAD_TITLES[0]!)])).toEqual([rowGaps[0]]);
   });
 
-  it("continues the Search row into the nav rows at the row gap", () => {
-    expect(gapsBetween([row("Search"), row("Tasks")])).toEqual(
-      gapsBetween(NAV.map(row)).slice(0, 1),
-    );
+  it("separates Search from Projects by one sidebar inset", async () => {
+    const inset = await page
+      .locator('[data-slot="sidebar-inner"] [data-sidebar="group"]')
+      .first()
+      .evaluate((group) => Number.parseFloat(getComputedStyle(group).paddingTop));
+    expect(gapsBetween([row("Search"), row("Projects")])).toEqual([inset]);
   });
 
-  it("puts one gap between the nav rows, Projects and Threads", () => {
-    const sectionGaps = gapsBetween([row(NAV.at(-1)!), row("Projects")]).concat(
-      gapsBetween([row("More"), row("Threads")]),
-    );
-    expect(sectionGaps).toEqual([sectionGaps[0], sectionGaps[0]]);
-    expect(sectionGaps[0]).toBeGreaterThan(gapsBetween(NAV.map(row))[0]!);
+  it("uses the same section gap before Projects and Threads", () => {
+    const projectGap = gapsBetween([row("Search"), row("Projects")]);
+    expect(projectGap).toEqual(gapsBetween([row("More"), row("Threads")]));
+    expect(projectGap[0]).toBeGreaterThan(gapsBetween(PROJECT_ROWS.map(row))[0]!);
   });
 
   it("shows no sidebar toggle on desktop, where the sidebar's width decides its mode", () => {
@@ -599,7 +596,11 @@ async function renderPhoneSidebarMarkup(width: number) {
   const root = createRoot(container);
   try {
     await act(async () => {
-      root.render(<SidebarUnderTest />);
+      root.render(
+        <GTProvider locale="en" translations={{}}>
+          <SidebarUnderTest />
+        </GTProvider>,
+      );
     });
     const closed = document.body.innerHTML;
     await act(async () => {
@@ -608,7 +609,7 @@ async function renderPhoneSidebarMarkup(width: number) {
         .click();
     });
     // Base UI clears the sheet's starting style a frame after it mounts.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())));
     const open = document.body.innerHTML;
     if (!open.includes('data-mobile="true"')) throw new Error("The sidebar sheet did not open");
     return { closed, open };
@@ -680,7 +681,6 @@ describe.skipIf(browser === null)("sidebar toggle on phones (real layout in Chro
         await page.close();
       }
     },
-    60_000,
   );
 });
 
@@ -704,8 +704,7 @@ interface MeasuredText {
 
 /**
  * Runs in the page: the text colour and weight of each named row label, the
- * Search row's placeholder for "Search", and V1's row tone (`text-foreground`
- * at `alpha`), each painted on the sidebar background.
+ * Search placeholder and the theme’s resting colour on the sidebar background.
  */
 function measureText(input: { readonly names: ReadonlyArray<string>; readonly ink: string }) {
   const sidebar = document.querySelector('[data-slot="sidebar-inner"]')!;
@@ -736,7 +735,7 @@ function measureText(input: { readonly names: ReadonlyArray<string>; readonly in
       contrast: (lighter! + 0.05) / (darker! + 0.05),
     };
   };
-  const leaves = [...document.querySelectorAll("span")].filter(
+  const leaves = [...sidebar.querySelectorAll("span")].filter(
     (element) => element.childElementCount === 0,
   );
   const inkRow = paint(input.ink);
@@ -754,15 +753,15 @@ function measureText(input: { readonly names: ReadonlyArray<string>; readonly in
   return { text, inkRow };
 }
 
-// Inactive rows of each kind; "Tasks", "All projects" and the first thread are active.
-const RESTING_ROWS = ["Workers", "Cue", "No project", "More"];
+// Inactive rows of each kind; "All projects" and the first thread are active.
+const RESTING_ROWS = ["Cue", "No project", "More"];
 const RESTING_THREADS = THREAD_TITLES.slice(1);
 
 describe.skipIf(browser === null)("sidebar text under the Cue theme (Chromium)", () => {
-  // Row text is ink with alpha (theme.cue.css): black 70%, and white 85% in dark.
+  // Cue uses the palette in light mode and translucent off-white over dark glass.
   it.each([
-    ["light", "rgb(0 0 0 / 70%)"],
-    ["dark", "rgb(255 255 255 / 85%)"],
+    ["light", getThemeColorsForMode(CUE_THEME, "light")!.sidebarMutedForeground],
+    ["dark", "rgb(216 218 223 / 78%)"],
   ] as const)(
     "gives Search and every resting row one tone and weight, in %s",
     async (mode, ink) => {
@@ -796,9 +795,9 @@ describe.skipIf(browser === null)("sidebar text under the Cue theme (Chromium)",
           expect(text[title]!.weight, `${title} weight`).toBe(search.weight);
         }
         // Hover and active keep the menu buttons' own colours; active is no bolder.
-        const workers = '[data-sidebar="menu-button"]:has-text("Workers")';
-        await page.hover(workers);
-        expect(await page.$eval(workers, (row) => getComputedStyle(row).color)).not.toBe(
+        const project = '[data-sidebar="menu-button"]:has-text("Cue")';
+        await page.hover(project);
+        expect(await page.$eval(project, (row) => getComputedStyle(row).color)).not.toBe(
           search.color,
         );
         const active = await page.$eval(
@@ -918,7 +917,7 @@ describe.skipIf(browser === null)("Tasks page header alignment (real layout in C
       pages.set(state, await page.evaluate(measurePage));
       await page.close();
     }
-  }, 60_000);
+  });
 
   it("uses the shared top bar height", () => {
     const open = pages.get("open")!;
