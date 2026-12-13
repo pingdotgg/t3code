@@ -284,6 +284,7 @@ const requestView = (
 };
 
 const tabState = (tab: PopupTab) => {
+  if (tab.controller === "you") return "Waiting for you";
   if (tab.handedOver) return tab.threadId === null ? "Waiting for an agent" : "Your tab";
   return null;
 };
@@ -307,9 +308,16 @@ const tabView = (h: Html.H<PopupMessage>, tab: PopupTab) => {
                 ? Icon(h, "site")
                 : h.img.class("favicon").attr("src", icon).attr("alt", ""),
               h.span.class("tab-site").children(tab.url === null ? "New tab" : siteOf(tab.url)),
-              state === null ? null : h.span.class("tab-state").children(state),
+              state === null
+                ? null
+                : h.span
+                    .class("tab-state", tab.controller === "you" && "tab-state-you")
+                    .children(state),
             ),
           h.span.class("tab-title").children(name),
+          tab.controller === "you" && tab.handoffReason !== undefined
+            ? h.span.class("tab-reason").children(tab.handoffReason)
+            : null,
         ),
       h.div.class("actions", "tab-actions").children(
         IconButton(h, {

@@ -276,6 +276,7 @@
   "fd54c0a96a65b06e": "Impossible de fermer cet onglet du navigateur",
   "bb53479ab88146fa": "Impossible de modifier la fenêtre d’affichage",
   "3b7695a8c8d2065b": "Options de l’onglet du navigateur",
+  "990bf87c57dceaf0": ["En attente de vous dans ", ["browser"], " : ", ["reason"]],
   "3551bb2834c95a71": "l’environnement",
   "b55a46e7bc8068f6": [["environment"], " ne partage pas son localhost"],
   "82bcca755b3375da": "Le tunnel d’aperçu y est désactivé, ses serveurs locaux ne s’ouvrent donc que dans le navigateur diffusé.",

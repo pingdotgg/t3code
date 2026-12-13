@@ -18,11 +18,16 @@ export function ExternalBrowserBannerView({
 }) {
   const gt = useGT();
   if (state.clientId === null) return null;
+  const waiting = state.tabs.find((tab) => tab.controller === "you");
 
   return (
     <div className="flex min-h-6 min-w-0 items-center gap-2 border-b border-border/70 px-3 py-2 text-xs">
       <GlobeIcon className="size-3.5 shrink-0 text-muted-foreground" />
-      {state.host ? (
+      {state.host && waiting ? (
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+          {gt`Waiting for you in ${{ browser: state.host.label }}: ${{ reason: waiting.handoffReason ?? "" }}`}
+        </span>
+      ) : state.host ? (
         <>
           <span className="shrink-0 font-medium text-foreground">{state.host.label}</span>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">

@@ -23556,6 +23556,7 @@
     },
     "."
   ],
+  "990bf87c57dceaf0": ["Esperándote en ", ["browser"], ": ", ["reason"]],
   "682120668092bfe6": "Extensión del navegador",
   "63c413a1d389645f": "La API del portapapeles no está disponible al copiar el enlace de emparejamiento.",
   "1aa131cb2d227297": "No se pudo copiar el enlace de emparejamiento al portapapeles.",

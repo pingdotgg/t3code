@@ -3,9 +3,14 @@
 
 /** Who drives the tab, and what they are doing. The worker owns it and pushes each change. */
 export interface HudState {
-  /** `unclaimed`: the user handed the tab over and no agent has taken it yet. */
-  readonly owner: "agent" | "unclaimed";
+  /**
+   * `unclaimed`: the user handed the tab over and no agent has taken it yet. `you`: the agent
+   * asked the user to act in the tab, and waits for them to hand it back.
+   */
+  readonly owner: "agent" | "unclaimed" | "you";
   readonly environmentLabel: string;
+  /** What the agent asked of the user, while the tab is theirs. */
+  readonly reason?: string;
   /** The operation running now, or nothing while the agent is idle. */
   readonly activity?: string;
 }
@@ -17,15 +22,23 @@ export type HudCommand =
   | { readonly kind: "hide"; readonly hidden: boolean }
   | { readonly kind: "remove" };
 
-/** The message the badge sends the worker when the user presses "Take back". */
+/** The messages the badge sends the worker when the user presses "Take back" or "Hand back". */
 export const HUD_TAKE_BACK = "t3-agent-hud:take-back";
+export const HUD_HAND_BACK = "t3-agent-hud:hand-back";
 
-export function pageHud(command: HudCommand, takeBackMessage: string): void {
+export function pageHud(
+  command: HudCommand,
+  takeBackMessage: string,
+  handBackMessage: string,
+): void {
   interface Mounted {
     readonly host: HTMLElement;
     readonly hud: HTMLElement;
     readonly environment: HTMLElement;
     readonly activity: HTMLElement;
+    readonly name: Text;
+    readonly handBack: HTMLElement;
+    readonly takeBack: HTMLElement;
     nonce: string;
   }
   const store = window as unknown as { __t3AgentHud?: Mounted };
@@ -43,6 +56,7 @@ export function pageHud(command: HudCommand, takeBackMessage: string): void {
         box-shadow: inset 0 0 0 2px var(--tint),
           inset 0 0 18px -6px color-mix(in srgb, var(--tint) 70%, transparent); }
       .hud { --tint: #6574ff; }
+      .hud.you { --tint: #f5b02e; }
       .hud.unclaimed .frame { display: none; }
       .badge { position: fixed; right: 14px; bottom: 14px; display: flex; align-items: center;
         gap: 12px; max-width: 340px; padding: 8px 8px 8px 12px; border-radius: 12px;
@@ -60,9 +74,16 @@ export function pageHud(command: HudCommand, takeBackMessage: string): void {
       .title { font-weight: 600; letter-spacing: -0.005em; }
       .environment { color: #a1a1aa; font-weight: 400; }
       .activity { color: #a1a1aa; }
+      .hud.you .environment { display: none; }
+      .hud.you .activity { color: #f4f4f5; white-space: normal; display: -webkit-box;
+        -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow-wrap: anywhere; }
+      .buttons { display: flex; flex: none; flex-direction: column; gap: 6px; }
       button { flex: none; height: 28px; padding: 0 11px; border-radius: 8px; border: 0;
         cursor: pointer; background: #f4f4f5; color: #111113; font: inherit; font-weight: 600; }
       button:hover { background: #ffffff; }
+      button[hidden] { display: none; }
+      button.quiet { background: rgba(255, 255, 255, 0.08); color: #f4f4f5; font-weight: 500; }
+      button.quiet:hover { background: rgba(255, 255, 255, 0.14); }
       button:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
     `;
     try {
@@ -86,23 +107,34 @@ export function pageHud(command: HudCommand, takeBackMessage: string): void {
     const text = element("div", "text", badge);
     const title = element("span", "title", text);
     element("span", "dot", title);
-    title.append("T3 Code agent");
+    const name = title.appendChild(document.createTextNode(""));
     const environment = element("span", "environment", title);
     const activity = element("span", "activity", text);
-    const mounted: Mounted = { host, hud, environment, activity, nonce: "" };
-    const takeBack = element("button", "", badge, "Take back");
-    takeBack.addEventListener("click", (event) => {
-      // A click the page or the agent scripted is not the user's.
-      if (!event.isTrusted) return;
-      const scope = globalThis as unknown as Record<
-        "browser" | "chrome",
-        { runtime: { sendMessage(message: unknown): unknown } } | undefined
-      >;
-      void (scope.browser ?? scope.chrome)?.runtime.sendMessage({
-        type: takeBackMessage,
-        nonce: mounted.nonce,
+    const buttons = element("div", "buttons", badge);
+    const handBack = element("button", "", buttons, "Hand back");
+    const takeBack = element("button", "", buttons, "Take back");
+    const mounted: Mounted = {
+      host,
+      hud,
+      environment,
+      activity,
+      name,
+      handBack,
+      takeBack,
+      nonce: "",
+    };
+    const press = (button: HTMLElement, type: string) =>
+      button.addEventListener("click", (event) => {
+        // A click the page or the agent scripted is not the user's.
+        if (!event.isTrusted) return;
+        const scope = globalThis as unknown as Record<
+          "browser" | "chrome",
+          { runtime: { sendMessage(message: unknown): unknown } } | undefined
+        >;
+        void (scope.browser ?? scope.chrome)?.runtime.sendMessage({ type, nonce: mounted.nonce });
       });
-    });
+    press(handBack, handBackMessage);
+    press(takeBack, takeBackMessage);
     return mounted;
   };
 
@@ -118,11 +150,18 @@ export function pageHud(command: HudCommand, takeBackMessage: string): void {
   const mounted = (store.__t3AgentHud ??= mount());
   mounted.nonce = command.nonce;
   mounted.environment.textContent = ` · ${command.state.environmentLabel}`;
-  mounted.hud.classList.toggle("unclaimed", command.state.owner === "unclaimed");
+  const { owner } = command.state;
+  mounted.hud.classList.toggle("you", owner === "you");
+  mounted.hud.classList.toggle("unclaimed", owner === "unclaimed");
+  mounted.name.data = owner === "you" ? "The agent needs you" : "T3 Code agent";
+  mounted.handBack.hidden = owner !== "you";
+  mounted.takeBack.classList.toggle("quiet", owner === "you");
   mounted.activity.textContent =
-    command.state.owner === "unclaimed"
-      ? "Waiting for an agent"
-      : (command.state.activity ?? "Idle");
+    owner === "you"
+      ? (command.state.reason ?? "")
+      : owner === "unclaimed"
+        ? "Waiting for an agent"
+        : (command.state.activity ?? "Idle");
   // A page that rewrites its document takes the badge out with the rest.
   if (!mounted.host.isConnected) document.documentElement.appendChild(mounted.host);
 }

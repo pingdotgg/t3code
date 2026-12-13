@@ -5,6 +5,7 @@ import {
   PreviewAutomationClickInput,
   PreviewAutomationDialogInput,
   PreviewAutomationEvaluateInput,
+  PreviewAutomationHandoffInput,
   PreviewAutomationHoverInput,
   PreviewAutomationNavigateInput,
   PreviewAutomationOpenInput,
@@ -56,7 +57,7 @@ import {
   privateNetworkRules,
   protectedTabIds,
 } from "./PagePolicy.ts";
-import { HUD_TAKE_BACK, type HudCommand, pageHud } from "./pageHud.ts";
+import { HUD_HAND_BACK, HUD_TAKE_BACK, type HudCommand, pageHud } from "./pageHud.ts";
 import {
   type BrowserTab,
   call,
@@ -70,6 +71,7 @@ import {
   type PairedEnvironment,
   type PendingApproval,
   type State,
+  withUser,
   WorkerState,
 } from "./WorkerState.ts";
 
@@ -99,12 +101,20 @@ const inputs = {
   waitFor: decodeInput(PreviewAutomationWaitForInput),
   setColorScheme: decodeInput(PreviewAutomationSetColorSchemeInput),
   dialog: decodeInput(PreviewAutomationDialogInput),
+  handoff: decodeInput(PreviewAutomationHandoffInput),
 };
 
 const TAKEN_BACK = "The user took this tab back. Open a new tab if you still need one.";
 
-const decodeTakeBack = Schema.decodeUnknownOption(
-  Schema.Struct({ type: Schema.Literal(HUD_TAKE_BACK), nonce: Schema.String }),
+const CLOSED = "The agent's tab was closed.";
+// A request that waits for the user answers this long before it would time out.
+const HANDOFF_ANSWER_MARGIN_MS = 3_000;
+
+const decodeHudMessage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literals([HUD_TAKE_BACK, HUD_HAND_BACK]),
+    nonce: Schema.String,
+  }),
 );
 
 const ACTIVITIES: Partial<Record<PreviewAutomationOperation, string>> = {
@@ -213,6 +223,8 @@ export class Automation extends Context.Service<
     readonly closeTab: (tabId: string) => Effect.Effect<void>;
     /** Ends the agent's control of a tab, which stays open as the user's own. */
     readonly takeBack: (tabId: string) => Effect.Effect<void>;
+    /** Returns a tab the agent asked the user to act in, so the agent goes on. */
+    readonly handBack: (tabId: string) => Effect.Effect<void>;
     /** Offers the window's active tab, one of the user's own, to the environment's agents. */
     readonly handOver: (environmentId: EnvironmentId) => Effect.Effect<void, AutomationFailure>;
     /** Closes every tab an environment's agents opened. */
@@ -282,7 +294,9 @@ export const layer = Layer.effect(
     const activities = new Map<string, string>();
     /** Tabs the user took back, so their agent hears why they are gone. */
     const takenBack = new Set<string>();
-    /** Ends what is still running in a tab once the user takes it back. */
+    /** Requests waiting for the user to hand a tab back. */
+    const handBacks = new Map<string, Deferred.Deferred<void>>();
+    /** Ends what is still running in a tab once the user takes it back, or it closes. */
     const leaving = new Map<string, Deferred.Deferred<never, AutomationFailure>>();
     const leavingOf = (tabId: string) => {
       const known = leaving.get(tabId) ?? Deferred.makeUnsafe<never, AutomationFailure>();
@@ -298,7 +312,7 @@ export const layer = Layer.effect(
           target: { tabId: browserTabId },
           world: "ISOLATED",
           func: pageHud as (...args: Array<never>) => unknown,
-          args: [command, HUD_TAKE_BACK],
+          args: [command, HUD_TAKE_BACK, HUD_HAND_BACK],
         }),
       ).pipe(
         Effect.ignore,
@@ -317,8 +331,9 @@ export const layer = Layer.effect(
       yield* hud(tab.browserTabId, {
         kind: "show",
         state: {
-          owner: tab.threadId === null ? "unclaimed" : "agent",
+          owner: tab.threadId === null ? "unclaimed" : withUser(tab) ? "you" : "agent",
           environmentLabel: environment.label,
+          ...(tab.handoff === undefined ? {} : { reason: tab.handoff.reason }),
           ...(activity === undefined ? {} : { activity }),
         },
         nonce: tab.hudNonce,
@@ -354,26 +369,28 @@ export const layer = Layer.effect(
       );
     });
 
-    const forget: (tabId: string) => Effect.Effect<void> = Effect.fn("Automation.forget")(
-      function* (tabId) {
-        const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
-        if (tab === undefined) return;
-        activities.delete(tabId);
-        leaving.delete(tabId);
-        yield* state.update((current) => withoutTab(current, tabId));
-        yield* engine.release(tab.browserTabId);
-        yield* unwatch(tab.browserTabId);
-        // Left in place, they would block a tab of the user's own that got this one's id.
-        yield* Effect.ignore(setProtected(tab.browserTabId, false));
-      },
-    );
+    const forget: (tabId: string, why?: string) => Effect.Effect<void> = Effect.fn(
+      "Automation.forget",
+    )(function* (tabId, why = CLOSED) {
+      const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
+      if (tab === undefined) return;
+      activities.delete(tabId);
+      handBacks.delete(tabId);
+      const left = leaving.get(tabId);
+      leaving.delete(tabId);
+      yield* state.update((current) => withoutTab(current, tabId));
+      // What still runs there, or waits for the user, hears why the tab is gone.
+      if (left !== undefined) yield* Deferred.fail(left, executionFailure(why));
+      yield* engine.release(tab.browserTabId);
+      yield* unwatch(tab.browserTabId);
+      // Left in place, they would block a tab of the user's own that got this one's id.
+      yield* Effect.ignore(setProtected(tab.browserTabId, false));
+    });
 
     const browserTab = (tab: AgentTab) =>
       call("tabs.get", () => api.tabs.get(tab.browserTabId)).pipe(
         Effect.catch(() =>
-          forget(tab.tabId).pipe(
-            Effect.andThen(Effect.fail(tabNotFound("The agent's tab was closed."))),
-          ),
+          forget(tab.tabId).pipe(Effect.andThen(Effect.fail(tabNotFound(CLOSED)))),
         ),
       );
 
@@ -741,6 +758,7 @@ export const layer = Layer.effect(
         return yield* tabNotFound("This thread has no tab in this browser. Open one first.");
       }
       yield* unlessStopped(tab.tabId);
+      yield* unlessWithUser(tab.tabId);
       // The page may have gone somewhere new on its own since the thread was last admitted.
       const live = yield* browserTab(tab);
       // A browser that will not say where the tab is gets no benefit of the doubt.
@@ -766,6 +784,7 @@ export const layer = Layer.effect(
       waitForLoad: boolean,
     ) {
       yield* unlessStopped(tab.tabId);
+      yield* unlessWithUser(tab.tabId);
       const { url } = yield* judge(yield* state.get, environment, rawUrl);
       yield* admit(environment, request, tab.tabId, url);
       yield* load(tab.browserTabId, url, waitForLoad);
@@ -848,9 +867,7 @@ export const layer = Layer.effect(
 
     // Untraced: the last step of letting a tab go, under its caller's span.
     const release = Effect.fnUntraced(function* (tab: AgentTab) {
-      const left = leavingOf(tab.tabId);
-      yield* forget(tab.tabId);
-      yield* Deferred.fail(left, executionFailure(TAKEN_BACK));
+      yield* forget(tab.tabId, TAKEN_BACK);
       yield* hud(tab.browserTabId, { kind: "remove" });
     });
 
@@ -868,6 +885,77 @@ export const layer = Layer.effect(
       if (tab === undefined) return;
       takenBack.add(tabId);
       yield* release(tab);
+    });
+
+    const handBack = Effect.fn("Automation.handBack")(function* (tabId: string) {
+      const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
+      if (tab === undefined || !withUser(tab)) return;
+      // Kept until the agent hears of it: its request may have ended while the user was busy.
+      yield* patchTab(tab.browserTabId, (known) =>
+        known.handoff === undefined
+          ? known
+          : { ...known, handoff: { ...known.handoff, returned: true } },
+      );
+      const waiting = handBacks.get(tabId);
+      handBacks.delete(tabId);
+      if (waiting !== undefined) yield* Deferred.succeed(waiting, undefined);
+      yield* drawHud(tabId);
+    });
+
+    const endHandoff = (tab: AgentTab) =>
+      patchTab(tab.browserTabId, ({ handoff: _handoff, ...known }) => known);
+
+    /** Fails while the user has the tab. An agent that acts again has heard they gave it back. */
+    const unlessWithUser = Effect.fnUntraced(function* (tabId: string) {
+      const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
+      if (tab?.handoff === undefined) return;
+      if (!tab.handoff.returned) {
+        return yield* executionFailure(
+          `The user has this tab, to: ${tab.handoff.reason} Repeat the handoff to wait for them.`,
+        );
+      }
+      yield* endHandoff(tab);
+    });
+
+    /** Gives the tab to the user and waits, for no longer than the request has, to get it back. */
+    const handoff = Effect.fnUntraced(function* (tab: AgentTab, reason: string, timeoutMs: number) {
+      const known = (yield* state.get).tabs.find((candidate) => candidate.tabId === tab.tabId);
+      let resumed = known?.handoff?.returned === true;
+      if (!resumed) {
+        const waiting = handBacks.get(tab.tabId) ?? Deferred.makeUnsafe<void>();
+        handBacks.set(tab.tabId, waiting);
+        yield* patchTab(tab.browserTabId, (current) => ({
+          ...current,
+          handoff: { reason, returned: false },
+        }));
+        yield* drawHud(tab.tabId);
+        // Shown once: a user who went elsewhere meanwhile is not pulled back by each repeat.
+        if (known?.handoff === undefined) yield* focusTab(tab.tabId);
+        resumed = yield* Deferred.await(waiting).pipe(
+          Effect.as(true),
+          Effect.timeoutOrElse({
+            duration: Math.max(1_000, timeoutMs - HANDOFF_ANSWER_MARGIN_MS),
+            orElse: () => Effect.succeed(false),
+          }),
+        );
+      }
+      if (resumed) {
+        yield* endHandoff(tab);
+        yield* drawHud(tab.tabId);
+      }
+      const live = yield* browserTab(tab);
+      return {
+        resumed,
+        tabId: tab.tabId,
+        url: live.url ?? null,
+        title: live.title ?? null,
+        ...(resumed
+          ? {}
+          : {
+              message:
+                "The user has not handed the tab back yet. Repeat the handoff to keep waiting.",
+            }),
+      };
     });
 
     const handOver = Effect.fn("Automation.handOver")(function* (environmentId: EnvironmentId) {
@@ -913,14 +1001,15 @@ export const layer = Layer.effect(
     // names the tab a message came from, so no page can take a tab back or name another's.
     yield* listen(pageMessages).pipe(
       Stream.runForEach(([message, sender]) => {
-        const asked = decodeTakeBack(message);
+        const asked = decodeHudMessage(message);
         if (sender.id !== api.runtime.id || Option.isNone(asked)) return Effect.void;
         return Effect.flatMap(state.get, (current) => {
           const tab = current.tabs.find(
             (candidate) =>
               candidate.browserTabId === sender.tab?.id && candidate.hudNonce === asked.value.nonce,
           );
-          return tab === undefined ? Effect.void : takeBack(tab.tabId);
+          if (tab === undefined) return Effect.void;
+          return asked.value.type === HUD_TAKE_BACK ? takeBack(tab.tabId) : handBack(tab.tabId);
         });
       }),
       Effect.forkScoped,
@@ -1159,6 +1248,15 @@ export const layer = Layer.effect(
           if (tab !== undefined) yield* closeTab(tab.tabId);
           return { result: {} };
         }
+        case "handoff": {
+          const input = yield* inputs.handoff(request.input);
+          const tab = yield* findTab(environment, request);
+          if (tab === undefined) return yield* tabNotFound("This thread has no tab to hand over.");
+          yield* unlessStopped(tab.tabId);
+          return {
+            result: yield* working(tab, request, handoff(tab, input.reason, request.timeoutMs)),
+          };
+        }
         default:
       }
 
@@ -1220,6 +1318,7 @@ export const layer = Layer.effect(
       focusTab,
       closeTab,
       takeBack,
+      handBack,
       handOver,
       closeEnvironment: Effect.fn("Automation.closeEnvironment")(function* (environmentId) {
         const { tabs } = yield* state.get;

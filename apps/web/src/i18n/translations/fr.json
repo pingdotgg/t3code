@@ -23664,6 +23664,7 @@
     },
     "."
   ],
+  "990bf87c57dceaf0": ["En attente de vous dans ", ["browser"], " : ", ["reason"]],
   "682120668092bfe6": "Extension de navigateur",
   "63c413a1d389645f": "L'API du presse-papiers est indisponible lors de la copie du lien d'appairage.",
   "1aa131cb2d227297": "Impossible de copier le lien d'appairage dans le presse-papiers.",

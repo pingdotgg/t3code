@@ -36,6 +36,10 @@ export const ExternalBrowserTabSummary = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   active: Schema.Boolean,
   visible: Schema.Boolean,
+  /** `you` while the agent waits for the user to act in the tab. Absent reads as the agent. */
+  controller: Schema.optional(Schema.Literals(["agent", "you"])),
+  /** What the agent asked the user to do, while they have the tab. */
+  handoffReason: Schema.optional(Schema.String),
 });
 export type ExternalBrowserTabSummary = typeof ExternalBrowserTabSummary.Type;
 

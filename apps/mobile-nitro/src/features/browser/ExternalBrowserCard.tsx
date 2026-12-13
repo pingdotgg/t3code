@@ -57,6 +57,7 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
 
   if (!state.offline && state.pendingApprovals.length === 0) {
     if (state.host === null) return null;
+    const waiting = state.tabs.find((tab) => tab.controller === "you");
     return (
       <View
         layout={{
@@ -70,8 +71,17 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
         }}
         style={{ background: theme.card, borderColor: theme.borderSubtle, cornerRadius: 16 }}
       >
-        <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}>
-          {m(msg`Using ${{ browser: state.host.label }}`)}
+        <Text
+          fontSize={14}
+          color={waiting ? theme.foreground : theme.muted}
+          numberOfLines={waiting ? 3 : 1}
+          layout={{ flex: 1, minWidth: 0 }}
+        >
+          {waiting
+            ? m(
+                msg`Waiting for you in ${{ browser: state.host.label }}: ${{ reason: waiting.handoffReason ?? "" }}`,
+              )
+            : m(msg`Using ${{ browser: state.host.label }}`)}
         </Text>
         <Button
           label={m(msg("Use built-in preview"))}

@@ -23619,6 +23619,7 @@
     },
     " öffnen."
   ],
+  "990bf87c57dceaf0": ["Wartet auf dich in ", ["browser"], ": ", ["reason"]],
   "682120668092bfe6": "Browser-Erweiterung",
   "63c413a1d389645f": "Die Zwischenablage-API ist beim Kopieren des Kopplungslinks nicht verfügbar.",
   "1aa131cb2d227297": "Der Kopplungslink konnte nicht in die Zwischenablage kopiert werden.",

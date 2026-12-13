@@ -34,6 +34,10 @@ Every agent tab shows a small **T3 Code agent** badge in the bottom corner of th
 
 **Take back** on the badge, or next to the tab in the extension's popup, ends the agent's control of that tab. The tab stays open as your own, and the agent is told you took it and has to open a new one if it still needs a page. To give it to an agent again, hand it over.
 
+## When the agent needs you
+
+An agent that reaches a sign-in, a CAPTCHA, a two-factor prompt or a payment can hand the tab to you. The badge changes to **The agent needs you** with what it asks for, the thread shows **Waiting for you**, and the agent does nothing in that tab, and reads nothing of it, until you choose **Hand back** on the badge. **Take back** is still there if you would rather keep the tab.
+
 ## Hand one of your tabs to an agent
 
 To let an agent work in a page you already have open, with what you have typed and where you are signed in, open the extension's popup on that tab and choose **Hand this tab to an agent** under the environment. The badge appears and reads **Waiting for an agent**. Then ask an agent in that environment to use the tab: the first thread that does keeps it, and no other thread can reach it.

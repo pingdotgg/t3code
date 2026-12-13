@@ -53,10 +53,20 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
 
   if (!state.offline && state.pendingApprovals.length === 0) {
     if (state.host === null) return null;
+    const waiting = state.tabs.find((tab) => tab.controller === "you");
     return (
       <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-2xl border border-border-subtle bg-card py-1 pl-3.5">
-        <Text className="min-w-0 flex-1 text-sm text-foreground-muted" numberOfLines={1}>
-          {gt`Using ${{ browser: state.host.label }}`}
+        <Text
+          className={
+            waiting
+              ? "min-w-0 flex-1 text-sm text-foreground"
+              : "min-w-0 flex-1 text-sm text-foreground-muted"
+          }
+          numberOfLines={waiting ? 3 : 1}
+        >
+          {waiting
+            ? gt`Waiting for you in ${{ browser: state.host.label }}: ${{ reason: waiting.handoffReason ?? "" }}`
+            : gt`Using ${{ browser: state.host.label }}`}
         </Text>
         <Button
           label={gt`Use built-in preview`}

@@ -279,6 +279,7 @@
   "fd54c0a96a65b06e": "Dieser Browser-Tab konnte nicht geschlossen werden",
   "bb53479ab88146fa": "Der Viewport konnte nicht geändert werden",
   "3b7695a8c8d2065b": "Optionen für Browser-Tab",
+  "990bf87c57dceaf0": ["Wartet auf dich in ", ["browser"], ": ", ["reason"]],
   "3551bb2834c95a71": "die Umgebung",
   "b55a46e7bc8068f6": [["environment"], " teilt seinen localhost nicht"],
   "82bcca755b3375da": "Der Vorschau-Tunnel ist dort ausgeschaltet, daher öffnen sich seine lokalen Server nur im gestreamten Browser.",

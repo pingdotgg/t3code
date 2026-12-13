@@ -350,7 +350,7 @@ const request = (
   socket: FakeWebSocket,
   fields: {
     readonly threadId: string;
-    readonly operation: "open" | "navigate" | "close";
+    readonly operation: "open" | "navigate" | "close" | "handoff";
     readonly input: unknown;
     readonly tabId?: string;
     readonly autoAllowOrigins?: boolean;
@@ -492,6 +492,60 @@ it.effect("only the tab's own badge takes it back, and the agent is told why it 
       ["https://example.com/pricing"],
     );
     assert.strictEqual(worker.browser.hud.at(-1)?.command.kind, "remove");
+  }),
+);
+
+it.effect("a handoff keeps the agent out of the tab until the tab's own badge hands it back", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    const tabId = yield* openTab(socket, "thread-a", "https://example.com/login");
+    const [tab] = worker.browser.tabs();
+    const handoff = () =>
+      request(socket, {
+        threadId: "thread-a",
+        tabId,
+        operation: "handoff",
+        input: { reason: "Sign in to Example." },
+      });
+    const navigate = () =>
+      responseTo(
+        socket,
+        request(socket, {
+          threadId: "thread-a",
+          tabId,
+          operation: "navigate",
+          input: { url: "https://example.com/account" },
+        }),
+      );
+    const handBack = (nonce: string) =>
+      worker.browser.api.runtime.onMessage.fire(
+        { type: "t3-agent-hud:hand-back", nonce },
+        { id: EXTENSION_ID, ...(tab === undefined ? {} : { tab }) },
+      );
+
+    const first = handoff();
+    const waiting = yield* nextMessage(socket, "state", (message) =>
+      message.tabs.some((known) => known.controller === "you"),
+    );
+    assert.strictEqual(waiting.tabs[0]?.handoffReason, "Sign in to Example.");
+    const shown = worker.browser.hud.findLast((drawn) => drawn.command.kind === "show");
+    assert.strictEqual(shown?.command.kind === "show" && shown.command.state.owner, "you");
+    assert.include((yield* navigate()).error?.message, "The user has this tab");
+
+    // The request answers before it would time out, and the tab stays the user's.
+    yield* TestClock.adjust("12 seconds");
+    assert.deepInclude((yield* responseTo(socket, first)).result, { resumed: false });
+    handBack("guess");
+    assert.isFalse((yield* navigate()).ok);
+
+    const second = handoff();
+    handBack(shown?.command.kind === "show" ? shown.command.nonce : "");
+    assert.deepInclude((yield* responseTo(socket, second)).result, {
+      resumed: true,
+      url: "https://example.com/login",
+    });
+    assert.isTrue((yield* navigate()).ok);
   }),
 );
 
