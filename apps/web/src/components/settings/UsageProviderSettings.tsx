@@ -66,7 +66,9 @@ export function UsageProviderSettings({
             return (
               <SettingsRow
                 key={id}
-                title={<span dir={textDirection(label)}>{label}</span>}
+                title={
+                  <span dir={label === source.url ? undefined : textDirection(label)}>{label}</span>
+                }
                 description={
                   <span className="break-all">
                     {source.enabled ? kindLabel : gt`${{ name: kindLabel }} · Disabled`}
