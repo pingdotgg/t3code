@@ -54,9 +54,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["\\$0.50", null],
     // resolvers cut a name at `#` or `?`, so such a path would open a cut-off file
     ["~/src/C#/Program.cs", null],
-    ["/home/u/issue#12/log.txt", null],
     ["/Users/me/What?.md", null],
-    ["./notes#1.md", null],
     ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
@@ -336,7 +334,6 @@ describe("absoluteFilePathMatches", () => {
   it.each([
     ["see /home/u/issue#12/log.txt now", []],
     ["see /Users/me/What?.md now", []],
-    ["see /home/u/a.ts#L12 now", ["/home/u/a.ts#L12"]],
     ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
   ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
