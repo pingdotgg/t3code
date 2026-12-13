@@ -198,7 +198,25 @@ class ProviderRowPointerSensor extends PointerSensor {
     {
       eventName: "onPointerDown",
       handler: ({ nativeEvent: event }, { onActivation }) => {
-        if (!event.isPrimary || event.button !== 0) {
+        if (event.pointerType === "touch" || !event.isPrimary || event.button !== 0) {
+          return false;
+        }
+        if (shouldIgnoreProviderRowDragStart(event.target)) {
+          return false;
+        }
+        onActivation?.({ event });
+        return true;
+      },
+    },
+  ];
+}
+
+class ProviderRowTouchSensor extends TouchSensor {
+  static override activators: typeof TouchSensor.activators = [
+    {
+      eventName: "onTouchStart",
+      handler: ({ nativeEvent: event }, { onActivation }) => {
+        if (event.touches.length > 1) {
           return false;
         }
         if (shouldIgnoreProviderRowDragStart(event.target)) {
@@ -989,7 +1007,7 @@ export function EnvironmentProviderSettings({
     !isManagedSettingPath(managedPolicy, "providerInstanceOrder");
   const sensors = useSensors(
     useSensor(ProviderRowPointerSensor, PROVIDER_ROW_DRAG_SENSOR_OPTIONS),
-    useSensor(TouchSensor, PROVIDER_ROW_DRAG_SENSOR_OPTIONS),
+    useSensor(ProviderRowTouchSensor, PROVIDER_ROW_DRAG_SENSOR_OPTIONS),
     useSensor(KeyboardSensor, PROVIDER_ROW_KEYBOARD_SENSOR_OPTIONS),
   );
 

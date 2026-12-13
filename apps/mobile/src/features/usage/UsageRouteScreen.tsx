@@ -65,7 +65,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { environmentPresentations } from "../../state/presentation";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
-import { SettingsSection } from "../settings/components/SettingsSection";
+import { ListSection } from "../../components/ui/ListSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
@@ -837,7 +837,7 @@ function TotalsSection(props: {
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
 
   return (
-    <SettingsSection title={gt`Totals`}>
+    <ListSection title={gt`Totals`}>
       <View className="flex-row flex-wrap gap-y-5 px-2 py-4">
         <MetricCell
           columns={props.columns}
@@ -908,7 +908,7 @@ function TotalsSection(props: {
           />
         )}
       </View>
-    </SettingsSection>
+    </ListSection>
   );
 }
 
@@ -959,7 +959,7 @@ function BreakdownSection(props: {
   if (tokens ? props.merged.totalTokens <= 0 : props.merged.costUsd <= 0) return null;
 
   return (
-    <SettingsSection
+    <ListSection
       title={
         tokens
           ? gt({ context: "usage view tab" })`Tokens`
@@ -987,7 +987,7 @@ function BreakdownSection(props: {
           </View>
         ) : null}
       </View>
-    </SettingsSection>
+    </ListSection>
   );
 }
 
@@ -1080,7 +1080,7 @@ function ModelsSection(props: {
   const visible = canCollapse && !expanded ? ordered.slice(0, MODEL_COLLAPSE_THRESHOLD) : ordered;
 
   return (
-    <SettingsSection title={gt`By model`}>
+    <ListSection title={gt`By model`}>
       <View className="flex-row flex-wrap">
         {visible.map((model, index) => {
           const unpriced = isModelCostUnknown(model);
@@ -1183,7 +1183,7 @@ function ModelsSection(props: {
           </Text>
         </Pressable>
       ) : null}
-    </SettingsSection>
+    </ListSection>
   );
 }
 

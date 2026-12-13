@@ -791,3 +791,135 @@ it("orders providers by providerInstanceOrder, aligns default driver order, and 
     act(() => root.unmount());
   }
 });
+
+it("keeps optimistic provider order across RPC success before server push, rapid drag-back, and rollback on failure", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const pendingResolvers: Array<(value: unknown) => void> = [];
+  mutate.mockReset().mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        pendingResolvers.push(resolve);
+      }),
+  );
+  const firstId = ProviderInstanceId.make("first");
+  const secondId = ProviderInstanceId.make("second");
+  const claudeByokId = ProviderInstanceId.make("claude_byok");
+  const byokInstance = {
+    driver: ProviderDriverKind.make("codex"),
+    config: { connectionMode: "byok", customModels: ["one"] },
+    environment: [
+      { name: "T3_CODEX_BASE_URL", value: "https://example.com", sensitive: false },
+      { name: "T3_CODEX_API_KEY", value: "key", sensitive: true },
+    ],
+  };
+  const claudeByokInstance = {
+    driver: ProviderDriverKind.make("claudeAgent"),
+    config: { customModelsOnly: true, homePath: "~/.claude-t3/claude_byok" },
+    environment: [
+      { name: "ANTHROPIC_BASE_URL", value: "https://example.com", sensitive: false },
+      { name: "ANTHROPIC_API_KEY", value: "key", sensitive: true },
+    ],
+  };
+  const makeEnvironment = (order: readonly ProviderInstanceId[]) => ({
+    environmentId: EnvironmentId.make("local"),
+    label: "Local",
+    serverConfig: {
+      managedPolicy: undefined,
+      environment: { capabilities: { codexByok: true, providerInstanceOrder: true } },
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstanceOrder: [...order],
+        providerInstances: {
+          [claudeByokId]: { ...claudeByokInstance, displayName: "Claude API" },
+          [firstId]: { ...byokInstance, displayName: "First API" },
+          [secondId]: { ...byokInstance, displayName: "Second API" },
+        },
+      },
+    },
+  });
+
+  harness.targets = [makeEnvironment([firstId, secondId, claudeByokId])];
+  harness.providers = new Map([
+    [
+      EnvironmentId.make("local"),
+      [
+        {
+          instanceId: claudeByokId,
+          driver: "claudeAgent",
+          displayName: "Claude API",
+          enabled: true,
+        },
+        { instanceId: firstId, driver: "codex", displayName: "First API", enabled: true },
+        { instanceId: secondId, driver: "codex", displayName: "Second API", enabled: true },
+      ],
+    ],
+  ]);
+  harness.menu = [];
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const visibleLabels = () =>
+    [...container.querySelectorAll("button")]
+      .map((b) => b.textContent)
+      .filter((text) => text === "First API" || text === "Second API" || text === "Claude API");
+
+  try {
+    act(() => root.render(<SettingsProviderAccountsRouteScreen />));
+    expect(visibleLabels()).toEqual(["First API", "Second API", "Claude API"]);
+
+    // 1. RPC resolves Success BEFORE serverConfig.settings.providerInstanceOrder updates: no snap-back.
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Move Second API up"]')!
+        .click();
+    });
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+    await act(async () => {
+      pendingResolvers[0]!({ _tag: "Success", value: DEFAULT_SERVER_SETTINGS });
+    });
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+
+    // Server push arrives later and keeps the same order.
+    harness.targets = [makeEnvironment([secondId, firstId, claudeByokId])];
+    act(() => harness.notify());
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+
+    // 2. Rapid drag A->B then B->A while req 1 is in flight: intermediate push(B) does not flash B.
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Move First API up"]')!.click();
+    });
+    expect(visibleLabels()).toEqual(["First API", "Second API", "Claude API"]);
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Move Second API up"]')!
+        .click();
+    });
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+
+    harness.targets = [makeEnvironment([firstId, secondId, claudeByokId])];
+    act(() => harness.notify());
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+
+    await act(async () => {
+      pendingResolvers[1]!({ _tag: "Success", value: DEFAULT_SERVER_SETTINGS });
+      pendingResolvers[2]!({ _tag: "Success", value: DEFAULT_SERVER_SETTINGS });
+    });
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+
+    harness.targets = [makeEnvironment([secondId, firstId, claudeByokId])];
+    act(() => harness.notify());
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+
+    // 3. Failure rolls back optimistic order to server order and shows error alert.
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Move First API up"]')!.click();
+    });
+    expect(visibleLabels()).toEqual(["First API", "Second API", "Claude API"]);
+    await act(async () => {
+      pendingResolvers[3]!(AsyncResult.failure(Cause.fail(new Error("save failed"))));
+    });
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("save failed");
+  } finally {
+    act(() => root.unmount());
+  }
+});

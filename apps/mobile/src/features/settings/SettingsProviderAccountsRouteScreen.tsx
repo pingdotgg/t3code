@@ -267,13 +267,17 @@ function EnvironmentProviders({
     readonly requestId: number;
     readonly bases: ReadonlyArray<readonly ProviderInstanceId[]>;
     readonly order: readonly ProviderInstanceId[];
+    readonly settled: boolean;
   } | null>(null);
-  const activeOptimisticOrder =
-    optimisticOrder !== null &&
-    !stringArraysEqual(normalizedServerOrder, optimisticOrder.order) &&
-    optimisticOrder.bases.some((base) => stringArraysEqual(normalizedServerOrder, base))
+  const activeOptimisticOrder = (() => {
+    if (optimisticOrder === null) return null;
+    if (stringArraysEqual(normalizedServerOrder, optimisticOrder.order)) {
+      return optimisticOrder.settled ? null : optimisticOrder.order;
+    }
+    return optimisticOrder.bases.some((base) => stringArraysEqual(normalizedServerOrder, base))
       ? optimisticOrder.order
       : null;
+  })();
   if (optimisticOrder !== null && activeOptimisticOrder === null) {
     setOptimisticOrder(null);
   }
@@ -443,22 +447,25 @@ function EnvironmentProviders({
     if (stringArraysEqual(nextOrder, currentOrder)) return;
     setRemovalError(null);
     const requestId = ++reorderRequestIdRef.current;
-    if (stringArraysEqual(nextOrder, normalizedServerOrder)) {
-      setOptimisticOrder(null);
-    } else {
-      setOptimisticOrder((current) => ({
-        requestId,
-        bases: current ? [...current.bases, current.order] : [normalizedServerOrder],
-        order: nextOrder,
-      }));
-    }
+    setOptimisticOrder((current) => ({
+      requestId,
+      bases: current ? [...current.bases, current.order] : [normalizedServerOrder],
+      order: nextOrder,
+      settled: false,
+    }));
     void updateSettings({
       environmentId: environment.environmentId,
       input: { patch: { providerInstanceOrder: nextOrder } },
     }).then((result) => {
       if (reorderRequestIdRef.current !== requestId) return;
+      if (result._tag === "Success") {
+        setOptimisticOrder((current) =>
+          current?.requestId === requestId ? { ...current, settled: true } : current,
+        );
+        return;
+      }
       setOptimisticOrder((current) => (current?.requestId === requestId ? null : current));
-      if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setRemovalError(
           failure instanceof Error

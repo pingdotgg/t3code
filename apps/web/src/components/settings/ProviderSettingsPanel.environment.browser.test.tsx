@@ -1492,4 +1492,122 @@ describe("EnvironmentProviderSettings provider ordering", () => {
     });
     expect(state.updateSettings).not.toHaveBeenCalled();
   });
+
+  it("prevents touch pointerdown from hijacking drag and ignores touch drag on interactive controls", async () => {
+    await setup();
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: {
+          capabilities: { providerInstanceDeletion: true, providerInstanceOrder: true },
+        },
+      }),
+    );
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
+      },
+    };
+
+    await using screen = await render(panel());
+    using _timers = fakeTimers();
+
+    const workSwitch = screen.getByRole("switch", { name: "Enable Work" }).element();
+    const codexRow = screen.getByRole("button", { name: "Select Codex" }).element();
+    const claudeRow = screen.getByRole("button", { name: "Select Claude" }).element();
+
+    const coordsAt = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+      };
+    };
+
+    const touchEvent = (
+      type: "touchstart" | "touchmove" | "touchend",
+      target: Element,
+      coordElement: Element = target,
+    ) => {
+      const { clientX, clientY } = coordsAt(coordElement);
+      const touch = new Touch({
+        identifier: 1,
+        target,
+        clientX,
+        clientY,
+      });
+      const activeTouches = type === "touchend" ? [] : [touch];
+      return new TouchEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        touches: activeTouches,
+        targetTouches: activeTouches,
+        changedTouches: [touch],
+      });
+    };
+
+    // Touch starting on an interactive control must not activate dragging.
+    await act(() => {
+      workSwitch.dispatchEvent(touchEvent("touchstart", workSwitch));
+    });
+    await act(() => vi.advanceTimersByTime(300));
+    await act(() => {
+      workSwitch.dispatchEvent(touchEvent("touchmove", workSwitch, codexRow));
+      workSwitch.dispatchEvent(touchEvent("touchend", workSwitch, codexRow));
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // A touch pointerdown alone must not activate ProviderRowPointerSensor.
+    const pointerAt = (element: Element) => ({
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      button: 0,
+      buttons: 1,
+      pointerId: 1,
+      pointerType: "touch",
+      ...coordsAt(element),
+    });
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+    });
+    await act(() => vi.advanceTimersByTime(300));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", pointerAt(codexRow)));
+      document.dispatchEvent(new PointerEvent("pointerup", { ...pointerAt(codexRow), buttons: 0 }));
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // Realistic touch sequence: pointerdown(touch) + touchstart + pointercancel during drag still completes via ProviderRowTouchSensor.
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+      claudeRow.dispatchEvent(touchEvent("touchstart", claudeRow));
+    });
+    await act(() => vi.advanceTimersByTime(250));
+    await act(() => vi.advanceTimersByTime(20));
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointercancel", { ...pointerAt(claudeRow), buttons: 0 }),
+      );
+      claudeRow.dispatchEvent(touchEvent("touchmove", claudeRow, codexRow));
+    });
+    await act(() => vi.advanceTimersByTime(20));
+    await act(() => {
+      claudeRow.dispatchEvent(touchEvent("touchend", claudeRow, codexRow));
+    });
+    await act(() => vi.advanceTimersByTime(20));
+
+    expect(state.updateSettings).toHaveBeenCalledWith(
+      { providerInstanceOrder: [claudeId, codexId, customId] },
+      expect.objectContaining({ onFailed: expect.any(Function) }),
+    );
+    const reorderedLabels = [
+      ...screen.container.querySelectorAll('button[aria-label^="Select "]'),
+    ].map((element) => element.getAttribute("aria-label"));
+    expect(reorderedLabels).toEqual(["Select Claude", "Select Codex", "Select Work"]);
+  });
 });
