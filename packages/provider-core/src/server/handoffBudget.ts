@@ -308,8 +308,8 @@ export function selectHistory(input: {
     remaining -= cost;
   };
   // Tool items also carry role "assistant", so priority goes by kind. Changed files and conversation
-  // fill before other activity (errors included), except the latest activity item, which holds the
-  // newest outcome. Automatic prompts such as a usage-limit continuation must not displace the
+  // fill before other activity, except the latest non-error activity item, which holds the newest
+  // outcome; errors come last. Automatic prompts such as a usage-limit continuation must not displace the
   // latest instruction a person wrote; history stored before `createdBy` counts as theirs.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
@@ -321,7 +321,7 @@ export function selectHistory(input: {
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
-  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(messages.findLastIndex((message) => !isTurn(message) && message.kind !== "error"));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (messages[index]!.kind === "file_change") tryAdd(index);
   }

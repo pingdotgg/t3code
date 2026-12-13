@@ -375,6 +375,29 @@ describe("handoff budget", () => {
       assert.include(ids, TurnItemId.make("f1"));
       assert.isAtMost(selected.messages.filter((m) => m.kind === "error").length, 1);
     });
+
+    it("keeps the changed file path over a usage-limit error when only one fits", () => {
+      const candidates = [
+        userItem("u1", 1, "Fix the build."),
+        fileChange("f1", 1, "src/build.ts"),
+        assistantItem("a1", 1, "a".repeat(2_200)),
+        usageLimitError("e1", 1),
+        usageLimitError("e2", 1),
+      ];
+      const selected = selectHistory({
+        messages: candidates,
+        coverage: handoffCoverage({
+          threadId,
+          coveredRunOrdinals: { from: 1, to: 1 },
+          items: candidates.map((message) => ({ id: message.itemId })),
+        }),
+        budget: 4_096,
+      });
+      assert.deepStrictEqual(
+        selected.messages.map((m) => m.itemId),
+        ["u1", "f1", "a1"].map((id) => TurnItemId.make(id)),
+      );
+    });
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
