@@ -2127,15 +2127,15 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         // Exit 1 means no key matched; anything else falls back to the individual reads.
         if (result === null || result.exitCode > 1 || result.stdoutTruncated) return;
-        const entries = result.stdout.split("\0").map((entry) => entry.split("\n", 2));
+        const entries = result.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
         const branchKey = `branch.${branch}.remote`;
         const remote = trimAsciiWhitespace(
           entries.findLast(([key]) => key === branchKey)?.[1] ?? "",
         );
         reads.configValues.set(branchKey, { readAtMs, value: remote || null });
         for (const name of new Set([remote || "origin", "origin"])) {
-          const url = entries.find(([key]) => key === `remote.${name}.url`)?.[1]?.trim() || null;
-          reads.remoteUrls.set(name, { readAtMs, value: url });
+          const url = entries.find(([key]) => key === `remote.${name}.url`)?.[1]?.split("\n", 1)[0];
+          reads.remoteUrls.set(name, { readAtMs, value: url?.trim() || null });
         }
       });
       return Effect.andThen(preload, resolveHostingProvider(cwd, branch)).pipe(
