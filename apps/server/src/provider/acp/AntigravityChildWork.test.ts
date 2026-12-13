@@ -1398,6 +1398,18 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             .join(""),
         );
         expect(yield* childAtWork(profile)).toEqual(AT_WORK);
+        // Once the Worker reports to the coordinator, the coordinator's earlier status is final.
+        yield* write(
+          [CHILD, ".system_generated", "messages", "worker-report.json"],
+          JSON.stringify({
+            id: "worker-report",
+            sender: grandchild,
+            recipient: CHILD,
+            timestamp: "2026-12-06T23:16:30Z",
+            content: "Done.",
+          }),
+        );
+        expect(yield* childAtWork(profile)).toEqual([[], []]);
       }),
   );
 
