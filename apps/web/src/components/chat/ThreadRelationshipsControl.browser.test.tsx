@@ -285,9 +285,6 @@ it("lays a right-to-left parent thread title out right to left", async () => {
   setup();
   const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة";
   state.threadTitles = { source: parentTitle };
-  // A side chat (`/side`) is a fork of its parent thread.
-  const projection = state.projection as { thread: { lineage: object } };
-  projection.thread.lineage = { ...projection.thread.lineage, sideChat: true };
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -296,7 +293,7 @@ it("lays a right-to-left parent thread title out right to left", async () => {
       showSideChats
     />,
   );
-  const title = screen.getByText(parentTitle, { exact: true }).first();
+  const title = screen.getByText(parentTitle, { exact: true });
   await expect.element(title).toBeVisible();
   expect(title.element().getAttribute("dir")).toBe("rtl");
 });
