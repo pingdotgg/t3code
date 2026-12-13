@@ -70,6 +70,7 @@ import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
+import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -3444,20 +3445,22 @@ it.effect.each([false, true])(
         const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         if (group) {
           yield* Deferred.await(preparationStarted);
+          yield* Deferred.await(branchNameStarted);
           assert.equal(
             (yield* tracker.get(launched.threadId))?.stages.find((stage) => stage.id === "naming")
               ?.status,
-            "pending",
+            "running",
           );
-          assert.equal(harness.generateBranchName.mock.calls.length, 0);
+          assert.equal(harness.generateBranchName.mock.calls.length, 1);
           yield* Deferred.succeed(allowPreparation, undefined);
+        } else {
+          yield* Deferred.await(branchNameStarted);
+          assert.equal(
+            (yield* tracker.get(launched.threadId))?.stages.find((stage) => stage.id === "naming")
+              ?.status,
+            "running",
+          );
         }
-        yield* Deferred.await(branchNameStarted);
-        assert.equal(
-          (yield* tracker.get(launched.threadId))?.stages.find((stage) => stage.id === "naming")
-            ?.status,
-          "running",
-        );
         if (!group) {
           yield* tracker.stream(launched.threadId).pipe(
             Stream.filter(
@@ -3519,6 +3522,195 @@ it.effect.each([false, true])(
         assert.equal(harness.renameBranch.mock.calls.length, group ? 2 : 1);
       }).pipe(Effect.provide(harness.layer));
     }),
+);
+
+it.effect("interrupts overlapping branch naming when workspace provisioning fails", () =>
+  Effect.gen(function* () {
+    const namingStarted = yield* Deferred.make<void>();
+    const namingInterrupted = yield* Deferred.make<void>();
+    const workspace = workspaceFixture({ projectId });
+    const harness = makeHarness({
+      serverSettings: { branchNamePrefix: "t3" },
+      workspace,
+      prepareWorkspace: () =>
+        Deferred.await(namingStarted).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new GitCommandError({
+                operation: "fetch",
+                command: "git fetch origin",
+                cwd: "/repo",
+                detail: "network unreachable",
+              }),
+            ),
+          ),
+        ),
+      generateBranchName: () =>
+        Deferred.succeed(namingStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(namingInterrupted, undefined)),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectStore.make;
+      yield* store.apply({
+        sequence: 1,
+        eventId: EventId.make("project:group-fail"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: project.createdAt,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: project.title,
+          workspaceRoot: project.workspaceRoot,
+          defaultModelSelection: modelSelection,
+          scripts: [],
+          createdAt: project.createdAt,
+          updatedAt: project.updatedAt,
+          workspaceConfig: {
+            version: 1,
+            primaryRootId: workspace.primaryRootId,
+            roots: workspace.bindings.map((binding) => ({
+              id: binding.rootId,
+              alias: binding.alias,
+              description: binding.description,
+              sourcePath: binding.sourcePathAtBind,
+              accessIntent: binding.accessIntent,
+              defaultSelected: true,
+            })),
+          },
+        },
+      });
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:group-fail",
+          thread: "thread:group-fail",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(namingInterrupted);
+      const settled = yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase === "failed"),
+        Stream.runHead,
+      );
+      assert.equal(Option.isSome(settled), true);
+      assert.equal(
+        Option.getOrNull(settled)?.stages.find((stage) => stage.id === "naming")?.status,
+        "skipped",
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("finishes active workspace-group branch rename when prepared-run release fails", () =>
+  Effect.gen(function* () {
+    const firstRenameStarted = yield* Deferred.make<void>();
+    const releaseFailed = yield* Deferred.make<void>();
+    const workspace = workspaceFixture({ projectId });
+    const temporaryWorkspace = {
+      ...workspace,
+      bindings: workspace.bindings.map((binding) => ({
+        ...binding,
+        launchBranch: "t3-multi-c0f1607c-a0f5-4557-a8bc-beafe1132278",
+      })),
+    };
+    let renameCalls = 0;
+    const harness = makeHarness({
+      serverSettings: { branchNamePrefix: "t3" },
+      workspace: temporaryWorkspace,
+      renameBranch: (input) => {
+        renameCalls += 1;
+        if (renameCalls === 1) {
+          return Deferred.succeed(firstRenameStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseFailed)),
+            Effect.as({ branch: input.newBranch }),
+          );
+        }
+        return Effect.succeed({ branch: input.newBranch });
+      },
+      dispatch: (command, dispatch) =>
+        command.type === "prepared-run.release"
+          ? Deferred.await(firstRenameStarted).pipe(
+              Effect.andThen(Deferred.succeed(releaseFailed, undefined)),
+              Effect.andThen(
+                Effect.fail(
+                  new OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause: "Provider does not support multiple roots.",
+                  }),
+                ),
+              ),
+            )
+          : dispatch(command),
+    });
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectStore.make;
+      yield* store.apply({
+        sequence: 1,
+        eventId: EventId.make("project:group-release-fail"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: project.createdAt,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: project.title,
+          workspaceRoot: project.workspaceRoot,
+          defaultModelSelection: modelSelection,
+          scripts: [],
+          createdAt: project.createdAt,
+          updatedAt: project.updatedAt,
+          workspaceConfig: {
+            version: 1,
+            primaryRootId: workspace.primaryRootId,
+            roots: workspace.bindings.map((binding) => ({
+              id: binding.rootId,
+              alias: binding.alias,
+              description: binding.description,
+              sourcePath: binding.sourcePathAtBind,
+              accessIntent: binding.accessIntent,
+              defaultSelected: true,
+            })),
+          },
+        },
+      });
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:group-release-fail",
+          thread: "thread:group-release-fail",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const settled = yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase === "failed"),
+        Stream.runHead,
+      );
+      assert.equal(Option.isSome(settled), true);
+      const snapshot = Option.getOrNull(settled)!;
+      assert.equal(snapshot.stages.find((stage) => stage.id === "naming")?.status, "done");
+      assert.equal(snapshot.branch, "generated-branch");
+      assert.equal(harness.renameBranch.mock.calls.length, 2);
+      const after = yield* threads.getThreadProjection(launched.threadId);
+      assert.equal(after.thread.branch, "generated-branch");
+    }).pipe(Effect.provide(harness.layer));
+  }),
 );
 
 it.effect.each(["success", "failure"] as const)(

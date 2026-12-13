@@ -199,6 +199,18 @@ describe("WechatClient", () => {
     { name: "ret failure", status: 200, payload: { ret: -1, errcode: 0 }, reason: "protocol" },
     { name: "errcode failure", status: 200, payload: { ret: 0, errcode: -1 }, reason: "protocol" },
     {
+      name: "expired context ret",
+      status: 200,
+      payload: { ret: -2, errcode: 0 },
+      reason: "context_expired",
+    },
+    {
+      name: "expired context errcode",
+      status: 200,
+      payload: { ret: 0, errcode: -2 },
+      reason: "context_expired",
+    },
+    {
       name: "expired credentials",
       status: 200,
       payload: { ret: 0, errcode: -14 },

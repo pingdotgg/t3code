@@ -1270,6 +1270,56 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect(
+    "backs off repeated official relay wake 404 probes and suppresses duplicate failed HTTP spans",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.makeUnsafe(NOW).epochMilliseconds);
+        const endedWakeSpans: Array<string> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              if (span.name.includes("agent-activity/wake") && exit._tag === "Failure") {
+                endedWakeSpans.push(span.name);
+              }
+            };
+            return span;
+          },
+        });
+        yield* Effect.gen(function* () {
+          const { relay, publications } = yield* makeTestRelay({
+            relayUrl: "https://relay.t3.codes",
+            respond: (_attempt, url) =>
+              url.endsWith("/wake")
+                ? new Response(null, { status: 404 })
+                : Response.json({ ok: true, deliveries: [] }),
+          });
+          yield* relay.publishThread(THREAD_ID);
+          assert.equal(publications.filter((p) => p.protocol === "wake").length, 1);
+          assert.equal(endedWakeSpans.length, 1);
+
+          // First re-probe happens after 60 minutes, without emitting another failed HTTP span.
+          yield* TestClock.adjust("60 minutes");
+          yield* relay.drain;
+          assert.equal(publications.filter((p) => p.protocol === "wake").length, 2);
+          assert.equal(endedWakeSpans.length, 1);
+
+          // Second cooldown doubles to 120 minutes, so 60 minutes later does not probe again.
+          yield* TestClock.adjust("60 minutes");
+          yield* relay.drain;
+          assert.equal(publications.filter((p) => p.protocol === "wake").length, 2);
+
+          yield* TestClock.adjust("60 minutes");
+          yield* relay.drain;
+          assert.equal(publications.filter((p) => p.protocol === "wake").length, 3);
+          assert.equal(endedWakeSpans.length, 1);
+        }).pipe(Effect.withTracer(tracer));
+      }),
+  );
+
   it.effect.each([
     { relayUrl: "https://relay.t3.codes", status: 401 },
     { relayUrl: "https://relay.t3.codes", status: 403 },
@@ -1378,10 +1428,10 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.drain;
         assert.equal(publications.length, 2);
 
-        // 2. Second 404 scheduled a cooldown timer that wakes 1ms early; probe must not be swallowed.
+        // 2. Second 404 scheduled a backed-off cooldown timer that wakes 1ms early; probe must not be swallowed.
         wallOffsetMs = 0;
         status = 200;
-        yield* TestClock.adjust(Duration.millis(60 * 60_000 - 1));
+        yield* TestClock.adjust(Duration.millis(2 * 60 * 60_000 - 1));
         yield* relay.drain;
         assert.equal(publications.length, 3);
       }),

@@ -240,8 +240,9 @@ const isRelayPublishRateLimitedError = Schema.is(RelayAgentActivityPublishRateLi
 // Nothing else re-queues a thread when the network returns, so a lost terminal state is retried until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS = 60_000;
 // A 404/410 from the relay wake endpoint means this relay/environment does not support it right now;
-// back off at the environment level instead of retrying every thread every minute.
+// back off exponentially at the environment level instead of retrying every thread or probing hourly forever.
 const RELAY_AGENT_ACTIVITY_UNSUPPORTED_COOLDOWN_MS = 60 * 60_000;
+const RELAY_AGENT_ACTIVITY_UNSUPPORTED_MAX_COOLDOWN_MS = 24 * 60 * 60_000;
 // A transient transport failure is shared by every active thread, so one per-endpoint cooldown
 // replaces a burst of concurrent DNS/HTTP attempts.
 const RELAY_AGENT_ACTIVITY_TRANSPORT_COOLDOWN_MS = 3_000;
@@ -579,11 +580,13 @@ export const make = Effect.gen(function* () {
   let unsupportedWakeBlockedUntilNanos: bigint | null = null;
   let transportBlockedUntilNanos: bigint | null = null;
   const unlistedThreadIds = new Set<string>();
+  let unsupportedWakeAttempts = 0;
   let unsupportedWakeProbePending = false;
   let unsupportedWakeTimer: Fiber.Fiber<void> | undefined;
   let officialRelayCompatibility = false;
   const clearUnsupportedWake = Effect.gen(function* () {
     officialRelayCompatibility = false;
+    unsupportedWakeAttempts = 0;
     unsupportedWakeBlockedUntilNanos = null;
     unsupportedWakeProbePending = false;
     if (unsupportedWakeTimer !== undefined) {
@@ -742,23 +745,34 @@ export const make = Effect.gen(function* () {
       jti: yield* random.uuidV4(),
     }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
 
-    const result = yield* relayClient.server
+    const isOfficialCompatibilityProbe = officialRelayCompatibility;
+    const wakeRequest = relayClient.server
       .wakeAgentActivity({ params: { environmentId }, payload: { proof } })
-      .pipe(Effect.timeout("10 seconds"), Effect.result);
+      .pipe(Effect.timeout("10 seconds"));
+    const result = yield* (
+      isOfficialCompatibilityProbe
+        ? wakeRequest.pipe(Effect.provideService(HttpClient.TracerDisabledWhen, () => true))
+        : wakeRequest
+    ).pipe(Effect.result);
     if (connection !== publishedRelayConfig) return;
     if (result._tag === "Failure") {
       const status = unsupportedWakeStatus(result.failure);
       if (status === null) return yield* result.failure;
+      const nextUnsupportedAttempts = unsupportedWakeAttempts + 1;
+      const cooldownMs = Math.min(
+        RELAY_AGENT_ACTIVITY_UNSUPPORTED_MAX_COOLDOWN_MS,
+        RELAY_AGENT_ACTIVITY_UNSUPPORTED_COOLDOWN_MS * 2 ** (nextUnsupportedAttempts - 1),
+      );
       yield* clearUnsupportedWake;
+      unsupportedWakeAttempts = nextUnsupportedAttempts;
       // Custom relays must never silently downgrade from encrypted wake delivery.
       officialRelayCompatibility =
         status === 404 &&
         normalizeRelayIssuer(relayConfig.url) === "https://relay.t3.codes" &&
         normalizeRelayIssuer(relayConfig.issuer) === "https://relay.t3.codes";
       unsupportedWakeBlockedUntilNanos =
-        (yield* Clock.monotonicTimeNanos) +
-        BigInt(RELAY_AGENT_ACTIVITY_UNSUPPORTED_COOLDOWN_MS) * 1_000_000n;
-      unsupportedWakeTimer = yield* Effect.sleep(RELAY_AGENT_ACTIVITY_UNSUPPORTED_COOLDOWN_MS).pipe(
+        (yield* Clock.monotonicTimeNanos) + BigInt(cooldownMs) * 1_000_000n;
+      unsupportedWakeTimer = yield* Effect.sleep(cooldownMs).pipe(
         Effect.andThen(
           Effect.suspend(() => {
             if (connection !== publishedRelayConfig) return Effect.void;
@@ -774,15 +788,21 @@ export const make = Effect.gen(function* () {
         unconfirmedWakes.clear();
         yield* cancelPublishRetries;
       }
-      yield* Effect.logWarning(
-        "agent activity wake endpoint unavailable; retrying after cooldown",
-        {
-          threadId,
-          status,
-          cooldownMs: RELAY_AGENT_ACTIVITY_UNSUPPORTED_COOLDOWN_MS,
-          officialRelayCompatibility,
-        },
-      );
+      const logFields = {
+        threadId,
+        status,
+        cooldownMs,
+        officialRelayCompatibility,
+      };
+      yield* isOfficialCompatibilityProbe && officialRelayCompatibility
+        ? Effect.logDebug(
+            "agent activity wake endpoint still unavailable; backing off probe",
+            logFields,
+          )
+        : Effect.logWarning(
+            "agent activity wake endpoint unavailable; retrying after cooldown",
+            logFields,
+          );
       if (officialRelayCompatibility)
         yield* publishLegacyActivity(relayConfig, environmentId, threadId);
       return;

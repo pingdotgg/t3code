@@ -55,6 +55,7 @@ const secretName = (generation: string) => `wechat-${generation}`;
 const Credential = Schema.Struct({
   token: Schema.String,
   contextToken: Schema.optional(Schema.String),
+  contextExpired: Schema.optional(Schema.Boolean),
   bindingCode: Schema.optional(Schema.String),
 });
 const decodeCredential = Schema.decodeEffect(Schema.fromJsonString(Credential));
@@ -392,6 +393,11 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
+      if (auth.contextExpired === true) {
+        error = "context_expired";
+        yield* store.updateDelivery(delivery.id, "failed");
+        continue;
+      }
       yield* store.updateDelivery(delivery.id, "sending");
       yield* client
         .send(
@@ -404,16 +410,32 @@ const make = Effect.gen(function* () {
           },
         )
         .pipe(
-          Effect.andThen(store.updateDelivery(delivery.id, "sent")),
+          Effect.andThen(
+            Effect.gen(function* () {
+              yield* store.updateDelivery(delivery.id, "sent");
+              if (error === "context_expired" || error === "protocol" || error === "network") {
+                error = null;
+              }
+            }),
+          ),
           Effect.catchTags({
             WechatError: Effect.fn("WechatBridge.deliveryFailed")(function* (cause) {
               error = cause.reason;
               if (cause.reason === "credentials") runtimeStatus = "reconnect_required";
+              if (cause.reason === "context_expired") {
+                yield* saveCredential(connection.generation, {
+                  token: auth.token,
+                  contextExpired: true,
+                  ...(auth.bindingCode ? { bindingCode: auth.bindingCode } : {}),
+                }).pipe(Effect.ignore);
+              }
               yield* store.updateDelivery(
                 delivery.id,
                 cause.reason === "network"
                   ? "unknown"
-                  : delivery.attempts < 2 && cause.reason !== "credentials"
+                  : delivery.attempts < 2 &&
+                      cause.reason !== "credentials" &&
+                      cause.reason !== "context_expired"
                     ? "pending"
                     : "failed",
                 now + 30000,
@@ -421,7 +443,7 @@ const make = Effect.gen(function* () {
             }),
           }),
         );
-      if (runtimeStatus === "reconnect_required") break;
+      if (runtimeStatus === "reconnect_required" || error === "context_expired") break;
     }
   });
   const receive = Effect.fn("WechatBridge.receive", { attributes: routineSpan })(function* () {
@@ -474,7 +496,14 @@ const make = Effect.gen(function* () {
         const allowed = privateMessages.filter((message) => message.from_user_id === userId);
 
         const contextToken = allowed.findLast((message) => message.context_token)?.context_token;
-        if (contextToken) yield* saveCredential(current.generation, { ...auth, contextToken });
+        if (contextToken) {
+          yield* saveCredential(current.generation, {
+            token: auth.token,
+            contextToken,
+            ...(auth.bindingCode ? { bindingCode: auth.bindingCode } : {}),
+          });
+          if (error === "context_expired") error = null;
+        }
         yield* store.receive(
           current.generation,
           allowed
@@ -488,7 +517,8 @@ const make = Effect.gen(function* () {
             .filter((message) => message.text.length > 0 && message.text.length <= 32000),
           result.cursor,
         );
-        error = null;
+        // Empty long-poll ticks must not clear a send-side expired reply window error.
+        if (error !== "context_expired") error = null;
         runtimeStatus = "connected";
         const processed = yield* processInbox((yield* store.connection)!);
         yield* publish();
@@ -719,11 +749,35 @@ const make = Effect.gen(function* () {
     else if (!qr) runtimeStatus = "offline";
     yield* publish().pipe(Effect.ignore);
   });
+  const clearContextExpiredIfNeeded = (connection: Store.Connection) =>
+    error !== "context_expired"
+      ? Effect.void
+      : credential(connection).pipe(
+          Effect.flatMap((auth) =>
+            auth.contextExpired === true
+              ? saveCredential(connection.generation, {
+                  token: auth.token,
+                  ...(auth.contextToken ? { contextToken: auth.contextToken } : {}),
+                  ...(auth.bindingCode ? { bindingCode: auth.bindingCode } : {}),
+                })
+              : Effect.void,
+          ),
+          Effect.ignore,
+        );
   const mutate = Effect.fn("WechatBridge.mutate")(function* (input: WechatMutation) {
-    if (input.type === "test")
+    if (input.type === "test") {
+      if (error === "context_expired") {
+        yield* mutex.withPermit(
+          Effect.gen(function* () {
+            const connection = yield* store.connection;
+            if (connection) yield* clearContextExpiredIfNeeded(connection);
+          }),
+        );
+      }
       return yield* send(
         "T3 Code 微信主动推送测试：连接正常。定时任务和会话结果可持续发送到此对话。",
       );
+    }
     yield* mutex.withPermit(
       Effect.gen(function* () {
         yield* claim();
@@ -800,6 +854,7 @@ const make = Effect.gen(function* () {
             );
             if (!delivery || !["failed", "unknown"].includes(delivery.status))
               return yield* fail("target");
+            yield* clearContextExpiredIfNeeded(connection);
             yield* store.updateDelivery(delivery.id, "pending");
           }
         }
@@ -830,6 +885,9 @@ const make = Effect.gen(function* () {
           return qr ? CYCLE_ACTIVE_INTERVAL_MS : CYCLE_IDLE_INTERVAL_MS;
         }
         const auth = yield* credential(connection);
+        if (auth.contextExpired === true && error === null) {
+          error = "context_expired";
+        }
         yield* processInbox(connection);
         const latest = (yield* store.connection)!;
         yield* sendPending(latest, auth);
