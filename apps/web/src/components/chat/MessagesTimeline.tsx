@@ -357,6 +357,8 @@ interface MessagesTimelineProps {
   onViewportAttach?: (viewport: TimelineViewport) => () => void;
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
+  /** Fork: the list's layout and first scroll are done (legend-list's onReady), each time the list starts afresh. */
+  onListReady?: () => void;
   findOpen?: boolean;
   hideEmptyPlaceholder?: boolean;
   keeperlessRoom?: boolean;
@@ -469,6 +471,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   liveFollowEnabled,
   onViewportAttach,
   onFooterGrow,
+  onListReady,
   hideEmptyPlaceholder = false,
   keeperlessRoom = false,
   emptyPlaceholderInset,
@@ -1705,6 +1708,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   const handleItemSizeChangedStable = useStableCallback(handleItemSizeChanged);
+  // Fork: a change during the list's first scroll can end it with the end-follow lost, short of the end: follow again.
+  const opensAtEnd = !findActive && citationRequest === null && rememberedPosition?.atEnd !== false;
+  const handleListReady = () => {
+    const list = listRef.current;
+    const state = list?.getState?.();
+    if (maintainScrollAtEnd !== false && opensAtEnd && list && state && !state.isFollowingEnd)
+      void list.scrollToEnd({ animated: false });
+    onListReady?.();
+  };
+  const handleListReadyStable = useStableCallback(handleListReady);
 
   if (showsEmptyState) {
     return (
@@ -1767,13 +1780,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
               getItemType={getItemType}
               renderItem={renderItem}
               estimatedItemSize={90}
-              initialScrollAtEnd={
-                !findActive && citationRequest === null && rememberedPosition?.atEnd !== false
-              }
+              initialScrollAtEnd={opensAtEnd}
               // Legend needs a data refresh to mount new pins without a scroll event.
               dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
               {...(alwaysRender ? { alwaysRender } : {})}
               onLoad={handleListLoad}
+              onReady={handleListReadyStable}
               {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
               contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
               maintainScrollAtEnd={maintainScrollAtEnd}
