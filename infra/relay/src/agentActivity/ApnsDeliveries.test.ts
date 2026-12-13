@@ -244,6 +244,27 @@ function layerFor(input: {
 }
 
 describe("ApnsDeliveries", () => {
+  it.effect(
+    "protects a new card until its first update, then ends it when the last row settles",
+    () => {
+      const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+      return Effect.gen(function* () {
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        yield* deliveries.sendForTarget({ target, aggregate: null, nowMs: 1_000, replay: true });
+        expect(queuedJobs).toHaveLength(0);
+
+        yield* deliveries.sendForTarget({
+          target: { ...target, last_live_activity_delivery_at: "1970-01-01T00:00:05.000Z" },
+          aggregate: null,
+          nowMs: 10_000,
+        });
+        expect(queuedJobs).toMatchObject([
+          { payload: { kind: "live_activity_end", aggregate: null } },
+        ]);
+      }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
+    },
+  );
+
   it.effect.each([
     {
       label: "connecting becomes working",
@@ -579,6 +600,12 @@ describe("ApnsDeliveries", () => {
           if (request.body._tag === "Uint8Array") {
             const { aps } = JSON.parse(new TextDecoder().decode(request.body.body));
             expect(aps.event).toBe("end");
+            expect(aps["content-state"]).toMatchObject({ name: "AgentActivity" });
+            expect(JSON.parse(aps["content-state"].props)).toMatchObject({
+              activeCount: 0,
+              activities: [],
+            });
+            expect(aps["dismissal-date"]).toBeLessThan(aps.timestamp);
             expect(aps.alert).toBeUndefined();
             expect(aps.sound).toBeUndefined();
           }
