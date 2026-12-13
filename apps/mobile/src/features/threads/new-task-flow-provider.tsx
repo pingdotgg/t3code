@@ -1,7 +1,7 @@
 import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
-import { modelSelectionForReuse, trimMessageText } from "@t3tools/shared/model";
+import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import React, { useRef, useState } from "react";
@@ -474,7 +474,7 @@ export function NewTaskFlowProvider(
   );
   const stickyModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
-    modelSelectionForReuse(storedStickyModelSelection),
+    storedStickyModelSelection,
     selectedProject?.id ?? null,
   );
   const modelOptions = buildModelOptions(
@@ -516,9 +516,11 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    const selection = options
-      ? { ...option.selection, options }
-      : withRememberedModelOptions(option.selection);
+    const selection = normalizeSelectionOptions(
+      options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
+      option.providerDriver,
+      option.capabilities,
+    );
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
