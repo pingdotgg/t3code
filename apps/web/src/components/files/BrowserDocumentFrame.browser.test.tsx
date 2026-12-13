@@ -358,6 +358,7 @@ describe("HtmlRenderDocument", () => {
       );
       await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ asked: true }));
       const frame = screen.getByTitle("Form").element() as HTMLIFrameElement;
+      frame.focus();
       frame.contentWindow?.postMessage("type", "*");
       await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ typed: true }));
       expect(reported).not.toHaveBeenCalledWith(
@@ -389,6 +390,9 @@ describe("HtmlRenderDocument", () => {
             params: { state: event.data.params.state } }, "*");
         } else if (event.data?.ping !== undefined) {
           parent.postMessage({ pong: event.data.ping }, "*");
+        } else if (event.data?.edit !== undefined) {
+          parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
+            params: { state: JSON.stringify({ name: event.data.edit }) } }, "*");
         } else if (event.data === "type") {
           for (const name of ["Grace", "Hopper"]) {
             parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
@@ -418,6 +422,7 @@ describe("HtmlRenderDocument", () => {
       expect(reported).toHaveBeenCalledWith("inline", { ready: true });
       expect(reported).toHaveBeenCalledWith("fullscreen", { ready: true });
     });
+    (screen.getByTitle("Fullscreen").element() as HTMLIFrameElement).focus();
     fullscreen?.postMessage("type", "*");
     await vi.waitFor(() =>
       expect(reported).toHaveBeenCalledWith("inline", { restored: '{"name":"Hopper"}' }),
@@ -437,6 +442,14 @@ describe("HtmlRenderDocument", () => {
       "fullscreen",
       expect.objectContaining({ restored: expect.anything() }),
     );
+
+    // The reader's own edit back to an earlier state still saves.
+    (screen.getByTitle("Inline").element() as HTMLIFrameElement).focus();
+    inline?.postMessage({ edit: "Grace" }, "*");
+    await vi.waitFor(() =>
+      expect(reported).toHaveBeenCalledWith("fullscreen", { restored: '{"name":"Grace"}' }),
+    );
+    expect(readHtmlRenderState(htmlRenderStateKey(threadRef, "shared"))).toBe('{"name":"Grace"}');
   });
 });
 

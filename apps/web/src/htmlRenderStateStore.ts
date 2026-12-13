@@ -35,17 +35,27 @@ function storage(): Storage | null {
 }
 
 function readIndex(store: Storage): Index {
+  let index: Index = [];
   try {
-    const index: unknown = JSON.parse(store.getItem(INDEX_KEY) ?? "[]");
-    return Array.isArray(index)
-      ? index.filter(
-          (entry): entry is Index[number] =>
-            Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "number",
-        )
-      : [];
-  } catch {
-    return [];
+    const parsed: unknown = JSON.parse(store.getItem(INDEX_KEY) ?? "[]");
+    if (Array.isArray(parsed)) {
+      index = parsed.filter(
+        (entry): entry is Index[number] =>
+          Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "number",
+      );
+    }
+  } catch {}
+  // Tabs writing at once can drop each other's keys from the index; those count as oldest.
+  const indexed = new Set(index.map(([key]) => key));
+  const orphans: Index = [];
+  for (let i = 0; i < store.length; i++) {
+    const stored = store.key(i);
+    const key = stored?.startsWith(KEY_PREFIX) ? stored.slice(KEY_PREFIX.length) : null;
+    if (key !== null && !indexed.has(key)) {
+      orphans.push([key, store.getItem(KEY_PREFIX + key)?.length ?? 0]);
+    }
   }
+  return [...orphans, ...index];
 }
 
 /** The page's state is kept per HTML render, so a render shown twice shares it. */
@@ -103,7 +113,6 @@ function persist(key: string, state: string): void {
     } catch {}
   }
   try {
-    // The index goes first: an indexed key without a value is harmless, an unindexed value is never evicted.
     store.setItem(INDEX_KEY, JSON.stringify(index));
     store.setItem(KEY_PREFIX + key, state);
     memory.delete(key);
