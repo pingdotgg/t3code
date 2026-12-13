@@ -24,6 +24,7 @@ import {
   type SkillCopyPreview,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -238,7 +239,9 @@ const make = Effect.gen(function* () {
     if (!skill) return yield* new SkillManagerError({ operation: "read", reason: "not-found" });
     return skill;
   });
-  const canonicalDirectory = Effect.fn("SkillManager.canonicalDirectory")((directory: string) =>
+  const canonicalDirectory = Effect.fn("SkillManager.canonicalDirectory", {
+    attributes: routineSpan,
+  })((directory: string) =>
     fs.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory))),
   );
   const resolveTargets = Effect.gen(function* () {
@@ -319,7 +322,9 @@ const make = Effect.gen(function* () {
   });
   const linkPath = (skill: ManagedSkill, target: SkillTarget & { readonly entryName?: string }) =>
     path.join(target.directory, target.entryName ?? skill.name);
-  const readLink = Effect.fn("SkillManager.readLink")(function* (file: string) {
+  const readLink = Effect.fn("SkillManager.readLink", { attributes: routineSpan })(function* (
+    file: string,
+  ) {
     return yield* fs.readLink(file).pipe(
       Effect.map((target) => path.resolve(path.dirname(file), target)),
       Effect.catchTags({
@@ -337,7 +342,9 @@ const make = Effect.gen(function* () {
       }),
     );
   });
-  const filePresent = Effect.fn("SkillManager.filePresent")(function* (file: string) {
+  const filePresent = Effect.fn("SkillManager.filePresent", { attributes: routineSpan })(function* (
+    file: string,
+  ) {
     return (yield* readLink(file)) !== null || (yield* fs.exists(file));
   });
   const externalPluginDirectory = /(?:^|[/\\])(?:plugins|\.system|\.plugin-cache)(?:[/\\]|$)/;
