@@ -1543,18 +1543,6 @@ export function VoiceSettingsPanel() {
     >
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
         <SettingsRow
-          {...setting("voice-raw-audio")}
-          devicePreference
-          description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
-          control={
-            <Switch
-              aria-label={gt`Raw audio`}
-              checked={rawAudio === true}
-              onCheckedChange={setRawAudio}
-            />
-          }
-        />
-        <SettingsRow
           {...setting("voice-transcription-destination")}
           devicePreference
           title={gt`Transcribe with`}
@@ -1815,6 +1803,18 @@ export function VoiceSettingsPanel() {
               aria-label={gt`Clean up transcripts`}
               checked={cleanupEnabled}
               onCheckedChange={chooseTranscriptCleanup}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-raw-audio")}
+          devicePreference
+          description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+          control={
+            <Switch
+              aria-label={gt`Raw audio`}
+              checked={rawAudio === true}
+              onCheckedChange={setRawAudio}
             />
           }
         />

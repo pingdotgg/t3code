@@ -673,14 +673,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
   },
   {
-    id: "voice-raw-audio",
-    title: msg("Raw audio"),
-    to: "/settings/voice",
-    searchTerms: [
-      msg("Attach a recording instead of transcribing it when the model supports audio."),
-    ],
-  },
-  {
     id: "voice-transcription-destination",
     title: msg("Transcribe with"),
     to: "/settings/voice",
@@ -767,6 +759,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Cleanup"),
       msg("speech transcription polish clean provider prompt post-processing"),
+    ],
+  },
+  {
+    id: "voice-raw-audio",
+    title: msg("Raw audio"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg("Attach a recording instead of transcribing it when the model supports audio."),
     ],
   },
   {

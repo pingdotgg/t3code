@@ -683,15 +683,6 @@ export function VoiceScreen() {
           disabled={!preferencesLoaded}
           onChange={(value) => void saveToggle("dictationEnabled", value)}
         />
-        <ToggleRow
-          title={m(msg("Raw audio"))}
-          description={m(
-            msg("Attach a recording instead of transcribing it when the model supports audio."),
-          )}
-          value={rawAudioEnabled === true}
-          disabled={!preferencesLoaded}
-          onChange={(value) => void saveToggle("rawAudioEnabled", value)}
-        />
       </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>
         <ChoiceRow
@@ -800,6 +791,18 @@ export function VoiceScreen() {
           />
         </GroupedSection>
       ) : null}
+
+      <GroupedSection>
+        <ToggleRow
+          title={m(msg("Raw audio"))}
+          description={m(
+            msg("Attach a recording instead of transcribing it when the model supports audio."),
+          )}
+          value={rawAudioEnabled === true}
+          disabled={!preferencesLoaded}
+          onChange={(value) => void saveToggle("rawAudioEnabled", value)}
+        />
+      </GroupedSection>
 
       <GroupedSection>
         <GroupedRow
