@@ -154,7 +154,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   }
 
-  const titleMenu = props.titleMenu;
+  const titleMenu = props.titleMenu?.items;
   const titleContent = titleMenu?.length ? (
     <AndroidAnchoredMenu
       accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}

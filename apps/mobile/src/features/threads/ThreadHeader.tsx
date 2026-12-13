@@ -182,7 +182,7 @@ export function ThreadHeader(props: {
     <>
       <AppBar
         title={props.title}
-        titleMenu={titleMenu}
+        titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
         subtitle={props.subtitle}
         subtitleAccent={props.subtitleAccent}
         onBackToList={goBack}

@@ -1,4 +1,5 @@
 import { useGT, useLocale, useMessages } from "gt-react-native";
+import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 
 import { Toolbar } from "./Toolbar";
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -180,6 +181,15 @@ export function AppBar(props: AppBarProps) {
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
   if (props.embedded || props.sheet) return null;
+  const { title, subtitle } =
+    props.titleMenu?.items.length && !groupTrailing
+      ? iosThreadMenuTitle(
+          props.title,
+          props.subtitle ?? "",
+          props.titleMenu.paneWidth,
+          actions.length + visibleMenus.length,
+        )
+      : props;
   return (
     <>
       <NativeStackScreenOptions
@@ -194,11 +204,11 @@ export function AppBar(props: AppBarProps) {
             !(props.guardBack && props.onBack),
           // Header options merge, so a guard that ends must turn swipe-back on again.
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
-          title: props.title,
-          headerTitleMenu: props.titleMenu?.length
-            ? titleMenu(props.titleMenu, headerId)
+          title,
+          headerTitleMenu: props.titleMenu?.items.length
+            ? titleMenu(props.titleMenu.items, headerId)
             : undefined,
-          unstable_headerSubtitle: props.subtitle || undefined,
+          unstable_headerSubtitle: subtitle || undefined,
           // Always set, so a header that drops the accent goes back to the system style.
           headerSubtitleStyle: props.subtitleAccent
             ? { color: colors["--color-primary-text"], fontSize: 13 }
