@@ -372,6 +372,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         latest = button
     }
 
+    // Collect only on demand. The menu holds these links still while the reply grows.
+    var visibleFileLinks: [URL] {
+        list.indexPathsForVisibleItems.sorted().flatMap { index in
+            (list.cellForItem(at: index) as? TimelineCell)?.visibleFileLinks(in: list) ?? []
+        }
+    }
+
     var readingAction: UIAction? {
         let pause = liveReply && followsLatest
         guard pause || (!followsEnd && !rows.isEmpty) else { return nil }
@@ -656,6 +663,12 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func extraHeight(_ row: TimelineRow) -> CGFloat {
         if let output, output.row == row.id { return output.height }
+        // Leave the final line clear of Jump when the reader touches a growing reply.
+        // The completed reply's actions take the same space.
+        if row.range.upperBound == items.count, let item = row.body(in: items), item.kind == .assistant,
+           !item.text.isEmpty, item.isStreaming || (item.runId != nil && item.runId == filter.activeRun) {
+            return metrics.actionHeight
+        }
         return reply(for: row) == nil ? 0 : metrics.actionHeight
     }
 

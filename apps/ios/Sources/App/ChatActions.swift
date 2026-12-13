@@ -12,7 +12,9 @@ extension ChatController {
                 self?.changes(workingTree: true)
             })
         }
-        let more = workspace.menuActions([.changes, .browser, .devices, .agents, .pulls, .issues], from: self)
+        var more: [UIMenuElement] = workspace.menuActions([.changes, .browser, .devices, .agents, .pulls, .issues], from: self)
+        if !showsFilesButton, workspace.hiddenTool == nil, threadTools?.activeTool == nil,
+           let files = replyFilesMenu() { more.append(files) }
         var items: [UIMenuElement] = main.isEmpty ? [] : [UIMenu(options: .displayInline, children: main)]
         if !more.isEmpty {
             let menu = UIMenu(title: String(localized: "Tools"), image: UIImage(named: "t3-workflow"), children: more)
@@ -207,6 +209,30 @@ extension ChatController {
             }
             return reader
         }
+    }
+
+    func replyFilesMenu() -> UIMenu? {
+        guard let threadID, workspace?.availableActions(for: self).contains(.files) == true else { return nil }
+        let directory = cwd
+        let branch = thread?.branch
+        var seen = Set<Data>()
+        var actions: [UIAction] = []
+        for url in timeline.visibleFileLinks {
+            let target = WorkspaceLink(url)
+            guard let path = CheckoutPath.clipboardPaths(target.path, in: directory)?.relative,
+                  !path.contains(where: \.isNewline) else { continue }
+            let label = path + (target.line.map { ":\($0)" } ?? "")
+            guard seen.insert(Data(label.utf8)).inserted else { continue }
+            actions.append(UIAction(title: visibleApprovalText(label), image: UIImage(named: "t3-file")) { [weak self] _ in
+                guard let self, self.threadID == threadID, workspace?.chat === self,
+                      cwd.utf8.elementsEqual(directory.utf8), thread?.branch == branch,
+                      workspace?.availableActions(for: self).contains(.files) == true else { return }
+                files(path: path, line: target.line)
+            })
+        }
+        guard !actions.isEmpty else { return nil }
+        return UIMenu(title: String(localized: "Files in view"), image: UIImage(named: "t3-files"),
+                      options: actions.count <= 3 ? .displayInline : [], children: actions)
     }
 
     func fileMenu(_ url: URL) -> UIMenu? {

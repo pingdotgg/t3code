@@ -286,9 +286,13 @@ final class ChatController: UIViewController {
         previousThread.menu = showList.menu
         filesButton.accessibilityLabel = String(localized: "Files")
         filesButton.accessibilityIdentifier = "thread.files"
+        filesButton.accessibilityHint = String(localized: "Touch and hold for tools and file links in view.")
+        resumeButton.accessibilityHint = filesButton.accessibilityHint
         filesButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             guard let self else { done([]); return }
-            done(ReadAloud.controls(before: [ThreadTools.menu(for: self)]))
+            var items = [ThreadTools.menu(for: self)]
+            if let files = replyFilesMenu() { items.append(files) }
+            done(ReadAloud.controls(before: items))
         }])
         resumeButton.menu = filesButton.menu
         addChild(timeline)
@@ -1415,6 +1419,7 @@ extension UIBarButtonItem {
         button.menu = menu
         button.showsMenuAsPrimaryAction = primaryAction == nil
         button.accessibilityIdentifier = accessibilityIdentifier
+        button.accessibilityHint = accessibilityHint
         button.frame.size = CGSize(width: 44, height: 44)
         for dimension in [button.widthAnchor, button.heightAnchor] {
             let minimum = dimension.constraint(greaterThanOrEqualToConstant: 44)

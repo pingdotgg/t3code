@@ -637,6 +637,21 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         item?.kind == .assistant && !body.isHidden && body.bounds.contains(body.convert(point, from: collection))
     }
 
+    func visibleFileLinks(in list: UICollectionView) -> [URL] {
+        guard item?.kind == .assistant, !body.isHidden else { return [] }
+        let page = list.bounds.inset(by: list.adjustedContentInset)
+        let visible = body.convert(page, from: list).intersection(body.bounds)
+        guard !visible.isEmpty else { return [] }
+        let glyphs = body.layoutManager.glyphRange(forBoundingRect: visible, in: body.textContainer)
+        let range = body.layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        var links: [URL] = []
+        body.textStorage.enumerateAttribute(.link, in: range) { value, _, _ in
+            guard let url = value as? URL, url.host?.isEmpty != false, url.scheme == "t3-file" || url.scheme == "file" else { return }
+            links.append(url)
+        }
+        return links
+    }
+
     func link(at point: CGPoint, in collection: UICollectionView) -> URL? {
         let local = body.convert(point, from: collection)
         guard !body.isHidden, body.bounds.contains(local), let character = body.characterRange(at: local) else { return nil }
