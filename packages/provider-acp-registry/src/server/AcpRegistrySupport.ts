@@ -2,6 +2,7 @@ import {
   ACP_REGISTRY_MAX_AGENTS,
   AcpRegistryOperationError,
   AcpRegistryOperationErrorReason,
+  ProviderInstanceEnvironment,
   TrimmedNonEmptyString,
   type AcpRegistryManagedBinaryUninstallInput,
   type AcpRegistryManagedBinaryUninstallResult,
@@ -20,6 +21,7 @@ import {
   resolveSpawnCommand,
   SpawnExecutableResolution,
 } from "@t3tools/shared/shell";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -47,6 +49,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
@@ -55,6 +58,9 @@ const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest
 const MAX_REGISTRY_BYTES = 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024;
+const MAX_PROCESS_LIST_BYTES = 32 * 1024 * 1024;
+const PROCESS_LIST_TIMEOUT = "15 seconds";
+const BINARY_TARGET_DIRECTORY = /^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u;
 // Install errors become the provider status message; npm and uv print the actionable error last.
 const MAX_COMMAND_ERROR_TAIL_CHARS = 1_000;
 // Archive listings can exceed the output of package-manager commands.
@@ -193,6 +199,21 @@ const decodeRegistryIndexEnvelope = Schema.decodeUnknownEffect(AcpRegistryIndexE
 const decodeRegistryAgent = Schema.decodeUnknownOption(AcpRegistryAgent);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeStoredProviderInstances = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      providerInstances: Schema.optional(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            environment: Schema.optional(ProviderInstanceEnvironment),
+            config: Schema.optional(Schema.Unknown),
+          }),
+        ),
+      ),
+    }),
+  ),
+);
 const decodeNpmPackageManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(NpmPackageManifest),
 );
@@ -1521,6 +1542,116 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  // Executables that provider instances launch instead of the managed install. Every server
+  // sharing this tools directory keeps its settings in a sibling of it, so all of them count.
+  const configuredExecutables = Effect.fn("AcpRegistryCatalog.configuredExecutables")(function* () {
+    const sharedRoot = path.dirname(installsDirectory);
+    const instances: Array<{
+      readonly environment?: ProviderInstanceEnvironment | undefined;
+      readonly config?: unknown;
+    }> = Object.values((yield* hostSettings.get).providerInstances);
+    for (const entry of yield* fileSystem.readDirectory(sharedRoot)) {
+      const settingsPath = path.join(sharedRoot, entry, "settings.json");
+      if (!(yield* fileSystem.exists(settingsPath).pipe(Effect.orElseSucceed(() => false)))) {
+        continue;
+      }
+      const stored = yield* fileSystem
+        .readFileString(settingsPath)
+        .pipe(Effect.flatMap(decodeStoredProviderInstances));
+      instances.push(...Object.values(stored.providerInstances ?? {}));
+    }
+    const executables: Array<string> = [];
+    for (const { config, environment } of instances) {
+      if (config === null || typeof config !== "object" || !("commandPath" in config)) continue;
+      const command = typeof config.commandPath === "string" ? config.commandPath.trim() : "";
+      if (command.length === 0) continue;
+      const resolved = yield* resolveExecutable(
+        command,
+        yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+      );
+      for (const candidate of resolved === undefined ? [command] : [command, resolved]) {
+        const absolute = path.resolve(candidate);
+        executables.push(absolute);
+        const real = yield* fileSystem.realPath(absolute).pipe(Effect.option);
+        if (Option.isSome(real)) executables.push(real.value);
+      }
+    }
+    return executables;
+  });
+
+  const runningCommandLines = Effect.fn("AcpRegistryCatalog.runningCommandLines")(function* () {
+    const options = {
+      timeout: PROCESS_LIST_TIMEOUT,
+      maxStdoutBytes: MAX_PROCESS_LIST_BYTES,
+      truncatedOutputReason: "install_failed",
+    } as const;
+    const output =
+      platform === "win32"
+        ? yield* runCommand(
+            windowsPowerShellPath(hostEnvironment),
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine",
+            ],
+            options,
+          )
+        : yield* runCommand("ps", ["-ax", "-o", "command="], options);
+    if (output.trim().length === 0) {
+      return yield* new AcpRegistryError({
+        reason: "install_failed",
+        detail: "Could not list running processes.",
+      });
+    }
+    return output;
+  });
+
+  // Runs after a new version installs. A version stays while a running process or a configured
+  // executable points into it, and whenever either cannot be determined; the next install retries.
+  const pruneSupersededVersions = Effect.fn("AcpRegistryCatalog.pruneSupersededVersions")(
+    function* (agent: AcpRegistryAgent) {
+      const agentRoot = path.join(installsDirectory, agent.id);
+      const superseded = (yield* fileSystem.readDirectory(agentRoot)).filter(
+        (version) => version !== encodeURIComponent(agent.version),
+      );
+      if (superseded.length === 0) return;
+      const fold = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
+      const agentRealRoot = yield* fileSystem.realPath(agentRoot);
+      const executables = (yield* configuredExecutables()).map(fold);
+      const commandLines = fold(yield* runningCommandLines());
+      for (const version of superseded) {
+        const versionRoot = path.join(agentRoot, version);
+        const versionRealRoot = path.join(agentRealRoot, version);
+        // A link here was not made by an install, and its target is not ours to delete.
+        if ((yield* fileSystem.realPath(versionRoot)) !== versionRealRoot) continue;
+        const prefixes = [versionRoot, versionRealRoot].map((root) => fold(`${root}${path.sep}`));
+        if (
+          prefixes.some(
+            (prefix) =>
+              commandLines.includes(prefix) ||
+              executables.some((executable) => executable.startsWith(prefix)),
+          )
+        ) {
+          continue;
+        }
+        for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
+          if (entry !== "npm" && entry !== "python" && !BINARY_TARGET_DIRECTORY.test(entry)) {
+            continue;
+          }
+          const installRoot = path.join(versionRoot, entry);
+          // Another server is publishing this install.
+          if (yield* fileSystem.exists(`${installRoot}.lock`)) continue;
+          yield* fileSystem.remove(installRoot, { recursive: true, force: true });
+        }
+        if ((yield* fileSystem.readDirectory(versionRoot)).length === 0) {
+          yield* fileSystem.remove(versionRoot, { recursive: true });
+        }
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
   const ensureGlobalPackage = Effect.fn("AcpRegistryCatalog.ensureGlobalPackage")(function* (
     agent: AcpRegistryAgent,
     distribution: "npx" | "uvx",
@@ -1619,6 +1750,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         });
       }
       yield* writePackageReceipt(installed.value);
+      yield* pruneSupersededVersions(agent);
       return installed.value;
     }
 
@@ -1635,6 +1767,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       });
     }
     yield* writePackageReceipt(installed.value);
+    yield* pruneSupersededVersions(agent);
     return installed.value;
   });
 
@@ -1930,6 +2063,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               cause,
             }),
       ),
+      Effect.tap(() => pruneSupersededVersions(agent)),
     );
   });
 
@@ -2381,7 +2515,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               for (const version of yield* fileSystem.readDirectory(agentRoot)) {
                 const versionRoot = path.join(agentRoot, version);
                 for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
-                  if (!/^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u.test(entry)) continue;
+                  if (!BINARY_TARGET_DIRECTORY.test(entry)) continue;
                   yield* fileSystem.remove(path.join(versionRoot, entry), {
                     recursive: true,
                     force: true,

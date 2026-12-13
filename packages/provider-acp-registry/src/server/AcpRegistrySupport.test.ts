@@ -694,6 +694,92 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("keeps a superseded binary version that an override or a process still uses", () => {
+    const makeBinaryAgent = (version: string) => ({
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": {
+            archive: `https://registry.test/example-agent-${version}.bin`,
+            cmd: "./bin/example-agent",
+          },
+        },
+      }),
+      version,
+    });
+    let agent = makeBinaryAgent("1.2.3");
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const cacheDir = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-registry-keep-" }),
+      );
+      const agentRoot = `${cacheDir}/tools/example-agent`;
+      const executable = (version: string) =>
+        `${agentRoot}/${version}/linux-x86_64/bin/example-agent`;
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      });
+      const update = (version: string) => {
+        agent = makeBinaryAgent(version);
+        return resolver.prepare({ agentId: agent.id });
+      };
+      // Another server sharing the tools directory keeps its settings beside it.
+      const saveSiblingInstance = (instance: object) =>
+        fileSystem.writeFileString(
+          `${cacheDir}/dev/settings.json`,
+          encodeUnknownJson({
+            providerInstances: { pinned: { driver: "acpRegistry", ...instance } },
+          }),
+        );
+      yield* fileSystem.makeDirectory(`${cacheDir}/dev`);
+      yield* fileSystem.makeDirectory(`${cacheDir}/links`);
+      yield* update("1.2.3");
+      yield* fileSystem.symlink(executable("1.2.3"), `${cacheDir}/links/pinned-agent`);
+
+      yield* saveSiblingInstance({ config: { commandPath: `${cacheDir}/links/pinned-agent` } });
+      yield* update("1.2.4");
+      expect((yield* fileSystem.readDirectory(agentRoot)).toSorted()).toEqual(["1.2.3", "1.2.4"]);
+
+      yield* saveSiblingInstance({
+        config: { commandPath: "pinned-agent" },
+        environment: [{ name: "PATH", value: `${cacheDir}/links`, sensitive: false }],
+      });
+      yield* update("1.2.5");
+      expect((yield* fileSystem.readDirectory(agentRoot)).toSorted()).toEqual(["1.2.3", "1.2.5"]);
+
+      yield* fileSystem.writeFileString(`${cacheDir}/dev/settings.json`, "{");
+      yield* update("1.2.6");
+      expect((yield* fileSystem.readDirectory(agentRoot)).toSorted()).toEqual([
+        "1.2.3",
+        "1.2.5",
+        "1.2.6",
+      ]);
+
+      yield* fileSystem.remove(`${cacheDir}/dev/settings.json`);
+      yield* spawner.spawn(ChildProcess.make("sh", ["-c", "sleep 30", executable("1.2.6")]));
+      yield* update("1.2.7");
+      expect((yield* fileSystem.readDirectory(agentRoot)).toSorted()).toEqual(["1.2.6", "1.2.7"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                request.url === registryUrl
+                  ? makeRegistry(agent)
+                  : `#!/bin/sh\necho ${agent.version}\n`,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
   it.effect(
     "prepares the registry version despite an older PATH binary and permits explicit overrides",
     () => {
