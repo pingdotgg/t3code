@@ -1,4 +1,5 @@
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
   makeProviderTextDeltaCoalescer,
   type ProviderTextDeltaUpdate,
@@ -122,6 +123,39 @@ describe("CodexAdapterV2 context usage", () => {
       reasoningOutputTokens: 1_000,
       updatedAt: "2026-08-29T00:00:00.000Z",
     });
+  });
+});
+
+describe("CodexAdapterV2 restart steer receipts", () => {
+  it("only the replacement prompt's own receipt consumes its pending steers, once", () => {
+    const messageId = MessageId.make("replacement");
+    const carriedSteerMessageIds = [MessageId.make("one"), MessageId.make("two")];
+    const turn = {
+      subagent: null,
+      input: {
+        threadId: ThreadId.make("thread"),
+        runId: RunId.make("run"),
+        message: {
+          messageId,
+          carriedSteerMessageIds,
+          text: "one\n\ntwo\n\nreplace",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      },
+    } as const;
+    assert.deepEqual(recordCodexSteers({ ...turn, subagent: {} }, messageId), []);
+    assert.deepEqual(recordCodexSteers(turn, "another-message"), []);
+    assert.deepEqual(recordCodexSteers(turn, null), []);
+    assert.deepEqual(
+      recordCodexSteers(turn, messageId).map((event) => [event.messageId, event.status]),
+      [
+        ["one", "completed"],
+        ["two", "completed"],
+      ],
+    );
+    assert.deepEqual(recordCodexSteers(turn, messageId), []);
   });
 });
 
@@ -4557,13 +4591,47 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  const audioBudget = 50 * 1024 * 1024;
+  const mp3 = Buffer.alloc(417);
+  mp3.writeUInt32BE(0xfffb9000);
+  // The ID3v2.4 size covers the 12-byte title frame and excludes both 10-byte wrappers.
+  const taggedMp3 = Buffer.concat([
+    Buffer.from("ID3\x04\0\x10\0\0\0\x0c"),
+    Buffer.from("TIT2\0\0\0\x02\0\0\x03A"),
+    Buffer.from("3DI\x04\0\x10\0\0\0\x0c"),
+    mp3,
+  ]);
+  const webp = Buffer.from("RIFF\x26\0\0\0WEBP".padEnd(46, "\0"));
+  const ogg = Buffer.alloc(28 + 19 + 27);
+  ogg.write("OggS\0\x02");
+  ogg.set([1, 19], 26);
+  ogg.write("OpusHead", 28);
+  ogg.write("OggS", 47);
+  // A generic MP4 brand with the audio handler in moov/trak/mdia after the media.
+  const box = (type: string, data = "") =>
+    "\0\0\0" + String.fromCharCode(8 + data.length) + type + data;
+  const track = (type: string) => box("trak", box("mdia", box("hdlr", "\0".repeat(8) + type)));
+  const m4a = (tracks: string) =>
+    Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
+  // A Void pushes Tracks past byte 127 of the unknown-sized (0xff) streaming segment.
+  const webm = (tracks: string) =>
+    Buffer.from(
+      "1a45dfa3874282847765626d18538067ffecfe" + "00".repeat(126) + "1654ae6b" + tracks,
+      "hex",
+    );
   it.effect.each([
-    { supportsAudioInput: true, secondWav: false, native: true },
-    { supportsAudioInput: true, secondWav: true, native: false },
-    { supportsAudioInput: undefined, secondWav: false, native: false },
+    { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1 },
+    { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0 },
+    { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
+    { name: "footer.mp3", bytes: taggedMp3, wavSize: 46, native: 2 },
+    { name: "chapters.m4a", bytes: m4a(track("soun") + track("text")), wavSize: 46, native: 2 },
+    { name: "video.m4a", bytes: m4a(track("soun") + track("vide")), wavSize: 46, native: 1 },
+    { name: "voice.ogg", bytes: ogg, wavSize: 46, native: 2 },
+    { name: "recording.webm", bytes: webm("85ae83838102"), wavSize: 46, native: 2 },
+    { name: "video.webm", bytes: webm("8aae83838102ae83838101"), wavSize: 46, native: 1 },
   ])(
-    "sends native WAV input ($native) with audio support $supportsAudioInput and second WAV $secondWav",
-    ({ supportsAudioInput, secondWav, native }) =>
+    "sends $native native audio items for a WAV and $name",
+    ({ name, bytes, wavSize, native, noAudio }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
@@ -4572,14 +4640,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           id: "voice",
           name: "note.WAV",
           mimeType: "application/octet-stream",
-          sizeBytes: 50 * 1024 * 1024,
+          sizeBytes: wavSize,
         } as const;
         const file = {
           ...wav,
           id: "other",
-          name: "other.wav",
-          mimeType: "audio/wav",
-          sizeBytes: 46,
+          name,
+          sizeBytes: bytes.length,
         };
         const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
@@ -4588,24 +4655,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
           "hex",
         );
-        for (const [target, size] of [
-          [path, wav.sizeBytes],
-          [other, file.sizeBytes],
-        ] as const) {
-          header.writeUInt32LE(size - 8, 4);
-          header.writeUInt32LE(size - 44, 40);
-          if (target === other && !secondWav) header.write("WEBP", 8);
-          yield* fs.writeFile(target, header);
-          yield* fs.truncate(target, size);
-        }
+        header.writeUInt32LE(wavSize - 8, 4);
+        header.writeUInt32LE(wavSize - 44, 40);
+        yield* fs.writeFile(path, header);
+        yield* fs.truncate(path, wavSize);
+        yield* fs.writeFile(other, bytes);
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario: "codex-wav",
             entries: codexReplayPreamble({
               nativeThreadId: "wav-thread",
               nativeTurnId: "wav-turn",
-              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "other.wav" is saved at: ${other}]`,
-              attachments: native ? [{ type: "localAudio", path }] : [],
+              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "${file.name}" is saved at: ${other}]`,
+              attachments: [path, other]
+                .slice(0, native)
+                .map((path) => ({ type: "localAudio", path })),
             }),
           }),
           undefined,
@@ -4621,7 +4685,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               name: "Test model",
               isCustom: false,
               capabilities: null,
-              supportsAudioInput,
+              supportsAudioInput: noAudio ? undefined : true,
             },
           ]),
           undefined,

@@ -79,6 +79,8 @@ export function filePreviewKind(
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
   if (richDocuments && mime.startsWith("font/")) return "font";
+  // Chromium labels picked and dropped .woff files with the older application/font-woff type.
+  if (richDocuments && mime === "application/font-woff") return "font";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
   // FontFace validates the actual bytes before a specimen is shown.
   if (
@@ -120,7 +122,7 @@ export function filePreviewKind(
     // Windows labels .csv files as Excel sheets when Excel is installed; some
     // browsers and apps label them application/csv.
     (extension === ".csv" && (mime === "application/csv" || mime === "application/vnd.ms-excel")) ||
-    /^(application\/(json|json5|.*\+json|x-ndjson|xml|xml-dtd|xml-external-parsed-entity|.*\+xml|javascript|x-javascript|yaml|.*\+yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|x-subrip|x-sami|x-desktop|vnd\.coffeescript|vnd\.dart))$/.test(
+    /^(application\/(json|json5|.*\+json|x-ndjson|xml|xml-dtd|xml-external-parsed-entity|.*\+xml|javascript|x-javascript|yaml|.*\+yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|x-subrip|x-sami|x-desktop|x-m4|vnd\.coffeescript|vnd\.dart))$/.test(
       mime,
     )
   )

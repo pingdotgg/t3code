@@ -7000,6 +7000,7 @@
   "518bcedca1107e81": "Projekt anheften",
   "48ac658eee08010e": "Projekteinstellungen",
   "7bb1f03cc97c271a": "Projekt konnte nicht hinzugefügt werden",
+  "49bebc42afdc9546": "Der Ordnername endet mit einem Leerzeichen oder einem anderen Leerraumzeichen. Projektpfade können diese Zeichen am Ende nicht beibehalten. Benenne den Ordner um und wähle ihn erneut aus.",
   "26e917e1e9996511": "Windows-Pfade werden nur unter Windows unterstützt.",
   "2f2d2f8df1924538": "Relative Pfade erfordern ein aktives Projekt.",
   "d147f1131d17866e": "Projekt konnte nicht aus dem Archiv geholt werden",
@@ -14782,17 +14783,7 @@
   "9864e63ca4ff358a": "Eingabefeld schließen",
   "29fb3b6df867952f": "Kommentar",
   "3b15f9504d621ef8": "Das Review konnte nicht abgeschickt werden",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Änderungsanfrage genehmigt",
-        "mr": "Merge Request genehmigt",
-        "other": "Pull Request genehmigt"
-      }
-    ]
-  ],
+  "c92c71007261fb79": "Review abgeschickt",
   "ea920c951eb5d3d8": "Konflikte auflösen",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -14802,7 +14793,7 @@
   "5bfd2fec5d870931": "Wird genehmigt...",
   "b581e95321046024": "Genehmigung bestätigen?",
   "4126e9ffcc03ecca": "Ausführung der Workflows genehmigen",
-  "444097f14feb63c5": "Genehmigt",
+  "f398801cdffd7c63": "Von dir genehmigt",
   "1549a5d96bbb3b25": "Genehmigen",
   "249c643b02ef3ea5": [
     {
@@ -15392,7 +15383,6 @@
   "2bc15e77eb0c700f": "Veraltet",
   "9dde74668b73ad29": "Antworten",
   "0bfeccb3889fefd7": "Kommentieren",
-  "c92c71007261fb79": "Review abgeschickt",
   "0521b5748d7f17ca": "Änderungen anfordern",
   "796008d45d7ae861": "Der Host hat das Review abgelehnt. Dein Entwurf ist noch da, um es erneut zu versuchen.",
   "58b486c702e22919": "Fasse dein Review zusammen (optional)",
@@ -16142,6 +16132,7 @@
   "573791b020560b33": "Alle Checks wurden bestanden",
   "0e5132973ebc16b0": "Einige Checks waren nicht erfolgreich",
   "9aac6b5a4c32e535": "Einige Checks sind noch nicht abgeschlossen",
+  "444097f14feb63c5": "Genehmigt",
   "1c995f89461b6918": "Frühere Änderungen genehmigt",
   "359dba03e38fe003": "Änderungen an früherem Stand angefordert",
   "bc9204b56ac17f2f": "Review früherer Änderungen verworfen",
@@ -16217,6 +16208,7 @@
   ],
   "3067f0998a85baff": ["Profil von ", ["login"], " öffnen"],
   "e8f34134e0717d84": "Profil öffnen",
+  "7a05b13179a956f4": "Ohne Schreibzugriff ist deine Genehmigung sichtbar, zählt aber nicht zu den erforderlichen Reviews.",
   "536afa69113b3cdc": "PRs mit Review-Anfrage an mich",
   "3c0e3770fb13d6a9": "Die Stack-Daten sind möglicherweise veraltet. Wir konnten sie nicht aktualisieren.",
   "3b020e1cfbe7b7de": "Stack wird aktualisiert… Gespeicherte Daten werden angezeigt.",
@@ -18182,9 +18174,9 @@
     ]
   ],
   "fef2638aa5e797f4": "Vollständigen Fehler anzeigen",
+  "6a328224de0502b9": "Standard",
   "66900542779613c5": ["„", ["font"], "“ ist keine Monospace-Schrift"],
   "dda62607690bac8e": "Code und Terminal brauchen eine Schrift mit fester Breite, daher wurde die aktuelle Schrift beibehalten.",
-  "6a328224de0502b9": "Standard",
   "3a6db4ed8fb7bb53": "Schriften suchen…",
   "ea08337bcadd35b4": "Keine Schriften gefunden.",
   "552e844450a93349": "Es sind keine Browser-Profildaten zum Löschen verfügbar.",

@@ -6924,6 +6924,7 @@
   "518bcedca1107e81": "Fijar proyecto",
   "48ac658eee08010e": "Ajustes del proyecto",
   "7bb1f03cc97c271a": "No se pudo añadir el proyecto",
+  "49bebc42afdc9546": "El nombre de esta carpeta termina con un espacio en blanco, que las rutas de proyecto no pueden conservar. Cambia el nombre de la carpeta y vuelve a seleccionarla.",
   "26e917e1e9996511": "Las rutas de estilo Windows solo son compatibles en Windows.",
   "2f2d2f8df1924538": "Las rutas relativas requieren un proyecto activo.",
   "d147f1131d17866e": "No se pudo desarchivar el proyecto",
@@ -14650,18 +14651,7 @@
   "9864e63ca4ff358a": "Cerrar el cuadro de mensaje",
   "29fb3b6df867952f": "Comentario",
   "3b15f9504d621ef8": "No se pudo enviar la revisión",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitud de cambios",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " aprobada"
-  ],
+  "c92c71007261fb79": "Revisión enviada",
   "ea920c951eb5d3d8": "Resolver conflictos",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -14671,7 +14661,7 @@
   "5bfd2fec5d870931": "Aprobando...",
   "b581e95321046024": "¿Confirmar la aprobación?",
   "4126e9ffcc03ecca": "Aprobar la ejecución de los flujos de trabajo",
-  "444097f14feb63c5": "Aprobada",
+  "f398801cdffd7c63": "Aprobaste",
   "1549a5d96bbb3b25": "Aprobar",
   "249c643b02ef3ea5": [
     "Hacer checkout de esta",
@@ -15298,7 +15288,6 @@
   "2bc15e77eb0c700f": "Desactualizada",
   "9dde74668b73ad29": "Responder",
   "0bfeccb3889fefd7": "Comentar",
-  "c92c71007261fb79": "Revisión enviada",
   "0521b5748d7f17ca": "Solicitar cambios",
   "796008d45d7ae861": "El host rechazó la revisión. Tu borrador sigue aquí para volver a intentarlo.",
   "58b486c702e22919": "Resume tu revisión (opcional)",
@@ -16063,6 +16052,7 @@
   "573791b020560b33": "Todas las comprobaciones se superaron",
   "0e5132973ebc16b0": "Algunas comprobaciones no se superaron",
   "9aac6b5a4c32e535": "Algunas comprobaciones aún no han terminado",
+  "444097f14feb63c5": "Aprobada",
   "1c995f89461b6918": "Aprobó cambios anteriores",
   "359dba03e38fe003": "Solicitó cambios en una versión anterior",
   "bc9204b56ac17f2f": "Revisión de cambios anteriores descartada",
@@ -16138,6 +16128,7 @@
   ],
   "3067f0998a85baff": ["Abrir el perfil de ", ["login"]],
   "e8f34134e0717d84": "Abrir perfil",
+  "7a05b13179a956f4": "Sin acceso de escritura, tu aprobación es visible, pero no cuenta para las revisiones requeridas.",
   "536afa69113b3cdc": "PR que solicitan mi revisión",
   "3c0e3770fb13d6a9": "Puede que los datos de la pila estén desactualizados. No pudimos actualizarlos.",
   "3b020e1cfbe7b7de": "Actualizando la pila… Se muestran los datos guardados.",
@@ -18073,9 +18064,9 @@
     ]
   ],
   "fef2638aa5e797f4": "Mostrar error completo",
+  "6a328224de0502b9": "predeterminada",
   "66900542779613c5": ["\"", ["font"], "\" no es monoespaciada"],
   "dda62607690bac8e": "El código y la terminal necesitan una fuente de ancho fijo, así que se mantuvo la fuente actual.",
-  "6a328224de0502b9": "predeterminada",
   "3a6db4ed8fb7bb53": "Buscar fuentes…",
   "ea08337bcadd35b4": "No se encontraron fuentes.",
   "552e844450a93349": "No hay datos del perfil del navegador que borrar.",

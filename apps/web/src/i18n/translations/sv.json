@@ -6866,6 +6866,7 @@
   "518bcedca1107e81": "Fäst projekt",
   "48ac658eee08010e": "Projektinställningar",
   "7bb1f03cc97c271a": "Det gick inte att lägga till projektet",
+  "49bebc42afdc9546": "Mappnamnet slutar med ett blanktecken som inte kan bevaras i en projektsökväg. Byt namn på mappen och välj den igen.",
   "26e917e1e9996511": "Sökvägar i Windows-stil stöds bara i Windows.",
   "2f2d2f8df1924538": "Relativa sökvägar kräver ett aktivt projekt.",
   "d147f1131d17866e": "Det gick inte att avarkivera projektet",
@@ -14594,25 +14595,14 @@
   "9864e63ca4ff358a": "Stäng inmatningsfältet",
   "29fb3b6df867952f": "Kommentar",
   "3b15f9504d621ef8": "Granskningen kunde inte skickas",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Ändringsbegäran",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " godkänd"
-  ],
+  "c92c71007261fb79": "Granskningen skickades",
   "ea920c951eb5d3d8": "Lös konflikter",
   "d5c847f276c0b2f0": [["label"], ": värden mergar den här på egen hand när kraven är uppfyllda"],
   "4e4c2216dece760d": "Aktiverar...",
   "5bfd2fec5d870931": "Godkänner...",
   "b581e95321046024": "Bekräfta godkännande?",
   "4126e9ffcc03ecca": "Godkänn att arbetsflöden körs",
-  "444097f14feb63c5": "Godkänd",
+  "f398801cdffd7c63": "Du godkände",
   "1549a5d96bbb3b25": "Godkänn",
   "249c643b02ef3ea5": [
     "Checka ut den här",
@@ -15239,7 +15229,6 @@
   "2bc15e77eb0c700f": "Inaktuell",
   "9dde74668b73ad29": "Svara",
   "0bfeccb3889fefd7": "Kommentar",
-  "c92c71007261fb79": "Granskningen skickades",
   "0521b5748d7f17ca": "Begär ändringar",
   "796008d45d7ae861": "Värden nekade granskningen. Ditt utkast finns kvar så att du kan försöka igen.",
   "58b486c702e22919": "Sammanfatta din granskning (valfritt)",
@@ -16003,6 +15992,7 @@
   "573791b020560b33": "Alla kontroller har godkänts",
   "0e5132973ebc16b0": "Vissa kontroller lyckades inte",
   "9aac6b5a4c32e535": "Vissa kontroller är inte klara än",
+  "444097f14feb63c5": "Godkänd",
   "1c995f89461b6918": "Godkände tidigare ändringar",
   "359dba03e38fe003": "Begärde ändringar i tidigare ändringar",
   "bc9204b56ac17f2f": "Granskning av tidigare ändringar avfärdad",
@@ -16078,6 +16068,7 @@
   ],
   "3067f0998a85baff": ["Öppna profilen för ", ["login"]],
   "e8f34134e0717d84": "Öppna profil",
+  "7a05b13179a956f4": "Utan skrivbehörighet syns ditt godkännande, men det räknas inte till de obligatoriska granskningarna.",
   "536afa69113b3cdc": "PR:er som väntar på min granskning",
   "3c0e3770fb13d6a9": "Stackdata kan vara inaktuella. Vi kunde inte uppdatera dem.",
   "3b020e1cfbe7b7de": "Uppdaterar stacken… Visar sparade data.",
@@ -17993,9 +17984,9 @@
     ]
   ],
   "fef2638aa5e797f4": "Visa hela felet",
+  "6a328224de0502b9": "standard",
   "66900542779613c5": ["”", ["font"], "” är inte ett teckensnitt med fast bredd"],
   "dda62607690bac8e": "Kod och terminal kräver ett teckensnitt med fast bredd, så det aktuella teckensnittet behölls.",
-  "6a328224de0502b9": "standard",
   "3a6db4ed8fb7bb53": "Sök teckensnitt…",
   "ea08337bcadd35b4": "Inga teckensnitt hittades.",
   "552e844450a93349": "Det finns inga webbläsarprofildata att rensa.",

@@ -482,7 +482,11 @@ const LINE_START_TAGS = new Set([
 ]);
 const startsLine = (node: Node) =>
   node.nodeType === Node.ELEMENT_NODE &&
-  (LINE_START_TAGS.has(node.nodeName) || /^H[1-6]$/.test(node.nodeName));
+  (LINE_START_TAGS.has(node.nodeName) ||
+    /^H[1-6]$/.test(node.nodeName) ||
+    // Chat tables and highlighted code render inside wrappers, not as a bare TABLE or PRE.
+    (node as Element).hasAttribute("data-language") ||
+    (node as Element).classList.contains("chat-markdown-table-container"));
 
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
@@ -823,14 +827,18 @@ const TABLE_SECTION_TAGS = new Set(["THEAD", "TBODY", "TFOOT"]);
 const HTML_CELL_BLOCK_TAGS = new Set([
   "ARTICLE",
   "BLOCKQUOTE",
+  "DD",
   "DETAILS",
   "DIV",
+  "DL",
+  "DT",
   "H1",
   "H2",
   "H3",
   "H4",
   "H5",
   "H6",
+  "HR",
   "LI",
   "OL",
   "P",
