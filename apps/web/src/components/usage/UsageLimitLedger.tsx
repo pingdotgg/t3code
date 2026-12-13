@@ -15,7 +15,6 @@ import {
   ledgerDisplay,
   ledgerMachineValues,
   ledgerStatus,
-  ledgerTotal,
   ledgerWindowLabel,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
@@ -424,7 +423,7 @@ function ResetSchedule({
       <div className="mt-3 max-h-64 overflow-y-auto tabular-nums">
         <div className="hidden grid-cols-[1.15fr_1fr_1.6fr_1fr_auto] gap-3 pb-1 text-muted-foreground @2xl/ledger:grid">
           <span>{gt`Reset time`}</span>
-          <span>{gt({ context: "fallback account name" })`Account`}</span>
+          <span>{gt`Account`}</span>
           <span>{selected.label}</span>
           <span>{gt`Pool average`}</span>
           <span>{gt`Ready`}</span>
@@ -671,7 +670,6 @@ export function UsageLimitLedger({
   readonly links: ReactNode;
 }) {
   const [schedule, setSchedule] = useState(false);
-  const [totalsOpen, setTotalsOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("ready");
@@ -849,55 +847,12 @@ export function UsageLimitLedger({
         </div>
       )}
       {!single && (
-        <button
-          type="button"
-          aria-expanded={totalsOpen}
-          onClick={() => setTotalsOpen(!totalsOpen)}
-          className="flex w-full cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-border/60 py-2.5 text-xs text-muted-foreground @2xl/ledger:hidden"
-        >
-          <ChevronRightIcon className={cn("size-3.5", totalsOpen && "rotate-90")} />
-          {gt`Pool average`}
-          {!totalsOpen && (
-            <span className="ms-auto flex max-w-full flex-wrap gap-x-2 gap-y-1 text-2xs tabular-nums text-foreground">
-              {fields.map((column) => (
-                <span key={column.window.id}>
-                  {column.label} {ledgerTotal(column, rows.length, used, m).compact}
-                </span>
-              ))}
-            </span>
-          )}
-        </button>
-      )}
-      {!single && (
-        <div
-          className={cn(
-            "grid-cols-2 items-baseline gap-x-3 gap-y-2 pb-3 text-xs text-muted-foreground @2xl/ledger:grid @2xl/ledger:grid-cols-(--ledger-columns) @2xl/ledger:pt-2 @2xl/ledger:pe-5 @3xl/ledger:gap-x-5",
-            totalsOpen ? "grid" : "hidden",
-          )}
-        >
-          <span className="hidden font-medium @2xl/ledger:block">
-            {gt`Pool average`}
-            {rows[0]?.account.plan &&
-              rows.every((row) => row.account.plan === rows[0]?.account.plan) && (
-                <span className="mt-0.5 block font-normal">{rows[0].account.plan}</span>
-              )}
-          </span>
-          {fields.map((column) => {
-            const total = ledgerTotal(column, rows.length, used, m);
-            return (
-              <span
-                key={column.window.id}
-                className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums"
-              >
-                <span className="font-medium">{column.label}</span>
-                <strong className="text-sm font-medium text-foreground">{total.label}</strong>
-                {total.detail && <span className="basis-full text-pretty">{total.detail}</span>}
-              </span>
-            );
-          })}
-          {creditColumn && (
-            <span className="hidden font-medium @2xl/ledger:block">{gt`Reset credits`}</span>
-          )}
+        <div className="hidden grid-cols-(--ledger-columns) items-end gap-x-3 pt-1 pe-5 pb-1.5 text-xs font-medium text-muted-foreground [overflow-wrap:anywhere] @2xl/ledger:grid @3xl/ledger:gap-x-5">
+          <span>{gt`Account`}</span>
+          {fields.map(({ window, label }) => (
+            <span key={window.id}>{label}</span>
+          ))}
+          {creditColumn && <span>{gt`Reset credits`}</span>}
         </div>
       )}
       {shown.slice(0, all ? undefined : PAGE_SIZE).map((row) => (
