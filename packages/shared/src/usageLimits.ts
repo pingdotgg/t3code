@@ -717,7 +717,8 @@ function currentWindow(window: ServerProviderUsageWindow, now: number): ServerPr
   return hasLapsed(window, now) ? { ...window, usedPercent: 0, resetsAt: undefined } : window;
 }
 
-function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
+function poolMember(account: LimitAccount, raw: ServerProviderUsageWindow, now: number) {
+  const reported = currentWindow(raw, now);
   const spentWeekly =
     reported.kind === "session"
       ? account.limits.windows.find(
@@ -778,7 +779,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   const byKey = new Map<string, LimitPoolMember[]>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
-      const member = poolMember(account, currentWindow(reported, now), now);
+      const member = poolMember(account, reported, now);
       const { window } = member;
       const pooled = poolKey(account.driver, window);
       const key = byKey.get(pooled)?.some((member) => member.account === account)

@@ -734,6 +734,11 @@ describe("pools", () => {
     );
     const [pooledWeekly] = pool?.windows ?? [];
     expect(pooledWeekly?.remainingPercent).toBe(94);
+    // The lapsed account has no known reset, so it sorts after the one that still does.
+    expect(pool?.accounts.map((account) => account.email)).toEqual([
+      "live@example.com",
+      "stale@example.com",
+    ]);
     // Only the live account still has a reset ahead of it.
     expect(pooledWeekly?.resets.map(({ member }) => member.account.email)).toEqual([
       "live@example.com",
