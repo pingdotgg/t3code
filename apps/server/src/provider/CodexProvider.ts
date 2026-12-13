@@ -1185,26 +1185,37 @@ export const codexModelsIncomplete = (
 
 // A session can miss a successful refresh between turns. Preserve the last confirmed list
 // on transient failures here, where every probe runs, so a removed model stays removed.
-export function withLastCodexCatalog(check: Effect.Effect<ServerProvider, ServerSettingsError>) {
+export function makeCodexCatalog() {
   let previous: Pick<ServerProvider, "auth" | "models"> | undefined;
-  return Effect.map(check, (provider) => {
+  const observe = (provider: ServerProvider) => {
     const { auth, models } = provider;
-    if (!provider.enabled || !provider.installed || auth.status !== "authenticated") {
+    if (!provider.enabled || auth.status === "unauthenticated") {
       previous = undefined;
     } else if (!codexModelsIncomplete(provider)) {
       previous = { auth, models };
-    } else if (
-      previous &&
-      auth.profileId === previous.auth.profileId &&
-      auth.email === previous.auth.email &&
-      auth.workspaceId === previous.auth.workspaceId
-    ) {
-      return { ...provider, models: previous.models };
-    } else {
-      previous = undefined;
+    } else if (previous && auth.status === "authenticated") {
+      const prior = previous.auth;
+      const fields = ["profileId", "email", "workspaceId"] as const;
+      // A usage timeout can omit the workspace. Only a known change invalidates a removal.
+      if (
+        (auth.type && prior.type && auth.type !== prior.type) ||
+        fields.some((key) => auth[key] && prior[key] && auth[key] !== prior[key])
+      ) {
+        previous = undefined;
+      } else if (prior.status === auth.status && fields.every((key) => auth[key] === prior[key])) {
+        return { ...provider, models: previous.models };
+      }
     }
     return provider;
-  });
+  };
+  return {
+    observe,
+    // With unknown auth the last catalog may rule out a model, but cannot grant access.
+    forSession: (provider: ServerProvider) =>
+      previous && codexModelsIncomplete(provider)
+        ? { ...provider, lastCatalog: previous.models }
+        : provider,
+  };
 }
 
 export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(function* (

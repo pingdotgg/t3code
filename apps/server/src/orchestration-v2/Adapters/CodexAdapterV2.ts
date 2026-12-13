@@ -2384,7 +2384,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
 type CodexProviderSnapshot = Pick<
   ServerProvider,
   "version" | "models" | "auth" | "status" | "modelsIncomplete"
->;
+> & { readonly lastCatalog?: ServerProvider["models"] };
 
 export interface CodexAdapterV2Options {
   readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
@@ -8834,68 +8834,95 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           parseSemver(provider.version) !== null &&
           compareSemverVersions(provider.version, runtimeVersion) > 0;
 
-        // A successful listing is valid for this process and this provider catalog only.
-        let verified: { models: ServerProvider["models"]; slugs: ReadonlySet<string> } | undefined;
-        const turnModels = Effect.fn("CodexAdapterV2.turnModels")(function* (
-          requested: string,
-          config: unknown,
-        ) {
-          let provider = yield* snapshot;
-          if (!provider) return [];
-          if (verified?.models === provider.models && verified.slugs.has(requested)) {
-            return provider.models;
-          }
-          // The registry may still show a cached catalog during startup or after a failed probe.
-          if (codexModelsIncomplete(provider) && adapterOptions.refreshSnapshot) {
-            provider = yield* adapterOptions.refreshSnapshot;
-          }
-          const { models, auth } = provider;
-          const offered = models.find((model) => model.slug === requested);
-          // A configured name can also rename a built-in model.
-          if (
-            offered?.isCustom ||
-            (!offered && customModels.some((entry) => entry.slug === requested))
-          ) {
-            return models;
-          }
-          const managed = resolvedRuntime !== undefined;
-          const customEndpoint = !managed && (auth.endpoint || codexCustomEndpoint(config));
-          const chatGpt = managed || (auth.type === "chatgpt" && !customEndpoint);
-          const updating = hasUpdate(provider);
-          const checkFailed = (cause?: unknown) =>
-            new ProviderSetupError({
-              instanceId: adapterOptions.instanceId,
-              operation: "models",
-              detail:
-                "Could not check the Codex model list. Refresh Codex in provider settings and retry.",
-              cause,
-            });
-          if (codexModelsIncomplete(provider) && !customEndpoint) {
-            return yield* checkFailed();
-          }
-          if (!chatGpt && !(updating && offered)) return models;
-          // A busy session can still run the previous CLI. Unknown models get generic tool and context limits.
-          if (offered) {
-            const live = yield* requestAllCodexModels(client).pipe(
-              Effect.timeout(CODEX_CATALOG_REFRESH_TIMEOUT_MS),
-              Effect.mapError(checkFailed),
-            );
-            const slugs = new Set(live.map((model) => model.slug));
-            verified = {
-              models,
-              slugs: new Set(models.map((model) => model.slug).filter((slug) => slugs.has(slug))),
-            };
-            if (slugs.has(requested)) return models;
-          }
-          return yield* new ProviderSetupError({
+        const checkFailed = (cause?: unknown) =>
+          new ProviderSetupError({
             instanceId: adapterOptions.instanceId,
             operation: "models",
             detail:
-              updating && offered
+              "Could not check the Codex model list. Refresh Codex in provider settings and retry.",
+            cause,
+          });
+
+        // A successful listing is valid for this process and this provider catalog only.
+        let verified:
+          | { source: ServerProvider["models"]; models: ServerProvider["models"] }
+          | undefined;
+        const turnModels = Effect.fn("CodexAdapterV2.turnModels")(
+          function* (requested: string, config: unknown) {
+            let provider = yield* snapshot;
+            if (!provider) return [];
+            if (
+              verified?.source === provider.models &&
+              verified.models.some((model) => model.slug === requested)
+            ) {
+              return verified.models;
+            }
+            const managed = resolvedRuntime !== undefined;
+            const selected = (provider.lastCatalog ?? provider.models).find(
+              (model) => model.slug === requested,
+            );
+            if (
+              selected?.isCustom ||
+              (!selected && customModels.some((entry) => entry.slug === requested))
+            ) {
+              return provider.models;
+            }
+            // Managed Codex has a separate account catalog. The CLI alone cannot confirm access.
+            if (managed && codexModelsIncomplete(provider) && adapterOptions.refreshSnapshot) {
+              provider = yield* adapterOptions.refreshSnapshot;
+            }
+            const { auth, models } = provider;
+            const incomplete = codexModelsIncomplete(provider);
+            const catalog = provider.lastCatalog ?? models;
+            const offered = catalog.some((model) => model.slug === requested && !model.isCustom);
+            const updating = hasUpdate(provider) && (offered || incomplete);
+            let checkLive = offered || (incomplete && !provider.lastCatalog);
+            if (auth.status === "unauthenticated" || provider.status === "disabled") {
+              return yield* checkFailed();
+            }
+            if (managed) {
+              if (incomplete) return yield* checkFailed();
+            } else {
+              const customEndpoint = auth.endpoint || codexCustomEndpoint(config);
+              let accountType = auth.type;
+              // A failed probe can lose the login type. Ask the running session without
+              // starting another CLI or waiting for version advisories.
+              if (!customEndpoint && incomplete && !accountType) {
+                const live = yield* client
+                  .request("account/read", { refreshToken: false })
+                  .pipe(Effect.mapError(checkFailed));
+                if (!live.account && live.requiresOpenaiAuth) return yield* checkFailed();
+                accountType = live.account?.type;
+              }
+              if (customEndpoint || accountType !== "chatgpt") {
+                if (!updating) return models;
+                checkLive = true;
+              }
+            }
+            // A live listing can fill a missing initial CLI probe, but cannot undo a removal.
+            if (checkLive) {
+              const live = yield* requestAllCodexModels(client).pipe(Effect.mapError(checkFailed));
+              const slugs = new Set(live.map((model) => model.slug));
+              verified = {
+                source: models,
+                models: offered ? catalog.filter((model) => slugs.has(model.slug)) : live,
+              };
+              if (slugs.has(requested)) return verified.models;
+            }
+            return yield* new ProviderSetupError({
+              instanceId: adapterOptions.instanceId,
+              operation: "models",
+              detail: updating
                 ? "The running Codex CLI does not list this model. Retry after active work finishes to use the update."
                 : "The selected model is unavailable for this Codex CLI and ChatGPT account. Update Codex or choose a listed model.",
-          });
-        });
+            });
+          },
+          (effect) =>
+            Effect.timeoutOrElse(effect, {
+              duration: CODEX_CATALOG_REFRESH_TIMEOUT_MS,
+              orElse: () => Effect.fail(checkFailed()),
+            }),
+        );
 
         const prepareNativeTurn = Effect.fn("CodexAdapterV2.prepareNativeTurn")(
           function* (

@@ -29,7 +29,7 @@ import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapt
 import {
   appendCustomCodexModels,
   checkCodexProviderStatus,
-  withLastCodexCatalog,
+  makeCodexCatalog,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
@@ -321,7 +321,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     streamSettings: host.settings.changes,
     haveSettingsChanged: () => false,
     initialSnapshot: () => pending,
-    checkProvider: withLastCodexCatalog(check),
+    checkProvider: check.pipe(Effect.map(makeCodexCatalog().observe)),
   }).pipe(
     Effect.mapError(
       (cause) =>

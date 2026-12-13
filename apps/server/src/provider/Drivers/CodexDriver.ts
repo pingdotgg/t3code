@@ -34,7 +34,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkCodexProviderStatus,
-  withLastCodexCatalog,
+  makeCodexCatalog,
   makeCodexAppServerHelper,
   makePendingCodexProvider,
   makeCodexSkillsProbe,
@@ -268,6 +268,7 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
+    const catalog = makeCodexCatalog();
     const orchestrationAdapter = yield* createCodexAdapterV2(
       {
         instanceId,
@@ -280,8 +281,7 @@ export const CodexDriver: ProviderDriver<
       },
       {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        snapshot: Effect.suspend(() => snapshot.getSnapshot),
-        refreshSnapshot: Effect.suspend(() => snapshot.refresh),
+        snapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.map(catalog.forSession)),
         compatibility: installation.compatibility,
       },
     ).pipe(
@@ -333,7 +333,7 @@ export const CodexDriver: ProviderDriver<
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
         ),
-      checkProvider: withLastCodexCatalog(checkProvider),
+      checkProvider: checkProvider.pipe(Effect.map(catalog.observe)),
       checkUsageLimits,
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
