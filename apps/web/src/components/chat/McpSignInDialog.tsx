@@ -27,6 +27,9 @@ type SignIn =
   | { readonly phase: "ready" | "finishing"; readonly url: string }
   | { readonly phase: "failed"; readonly url: string | null; readonly message: string };
 
+/** How long T3's gateway keeps a started sign-in; an older one is started again on reopen. */
+const RESUMABLE_MS = 10 * 60_000;
+
 /**
  * The paste-back sign-in for an MCP server: the user approves in a browser, then pastes the
  * address it lands on, which is often a localhost page on another machine. Callers decide who
@@ -47,6 +50,7 @@ export function useMcpSignInDialog(
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+  const startedAt = useRef(0);
   // A second thread may report the same failure while the browser is open.
   const [active, setActive] = useState<typeof options>(null);
 
@@ -70,7 +74,7 @@ export function useMcpSignInDialog(
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
   const begin = async () => {
-    if (active && signIn?.phase === "ready") {
+    if (active && signIn?.phase === "ready" && Date.now() - startedAt.current < RESUMABLE_MS) {
       setOpen(true);
       return;
     }
@@ -81,6 +85,7 @@ export function useMcpSignInDialog(
     setActive(flow);
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
+    startedAt.current = Date.now();
     const result = await flow.start();
     if (current !== attempt.current) return;
     if (!result.ok) {
