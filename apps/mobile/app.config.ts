@@ -249,7 +249,9 @@ const config: ExpoConfig = {
   updates: {
     enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
     url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
-    checkAutomatically: "ON_LOAD",
+    // The app checks from JS once the launch splash hides (installAppUpdateChecks); ON_LOAD
+    // would add a second check during launch. Error recovery can still fetch a fix.
+    checkAutomatically: "ON_ERROR_RECOVERY",
     fallbackToCacheTimeout: 0,
   },
   ios: {

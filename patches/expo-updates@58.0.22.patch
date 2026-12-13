@@ -1,0 +1,72 @@
+diff --git a/android/src/main/java/expo/modules/updates/procedures/StartupProcedure.kt b/android/src/main/java/expo/modules/updates/procedures/StartupProcedure.kt
+index ecf0c0281ad10268515889b7eb27dd25b6e8658f..9927f1bfec0af3b81a2eb11bfe7cb2268c5a098d 100644
+--- a/android/src/main/java/expo/modules/updates/procedures/StartupProcedure.kt
++++ b/android/src/main/java/expo/modules/updates/procedures/StartupProcedure.kt
+@@ -265,9 +265,21 @@ class StartupProcedure(
+               val update = updateResponse.manifestUpdateResponsePart?.update ?: return@load Loader.OnUpdateResponseLoadedResult(shouldDownloadManifestIfPresentInResponse = false)
+               Loader.OnUpdateResponseLoadedResult(shouldDownloadManifestIfPresentInResponse = selectionPolicy.shouldLoadNewUpdate(update.updateEntity, launchedUpdate, updateResponse.responseHeaderData?.manifestFilters))
+             }
++            // Records a roll-back directive's commit time on the embedded update, as LoaderTask and
++            // FetchUpdateProcedure do; otherwise the relaunch picks the crashing update again.
++            val processResult = RemoteLoader.processSuccessLoaderResult(
++              context,
++              updatesConfiguration,
++              logger,
++              database,
++              selectionPolicy,
++              updatesDirectory,
++              launchedUpdate,
++              loaderResult
++            )
+ 
+             setRemoteLoadStatus(
+-              if (loaderResult.updateEntity != null || loaderResult.updateDirective is UpdateDirective.RollBackToEmbeddedUpdateDirective) {
++              if (processResult.availableUpdate != null || processResult.didRollBackToEmbedded) {
+                 ErrorRecoveryDelegate.RemoteLoadStatus.NEW_UPDATE_LOADED
+               } else {
+                 ErrorRecoveryDelegate.RemoteLoadStatus.IDLE
+diff --git a/ios/EXUpdates/Procedures/StartupProcedure.swift b/ios/EXUpdates/Procedures/StartupProcedure.swift
+index ca52648f15003c42ea52a53725e9f74132fe0d7c..6dccc6e5879490f8f7aad328d7392b5f7fd1196b 100644
+--- a/ios/EXUpdates/Procedures/StartupProcedure.swift
++++ b/ios/EXUpdates/Procedures/StartupProcedure.swift
+@@ -292,7 +292,7 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+         case is NoUpdateAvailableUpdateDirective:
+           return false
+         case is RollBackToEmbeddedUpdateDirective:
+-          return false
++          return true
+         default:
+           NSException(name: .internalInconsistencyException, reason: "Unhandled update directive type").raise()
+           return false
+@@ -311,8 +311,29 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+     } asset: { _, _, _, _ in
+       // do nothing for now
+     } success: { updateResponse in
+-      self.remoteLoadStatus = updateResponse != nil ? .NewUpdateLoaded : .Idle
+-      self.errorRecovery.notify(newRemoteLoadStatus: self.remoteLoadStatus)
++      // Records a roll-back directive's commit time on the embedded update, as AppLoaderTask and
++      // FetchUpdateProcedure do; otherwise the relaunch picks the crashing update again.
++      RemoteAppLoader.processSuccessLoaderResult(
++        config: self.config,
++        logger: self.logger,
++        database: self.database,
++        selectionPolicy: self.selectionPolicy,
++        launchedUpdate: self.launchedUpdate(),
++        directory: self.updatesDirectory,
++        loaderTaskQueue: DispatchQueue(label: "expo.loader.LoaderTaskQueue"),
++        updateResponse: updateResponse,
++        priorError: nil
++      ) { availableUpdate, error, didRollBackToEmbedded in
++        self.controllerQueue.async {
++          if let error = error {
++            self.logger.error(cause: error, code: .updateFailedToLoad)
++            self.remoteLoadStatus = .Idle
++          } else {
++            self.remoteLoadStatus = availableUpdate != nil || didRollBackToEmbedded ? .NewUpdateLoaded : .Idle
++          }
++          self.errorRecovery.notify(newRemoteLoadStatus: self.remoteLoadStatus)
++        }
++      }
+     } error: { error in
+       self.logger.error(cause: error, code: .updateFailedToLoad)
+       self.remoteLoadStatus = .Idle
