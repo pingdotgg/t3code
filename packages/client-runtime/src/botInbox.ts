@@ -263,10 +263,11 @@ export function visibleSettledReceipts<T extends { readonly itemId: string }>(
   return receipts.filter((receipt) => !activeItemIds.has(receipt.itemId));
 }
 
-/** The queue dock is only drawn when it has a decision or a lane to show. */
+/** The queue dock is drawn when it has a decision, lane, or handled receipt to surface. */
 export function hasQueueDockContent(counts: {
   readonly items: number;
   readonly lanes: number;
+  readonly receipts?: number | undefined;
 }): boolean {
-  return counts.items > 0 || counts.lanes > 0;
+  return counts.items > 0 || counts.lanes > 0 || (counts.receipts ?? 0) > 0;
 }

@@ -817,6 +817,125 @@ describe("BotService", () => {
   );
 
   it.effect(
+    "detects mid-flight external MEMORY.md edits before rename and retries append without losing them",
+    () =>
+      Effect.gen(function* () {
+        const realFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* realFs.makeTempDirectoryScoped({ prefix: "bot-mem-race-" });
+        const botDir = path.join(baseDir, "scratch", "bot");
+        const memoryPath = path.join(botDir, "MEMORY.md");
+        yield* realFs.makeDirectory(botDir, { recursive: true });
+        yield* realFs.writeFileString(memoryPath, "# Notes\n- Initial\n");
+
+        let injectOnNextStage: string | null = null;
+        const racingFs: FileSystem.FileSystem = {
+          ...realFs,
+          writeFileString: (target, data, options) =>
+            Effect.gen(function* () {
+              yield* realFs.writeFileString(target, data, options);
+              if (injectOnNextStage !== null && target.includes(".MEMORY.md.")) {
+                const injected = injectOnNextStage;
+                injectOnNextStage = null;
+                yield* realFs.writeFileString(memoryPath, injected);
+              }
+            }),
+        };
+
+        const settings: ServerSettingsType = {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId: null,
+        };
+        const layer = BotService.layer.pipe(
+          Layer.provide(ServerConfig.ServerConfig.layerTest(baseDir, baseDir)),
+          Layer.provide(Layer.succeed(FileSystem.FileSystem, racingFs)),
+          Layer.provide(
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed(settings),
+              updateSettings: () => Effect.succeed(settings),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              scratchRoot: Effect.succeed(Option.some(path.join(baseDir, "scratch"))),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ProjectService.ProjectService)({
+              bootstrapWorkspace: () => Effect.die("unused"),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([]),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(null),
+              updateThread: () => Effect.die("unused"),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              launchThread: () => Effect.die("unused"),
+            }),
+          ),
+          Layer.provide(NodeCrypto.layer),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* BotService.BotService;
+          const snap = yield* service.readMemory();
+
+          // Inject an external agent write after the initial revision check, during temp-file staging.
+          injectOnNextStage = "# Notes\n- Initial\n- External agent edit\n";
+          const raceReplace = yield* Effect.result(
+            service.updateMemory({
+              mode: "replace",
+              content: "# Notes\n- Stale UI overwrite\n",
+              expectedRevision: snap.revision,
+            }),
+          );
+          assert.isTrue(Result.isFailure(raceReplace));
+          if (Result.isFailure(raceReplace)) {
+            assert.equal(raceReplace.failure.reason, "conflict");
+          }
+          assert.equal(
+            yield* realFs.readFileString(memoryPath),
+            "# Notes\n- Initial\n- External agent edit\n",
+          );
+
+          // Same mid-flight external edit during append: retries cleanly and preserves both writes.
+          injectOnNextStage = "# Notes\n- Initial\n- External agent edit\n- Second external edit\n";
+          const appended = yield* service.updateMemory({
+            mode: "append",
+            entry: "User quick note",
+          });
+          assert.equal(
+            appended.content,
+            "# Notes\n- Initial\n- External agent edit\n- Second external edit\n- User quick note\n",
+          );
+          assert.equal(yield* realFs.readFileString(memoryPath), appended.content);
+
+          // Exclusive create rejects expectedRevision === "missing" when MEMORY.md already exists.
+          const missingRace = yield* Effect.result(
+            service.updateMemory({
+              mode: "replace",
+              content: "# Fresh\n",
+              expectedRevision: "missing",
+            }),
+          );
+          assert.isTrue(Result.isFailure(missingRace));
+          if (Result.isFailure(missingRace)) {
+            assert.equal(missingRace.failure.reason, "conflict");
+          }
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "falls back to ready provider when botModelSelection provider is unavailable and uses root fallback when scratchRoot is none",
     () =>
       Effect.gen(function* () {

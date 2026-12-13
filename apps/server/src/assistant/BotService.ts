@@ -31,6 +31,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
@@ -164,6 +166,19 @@ export function resolveRuntimeModeForProvider(
   return supported[0]!;
 }
 
+const MEMORY_APPEND_MAX_ATTEMPTS = 3;
+
+const isAlreadyExistsPlatformError = (error: unknown): boolean =>
+  Predicate.isTagged(error, "PlatformError") &&
+  (error as PlatformError.PlatformError).reason._tag === "AlreadyExists";
+
+const isNotFoundPlatformError = (error: unknown): boolean =>
+  Predicate.isTagged(error, "PlatformError") &&
+  (error as PlatformError.PlatformError).reason._tag === "NotFound";
+
+const computeMemoryRevision = (exists: boolean, content: string): string =>
+  exists ? NodeCrypto.createHash("sha256").update(content, "utf8").digest("hex") : "missing";
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
@@ -181,6 +196,26 @@ const make = Effect.gen(function* () {
     random
       .uuidV4()
       .pipe(Effect.mapError((cause) => new BotEnsureError({ reason: "launch_failed", cause })));
+
+  const writeMemoryExclusively = Effect.fn("BotService.writeMemoryExclusively")(function* (
+    botWorkspaceDir: string,
+    memoryPath: string,
+    content: string,
+  ) {
+    const suffix = yield* random.uuidV4().pipe(Effect.orElseSucceed(() => "tmp"));
+    const tempPath = path.join(botWorkspaceDir, `.MEMORY.md.${suffix}.tmp`);
+    const bytes = new TextEncoder().encode(content);
+    yield* Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* fileSystem.open(tempPath, { flag: "wx" });
+          yield* file.writeAll(bytes);
+          yield* file.sync;
+        }),
+      );
+      yield* fileSystem.link(tempPath, memoryPath);
+    }).pipe(Effect.ensuring(fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)));
+  });
 
   const ensureWorkspace = Effect.fn("BotService.ensureWorkspace")(function* (
     botWorkspaceDir: string,
@@ -201,9 +236,11 @@ const make = Effect.gen(function* () {
       }),
     );
 
-    if (!(yield* fileSystem.exists(memoryPath))) {
-      yield* fileSystem.writeFileString(memoryPath, buildBotStarterMemoryMd(settings.botName));
-    }
+    yield* writeMemoryExclusively(
+      botWorkspaceDir,
+      memoryPath,
+      buildBotStarterMemoryMd(settings.botName),
+    ).pipe(Effect.catchIf(isAlreadyExistsPlatformError, () => Effect.void));
   });
 
   const ensureFallbackProject = Effect.fn("BotService.ensureFallbackProject")(function* (
@@ -448,8 +485,54 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const computeMemoryRevision = (exists: boolean, content: string): string =>
-    exists ? NodeCrypto.createHash("sha256").update(content, "utf8").digest("hex") : "missing";
+  const readMemoryState = Effect.fn("BotService.readMemoryState")(function* (memoryPath: string) {
+    const content = yield* fileSystem.readFileString(memoryPath).pipe(
+      Effect.map((value): string | null => value),
+      Effect.catchIf(isNotFoundPlatformError, () => Effect.succeed(null)),
+      Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+    );
+    if (content === null) {
+      return {
+        exists: false,
+        content: "",
+        revision: computeMemoryRevision(false, ""),
+      } as const;
+    }
+    return {
+      exists: true,
+      content,
+      revision: computeMemoryRevision(true, content),
+    } as const;
+  });
+
+  // POSIX has no atomic compare-and-rename against uncooperative external CLI editors.
+  // Staging to a temp file and re-verifying revision immediately before atomic rename narrows the
+  // overwrite window to the single rename syscall while preventing torn reads.
+  const writeMemoryAtomicallyWithCheck = Effect.fn("BotService.writeMemoryAtomicallyWithCheck")(
+    function* (
+      botWorkspaceDir: string,
+      memoryPath: string,
+      content: string,
+      expectedRevision: string | undefined,
+    ) {
+      const suffix = yield* random.uuidV4().pipe(Effect.orElseSucceed(() => "tmp"));
+      const tempPath = path.join(botWorkspaceDir, `.MEMORY.md.${suffix}.tmp`);
+      yield* Effect.gen(function* () {
+        yield* fileSystem
+          .writeFileString(tempPath, content)
+          .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+        if (expectedRevision !== undefined) {
+          const current = yield* readMemoryState(memoryPath);
+          if (current.revision !== expectedRevision) {
+            return yield* new BotMemoryError({ reason: "conflict" });
+          }
+        }
+        yield* fileSystem
+          .rename(tempPath, memoryPath)
+          .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+      }).pipe(Effect.ensuring(fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)));
+    },
+  );
 
   const resolveMemoryWorkspaceDir = Effect.fn("BotService.resolveMemoryWorkspaceDir")(function* (
     settings: ServerSettings,
@@ -478,32 +561,25 @@ const make = Effect.gen(function* () {
       }
       const botWorkspaceDir = yield* resolveMemoryWorkspaceDir(settings);
       const memoryPath = path.join(botWorkspaceDir, "MEMORY.md");
-      const exists = yield* fileSystem
-        .exists(memoryPath)
-        .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
-      if (!exists) {
+      const current = yield* readMemoryState(memoryPath);
+      if (!current.exists) {
         return {
           exists: false,
           content: "",
           updatedAt: null,
-          revision: computeMemoryRevision(false, ""),
+          revision: current.revision,
         } satisfies BotMemorySnapshot;
       }
-      const [content, stat] = yield* Effect.all([
-        fileSystem
-          .readFileString(memoryPath)
-          .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause }))),
-        fileSystem.stat(memoryPath).pipe(Effect.orElseSucceed(() => null)),
-      ]);
+      const stat = yield* fileSystem.stat(memoryPath).pipe(Effect.orElseSucceed(() => null));
       const updatedAt =
         stat !== null && Option.isSome(stat.mtime)
           ? IsoDateTime.make(stat.mtime.value.toISOString())
           : null;
       return {
         exists: true,
-        content,
+        content: current.content,
         updatedAt,
-        revision: computeMemoryRevision(true, content),
+        revision: current.revision,
       } satisfies BotMemorySnapshot;
     },
   );
@@ -526,52 +602,89 @@ const make = Effect.gen(function* () {
 
           let nextContent: string;
           if (input.mode === "replace") {
-            if (input.expectedRevision !== undefined) {
-              const exists = yield* fileSystem
-                .exists(memoryPath)
-                .pipe(
-                  Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
-                );
-              const current = exists
-                ? yield* fileSystem
-                    .readFileString(memoryPath)
-                    .pipe(
-                      Effect.mapError(
-                        (cause) => new BotMemoryError({ reason: "io_failed", cause }),
-                      ),
-                    )
-                : "";
-              if (computeMemoryRevision(exists, current) !== input.expectedRevision) {
-                return yield* new BotMemoryError({ reason: "conflict" });
-              }
-            }
             nextContent = input.content.replaceAll("\r\n", "\n");
+            if (nextContent.length > BOT_MEMORY_MAX_CHARS) {
+              return yield* new BotMemoryError({ reason: "too_large" });
+            }
+            if (input.expectedRevision === "missing") {
+              yield* writeMemoryExclusively(botWorkspaceDir, memoryPath, nextContent).pipe(
+                Effect.mapError((cause) =>
+                  isAlreadyExistsPlatformError(cause)
+                    ? new BotMemoryError({ reason: "conflict" })
+                    : new BotMemoryError({ reason: "io_failed", cause }),
+                ),
+              );
+            } else {
+              if (input.expectedRevision !== undefined) {
+                const current = yield* readMemoryState(memoryPath);
+                if (current.revision !== input.expectedRevision) {
+                  return yield* new BotMemoryError({ reason: "conflict" });
+                }
+              }
+              yield* writeMemoryAtomicallyWithCheck(
+                botWorkspaceDir,
+                memoryPath,
+                nextContent,
+                input.expectedRevision,
+              );
+            }
           } else {
-            const exists = yield* fileSystem
-              .exists(memoryPath)
-              .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
-            const current = exists
-              ? yield* fileSystem
-                  .readFileString(memoryPath)
-                  .pipe(
-                    Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
-                  )
-              : buildBotStarterMemoryMd(settings.botName);
             const normalizedEntry = input.entry.replaceAll("\r\n", "\n").trim();
             const line =
               !normalizedEntry.includes("\n") && !/^(?:[-*+]\s+|\d+\.\s+|#)/.test(normalizedEntry)
                 ? `- ${normalizedEntry}`
                 : normalizedEntry;
-            const trimmedCurrent = current.replaceAll("\r\n", "\n").trimEnd();
-            nextContent = trimmedCurrent.length > 0 ? `${trimmedCurrent}\n${line}\n` : `${line}\n`;
+            let written: string | null = null;
+            for (let attempt = 0; attempt < MEMORY_APPEND_MAX_ATTEMPTS; attempt += 1) {
+              const before = yield* readMemoryState(memoryPath);
+              const base = before.exists
+                ? before.content
+                : buildBotStarterMemoryMd(settings.botName);
+              const trimmedCurrent = base.replaceAll("\r\n", "\n").trimEnd();
+              const candidate =
+                trimmedCurrent.length > 0 ? `${trimmedCurrent}\n${line}\n` : `${line}\n`;
+              if (candidate.length > BOT_MEMORY_MAX_CHARS) {
+                return yield* new BotMemoryError({ reason: "too_large" });
+              }
+              if (!before.exists) {
+                const created = yield* writeMemoryExclusively(
+                  botWorkspaceDir,
+                  memoryPath,
+                  candidate,
+                ).pipe(
+                  Effect.as(true),
+                  Effect.catchIf(isAlreadyExistsPlatformError, () => Effect.succeed(false)),
+                  Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+                );
+                if (created) {
+                  written = candidate;
+                  break;
+                }
+                continue;
+              }
+              const replaced = yield* writeMemoryAtomicallyWithCheck(
+                botWorkspaceDir,
+                memoryPath,
+                candidate,
+                before.revision,
+              ).pipe(
+                Effect.as(true),
+                Effect.catchIf(
+                  (error) => error.reason === "conflict",
+                  () => Effect.succeed(false),
+                ),
+              );
+              if (replaced) {
+                written = candidate;
+                break;
+              }
+            }
+            if (written === null) {
+              return yield* new BotMemoryError({ reason: "conflict" });
+            }
+            nextContent = written;
           }
 
-          if (nextContent.length > BOT_MEMORY_MAX_CHARS) {
-            return yield* new BotMemoryError({ reason: "too_large" });
-          }
-          yield* fileSystem
-            .writeFileString(memoryPath, nextContent)
-            .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
           const now = yield* DateTime.now;
           return {
             exists: true,

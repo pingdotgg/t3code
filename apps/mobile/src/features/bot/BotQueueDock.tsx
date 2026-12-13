@@ -46,7 +46,12 @@ export function BotQueueDock({
   const lanes = inbox.lanes;
   const settledReceipts = inbox.settledReceipts;
   const totalInboxCount = needsYou.length + updates.length;
-  if (!expanded && !hasQueueDockContent({ items: totalInboxCount, lanes: lanes.length })) {
+  const dockHasContent = hasQueueDockContent({
+    items: totalInboxCount,
+    lanes: lanes.length,
+    receipts: settledReceipts.length,
+  });
+  if (!expanded && !dockHasContent) {
     return null;
   }
   // While typing, give vertical room back to the conversation unless a decision needs attention.
@@ -96,8 +101,23 @@ export function BotQueueDock({
       : null,
   ].filter((value): value is string => value !== null);
   const summary =
-    sortedNeeds[0]?.targetTitle ?? updates[0]?.targetTitle ?? sortedLanes[0]?.targetTitle ?? "";
-  const titleLabel = parts.length > 0 ? parts.join(" · ") : (settledReceipts[0]?.actionLabel ?? "");
+    sortedNeeds[0]?.targetTitle ??
+    updates[0]?.targetTitle ??
+    sortedLanes[0]?.targetTitle ??
+    settledReceipts[0]?.subject ??
+    "";
+  const titleLabel =
+    parts.length > 0
+      ? parts.join(" · ")
+      : settledReceipts.length > 0
+        ? gt`${plural(
+            { count: settledReceipts.length },
+            {
+              one: part`${{ count: settledReceipts.length }} handled`,
+              other: part`${{ count: settledReceipts.length }} handled`,
+            },
+          )}`
+        : "";
   const barSummary = parts.length > 0 ? parts.join(" · ") : summary !== "" ? summary : titleLabel;
   const openLedger = () => {
     setExpanded(false);
@@ -110,7 +130,7 @@ export function BotQueueDock({
 
   return (
     <View className="px-3 pb-2">
-      {hasQueueDockContent({ items: totalInboxCount, lanes: lanes.length }) ? (
+      {dockHasContent ? (
         <View className="overflow-hidden rounded-xl border border-input-border bg-card">
           <Pressable
             accessibilityRole="button"

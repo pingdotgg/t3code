@@ -6411,6 +6411,16 @@
       }
     ]
   ],
+  "5544246d63871f4c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " handled"],
+        "other": [["count"], " handled"]
+      }
+    ]
+  ],
   "4154f5c8bf043bb9": "Bot queue",
   "b98ce3351e212423": "Open supervision",
   "4b4347a583a51a97": "Needs you",

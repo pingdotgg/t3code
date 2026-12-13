@@ -603,6 +603,7 @@ export function BotTabThreadScreen({
   const composerAccessory = hasQueueDockContent({
     items: totalInboxCount,
     lanes: inbox.lanes.length,
+    receipts: inbox.settledReceipts.length,
   }) ? (
     <BotQueueDock
       inbox={inbox}

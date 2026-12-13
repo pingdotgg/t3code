@@ -219,10 +219,12 @@ describe("settled receipts", () => {
     ]);
   });
 
-  it("draws the queue dock only when there is a decision or a lane", () => {
+  it("draws the queue dock only when there is a decision, lane, or handled receipt", () => {
     expect(hasQueueDockContent({ items: 0, lanes: 0 })).toBe(false);
+    expect(hasQueueDockContent({ items: 0, lanes: 0, receipts: 0 })).toBe(false);
     expect(hasQueueDockContent({ items: 1, lanes: 0 })).toBe(true);
     expect(hasQueueDockContent({ items: 0, lanes: 1 })).toBe(true);
+    expect(hasQueueDockContent({ items: 0, lanes: 0, receipts: 1 })).toBe(true);
   });
 });
 

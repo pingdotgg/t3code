@@ -799,3 +799,44 @@ it("groups repeated mentions and milestones inside the mobile queue sheet and cl
     input: { itemIds: ["ms:1", "m:2", "m:1"] },
   });
 });
+
+it("keeps the mobile queue dock mounted for handled receipts after the final inbox item is dismissed", async () => {
+  mocks.commands.dismissInboxItems = vi.fn(async () => ({
+    _tag: "Success",
+    value: { ok: true, dismissedCount: 1, dismissedIds: ["m:only"] },
+  }));
+  mocks.overview = overviewWith(
+    [
+      {
+        id: "m:only",
+        kind: "mention" as const,
+        targetThreadId: TARGET_THREAD,
+        targetTitle: "Final update",
+        laneThreadId: null,
+        summary: "Mentioned",
+        detail: null,
+        requestId: null,
+        createdAt: "2026-01-01T03:00:00Z",
+        resolvedAt: null,
+      },
+    ],
+    [],
+  );
+
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
+  await act(async () => clickButtonIn(slot.host, "Clear all"));
+  slot.dispose();
+
+  mocks.overview = overviewWith([], []);
+  renderThreadScreen();
+  expect(mocks.threadRoute?.botTab?.composerAccessory).not.toBeNull();
+
+  const afterSlot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  expect(afterSlot.host.textContent).toContain("1 handled");
+  openQueueSheet(afterSlot.host);
+  expect(afterSlot.host.textContent).toContain("Handled");
+  expect(afterSlot.host.textContent).toContain("Dismissed · Final update");
+  afterSlot.dispose();
+});
