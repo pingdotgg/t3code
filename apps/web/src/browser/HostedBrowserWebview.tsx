@@ -335,6 +335,22 @@ export function HostedBrowserWebview(props: {
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden guest's HTML fullscreen enters the host's top layer and covers the app, so the host exits it
+  useEffect(() => {
+    const webview = webviewRef.current;
+    if (shown || !webview) return;
+    const exitGuestFullscreen = () => {
+      if (document.fullscreenElement === webview) void document.exitFullscreen().catch(() => {});
+    };
+    exitGuestFullscreen();
+    document.addEventListener("fullscreenchange", exitGuestFullscreen);
+    return () => document.removeEventListener("fullscreenchange", exitGuestFullscreen);
+  }, [
+    shown,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listener watches the new element.
+    webviewGeneration,
+  ]);
+
   // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
   const fullDetail = backgroundActivity || pictureInPicture || recordingActive;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the desktop host once the guest is drawn at full detail, so its screenshot waits for that frame
