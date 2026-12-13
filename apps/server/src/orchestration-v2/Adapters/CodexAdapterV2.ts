@@ -532,15 +532,10 @@ function codexModeProfileRejected(
   );
 }
 
-function isWithinRoot(path: string, root: string): boolean {
-  let base = root;
-  while (base.endsWith("/") || base.endsWith("\\")) base = base.slice(0, -1);
-  return path === base || path.startsWith(`${base}/`) || path.startsWith(`${base}\\`);
-}
-
 /**
- * Whether a sandbox Codex reported for a thread grants no more than a workspace mode: no
- * network, and writes only inside the turn's workspace roots. Anything else, or unknown, is wider.
+ * Whether a sandbox Codex reported for a thread grants no more than a workspace mode: no network,
+ * and explicit writable roots only where the mode itself would write, so Codex's protected
+ * subpaths under each root still apply. Anything else, or unknown, is wider.
  */
 function codexSandboxWithinWorkspace(
   sandbox: CodexSchema.V2TurnStartParams__SandboxPolicy | undefined,
@@ -548,9 +543,16 @@ function codexSandboxWithinWorkspace(
 ): boolean {
   if (sandbox?.type === "readOnly") return sandbox.networkAccess !== true;
   if (sandbox?.type !== "workspaceWrite" || sandbox.networkAccess === true) return false;
-  return (sandbox.writableRoots ?? []).every((path) =>
-    workspaceRoots.some((root) => isWithinRoot(path, root)),
-  );
+  const roots = new Set(workspaceRoots.map(withoutTrailingSeparators));
+  return (sandbox.writableRoots ?? []).every((path) => roots.has(withoutTrailingSeparators(path)));
+}
+
+function withoutTrailingSeparators(path: string): string {
+  let trimmed = path;
+  while (trimmed.length > 1 && (trimmed.endsWith("/") || trimmed.endsWith("\\"))) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed;
 }
 
 const decodeCodexThreadSandbox = Schema.decodeUnknownOption(

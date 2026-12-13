@@ -5903,6 +5903,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             sandbox: { type: "workspaceWrite", writableRoots: ["/home"], networkAccess: false },
             retries: false,
           },
+          {
+            runtimeMode,
+            name: "a profile writing a backslash-named sibling",
+            sandbox: {
+              type: "workspaceWrite",
+              writableRoots: ["/workspace\\outside"],
+              networkAccess: false,
+            },
+            retries: false,
+          },
+          {
+            runtimeMode,
+            name: "a profile writing Codex's protected folder",
+            sandbox: {
+              type: "workspaceWrite",
+              writableRoots: ["/workspace/.codex"],
+              networkAccess: false,
+            },
+            retries: false,
+          },
         ] as const,
     ),
   )(
