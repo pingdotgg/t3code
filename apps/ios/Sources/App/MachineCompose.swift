@@ -7,6 +7,7 @@ final class MachineCompose: UITableViewController {
         let scratchRoot: String?
         let unavailable: String?
         let drafts: [Row]
+        var displayName: String?
 
         @MainActor static func current(_ workspace: WorkspaceController, includeDrafts: Bool = true) -> Self {
             let sidebar = workspace.sidebar
@@ -27,7 +28,7 @@ final class MachineCompose: UITableViewController {
                            target: .draft(draft.id))
             }
             return Self(machine: workspace.environment, projects: sidebar.canDraft ? shell.projects : [],
-                        scratchRoot: scratchRoot, unavailable: unavailable, drafts: drafts)
+                        scratchRoot: scratchRoot, unavailable: unavailable, drafts: drafts, displayName: workspace.machineName)
         }
     }
 
@@ -49,7 +50,7 @@ final class MachineCompose: UITableViewController {
 
         @MainActor init(_ source: Source, among machines: [SavedEnvironment], projectsOnly: Bool = false) {
             machine = source.machine
-            let host = MachineInbox.name(machine, among: machines)
+            let host = source.displayName ?? MachineInbox.name(machine, among: machines)
             name = projectsOnly && source.unavailable != nil ? host + " · " + String(localized: "Offline") : host
             let active = source.projects.filter { $0.raw["archivedAt"] == .null }
             let projects = active.filter { !$0.isScratch(root: source.scratchRoot) }.sorted { a, b in

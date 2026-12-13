@@ -36,7 +36,7 @@ final class MachineDefaultsPage: SettingsList {
     private var machines: [WorkspaceController] { sessions?.machines ?? [] }
 
     private func name(_ owner: WorkspaceController) -> String {
-        visibleApprovalText(MachineInbox.name(owner.environment, among: machines.map(\.environment)))
+        visibleApprovalText(owner.machineName)
     }
 
     private func targets(_ field: Field) -> [Target] {

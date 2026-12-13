@@ -93,14 +93,10 @@ extension WorkspaceController {
             else { presenter.reportFailure(RPCError(String(localized: "No projects yet"))) }
             return
         }
-        let picker = SidebarProjects(projects: choices, mode: .move(includeScratch: scratch, machine: moveMachineName),
+        let picker = SidebarProjects(projects: choices, mode: .move(includeScratch: scratch, machine: machineName),
                                      selectedID: nil)
         picker.onPick = pick
         presenter.presentWorkspaceSheet(picker)
-    }
-
-    private var moveMachineName: String {
-        MachineInbox.name(environment, among: sessions?.machines.map(\.environment) ?? [])
     }
 
     func confirmWorkspaceMove(_ move: ThreadWorkspaceMove, to target: ThreadWorkspaceMove.Target,
@@ -118,7 +114,7 @@ extension WorkspaceController {
             destination = path
         }
         let subject = wholeProject ? project(move.thread.projectId)?.title ?? title : title
-        let route = visibleApprovalText("\(moveMachineName) · \(subject)\n\(move.directory)\n↓\n\(destination)")
+        let route = visibleApprovalText("\(machineName) · \(subject)\n\(move.directory)\n↓\n\(destination)")
         let note = wholeProject
             ? String(localized: "All threads using this folder, including archived threads, will use the new folder and its current branch. Files stay in place.")
             : String(localized: "The conversation stays with the thread. Files stay in their current folder.")

@@ -49,7 +49,7 @@ final class ReviewRoutingSettings: SettingsList {
                 let addresses = grant.routes.compactMap { route in
                     route.settingsOrigin.map { route.isCloud ? "T3 Connect · " + $0 : $0 }
                 }.sorted().joined(separator: "\n")
-                let name = MachineInbox.name(machine, among: machines)
+                let name = MachineInbox.name(machine, among: saved)
                 var rows = [Row(name + " · " + grant.access.title, detail: addresses,
                                 symbol: open ? "chevron.down" : "chevron.forward") { [weak self] in
                     self?.expanded = open ? nil : machine.id

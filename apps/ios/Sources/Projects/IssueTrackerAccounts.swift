@@ -16,7 +16,7 @@ struct IssueTrackerAccess {
         environment = owner.environment
         subscription = configuration.subscription
         multiple = configuration.catalog.supportsIssueTrackerAccounts
-        machine = visibleApprovalText(MachineInbox.name(owner.environment, among: owner.sessions?.machines.map(\.environment) ?? []))
+        machine = visibleApprovalText(owner.machineName)
         guard current != nil else { return nil }
     }
 

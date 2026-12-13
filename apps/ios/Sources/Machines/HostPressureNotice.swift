@@ -97,7 +97,6 @@ extension HostPressure.Agent {
         let now = Date()
         let old = warning
         let hides = hosts.contains { $0.hostPressure != nil } ? hidden : []
-        let environments = hosts.map(\.environment)
         var next: [MachineInbox.ID: HostPressure.Agent] = [:]
         entries = hosts.compactMap { host in
             guard let pressure = host.hostPressure else { return nil }
@@ -111,7 +110,7 @@ extension HostPressure.Agent {
                 !hides.contains { $0.hides(warning, on: id, now: now) }
             }
             guard !visible.isEmpty else { return nil }
-            return Entry(id: id, name: MachineInbox.name(host.environment, among: environments),
+            return Entry(id: id, name: host.machineName,
                          sample: pressure, warnings: visible)
         }
         // Samples can arrive during a fling. Leave the list snapshot and unrelated cells alone.
@@ -148,7 +147,7 @@ extension HostPressure.Agent {
         // The row still leads to the agent when the toolbar warning is hidden.
         guard let id = detailMachine else { return entries }
         guard let host = machines().first(where: { $0.environment.id == id }), let sample = host.hostPressure else { return [] }
-        let name = MachineInbox.name(host.environment, among: host.sessions?.machines.map(\.environment) ?? [])
+        let name = host.machineName
         return [Entry(id: id, name: name, sample: sample, warnings: sample.warnings)]
     }
 

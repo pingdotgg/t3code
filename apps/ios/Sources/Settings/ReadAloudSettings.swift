@@ -165,7 +165,7 @@ final class ReadAloudSettingsViewController: SettingsList {
         if let workspace {
             let machines = workspace.sessions?.machines ?? [workspace]
             let rows = machines.filter { $0.canWrite && $0.canReadAloud }.map { machine in
-                let name = MachineInbox.name(machine.environment, among: machines.map(\.environment))
+                let name = machine.machineName
                 let choice = Preferences.host(in: machine.environment)
                 let detail = choice.map { $0.label ?? $0.voice } ?? String(localized: "System voices")
                 return Row(name, detail: detail, accessory: .disclosure) { [weak self, weak machine] in

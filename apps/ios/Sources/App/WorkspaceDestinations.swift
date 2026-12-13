@@ -245,10 +245,9 @@ extension WorkspaceController {
 
     func recentThreadsMenu() -> UIMenu? {
         guard let sessions else { return nil }
-        let hosts = sessions.machines.map(\.environment)
         let items = recentThreads(otherThreads).compactMap { row -> UIAction? in
             guard let machine = sessions.machine(row.id.machine) else { return nil }
-            let name = MachineInbox.name(machine.environment, among: hosts)
+            let name = machine.machineName
             let folder = row.context.directory.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? row.project.title
             let project = row.project.title.isEmpty ? folder : row.project.title
             let offline = machine.sidebar.displayedShell.isCached

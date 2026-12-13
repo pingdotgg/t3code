@@ -121,7 +121,7 @@ final class ReviewDetailViewController: UITableViewController {
     }
 
     private var location: String {
-        let machine = MachineInbox.name(environment, among: owner?.sessions?.machines.map(\.environment) ?? [])
+        let machine = workspace?.machineName ?? MachineInbox.name(environment, among: owner?.sessions?.saved ?? [])
         let project = item.reference["projectId"].string.flatMap { workspace?.project($0)?.title }
             ?? detail["projectTitle"].string ?? item.reference["repository"].string ?? item.reference["scope"].string
         return [machine, project].compactMap { $0 }.joined(separator: " · ")

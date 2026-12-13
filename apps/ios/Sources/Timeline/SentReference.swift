@@ -214,7 +214,7 @@ extension ChatController {
         guard let workspace, let sessions = workspace.sessions else { return unavailable }
         func machine(_ id: String) -> (WorkspaceController, String)? {
             guard let owner = referenceMachine(id) else { return nil }
-            let name = MachineInbox.name(owner.environment, among: sessions.machines.map(\.environment))
+            let name = owner.machineName
             return (owner, owner.shellReady ? name : name + " · " + offline)
         }
         switch reference.target {

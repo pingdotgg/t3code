@@ -160,7 +160,7 @@ final class MachinesViewController: ThreadListViewController {
         var next: [String: MachineFeed] = [:]
         for machine in machines {
             let id = machine.environment.id
-            let identity = MachineInbox.identity(machine.environment, among: environments)
+            let identity = machine.machineHeading ?? MachineInbox.identity(machine.environment, among: environments)
             if let feed = feeds[id], feed.workspace === machine, feed.name == identity.name, feed.suffix == identity.suffix {
                 next[id] = feed
             } else {

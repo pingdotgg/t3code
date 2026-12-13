@@ -75,6 +75,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     #endif
 
     private(set) var preferredEnvironment: SavedEnvironment
+    var machineHeading: (name: String, suffix: String?)? {
+        didSet { sidebar.environmentName = machineName }
+    }
+    var machineName: String { machineHeading?.name ?? preferredEnvironment.name }
 
     func preferActiveRoute(_ route: SavedEnvironment, replacing previous: SavedEnvironment) async throws {
         guard let sessions, sessions.machine(route.id) === self, preferredEnvironment == previous,
@@ -692,8 +696,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             self?.pendingProject = id
             self?.openPendingProject()
         }
-        let machine = MachineInbox.name(environment, among: sessions?.machines.map(\.environment) ?? [])
-        form.navigationItem.setTitle(String(localized: "Add project"), machine: machine)
+        form.navigationItem.setTitle(String(localized: "Add project"), machine: machineName)
         presentWorkspaceSheet(form)
     }
 
@@ -1016,10 +1019,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func showUsage(across workspaces: [WorkspaceController]? = nil, limits: Bool = false) {
         let hosts = (workspaces ?? [self]).filter { $0.environment.permissions.contains("diagnostics:read") }
         guard !hosts.isEmpty else { return }
-        let environments = hosts.map(\.environment)
         let machines = hosts.map { host in
             TokenUsageViewController.Machine(environment: host.environment,
-                name: MachineInbox.name(host.environment, among: environments), rpc: host.rpc,
+                name: host.machineName, rpc: host.rpc,
                 labels: Dictionary((host.catalog?.providers ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
                 currentLimits: { [weak host] in
                     guard let host, host.catalogReady, let sessions = host.sessions,

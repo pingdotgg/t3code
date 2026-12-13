@@ -36,7 +36,7 @@ final class ProjectSettingsViewController: UITableViewController {
         let permissions = owner.environment.permissions
         let catalog = owner.catalog
         rpc = owner.rpc
-        machine = MachineInbox.name(owner.environment, among: owner.sessions?.machines.map(\.environment) ?? [])
+        machine = owner.machineName
         showsDefaults = owner.configuration?.projectDefaults != nil && !project.isScratch(root: catalog?.scratchWorkspaceRoot)
         showsTrackers = catalog?.supportsIssueTrackers == true && permissions.contains("orchestration:read") &&
             project.raw["archivedAt"] == .null && !project.isScratch(root: catalog?.scratchWorkspaceRoot)

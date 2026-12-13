@@ -366,7 +366,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     func machineName(for environment: SavedEnvironment) -> String {
-        MachineInbox.name(environment, among: workspace?.sessions?.machines.map(\.environment) ?? [])
+        workspace?.sessions?.machine(environment.id)?.machineName ?? environment.name
     }
 
     func placeSheet(_ page: UIViewController) {

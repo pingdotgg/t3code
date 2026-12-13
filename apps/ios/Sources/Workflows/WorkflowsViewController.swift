@@ -111,9 +111,8 @@ final class WorkflowsViewController: SettingsList {
     private var kind: String?
 
     init(machines: [WorkspaceController]) {
-        let environments = machines.map(\.environment)
         feeds = machines.map {
-            let name = machines.count > 1 ? MachineInbox.name($0.environment, among: environments) : nil
+            let name = $0.machineHeading?.name
             return WorkflowFeed(rpc: $0.rpc, environment: $0.environment, name: name)
         }
         super.init(style: .plain)

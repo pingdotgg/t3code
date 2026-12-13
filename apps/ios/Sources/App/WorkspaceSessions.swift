@@ -172,6 +172,9 @@ final class WorkspaceSessions {
         if recentThreads.count != count { RecentChatID.save(recentThreads, to: defaults) }
         active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
         for machine in machines {
+            // Use saved names even if a same-name machine is off or Connect falls back to a direct route.
+            let identity = MachineInbox.identity(machine.preferredEnvironment, among: saved)
+            machine.machineHeading = machines.count > 1 || identity.name != machine.preferredEnvironment.name ? identity : nil
             machine.updateConnectionActivity()
             machine.start()
             for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }

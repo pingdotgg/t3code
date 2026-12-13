@@ -39,11 +39,7 @@ final class ChatController: UIViewController {
     weak var workspace: WorkspaceController?
     private(set) var project: Project
     let environment: SavedEnvironment
-    private var machineHeading: (name: String, suffix: String?)? {
-        guard let machines = workspace?.sessions?.machines, machines.count > 1 else { return nil }
-        return MachineInbox.identity(environment, among: machines.map(\.environment))
-    }
-    var machineName: String { machineHeading?.name ?? environment.name }
+    var machineName: String { workspace?.machineName ?? environment.name }
     let commands: ChatCommands
     let rpc: RPCClient
     let data: WorkspaceData
@@ -1150,7 +1146,7 @@ final class ChatController: UIViewController {
 
     func updateHeading() {
         let title = thread?.title ?? String(localized: "New thread")
-        let identity = machineHeading
+        let identity = workspace?.machineHeading
         // Keep the distinguishing port or ID visible when two long machine names match.
         let host = identity.map { machine in
             if let suffix = machine.suffix, machine.name.count > 16 { return "…" + suffix }

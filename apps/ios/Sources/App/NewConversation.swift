@@ -439,7 +439,7 @@ extension SavedDraft {
 
     func confirmDiscard(from presenter: UIViewController, workspace: WorkspaceController,
                         completion: @escaping () -> Void = {}) {
-        let machine = MachineInbox.name(workspace.environment, among: workspace.sessions?.machines.map(\.environment) ?? [])
+        let machine = workspace.machineName
         let title = messages.count > 1 ? String(localized: "Discard all messages in this draft?") : String(localized: "Discard draft?")
         let alert = presenter.frontController.paneConfirmation(title: title, message: machine + "\n" + preview.title)
         alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak presenter, weak workspace] _ in
@@ -477,7 +477,7 @@ private final class LocalDraftViewController: UITableViewController {
             if saved.canCopy { items.insert(.copy, at: 0) }
             return items
         }
-        machine = MachineInbox.name(workspace.environment, among: workspace.sessions?.machines.map(\.environment) ?? [])
+        machine = workspace.machineName
         super.init(style: .insetGrouped)
         navigationItem.setTitle(String(localized: "Saved on this device"), machine: machine)
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in

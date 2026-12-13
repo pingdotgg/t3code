@@ -303,6 +303,7 @@ final class CommandPalette: UITableViewController {
     // availability, visibility or the shell's search revision invalidate a source.
     private struct SourceState: Equatable {
         let owner: ObjectIdentifier
+        let machineName: String?
         let readySocket: Int?
         let receivedShell: Bool
         let loadingPreviews: Bool
@@ -312,6 +313,7 @@ final class CommandPalette: UITableViewController {
 
         @MainActor init(_ workspace: WorkspaceController) {
             owner = ObjectIdentifier(workspace)
+            machineName = workspace.machineHeading?.name
             readySocket = workspace.shellReady ? workspace.socketID : nil
             receivedShell = workspace.receivedShell
             loadingPreviews = workspace.sidebar.loadingPreviews
@@ -355,7 +357,7 @@ final class CommandPalette: UITableViewController {
         let all = [active] + machines.filter { $0.environment.id != active.environment.id }
         let environments = all.map(\.environment)
         let sources = all.map { workspace -> PaletteIndex.Source in
-            .workspace(workspace, name: all.count > 1 ? MachineInbox.name(workspace.environment, among: environments) : nil,
+            .workspace(workspace, name: workspace.machineHeading?.name,
                        thread: workspace === active ? chat?.threadID : nil)
         }
         let actions = active.availableActions(for: chat).filter { $0 != .nextMachine }
