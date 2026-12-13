@@ -1291,6 +1291,7 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       "messages",
     ]);
     assert.equal(childRecords.thread.title, "Research the sources");
+    assert.equal(childRecords.thread.titleRegeneration?.requestId, "delegate-question-task");
     assert.equal(
       parentAfterDelegate.turnItems.find(
         (item) => item.type === "subagent" && item.subagentId === task.id,

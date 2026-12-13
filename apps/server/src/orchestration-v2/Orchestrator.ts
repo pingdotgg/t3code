@@ -11103,6 +11103,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         senderThreadId: command.parentThreadId,
         messageId: childMessageId,
         text: command.task,
+        // An untitled task's fallback is a truncated prompt, so its child gets a generated title.
+        ...(command.title === undefined ? { titleSeed: taskTitle } : {}),
         attachments: [],
         modelSelection: command.modelSelection,
         dispatchMode:
