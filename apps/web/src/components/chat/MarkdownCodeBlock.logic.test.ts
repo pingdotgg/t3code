@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTree } from "../../markdown/wordsHast";
-import { isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+
+describe("extractFenceTitle", () => {
+  it.each([
+    ['title=""', null],
+    ["file=''", null],
+    ['title="" src/app.ts', "src/app.ts"],
+    ['title="" file="real.ts"', "real.ts"],
+  ])("ignores empty quoted attributes in %j", (meta, expected) => {
+    expect(extractFenceTitle(meta)).toBe(expected);
+  });
+});
 
 describe("isClosedCodeFence", () => {
   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
