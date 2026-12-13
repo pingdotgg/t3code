@@ -1445,7 +1445,8 @@ describe("pullCurrentBranch", () => {
 
   it.effect("disables the fsmonitor and untracked cache for branch refresh status", () =>
     Effect.gen(function* () {
-      const { cwd, remoteHead } = yield* cloneBehindRemote;
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin", initialBranch]);
       yield* writeTextFile(cwd, "untracked.txt", "local work");
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       const statusArgs: string[][] = [];
