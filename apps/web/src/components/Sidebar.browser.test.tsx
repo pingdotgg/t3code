@@ -802,13 +802,35 @@ function overflowingParts(card: HTMLElement) {
 describe("sidebar thread card layout", () => {
   const states = ["plain", "long", "linked", "working", "pinned"] as const;
   const RUNNING_TERMINALS = ["term-1"];
+  // The two-line card that was the default before the one-line layout.
+  const TWO_LINE = {
+    top: ["projectIcon", "projectName", "spacer", "time"],
+    middle: ["title"],
+    bottom: [
+      "environment:wide",
+      "spacer",
+      "terminals",
+      "subagents",
+      "pullRequest",
+      "issues",
+      "agents",
+    ],
+    hidden: ["branch:wide"],
+  };
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [40, 40, 40, 40, 40] },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
       layout: {},
+      fontSize: 20,
+      heights: [40, 40, 40, 40, 40],
+    },
+    { name: "two lines", layout: TWO_LINE, heights: [82, 82, 82, 82, 82] },
+    {
+      name: "two lines, 20px interface font",
+      layout: TWO_LINE,
       fontSize: 20,
       heights: [82, 82, 82, 82, 82],
     },
@@ -901,14 +923,14 @@ describe("sidebar thread card layout", () => {
     {
       // Under Fit, only the long title takes a second line; the hint stays at one line.
       name: "title wrapping onto two lines",
-      layout: { middle: ["title:wrap"] },
+      layout: { ...TWO_LINE, middle: ["title:wrap"] },
       heights: [82, 102, 82, 82, 82],
       reserved: [82, 82, 82, 82, 82],
     },
     {
       // Same height reserves the second line on every card.
       name: "title wrapping, same height",
-      layout: { middle: ["title:wrap"], keep: ["middle", "bottom"] },
+      layout: { ...TWO_LINE, middle: ["title:wrap"], keep: ["middle", "bottom"] },
       heights: [102, 102, 102, 102, 102],
     },
     {
@@ -928,7 +950,16 @@ describe("sidebar thread card layout", () => {
       layout: {
         top: ["projectIcon", "projectName", "spacer"],
         middle: ["title"],
-        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
+        bottom: [
+          "branch",
+          "spacer",
+          "terminals",
+          "pullRequest",
+          "issues",
+          "agents",
+          "environment:wide",
+          "subagents",
+        ],
         hidden: ["time"],
       },
       heights: [82, 82, 82, 82, 82],
@@ -955,7 +986,7 @@ describe("sidebar thread card layout", () => {
     },
     {
       name: "short time",
-      layout: { top: ["projectIcon", "projectName", "spacer", "time:short"] },
+      layout: { ...TWO_LINE, top: ["projectIcon", "projectName", "spacer", "time:short"] },
       heights: [82, 82, 82, 82, 82],
     },
     {
