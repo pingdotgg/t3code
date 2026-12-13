@@ -13939,5 +13939,9 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "dea49c81fa97b424": "Labs features are not stable",
+  "3a8f8eac50f1a6a6": "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
+  "1e238b283c385d38": "Turn on only what you want to try. You can turn any of them off here later.",
+  "2d4a87c5a5983b82": "I understand"
 }

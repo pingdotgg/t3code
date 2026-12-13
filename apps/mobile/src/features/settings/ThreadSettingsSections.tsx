@@ -1,6 +1,7 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   type AgentFeedbackMode,
   AuthSettingsWriteScope,
@@ -43,6 +44,39 @@ export function SettingsLabsRouteScreen() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const boringSidebarEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
+
+  if (AsyncResult.isSuccess(preferences) && preferences.value.labsWarningAccepted !== true) {
+    return (
+      <SettingsScreen title={gt`Labs`}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          className="flex-1"
+          contentContainerClassName="gap-3 px-6 pt-6 pb-10"
+        >
+          <SymbolView name="flask" size={28} tintColorClassName="accent-foreground-muted" />
+          <Text className="text-xl font-t3-bold text-foreground">
+            {gt`Labs features are not stable`}
+          </Text>
+          <Text className="text-base text-foreground-muted">
+            {gt`Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.`}
+          </Text>
+          <Text className="text-base text-foreground-muted">
+            {gt`Turn on only what you want to try. You can turn any of them off here later.`}
+          </Text>
+          <View className="pt-3">
+            <Button
+              tone="primary"
+              fullWidth
+              label={gt`I understand`}
+              onPress={() => {
+                void savePreferences({ labsWarningAccepted: true });
+              }}
+            />
+          </View>
+        </ScrollView>
+      </SettingsScreen>
+    );
+  }
 
   return (
     <SettingsScreen title={gt`Labs`}>

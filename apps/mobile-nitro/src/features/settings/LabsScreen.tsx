@@ -13,10 +13,19 @@ import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { Text, View } from "nitro-ui-renderer";
+
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 interface LabsEnvironment {
@@ -72,6 +81,46 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
 
 /** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
 export function LabsScreen() {
+  const loaded = useAtomValue(preferencesLoadedAtom);
+  const accepted = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
+  return loaded && !accepted ? <LabsWarning /> : <LabsSettings />;
+}
+
+/** Shown until accepted once, so nobody turns on a Labs feature without knowing it is unfinished. */
+function LabsWarning() {
+  const m = useMessages();
+  const theme = useTheme();
+  return (
+    <SettingsPage>
+      <View key="warning" layout={{ gap: 12, paddingTop: 24, paddingLeft: 8, paddingRight: 8 }}>
+        <Icon name="flask" size={28} color={theme.secondary} />
+        <Text fontSize={22} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
+          {m(msg("Labs features are not stable"))}
+        </Text>
+        <Text fontSize={16} color={theme.secondary} numberOfLines={0}>
+          {m(
+            msg(
+              "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
+            ),
+          )}
+        </Text>
+        <Text fontSize={16} color={theme.secondary} numberOfLines={0}>
+          {m(msg("Turn on only what you want to try. You can turn any of them off here later."))}
+        </Text>
+        <View layout={{ paddingTop: 12 }}>
+          <Button
+            tone="primary"
+            fullWidth
+            label={m(msg("I understand"))}
+            onPress={() => void savePreferences({ labsWarningAccepted: true })}
+          />
+        </View>
+      </View>
+    </SettingsPage>
+  );
+}
+
+function LabsSettings() {
   const m = useMessages();
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
