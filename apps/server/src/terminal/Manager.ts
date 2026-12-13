@@ -1441,6 +1441,38 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
     Math.max(0, maxBytes - resetBytes),
   ).value();
   if (!history.includes("\u001b")) return history;
+  // OSC 133 identifies prompt text. Keep the tail unless the final markers prove
+  // the shell is idle; substring matches can mistake a draft for an old command prefix.
+  const shellMarkers = Array.from(
+    history.matchAll(/\u001b\]133;([ABCDI])(?:;[^\u0007\u001b]*)?(?:\u0007|\u001b\\)/gu),
+    (match) => ({
+      kind: match[1],
+      start: match.index ?? 0,
+      end: (match.index ?? 0) + match[0].length,
+    }),
+  );
+  const promptEnd = shellMarkers.at(-1);
+  const promptStart = shellMarkers.at(-2);
+  if (
+    (promptEnd?.kind === "B" || promptEnd?.kind === "I") &&
+    promptStart?.kind === "A" &&
+    /^(?:\s|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[@-Z\\-_])*$/u.test(history.slice(promptEnd.end))
+  ) {
+    history = history.slice(0, promptStart.start) + history.slice(promptEnd.end);
+  } else if (shellMarkers.length === 0) {
+    // Bash without shell integration has no prompt markers. Its common `$ ` prompt
+    // remains recognizable at the end of a repeated readline tail, unlike drafts.
+    const lineEditorStart = history.lastIndexOf("\u001b[?2004h");
+    const idleTail = history.slice(lineEditorStart);
+    if (
+      lineEditorStart >= 0 &&
+      /(?:\$|#) $/u.test(idleTail) &&
+      !/\u001b\[\?2004l/u.test(idleTail) &&
+      history.indexOf(idleTail) < lineEditorStart
+    ) {
+      history = history.slice(0, lineEditorStart);
+    }
+  }
   // An unconditional 1049 reset restores a stale saved cursor on the main
   // screen. The exit must match the inherited screen's cursor-save behavior.
   let alternateScreen: number | undefined;

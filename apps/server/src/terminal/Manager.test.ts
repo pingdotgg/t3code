@@ -1847,6 +1847,121 @@ it.layer(
     }),
   );
 
+  it.effect(
+    "drops bash's idle prompt from reopened history but keeps drafts and running commands",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        // Captured from bash 5.2 with Ubuntu's default prompt and no shell integration.
+        const prompt =
+          "\u001b[?2004h\u001b]0;user@host: ~\u0007\u001b[01;32muser@host\u001b[00m:\u001b[01;34m~\u001b[00m$ ";
+        const idle = `${prompt}echo HELLO\r\n\u001b[?2004l\rHELLO\r\n`;
+        const idlePrompt = `\u001b]133;A\u0007${prompt}\u001b]133;B\u0007`;
+        const running = `${prompt}echo working; read answer\r\n\u001b[?2004l\rworking\r\n`;
+
+        yield* manager.open(openInput());
+        ptyAdapter.processes[0]!.emitData(`${idle}${prompt}`);
+        yield* manager.close({ threadId: "thread-1" });
+        expect((yield* manager.open(openInput())).history.startsWith(`${idle}\u001b[?1049h`)).toBe(
+          true,
+        );
+
+        ptyAdapter.processes[1]!.emitData(`${idle}${idlePrompt}`);
+        yield* manager.close({ threadId: "thread-1" });
+        expect((yield* manager.open(openInput())).history.startsWith(`${idle}\u001b[?1049h`)).toBe(
+          true,
+        );
+
+        ptyAdapter.processes[2]!.emitData(running);
+        yield* manager.close({ threadId: "thread-1" });
+        expect((yield* manager.open(openInput())).history).toContain(running);
+
+        ptyAdapter.processes[3]!.emitData(`${prompt}echo recover-me`);
+        yield* manager.close({ threadId: "thread-1" });
+        expect((yield* manager.open(openInput())).history).toContain(`${prompt}echo recover-me`);
+
+        const earlierCommand = "\u001b[?2004hls -la\r\n\u001b[?2004l\routput\r\n";
+        const prefixDraft = "\u001b[?2004hls";
+        ptyAdapter.processes[4]!.emitData(`${earlierCommand}${prefixDraft}`);
+        yield* manager.close({ threadId: "thread-1" });
+        expect((yield* manager.open(openInput())).history).toContain(
+          `${earlierCommand}${prefixDraft}\u001b[?1049h`,
+        );
+
+        const dollarDraft = `${prompt}draft$ `;
+        ptyAdapter.processes[5]!.emitData(`${idle}${dollarDraft}`);
+        yield* manager.close({ threadId: "thread-1" });
+        expect((yield* manager.open(openInput())).history).toContain(dollarDraft);
+
+        const shellIntegrationOutput =
+          "\u001b]133;C\u0007ls -la\r\n" +
+          "\u001b]133;D;0\u0007output-before\r\n" +
+          "\u001b]133;A\u0007user@host$ \u001b]133;B\u0007" +
+          "\u001b]133;C\u0007run-task\r\nACTIVE_COMMAND_OUTPUT\r\n";
+        ptyAdapter.processes[6]!.emitData(shellIntegrationOutput);
+        yield* manager.close({ threadId: "thread-1" });
+        expect((yield* manager.open(openInput())).history).toContain("ACTIVE_COMMAND_OUTPUT");
+
+        const markedDraft = "\u001b]133;A\u0007user@host$ \u001b]133;B\u0007\u001b[?2004hdraft";
+        ptyAdapter.processes[7]!.emitData(markedDraft);
+        yield* manager.close({ threadId: "thread-1" });
+        const reopenedWithMarkedDraft = yield* manager.open(openInput());
+        const trailingDraft = reopenedWithMarkedDraft.history.slice(
+          reopenedWithMarkedDraft.history.lastIndexOf("ACTIVE_COMMAND_OUTPUT\r\n"),
+        );
+        expect(trailingDraft).toContain(markedDraft);
+      }),
+  );
+
+  it.effect("handles OSC 133 prompt markers and repeated multi-line bash prompts", () =>
+    Effect.gen(function* () {
+      const reopenHistory = Effect.fnUntraced(function* (data: string) {
+        const { manager, ptyAdapter } = yield* createManager();
+        yield* manager.open(openInput());
+        ptyAdapter.processes[0]!.emitData(data);
+        yield* manager.close({ threadId: "thread-1" });
+        return (yield* manager.open(openInput())).history;
+      });
+
+      const prompt = "\u001b[01;32muser@host\u001b[00m$ ";
+      for (const { marker, terminator } of [
+        { marker: "B", terminator: "\u0007" },
+        { marker: "I", terminator: "\u001b\\" },
+      ]) {
+        const markedPrompt =
+          `\u001b]133;A;redraw=1${terminator}${prompt}` +
+          `\u001b]133;${marker};source=gh${terminator}`;
+        const history = yield* reopenHistory(markedPrompt);
+        expect(history).not.toContain(markedPrompt);
+        expect(history).toContain("\u001b[?1049h");
+      }
+
+      const noise = "\u001b[0m\u001b[?25h\r\n";
+      const markedPromptWithNoise =
+        `\u001b]133;A;redraw=1\u0007${prompt}\u001b]133;B;source=gh\u001b\\` + noise;
+      const historyWithNoise = yield* reopenHistory(markedPromptWithNoise);
+      expect(historyWithNoise).toContain(noise);
+      expect(historyWithNoise).not.toContain(prompt);
+
+      const markedPromptWithOutput = `\u001b]133;A\u0007${prompt}\u001b]133;B\u0007post-prompt output`;
+      expect(yield* reopenHistory(markedPromptWithOutput)).toContain(markedPromptWithOutput);
+
+      const markedDraft = "\u001b]133;A\u0007user@host$ \u001b]133;B\u0007\u001b[?2004hdraft";
+      expect(yield* reopenHistory(markedDraft)).toContain(markedDraft);
+
+      const gitBashPrompt = "\u001b[?2004huser@host MINGW64 /path (main)\r\n$ ";
+      const gitBashIdle = `${gitBashPrompt}git status\r\nOn branch main\r\n${gitBashPrompt}`;
+      const gitBashHistory = yield* reopenHistory(gitBashIdle);
+      expect(gitBashHistory).toContain("git status\r\nOn branch main\r\n");
+      expect(gitBashHistory).not.toContain(`On branch main\r\n${gitBashPrompt}`);
+
+      const gitBashDraft = `${gitBashIdle}draft line\r\nsecond line$ `;
+      expect(yield* reopenHistory(gitBashDraft)).toContain(
+        `On branch main\r\n${gitBashPrompt}draft line\r\nsecond line$ `,
+      );
+    }),
+  );
+
   it.effect("preserves large chunked OSC 52 and DCS strings across reopen", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter, logsDir } = yield* createManager();
