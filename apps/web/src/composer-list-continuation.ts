@@ -348,18 +348,19 @@ function editSelectedLines(
     shifts.set(index, contentColumnAt(lineStart) - before);
   };
   const moveChild = (child: (typeof children)[number]) => {
-    const shift = shifts.get(child.parent) ?? 0;
-    if (shift === 0) {
+    const shift = shifts.get(child.parent);
+    if (shift === undefined) {
       editAt(child.index);
       return;
     }
+    shifts.set(child.index, shift);
+    if (shift === 0) return;
     const lineStart = lineStartAt(next, child.index);
     const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
     next =
       next.slice(0, lineStart) +
       " ".repeat(Math.max(0, child.width + shift)) +
       next.slice(indentEnd);
-    shifts.set(child.index, shift);
   };
   // Children follow a root moved deeper at once, so a later sibling does not take one for
   // its previous sibling; after a root moves shallower they wait, so none looks like a parent.
