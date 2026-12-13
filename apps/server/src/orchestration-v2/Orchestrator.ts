@@ -12000,23 +12000,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let remoteChild = task.remoteChild;
     if (remoteChild && command.stoppedThere !== undefined)
       remoteChild = { ...remoteChild, stoppedThere: true };
+    // Attachment won the race. The caller saw no thread and cannot own later work on it.
+    if (remoteChild && command.cancelLaunch) remoteChild = { ...remoteChild, stopScope: "run" };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
     if (task.result !== null) {
-      if (task.remoteChild === undefined) return;
+      if (remoteChild === undefined) return;
       // A cancel read before attachment sent nothing to the peer. If a result or Stop
       // won the race, it has no lost stop to retry. A failed local follow can still owe one.
       if (
         command.cancelLaunch &&
-        (task.status !== "failed" || task.remoteChild.stoppedThere !== undefined)
+        (task.status !== "failed" || remoteChild.stoppedThere !== undefined)
       )
         return;
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
         // A separate Stop after this cancel already owns the next generation.
-        if (command.status === "cancelled" && task.remoteChild.stopCount !== undefined) return;
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
+        if (command.status === "cancelled" && remoteChild.stopCount !== undefined) return;
+        return yield* emitRemoteStopOwed(events, command, task, remoteChild);
       }
       const owesStop =
         task.status === "cancelled" ||
