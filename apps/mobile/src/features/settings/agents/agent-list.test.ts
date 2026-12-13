@@ -16,6 +16,7 @@ import {
   agentControls,
   agentEnabled,
   agentRows,
+  agentSignInCommand,
   agentStatus,
   agentUpdateCheck,
   agentVersion,
@@ -624,5 +625,27 @@ describe("agentUpdateCheck", () => {
         versionAdvisory: { ...advisory, status: "behind_latest", latestVersion: "0.177.4" },
       }).found,
     ).toBe("newer");
+  });
+});
+
+describe("agentSignInCommand", () => {
+  it("is the command Pi, Muse Code, Kiro and fx sign in with on their own machine", () => {
+    expect(agentSignInCommand("muse", undefined, "darwin")).toBe("muse login");
+    expect(agentSignInCommand("kiro", undefined, "linux")).toBe("kiro-cli login");
+    expect(agentSignInCommand("fx", {}, "darwin")).toBe("fx login");
+    expect(agentSignInCommand("pi", undefined, "darwin")).toBe("pi");
+    expect(agentSignInCommand("codex", undefined, "darwin")).toBeNull();
+  });
+
+  it("uses the instance's own binary, quoted for the machine's shell", () => {
+    expect(agentSignInCommand("kiro", { binaryPath: "/opt/kiro tools/kiro-cli" }, "linux")).toBe(
+      "'/opt/kiro tools/kiro-cli' login",
+    );
+    expect(agentSignInCommand("muse", { binaryPath: "C:\\Muse Code\\muse.exe" }, "windows")).toBe(
+      "& 'C:\\Muse Code\\muse.exe' login",
+    );
+    expect(agentSignInCommand("fx", { binaryPath: "/usr/local/bin/fx" }, "darwin")).toBe(
+      "/usr/local/bin/fx login",
+    );
   });
 });

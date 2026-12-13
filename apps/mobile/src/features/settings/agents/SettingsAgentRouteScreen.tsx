@@ -1,4 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import * as Clipboard from "expo-clipboard";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   AuthProvidersManageScope,
@@ -31,6 +32,7 @@ import {
   agentEnabled,
   agentName,
   agentRows,
+  agentSignInCommand,
   agentStatus,
   agentUpdateCheck,
   agentVersion,
@@ -158,6 +160,18 @@ function AgentSections({
       : undefined;
   // Missing, and the server can't fetch it itself: it is installed on the server by hand. The server doesn't probe an
   // agent that is turned off, so one reads as not installed then.
+  // Pi, Muse Code, Kiro and fx sign in only by a command on the server's own machine.
+  const signInCommand =
+    provider !== undefined &&
+    enabled &&
+    provider.installed &&
+    provider.auth.status !== "authenticated"
+      ? agentSignInCommand(
+          row.driver,
+          row.instance?.config,
+          environment.serverConfig.environment.platform.os,
+        )
+      : null;
   const installElsewhere =
     provider !== undefined && enabled && !provider.installed && !provider.setup?.canInstall;
 
@@ -360,6 +374,25 @@ function AgentSections({
           server={server}
           disabled={!canManage}
         />
+      ) : null}
+
+      {signInCommand ? (
+        <SettingsSection title={gt`Sign in`}>
+          <Text selectable className="p-4 text-sm text-foreground-muted">
+            {row.driver === "pi"
+              ? gt`On ${{ server }}, run ${{ command: signInCommand }}, then type /login.`
+              : gt`On ${{ server }}, run ${{ command: signInCommand }}.`}
+          </Text>
+          <View className="border-t border-border-subtle">
+            <ListActionRow
+              icon="doc.on.doc"
+              label={gt`Copy the command`}
+              onPress={() => {
+                void Clipboard.setStringAsync(signInCommand).then(() => setNotice(gt`Copied.`));
+              }}
+            />
+          </View>
+        </SettingsSection>
       ) : null}
 
       {canUpdate || canCheck || canInstallRecommended || releaseVersion || installElsewhere ? (
