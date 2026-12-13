@@ -39,6 +39,7 @@ import {
   classifyPullRequestChecks,
   describePullRequestChecks,
   isPullRequestConflicting,
+  PULL_REQUEST_MERGE_METHOD_LABELS,
   resolvePullRequestMergeMethod,
   allowedPullRequestMergeMethods,
   resolveThreadPanelPullRequestAction,
@@ -206,6 +207,10 @@ export function ThreadDetailsPrRow({
     resolveProjectDefaultMergeMethod(),
     lastSelectedMergeMethod,
   );
+  const selectedMergeMethodLabel =
+    selectedMergeMethod === "merge"
+      ? gt({ context: "verb, merges a pull request" })`Merge`
+      : m(PULL_REQUEST_MERGE_METHOD_LABELS[selectedMergeMethod]);
   const mergeMethodKey =
     selectedMergeMethod === "fast-forward" ? "fastForward" : selectedMergeMethod;
 
@@ -480,7 +485,7 @@ export function ThreadDetailsPrRow({
             }
           : rowAction === "merge"
             ? {
-                label: gt({ context: "verb, merges a pull request" })`Merge`,
+                label: selectedMergeMethodLabel,
                 pendingLabel: gt`Merging...`,
                 pending: actionPending,
                 destructive: false,
@@ -667,7 +672,11 @@ export function ThreadDetailsPrRow({
                   void perform("merge", selectedMergeMethod);
                 }}
               >
-                <T context="verb, merges a pull request">Merge</T>
+                {selectedMergeMethod === "merge" ? (
+                  <T context="verb, merges a pull request">Merge</T>
+                ) : (
+                  selectedMergeMethodLabel
+                )}
               </Button>
             </AlertDialogFooter>
           </AlertDialogPopup>
