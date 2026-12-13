@@ -5,7 +5,7 @@ import {
   ProviderDriverKind,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
-import { KiroSettings } from "../settings.ts";
+import type { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -58,7 +58,6 @@ const KIRO_DEFAULT_MODEL = "default";
 const KIRO_COMPACT_METHOD = "_kiro/session/compact";
 const KIRO_STEER_METHOD = "_session/steer";
 const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
-const DEFAULT_KIRO_SETTINGS = Schema.decodeSync(KiroSettings)({});
 
 const KiroProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
@@ -617,9 +616,6 @@ export type KiroAdapterV2DriverEnv =
 export const makeKiroAdapterV2Driver = (
   defaultModel: Effect.Effect<string>,
 ): ProviderAdapterDriver<KiroSettings, KiroAdapterV2DriverEnv> => ({
-  driverKind: KIRO_PROVIDER,
-  configSchema: KiroSettings,
-  defaultConfig: (): KiroSettings => DEFAULT_KIRO_SETTINGS,
   create: Effect.fn("KiroAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<KiroSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
