@@ -1474,6 +1474,8 @@ export const ServerSettings = Schema.Struct({
   forkBotHubUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** fork: bots. The hub bearer, or an `op://` reference the server reads with `op read`. */
   forkBotHubBearer: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** fork: new-thread-notify. The thread told of each new top-level thread; empty turns it off. */
+  forkNewThreadNotifyThreadId: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
@@ -2245,6 +2247,7 @@ export const ServerSettingsPatch = Schema.Struct({
   forkBotsDirectory: Schema.optionalKey(TrimmedString),
   forkBotHubUrl: Schema.optionalKey(TrimmedString),
   forkBotHubBearer: Schema.optionalKey(TrimmedString),
+  forkNewThreadNotifyThreadId: Schema.optionalKey(TrimmedString), // fork: new-thread-notify
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
