@@ -29,6 +29,7 @@ import type * as RpcSession from "../rpc/session.ts";
 import {
   ASSET_URL_MAX_IN_FLIGHT,
   createAssetEnvironmentAtoms,
+  createProjectFaviconUrlAtomFamily,
   makeRevisionedAssetUrlFamily,
 } from "./assets.ts";
 
@@ -402,5 +403,44 @@ describe("makeRevisionedAssetUrlFamily", () => {
 
     expect(requested).toEqual([resource]);
     expect(result._tag).toBe("Failure");
+  });
+});
+
+describe("createProjectFaviconUrlAtomFamily", () => {
+  it("asks for an automatic icon again when its project is restored", () => {
+    const environmentId = EnvironmentId.make("env-favicon");
+    const cwd = "/work/app";
+    const shell = (archivedAt: string | null) => ({
+      snapshot: Option.some({ projects: [{ workspaceRoot: cwd, archivedAt }] }),
+    });
+    const shellState = Atom.make(shell("2026-10-02T00:00:00.000Z"));
+    // The server answers an archived project with the fallback and a restored one with its file.
+    let archivedOnServer = true;
+    let minted = 0;
+    const query = Atom.make(() => {
+      minted += 1;
+      return AsyncResult.success<AssetCreateUrlResult, unknown>({
+        relativeUrl: archivedOnServer ? "/a/project-favicon-missing" : "/a/v1-favicon.svg",
+        expiresAt: 0,
+      } as AssetCreateUrlResult);
+    });
+    const favicon = createProjectFaviconUrlAtomFamily({
+      createUrl: () => query,
+      preparedConnection: () => Atom.make(Option.some({ httpBaseUrl: "http://host" })),
+      shellState: () => shellState,
+    })({ environmentId, cwd });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(favicon);
+
+    expect(registry.get(favicon)).toBe("http://host/a/project-favicon-missing");
+    // Shell updates that leave the project archived mint nothing.
+    registry.set(shellState, shell("2026-10-03T00:00:00.000Z"));
+    expect(minted).toBe(1);
+
+    archivedOnServer = false;
+    registry.set(shellState, shell(null));
+    expect(registry.get(favicon)).toBe("http://host/a/v1-favicon.svg");
+    expect(minted).toBe(2);
+    unmount();
   });
 });

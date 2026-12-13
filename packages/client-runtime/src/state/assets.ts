@@ -323,11 +323,36 @@ export function createProjectFaviconUrlAtomFamily(input: {
   readonly projectClones?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<ProjectCloneSnapshot>>;
+  readonly shellState?: (environmentId: EnvironmentId) => Atom.Atom<{
+    readonly snapshot: Option.Option<{
+      readonly projects: ReadonlyArray<{
+        readonly workspaceRoot: string;
+        readonly archivedAt?: string | null | undefined;
+      }>;
+    }>;
+  }>;
 }) {
   const decodeKey = Schema.decodeUnknownSync(
     Schema.Tuple([EnvironmentId, Schema.String, Schema.NullOr(Schema.String)]),
   );
   const projectClones = input.projectClones;
+  const shellState = input.shellState;
+  // Shell state changes with every thread update: the set keeps its identity until a project is
+  // archived or restored, so icons do not recompute in between.
+  const archivedRoots = Atom.family((environmentId: EnvironmentId) => {
+    let previous: ReadonlySet<string> = new Set();
+    return Atom.make((get) => {
+      const snapshot = shellState ? get(shellState(environmentId)).snapshot : Option.none();
+      const next = new Set<string>();
+      for (const project of Option.isSome(snapshot) ? snapshot.value.projects : []) {
+        if (project.archivedAt != null) next.add(project.workspaceRoot);
+      }
+      if (next.size !== previous.size || [...next].some((root) => !previous.has(root))) {
+        previous = next;
+      }
+      return previous;
+    });
+  });
   const family = Atom.family((key: string) => {
     const [environmentId, cwd, path] = decodeKey(JSON.parse(key));
     const query = input.createUrl({
@@ -337,17 +362,22 @@ export function createProjectFaviconUrlAtomFamily(input: {
     // A cloned project exists before its files do, and the server reports its
     // icon missing until the clone lands. Ask again whenever the clone's phase
     // changes: the first list a client sees may already say done.
-    const request = projectClones
-      ? query.pipe(
-          Atom.makeRefreshOnSignal(
-            Atom.make(
-              (get) =>
-                get(projectClones(environmentId)).find((clone) => clone.destinationPath === cwd)
-                  ?.phase ?? null,
+    const request =
+      projectClones || shellState
+        ? query.pipe(
+            Atom.makeRefreshOnSignal(
+              Atom.make((get) => {
+                const phase = projectClones
+                  ? get(projectClones(environmentId)).find((clone) => clone.destinationPath === cwd)
+                      ?.phase
+                  : undefined;
+                // The server answers an archived project without a chosen icon with the fallback.
+                const archived = path === null && get(archivedRoots(environmentId)).has(cwd);
+                return `${phase ?? ""}:${archived}`;
+              }),
             ),
-          ),
-        )
-      : query;
+          )
+        : query;
     const resolvedUrl = Atom.make((get): string | null => {
       const result = get(request);
       const connection = get(input.preparedConnection(environmentId));

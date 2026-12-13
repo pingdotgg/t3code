@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { environmentShell } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
@@ -26,6 +27,7 @@ export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntim
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   createUrl: assetEnvironment.createUrl,
   preparedConnection: environmentSession.preparedConnectionValueAtom,
+  shellState: environmentShell.stateValueAtom,
 });
 
 /** A signed URL for `resource` on the environment, with what the server knows of the file. */
