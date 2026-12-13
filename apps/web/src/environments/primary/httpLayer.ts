@@ -126,7 +126,7 @@ export const layerWithDesktopPrimaryBearerHandle = (
   Layer.effect(
     HttpClient.HttpClient,
     Effect.map(HttpClient.HttpClient, withDesktopPrimaryBearerHandle),
-  ).pipe(Layer.provide(layerRemoteHttpClient(fetch)));
+  ).pipe(Layer.provideMerge(layerRemoteHttpClient(fetch)));
 
 export function layerForCurrentOrigin() {
   return Layer.unwrap(

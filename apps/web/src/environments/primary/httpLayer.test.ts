@@ -2,7 +2,7 @@ import type { DesktopBridge } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { Headers, HttpClient, HttpClientRequest, UrlParams } from "effect/http";
 
 import * as PrimaryEnvironmentHttpLayer from "./httpLayer";
 
@@ -113,6 +113,17 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     }).pipe(Effect.provide(PrimaryEnvironmentHttpLayer.layerForCurrentOrigin()));
   });
+
+  it.effect("preserves credential redaction for the wrapped HTTP client", () =>
+    Effect.gen(function* () {
+      expect(yield* Headers.CurrentRedactedNames).toEqual(
+        expect.arrayContaining(["dpop", "expo-session"]),
+      );
+      expect(yield* UrlParams.CurrentRedactedNames).toEqual(
+        expect.arrayContaining(["token", "access_token"]),
+      );
+    }).pipe(Effect.provide(PrimaryEnvironmentHttpLayer.layerWithDesktopPrimaryBearerHandle(fetch))),
+  );
 
   it.effect("expands the desktop primary handle only for its bound origin", () => {
     const sent: Array<string | null> = [];
