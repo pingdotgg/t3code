@@ -188,7 +188,7 @@ function layerProjectionStore(
       getRunningTurnContext: () => Effect.die("unused getRunningTurnContext"),
       getThreadProviderContext: () => Effect.die("unused getThreadProviderContext"),
       getRuntimeResponseContext: () => Effect.die("unused getRuntimeResponseContext"),
-      getPendingNativeUserInputs: () => Effect.die("unused getPendingNativeUserInputs"),
+      getPendingNativeRequests: () => Effect.die("unused getPendingNativeRequests"),
       getProviderControlContext,
       getCheckpointContext: () => Effect.die("not used"),
       getCheckpointRefresh: () => Effect.die("not used"),

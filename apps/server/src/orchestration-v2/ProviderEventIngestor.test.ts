@@ -1144,7 +1144,8 @@ layer("ProviderEventIngestorV2", (it) => {
         const stored = yield* ingestor.ingestNormalized(input);
         const projection = yield* projectionStore.getThreadProjection(threadId);
         for (const fixture of fixtures) {
-          const closed = fixture.key === "native" || fixture.key === "unavailable";
+          const closed =
+            fixture.key === "native" || fixture.key === "unavailable" || fixture.key === "approval";
           const request = projection.runtimeRequests.find(
             (item) => item.id === fixture.request.id,
           )!;
@@ -1165,14 +1166,23 @@ layer("ProviderEventIngestorV2", (it) => {
         }
         assert.equal(
           stored.filter((entry) => entry.event.type === "runtime-request.updated").length,
-          2,
+          3,
         );
         assert.deepEqual(
-          (yield* projectionStore.getPendingNativeUserInputs(
+          (yield* projectionStore.getPendingNativeRequests(
             threadId,
             providerTurnId,
+            [],
           )).runtimeRequests.map((request) => request.id),
           retainedRuntimeRequestIds,
+        );
+        assert.deepEqual(
+          (yield* projectionStore.getPendingNativeRequests(
+            threadId,
+            providerTurnId,
+            retainedRuntimeRequestIds,
+          )).runtimeRequests.map((request) => request.id),
+          [],
         );
         const replayed = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
         assert.equal(
@@ -1181,7 +1191,7 @@ layer("ProviderEventIngestorV2", (it) => {
               entry.event.type === "runtime-request.updated" &&
               entry.event.payload.status === "cancelled",
           ).length,
-          2,
+          3,
         );
         const repeated = yield* ingestor.ingestNormalized(input);
         assert.isFalse(repeated.some((entry) => entry.event.type === "runtime-request.updated"));
