@@ -354,6 +354,12 @@ function unescapeMarkdownText(value: string): string {
   return value.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1");
 }
 
+const WEB_DESTINATION = /^(?:https?:)?\/\//i;
+
+function imageDestination(url: string): string {
+  return WEB_DESTINATION.test(url) ? unescapeMarkdownText(url) : url;
+}
+
 function isEscapedAt(text: string, index: number): boolean {
   let backslashes = 0;
   for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) backslashes += 1;
@@ -472,7 +478,7 @@ function parseMarkdownImageAt(
       destStart,
       destEnd,
       angled,
-      image: { alt, url },
+      image: { alt, url: imageDestination(url) },
     };
   }
 
@@ -536,7 +542,7 @@ function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, 
     if (match !== null) {
       const label = normalizeRefLabel(match[1]!);
       if (!definitions.has(label)) {
-        definitions.set(label, (match[2] ?? match[3]!).trim());
+        definitions.set(label, imageDestination((match[2] ?? match[3]!).trim()));
       }
     }
   }
@@ -652,6 +658,14 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(scanLines)
     : new Map<string, string>();
+  // A list continuation can have just two spaces and no marker of its own.
+  if (scan !== markdown) {
+    visitMarkdownLines(scan, (_line, _start, _code, _boundary, containerLine) => {
+      if (containerLine !== undefined && scanLines[containerLine] !== rawLines[containerLine]) {
+        scanLines[containerLine] = "";
+      }
+    });
+  }
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
@@ -751,10 +765,13 @@ export function rewriteInlineMarkdownImageUrls(
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(scan.split(/\r?\n/))
     : new Map<string, string>();
-  const rewriteLine = (line: string, source: string) => {
+  const rewriteLine = (line: string, source: string, inContainer: boolean) => {
     if (videos?.size) {
       // The same URL can also have a standalone player at the end of this line.
-      const inline = splitParagraphLineImages(line, definitions)?.prefix ?? line;
+      const inline =
+        inContainer && line !== source
+          ? line
+          : (splitParagraphLineImages(line, definitions)?.prefix ?? line);
       let linked = "";
       let startOfText = 0;
       for (const { start, end, image } of findLineImages(inline, definitions)) {
@@ -823,10 +840,10 @@ export function rewriteInlineMarkdownImageUrls(
   };
   let out = "";
   let cursor = 0;
-  visitMarkdownLines(scan, (line, start, code) => {
+  visitMarkdownLines(scan, (line, start, code, _boundary, containerLine) => {
     if (code || (!line.includes("![") && !/<img\b/i.test(line))) return;
     const source = scan === markdown ? line : markdown.slice(start, start + line.length);
-    const rewritten = rewriteLine(line, source);
+    const rewritten = rewriteLine(line, source, containerLine !== undefined);
     if (rewritten === source) return;
     out += markdown.slice(cursor, start) + rewritten;
     cursor = start + line.length;
@@ -851,20 +868,21 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
     ? new Set(collectReferenceDefinitions(markdown.split(/\r?\n/)).values())
     : null;
   const aliases: string[] = [];
+  const rendered = markdown.includes("\\") ? unescapeMarkdownText(markdown) : markdown;
   for (const [href, video] of videos) {
     const encoded = mediaDestination(href);
     let destination = encoded;
     // A browser link can already use this spelling, including a literal %7C.
     const shared =
       encoded === href
-        ? /^(?:https?:)?\/\//i.test(href) &&
-          (references?.has(href) || markdown.indexOf(href) !== markdown.lastIndexOf(href))
-        : markdown.includes(encoded);
+        ? WEB_DESTINATION.test(href) &&
+          (references?.has(href) || rendered.indexOf(href) !== rendered.lastIndexOf(href))
+        : rendered.includes(encoded);
     if (shared || targets.has(encoded)) {
       let suffix = 0;
       do {
         destination = `${encoded}#t3-video-${suffix++}`;
-      } while (markdown.includes(destination) || targets.has(destination));
+      } while (rendered.includes(destination) || targets.has(destination));
       aliases.push(destination);
     }
     targets.set(destination, { href, video });

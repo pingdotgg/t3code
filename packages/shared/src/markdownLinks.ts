@@ -731,7 +731,13 @@ export function extractInlineCodeSpans(text: string): string[] {
  */
 export function visitMarkdownLines(
   text: string,
-  visit: (line: string, start: number, code: boolean, boundary?: "start" | "around") => void,
+  visit: (
+    line: string,
+    start: number,
+    code: boolean,
+    boundary?: "start" | "around",
+    containerLine?: number,
+  ) => void,
 ) {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
@@ -796,7 +802,7 @@ export function visitMarkdownLines(
           (!PARAGRAPH_INTERRUPTION_PATTERN.test(content) &&
             !FOOTNOTE_DEFINITION_PATTERN.test(content)))
       ) {
-        visit(line, start, false);
+        visit(line, start, false, undefined, index);
         continue;
       }
       containers.length = matched;
@@ -880,7 +886,13 @@ export function visitMarkdownLines(
       }
       const heading =
         ATX_HEADING_PATTERN.test(content) || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content));
-      visit(line, start, false, heading ? "around" : paragraph ? undefined : "start");
+      visit(
+        line,
+        start,
+        false,
+        heading ? "around" : paragraph ? undefined : "start",
+        containers.length > 0 ? index : undefined,
+      );
       if (heading) {
         paragraph = false;
       } else if (
@@ -1063,7 +1075,7 @@ function visitLinkTails(
   }
 }
 
-/** Preserve offsets and non-whitespace boundaries for line-based Markdown scans. */
+/** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
 export function maskMultilineCodeSpans(text: string): string {
   if (!text.includes("`") || !text.includes("\n")) return text;
   let masked = "";
@@ -1071,7 +1083,7 @@ export function maskMultilineCodeSpans(text: string): string {
   visitLinkTails(text, undefined, (start, end) => {
     const span = text.slice(start, end);
     if (!span.includes("\n")) return;
-    masked += text.slice(cursor, start) + span.replace(/[^\r\n]/g, "x");
+    masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
