@@ -30,10 +30,10 @@ export function makeTurnUsageCheckpoints() {
       return flush;
     },
     finish,
-    offer(event: TurnUpdate, now: number, viewed: boolean) {
+    offer(event: TurnUpdate, now: number, immediate: boolean) {
       const turn = event.providerTurn;
       if (
-        !viewed &&
+        !immediate &&
         turn.status === "running" &&
         turn.tokenUsage &&
         previous?.tokenUsage &&
