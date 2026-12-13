@@ -1,5 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, ProviderDriverKind, ProviderTurnId, ThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -578,6 +585,59 @@ it.effect.each([
       kept.map((index) => snapshots[index]!),
     ]);
   }),
+);
+
+it.effect(
+  "queues a running provider turn under its stream's thread and keeps its latest update",
+  () =>
+    Effect.gen(function* () {
+      const writer = yield* blockFirstCommit;
+      const recorder = yield* recordBatches(writer.block);
+      const leading = yield* recorder
+        .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(writer.started);
+      const usage = (model: string): ProviderAdapter.ProviderAdapterV2Event => ({
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: {
+          id: ProviderTurnId.make("root-turn"),
+          providerThreadId: ProviderThreadId.make("root-provider-thread"),
+          nodeId: NodeId.make("root-node"),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: null,
+          completedAt: null,
+          model,
+        },
+      });
+      const consumer = yield* recorder
+        .consume(
+          Stream.concat(Stream.make(usage("first"), usage("second")), Stream.never),
+          recorder.process,
+          Effect.succeed(false),
+          Effect.succeed(true),
+          { threadId: "run-thread", delegated: false },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(0);
+      assert.equal(
+        yield* recorder.barrier(Effect.succeed("unblocked"), ["other-thread"]),
+        "unblocked",
+      );
+      const ownThread = yield* recorder
+        .barrier(Effect.void, ["run-thread"])
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(0);
+      assert.isUndefined(ownThread.pollUnsafe());
+      yield* Deferred.succeed(writer.release, undefined);
+      yield* Fiber.join(leading);
+      yield* Fiber.join(ownThread);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[event(-1)], [usage("second")]]);
+      yield* Fiber.interrupt(consumer);
+    }),
 );
 
 it.effect("makes streams wait to read more once the shared backlog is full", () =>

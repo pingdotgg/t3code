@@ -2200,6 +2200,19 @@ export const layer: Layer.Layer<
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
               // earlier items here also keeps starts and completions in order.
               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
+              if (event.type === "provider_turn.updated") {
+                // Only a running root turn's usage update batches. Its first update checks Stop
+                // ownership under the thread lock, ended or child turns can end ingestion, and
+                // coalescing an update without usage would drop the usage the projection keeps.
+                return (
+                  event.providerTurn.status === "running" &&
+                  event.providerTurn.tokenUsage !== undefined &&
+                  event.providerTurn.runAttemptId === input.attempt.id &&
+                  event.providerTurn.providerThreadId === input.providerThread.id &&
+                  event.providerTurn.id === (yield* Ref.get(eventRouting)).rootProviderTurnId &&
+                  (rootTurnOwnershipChecked || input.shouldStartProviderTurn === undefined)
+                );
+              }
               if (event.type === "turn_item.updated") {
                 if (
                   processBoundToolCallTypes.has(event.turnItem.type) &&

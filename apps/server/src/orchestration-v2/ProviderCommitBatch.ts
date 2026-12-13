@@ -43,13 +43,26 @@ type Snapshot =
   | {
       readonly type: "plan.updated";
       readonly plan: { readonly id: string; readonly threadId: string };
+    }
+  | {
+      readonly type: "provider_turn.updated";
+      readonly threadId?: string;
+      readonly providerTurn: { readonly id: string };
     };
 const isSnapshot = (event: { readonly type: string }): event is Snapshot =>
   event.type === "node.updated" ||
   event.type === "message.updated" ||
   event.type === "turn_item.updated" ||
-  event.type === "plan.updated";
-const snapshotEntity = (event: Snapshot) => {
+  event.type === "plan.updated" ||
+  event.type === "provider_turn.updated";
+const snapshotEntity = (event: Snapshot, streamThreadId: string | undefined) => {
+  if (event.type === "provider_turn.updated") {
+    // A provider turn is stored on the stream's thread unless the event names another.
+    const threadId = event.threadId ?? streamThreadId;
+    return threadId === undefined
+      ? undefined
+      : { key: `${event.type}:${event.providerTurn.id}`, threadId };
+  }
   const entity =
     event.type === "node.updated"
       ? event.node
@@ -494,12 +507,14 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
             signal._tag === "Event" && isSnapshot(signal.event) && (yield* batches(signal.event))
               ? signal.event
               : undefined;
-          if (snapshot !== undefined) {
+          const entity =
+            snapshot === undefined ? undefined : snapshotEntity(snapshot, priority?.threadId);
+          if (snapshot !== undefined && entity !== undefined) {
             const bytes = Buffer.byteLength(yield* encodeQueue(snapshot));
             reply = yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,
-              snapshotEntity(snapshot),
+              entity,
               bytes,
               false,
             );
