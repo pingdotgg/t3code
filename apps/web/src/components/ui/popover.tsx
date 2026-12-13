@@ -35,7 +35,7 @@ const popoverPopupWidthClassName = {
 const popoverViewportPaddingClassName = {
   default: "py-4 [--viewport-inline-padding:--spacing(4)]",
   compact: "py-2 [--viewport-inline-padding:--spacing(3)]",
-  none: "rounded-[calc(var(--radius-lg)-1px)] py-0 [--viewport-inline-padding:0px]",
+  none: "rounded-[inherit] py-0 [--viewport-inline-padding:0px]",
 } as const;
 
 function PopoverPopup({
@@ -44,6 +44,7 @@ function PopoverPopup({
   padding = "default",
   variant = "default",
   panelWidth = "default",
+  radius = "default",
   width = "auto",
   side = "bottom",
   align = "center",
@@ -60,6 +61,7 @@ function PopoverPopup({
   padding?: keyof typeof popoverViewportPaddingClassName;
   variant?: "default" | "panel";
   panelWidth?: "default" | "wide";
+  radius?: "default" | "xl";
   side?: PopoverPrimitive.Positioner.Props["side"];
   align?: PopoverPrimitive.Positioner.Props["align"];
   sideOffset?: PopoverPrimitive.Positioner.Props["sideOffset"];
@@ -115,6 +117,7 @@ function PopoverPopup({
         <PopoverPrimitive.Popup
           className={cn(
             "relative flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) rounded-lg text-popover-foreground outline-none transition-[width,height,scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=calendar]:rounded-xl has-data-[slot=calendar]:before:rounded-[calc(var(--radius-xl)-1px)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+            radius === "xl" && "rounded-xl before:rounded-[calc(var(--radius-xl)-1px)]",
             variant !== "panel" && "dropdown-glass",
             // Without it, Chromium re-snaps text after the scale-in at fractional zoom, so hovered rows jump a pixel.
             "will-change-[scale]",

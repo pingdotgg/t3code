@@ -410,7 +410,7 @@ it("orders profile name first with initial focus, hides Use model defaults when 
 
   await modelButton.click();
   await expect.element(modelButton).toHaveAttribute("aria-expanded", "true");
-  await expect.element(page.getByText("Test model", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Test model/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Cursor" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(modelButton).toHaveAttribute("aria-expanded", "false");

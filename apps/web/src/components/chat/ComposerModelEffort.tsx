@@ -189,10 +189,9 @@ export function describeComposerEffort(
   };
 }
 
-// No horizontal padding: the row's label lines up with the level control above and the model
-// name below, while its hover fill still spans the settings column.
+// Row hover fills match the 8px outer rail while px-2 aligns labels with the 16px content rail.
 const COLUMN_ROW =
-  "flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-md text-left text-sm text-muted-foreground outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] disabled:cursor-not-allowed disabled:opacity-64";
+  "flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.075] hover:text-foreground focus-visible:bg-foreground/[0.075] focus-visible:text-foreground disabled:cursor-not-allowed disabled:opacity-64";
 
 /** The levels share one line, so Up and Down step over the group instead of through it. */
 function rowOnAdjacentLine(
@@ -251,7 +250,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
 }
 
 const LEVEL_SEGMENT =
-  "flex min-h-8 min-w-0 cursor-pointer items-center justify-center rounded-lg px-1 text-xs whitespace-nowrap text-muted-foreground outline-none hover:text-foreground aria-checked:bg-popover aria-checked:font-medium aria-checked:text-primary aria-checked:shadow-sm aria-checked:ring-1 aria-checked:ring-inset aria-checked:ring-border/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 pointer-coarse:min-h-11";
+  "flex min-h-7 min-w-0 cursor-pointer items-center justify-center rounded-md px-1.5 text-xs whitespace-nowrap text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground aria-checked:bg-popover dark:aria-checked:bg-foreground/[0.14] aria-checked:font-medium aria-checked:text-foreground aria-checked:shadow-xs not-focus-visible:aria-checked:ring-1 not-focus-visible:aria-checked:ring-inset not-focus-visible:aria-checked:ring-border/60 dark:not-focus-visible:aria-checked:ring-white/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 pointer-coarse:min-h-11";
 
 type EffortChoice = {
   id: string;
@@ -291,15 +290,22 @@ function EffortSegments(props: {
     if (control.kind === "boolean") traits.changeBoolean(descriptor.id, id === "on");
     else traits.changeSelect(control.descriptor, id);
   };
-  return (
+  const equalColumns = choices.length <= 4 && choices.every((choice) => choice.label.length <= 8);
+  const selectedChoice = selectedIndex >= 0 ? choices[selectedIndex] : null;
+  const radioGroup = (
     <div
       role="radiogroup"
       aria-label={descriptor.label}
-      className="grid gap-1 rounded-xl bg-foreground/[0.07] p-1"
+      className={cn(
+        "grid gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5",
+        control.kind === "boolean" && "shrink-0",
+      )}
       style={{
-        gridTemplateColumns: choices
-          .map((choice) => `minmax(0, ${Math.max(1, choice.label.length / 4)}fr)`)
-          .join(" "),
+        gridTemplateColumns: equalColumns
+          ? `repeat(${choices.length}, minmax(0, 1fr))`
+          : choices
+              .map((choice) => `minmax(0, ${Math.max(1, choice.label.length / 4)}fr)`)
+              .join(" "),
       }}
       onKeyDown={(event) => {
         if (locked || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -348,7 +354,7 @@ function EffortSegments(props: {
             data-effort-level={choice.label}
             // Up and Down move between rows.
             tabIndex={(selectedIndex >= 0 ? selected : index === 0) ? 0 : -1}
-            className={LEVEL_SEGMENT}
+            className={cn(LEVEL_SEGMENT, control.kind === "boolean" && "min-h-6.5 px-2.5")}
             onClick={() => pick(choice.id)}
           >
             {content}
@@ -368,6 +374,25 @@ function EffortSegments(props: {
       })}
     </div>
   );
+  if (control.kind === "boolean") {
+    return (
+      <div className="flex min-h-8 items-center justify-between gap-2 ps-2">
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{descriptor.label}</span>
+        {radioGroup}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2 px-2 text-2xs text-muted-foreground">
+        <span className="min-w-0 truncate font-medium">{descriptor.label}</span>
+        {selectedChoice ? (
+          <span className="shrink-0 tabular-nums opacity-80">{selectedChoice.label}</span>
+        ) : null}
+      </div>
+      {radioGroup}
+    </div>
+  );
 }
 
 function EffortLevels(props: { traits: TraitsSelectionInput }) {
@@ -379,11 +404,11 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
         {traits.descriptors.map((descriptor) => {
           const value = traits.currentLabel(descriptor);
           return value ? (
-            <div key={descriptor.id} className="flex h-8 items-center gap-2 px-2 text-sm">
+            <div key={descriptor.id} className="flex h-7 items-center gap-2 px-2 text-xs">
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
                 {descriptor.label}
               </span>
-              <span className="shrink-0 text-muted-foreground text-xs">{value}</span>
+              <span className="shrink-0 text-muted-foreground">{value}</span>
             </div>
           ) : null;
         })}
@@ -480,7 +505,7 @@ function OptionMenuRow(props: {
             data-effort-row
             tabIndex={props.tabStop ? 0 : -1}
             aria-label={`${descriptor.label}: ${current}`}
-            className={cn(OPTION_ROW, "data-popup-open:bg-foreground/[0.09]")}
+            className={cn(OPTION_ROW, "data-popup-open:bg-foreground/[0.075]")}
             onKeyDown={(event) => {
               if (event.key !== "ArrowRight") return;
               event.preventDefault();
@@ -563,7 +588,7 @@ function OptionSwitchRow(props: {
   const { descriptor, traits } = props;
   const checked = descriptor.currentValue === true;
   return (
-    <label className={cn(OPTION_ROW, "has-focus-visible:bg-foreground/[0.09]")}>
+    <label className={cn(OPTION_ROW, "has-focus-visible:bg-foreground/[0.075]")}>
       <OptionRowText
         label={descriptor.label}
         value={checked ? gt({ context: "option state" })`On` : gt({ context: "option state" })`Off`}
@@ -587,7 +612,7 @@ function OptionSwitchRow(props: {
 export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | null }) {
   return (
     <div
-      className="flex max-h-64 flex-col gap-2 overflow-y-auto overscroll-contain px-3.5 pt-2.5 pb-1.5 empty:hidden"
+      className="flex max-h-64 flex-col gap-1.5 overflow-y-auto overscroll-contain p-2 empty:hidden"
       // Capture, so Up and Down on an option row move rows instead of opening its menu.
       onKeyDownCapture={moveBetweenRows}
     >
@@ -597,7 +622,7 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
 }
 
 const FOOTER_SEGMENT =
-  "flex min-h-7 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 pointer-coarse:min-h-11 text-muted-foreground text-xs outline-none hover:text-foreground data-checked:bg-popover data-checked:font-semibold data-checked:text-foreground data-checked:ring-1 data-checked:ring-inset data-checked:ring-border/70 data-checked:shadow-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "flex min-h-6.5 cursor-pointer items-center justify-center gap-1 rounded-md px-2 pointer-coarse:min-h-11 text-muted-foreground text-xs outline-none transition-colors duration-150 hover:text-foreground data-checked:bg-popover dark:data-checked:bg-foreground/[0.14] data-checked:font-medium data-checked:text-foreground not-focus-visible:data-checked:ring-1 not-focus-visible:data-checked:ring-inset not-focus-visible:data-checked:ring-border/60 dark:not-focus-visible:data-checked:ring-white/10 data-checked:shadow-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
 function SpeedSegment(props: {
   checked: boolean;
@@ -637,72 +662,75 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
     traits.booleanDescriptors,
   );
   if (traits.modelIsUnavailable || (!speedSelect && !fastToggle && !ultraToggle)) return null;
+  const { effort, others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  const hasEffortAbove = effort !== null || others.length > 0;
   const ultra = ultraToggle?.currentValue === true;
   const resetUltra = ultraToggle ? [{ id: ultraToggle.id, value: false }] : [];
   const standardTier =
     speedSelect?.options.find((option) => option.isDefault) ?? speedSelect?.options[0];
   const label = speedSelect?.label ?? fastToggle?.label ?? ultraToggle?.label;
   return (
-    // A labelled row, like the other option rows above it, so it reads as a setting instead of
-    // floating above the status line.
-    <div className="flex h-8 items-center justify-between gap-2">
-      {label ? (
-        <span className="min-w-0 truncate text-sm text-muted-foreground">{label}</span>
-      ) : null}
-      <div
-        role="radiogroup"
-        aria-label={label}
-        className="flex shrink-0 gap-1 rounded-xl bg-foreground/[0.07] p-1"
-      >
-        {speedSelect
-          ? selectableProviderOptionChoices(speedSelect).map((option) => (
-              <SpeedSegment
-                key={option.id}
-                checked={!ultra && option.id === traits.selectValue(speedSelect)}
-                label={option.label}
-                speed={getServiceTierSpeed(option.id)}
-                description={option.description}
-                onPick={() =>
-                  traits.changeOptions([{ id: speedSelect.id, value: option.id }, ...resetUltra])
-                }
-              />
-            ))
-          : (fastToggle ? [false, true] : [false]).map((value) => (
-              <SpeedSegment
-                key={String(value)}
-                checked={!ultra && (fastToggle?.currentValue === true) === value}
-                speed={value ? "Fast" : null}
-                label={t(value ? "Fast" : "Standard")}
-                onPick={() =>
-                  traits.changeOptions([
-                    ...(fastToggle ? [{ id: fastToggle.id, value }] : []),
-                    ...resetUltra,
-                  ])
-                }
-              />
-            ))}
-        {ultraToggle ? (
-          <SpeedSegment
-            checked={ultra}
-            speed="Ultrafast"
-            label={messages(msg("Ultrafast"))}
-            description={ultraToggle.label}
-            onPick={() =>
-              traits.changeOptions([
-                { id: ultraToggle.id, value: true },
-                ...(fastToggle ? [{ id: fastToggle.id, value: false }] : []),
-                ...(speedSelect && standardTier
-                  ? [
-                      {
-                        id: speedSelect.id,
-                        value: standardTier.id,
-                      },
-                    ]
-                  : []),
-              ])
-            }
-          />
+    // A labelled row, like the other option rows above it; owns the top border when no effort rows sit above.
+    <div className={cn("px-2 pb-2", !hasEffortAbove && "border-t border-border/60 pt-2")}>
+      <div className="flex min-h-8 items-center justify-between gap-2 ps-2">
+        {label ? (
+          <span className="min-w-0 truncate text-xs text-muted-foreground">{label}</span>
         ) : null}
+        <div
+          role="radiogroup"
+          aria-label={label}
+          className="flex shrink-0 gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5"
+        >
+          {speedSelect
+            ? selectableProviderOptionChoices(speedSelect).map((option) => (
+                <SpeedSegment
+                  key={option.id}
+                  checked={!ultra && option.id === traits.selectValue(speedSelect)}
+                  label={option.label}
+                  speed={getServiceTierSpeed(option.id)}
+                  description={option.description}
+                  onPick={() =>
+                    traits.changeOptions([{ id: speedSelect.id, value: option.id }, ...resetUltra])
+                  }
+                />
+              ))
+            : (fastToggle ? [false, true] : [false]).map((value) => (
+                <SpeedSegment
+                  key={String(value)}
+                  checked={!ultra && (fastToggle?.currentValue === true) === value}
+                  speed={value ? "Fast" : null}
+                  label={t(value ? "Fast" : "Standard")}
+                  onPick={() =>
+                    traits.changeOptions([
+                      ...(fastToggle ? [{ id: fastToggle.id, value }] : []),
+                      ...resetUltra,
+                    ])
+                  }
+                />
+              ))}
+          {ultraToggle ? (
+            <SpeedSegment
+              checked={ultra}
+              speed="Ultrafast"
+              label={messages(msg("Ultrafast"))}
+              description={ultraToggle.label}
+              onPick={() =>
+                traits.changeOptions([
+                  { id: ultraToggle.id, value: true },
+                  ...(fastToggle ? [{ id: fastToggle.id, value: false }] : []),
+                  ...(speedSelect && standardTier
+                    ? [
+                        {
+                          id: speedSelect.id,
+                          value: standardTier.id,
+                        },
+                      ]
+                    : []),
+                ])
+              }
+            />
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -735,13 +763,13 @@ function PermissionsMenu(props: {
             type="button"
             data-composer-permissions-trigger
             aria-label={t("Permissions: {name}", { name: t(current.label) })}
-            className="ms-auto flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 text-muted-foreground text-xs pointer-coarse:min-h-11 outline-none hover:bg-foreground/[0.09] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09]"
+            className="flex min-h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground text-xs pointer-coarse:min-h-11 outline-none transition-colors hover:bg-foreground/[0.075] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.075] data-popup-open:text-foreground"
           />
         }
       >
         <CurrentIcon aria-hidden="true" className="size-3.5" />
         {t(current.label)}
-        <ChevronUpIcon aria-hidden="true" className="size-3" />
+        <ChevronUpIcon aria-hidden="true" className="size-3 opacity-70" />
       </MenuTrigger>
       <MenuPopup
         side="top"
@@ -777,8 +805,8 @@ function PermissionsMenu(props: {
 }
 
 /**
- * The model picker's footer: speed keeps its own line when the model has it, so the status line
- * below can always name the model and its remaining usage, with permissions at the far end.
+ * The model picker's footer: speed keeps its own row when the model has it, and the status bar
+ * below pairs remaining usage on the left with permissions on the right.
  */
 export function ComposerPickerFooter(
   props: { traits: TraitsSelectionInput | null } & (
@@ -795,32 +823,24 @@ export function ComposerPickerFooter(
   ),
 ) {
   const picker = use(DockedPickerContext);
+  const showStatusRow = Boolean(picker.usage) || props.runtimeMode !== undefined;
   return (
-    <div className="flex flex-col gap-1 px-3.5 pt-1 pb-2 empty:hidden">
-      {props.traits ? (
-        <div className="empty:hidden">
-          <SpeedControl traits={props.traits} />
-        </div>
-      ) : null}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {picker.modelLabel ? (
-            <span className="min-w-0 truncate text-sm font-medium text-muted-foreground">
-              {picker.modelLabel}
-            </span>
-          ) : null}
-          {picker.usage ? <div className="min-w-0 shrink-0">{picker.usage}</div> : null}
-        </div>
-        <div className="flex min-w-0 shrink-0 items-center gap-2">
+    <div className="flex shrink-0 flex-col empty:hidden">
+      {props.traits ? <SpeedControl traits={props.traits} /> : null}
+      {showStatusRow ? (
+        <div className="hidden min-h-9 items-center justify-between gap-2 border-t border-border/50 bg-foreground/[0.02] px-2 py-1.5 has-[>*:not(:empty)]:flex">
+          <div className="min-w-0 empty:hidden">{picker.usage}</div>
           {props.runtimeMode === undefined ? null : (
-            <PermissionsMenu
-              runtimeMode={props.runtimeMode}
-              options={props.runtimeModeOptions}
-              onChange={props.onRuntimeModeChange}
-            />
+            <div className="ms-auto flex min-w-0 shrink-0 items-center empty:hidden">
+              <PermissionsMenu
+                runtimeMode={props.runtimeMode}
+                options={props.runtimeModeOptions}
+                onChange={props.onRuntimeModeChange}
+              />
+            </div>
           )}
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }

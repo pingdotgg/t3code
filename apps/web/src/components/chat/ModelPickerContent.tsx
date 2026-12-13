@@ -186,28 +186,34 @@ function adjacentModelPickerProvider(input: {
 
 const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
+const DOCKED_MODEL_LIST_ESTIMATED_ITEM_SIZE = 34;
 // Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
-const LIST_CHROME_UNITS = 15.5;
-// A docked row is taller, and its list shows at most this many rows before it scrolls.
-const DOCKED_ROW_UNITS = 9.5;
-// Includes both padding layers and room for the virtualizer to round row heights.
-const DOCKED_LIST_CHROME_UNITS = 5;
-const DOCKED_LIST_SCROLLING_CHROME_UNITS = 3.5;
+const LIST_CHROME_UNITS = 13.5;
+// A docked row is 8.5 units plus a 0.5-unit separator, capped at 6 visible rows before scrolling.
+const DOCKED_ROW_STEP_UNITS = 9;
+// Two-line sub-provider headers are ~14px taller than a standard model row.
+const DOCKED_SUB_PROVIDER_HEADER_EXTRA_UNITS = 3.5;
+// py-1.5 (3 units) minus one trailing separator (0.5) plus 0.25 rounding buffer.
+const DOCKED_LIST_FIT_CHROME_UNITS = 2.75;
+const DOCKED_LIST_SCROLLING_CHROME_UNITS = 1.5;
 const DOCKED_LIST_MAX_ROWS = 6;
+const DOCKED_LIST_MAX_UNITS =
+  DOCKED_LIST_MAX_ROWS * DOCKED_ROW_STEP_UNITS + DOCKED_LIST_SCROLLING_CHROME_UNITS;
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
 }
 
 /** The stacked picker sizes its list to its rows, so the settings below stay in view. */
-function dockedListHeight(rows: number) {
+function dockedListHeight(rows: number, subProviderHeaderCount = 0) {
   if (rows <= 0) return undefined;
-  // Bottom padding scrolls with the list. Budget it only when every row fits.
-  const chrome =
-    rows > DOCKED_LIST_MAX_ROWS ? DOCKED_LIST_SCROLLING_CHROME_UNITS : DOCKED_LIST_CHROME_UNITS;
-  const units = Math.min(rows, DOCKED_LIST_MAX_ROWS) * DOCKED_ROW_UNITS + chrome;
+  const fitUnits =
+    rows * DOCKED_ROW_STEP_UNITS +
+    subProviderHeaderCount * DOCKED_SUB_PROVIDER_HEADER_EXTRA_UNITS +
+    DOCKED_LIST_FIT_CHROME_UNITS;
+  const units = Math.min(fitUnits, DOCKED_LIST_MAX_UNITS);
   return `calc(var(--spacing) * ${units})`;
 }
 
@@ -256,7 +262,7 @@ function ModelPickerProviderNotices({
       {setupEntries.length > 0 ? (
         <div className="max-h-44 shrink-0 overflow-y-auto border-t border-border/70 p-2">
           {setupEntries.map((entry) => (
-            <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
+            <div key={entry.instanceId} className="px-2 py-1.5 text-xs leading-snug">
               <p className="line-clamp-3 text-muted-foreground">
                 {getProviderStatusMessage(entry.snapshot, messages)}
               </p>
@@ -280,7 +286,7 @@ function ModelPickerProviderNotices({
       {updateRequiredNotices.map(({ instanceId, notice, canUpdateInSettings }) => (
         <p
           key={instanceId}
-          className="shrink-0 border-t border-border/70 px-3 py-2 text-xs leading-snug text-muted-foreground"
+          className="shrink-0 border-t border-border/60 px-4 py-2 text-xs leading-snug text-muted-foreground"
         >
           {notice}
           {canUpdateInSettings ? (
@@ -318,27 +324,36 @@ function ModelPickerList({
   height?: string | undefined;
   estimatedItemSize: number;
 }) {
-  const [showTopScrollFade, setShowTopScrollFade] = useState(false);
-  const [showBottomScrollFade, setShowBottomScrollFade] = useState(false);
+  const [scrollState, setScrollState] = useState({
+    top: false,
+    bottom: false,
+    overflows: false,
+  });
   const updateScrollFades = () => {
     const metrics = listRef.current?.getState();
     if (!metrics) return;
-    setShowTopScrollFade(!metrics.isAtStart);
-    setShowBottomScrollFade(!metrics.isAtEnd);
+    const top = !metrics.isAtStart;
+    const bottom = !metrics.isAtEnd;
+    const overflows = top || bottom || metrics.contentLength > metrics.scrollLength + 1;
+    setScrollState((current) =>
+      current.top === top && current.bottom === bottom && current.overflows === overflows
+        ? current
+        : { top, bottom, overflows },
+    );
   };
   const scrollRef = useLegendListRef(listRef, updateScrollFades);
 
   return (
     <div
       className={cn(
-        "relative min-h-0 overflow-hidden pr-px",
+        "relative min-h-0 overflow-hidden",
         height === undefined
           ? itemKeys.length > 0 && "flex-1"
           : itemKeys.length > 0 && "min-h-0 shrink",
       )}
       style={height === undefined ? undefined : { height }}
     >
-      <ComboboxListVirtualized>
+      <ComboboxListVirtualized flush>
         <LegendList<string>
           ref={scrollRef}
           data={itemKeys}
@@ -348,16 +363,17 @@ function ModelPickerList({
           estimatedItemSize={estimatedItemSize}
           drawDistance={480}
           recycleItems
-          contentContainerClassName="pl-2 pr-px"
+          contentContainerClassName={scrollState.overflows ? "ps-2 pe-1" : "px-2"}
           ItemSeparatorComponent={ModelListSeparator}
           onLayout={updateScrollFades}
           onScroll={updateScrollFades}
           onReady={updateScrollFades}
           className={cn(
-            "scrollbar-gutter-stable h-full overflow-x-hidden overscroll-y-contain py-1.5 [&::-webkit-scrollbar-track]:my-2",
+            "h-full overflow-x-hidden overscroll-y-contain py-1.5 [&::-webkit-scrollbar-track]:my-1.5",
+            scrollState.overflows && "scrollbar-gutter-stable",
             getVirtualizedScrollFadeClassName({
-              top: showTopScrollFade,
-              bottom: showBottomScrollFade,
+              top: scrollState.top,
+              bottom: scrollState.bottom,
             }),
           )}
         />
@@ -1197,25 +1213,29 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         >
           {docked && (
             <div
-              className={cn(
-                "flex h-12 shrink-0 items-center",
-                searchOpen ? "pe-1.5" : "gap-1 border-b border-border/70 ps-2 pe-2",
-              )}
+              className="flex h-11 shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1.5"
               data-model-picker-tabs="true"
             >
               {sidebar}
+              {!searchOpen && showSidebar ? (
+                <div className="mx-0.5 h-4 w-px shrink-0 bg-border/60" aria-hidden="true" />
+              ) : null}
               {/* One input for both states, so opening or collapsing the search keeps its focus. */}
               <div
                 className={cn(
                   searchOpen
                     ? "min-w-0 flex-1 cursor-text"
-                    : "size-9 rounded-lg hover:bg-foreground/[0.06] focus-within:bg-foreground/[0.11]",
+                    : "size-8 shrink-0 rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground",
                 )}
                 onPointerDown={() => {
                   if (!searchOpen) setSearchOpen(true);
                 }}
               >
-                <ComboboxSearchInput {...searchInputProps} collapsed={!searchOpen} />
+                <ComboboxSearchInput
+                  {...searchInputProps}
+                  variant="toolbar"
+                  collapsed={!searchOpen}
+                />
               </div>
               {searchOpen ? (
                 <Button
@@ -1242,8 +1262,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
               extraData={modelListExtraData}
-              height={docked ? dockedListHeight(filteredItemKeys.length) : undefined}
-              estimatedItemSize={docked ? DOCKED_ROW_UNITS * 4 : MODEL_LIST_ESTIMATED_ITEM_SIZE}
+              height={
+                docked
+                  ? dockedListHeight(
+                      filteredItemKeys.length,
+                      subProviderSections?.sections.length ?? 0,
+                    )
+                  : undefined
+              }
+              estimatedItemSize={
+                docked ? DOCKED_MODEL_LIST_ESTIMATED_ITEM_SIZE : MODEL_LIST_ESTIMATED_ITEM_SIZE
+              }
               renderItem={({ item: modelKey, index }) => {
                 if (legacySection?.key === modelKey) {
                   return (

@@ -88,8 +88,7 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   };
 }
 
-export const DockedPickerContext = createContext<{ modelLabel: string; usage: ReactNode }>({
-  modelLabel: "",
+export const DockedPickerContext = createContext<{ usage: ReactNode }>({
   usage: null,
 });
 
@@ -502,6 +501,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           : {})}
         className="before:hidden"
         padding="none"
+        radius={docked ? "xl" : "default"}
         // This popup changes size in place as models and their options change.
         animateResize={!docked}
         touchBackdrop
@@ -509,9 +509,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         {props.effortColumn ? (
           <DockedPickerContext
             value={{
-              // The docked footer names the model, so it keeps the provider prefix the
-              // compact trigger drops ("Gemini 4 Neon", not "4 Neon").
-              modelLabel: selectedModel ? getDisplayModelName(selectedModel) : triggerTitle,
               usage: (
                 <ProviderWeeklyUsage
                   environmentId={props.environmentId}
@@ -526,7 +523,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {picker}
               <div
                 data-model-picker-effort
-                className="flex shrink-0 flex-col border-t border-border/70"
+                className="flex shrink-0 flex-col has-[>*:not(:empty)]:border-t has-[>*:not(:empty)]:border-border/60"
                 onKeyDown={(event) => {
                   if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
                     return;

@@ -1,6 +1,7 @@
 import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
@@ -49,6 +50,8 @@ export interface TextGeneratorDriver {
 
 const GENERATE_TIMEOUT = "2 minutes";
 const LIST_MODELS_TIMEOUT = "25 seconds";
+const CONNECTION_RETRY_TIMES = 2;
+const CONNECTION_RETRY_SCHEDULE = Schedule.exponential("200 millis");
 const MAX_MODEL_PAGES = 10;
 const MAX_ERROR_DETAIL_LENGTH = 300;
 
@@ -118,7 +121,11 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
         Effect.map((body) => ({ status, body })),
       ),
     ),
-    Effect.retry({ times: 1, while: isConnectionInterrupted }),
+    Effect.retry({
+      schedule: CONNECTION_RETRY_SCHEDULE,
+      times: CONNECTION_RETRY_TIMES,
+      while: isConnectionInterrupted,
+    }),
     Effect.mapError(
       (cause) =>
         new TextGeneratorRequestError({

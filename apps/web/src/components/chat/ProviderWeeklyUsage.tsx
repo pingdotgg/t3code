@@ -12,9 +12,19 @@ import { composerFloatingLayerProps } from "./composerEventScope";
 import { collectProviderWeeklyUsage, providerUsageSummary } from "./ProviderWeeklyUsage.logic";
 
 /** Unknown usage has only an empty track. */
-function UsageRing({ remaining }: { remaining: number | null }) {
+function UsageRing({
+  remaining,
+  compact = false,
+}: {
+  remaining: number | null;
+  compact?: boolean;
+}) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 shrink-0 -rotate-90">
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      className={cn("shrink-0 -rotate-90", compact ? "size-3.5" : "size-4")}
+    >
       <circle
         cx="8"
         cy="8"
@@ -45,12 +55,14 @@ function ProviderWeeklyUsageBadge({
   displayName,
   remaining,
   showProviderName = false,
+  compact = false,
   quotaLabel,
   unavailableLabel,
 }: {
   displayName: string;
   remaining: number | null;
   showProviderName?: boolean;
+  compact?: boolean;
   quotaLabel?: string;
   unavailableLabel?: string;
 }) {
@@ -68,6 +80,12 @@ function ProviderWeeklyUsageBadge({
             provider: displayName,
             percent: remaining,
           });
+  const tone =
+    remaining !== null && remaining <= 10
+      ? "error"
+      : remaining !== null && remaining <= 20
+        ? "warning"
+        : null;
   return (
     <Popover>
       <PopoverTrigger
@@ -75,12 +93,30 @@ function ProviderWeeklyUsageBadge({
           <button
             type="button"
             aria-label={label}
-            className="flex min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-full bg-foreground/[0.11] px-2.5 text-xs outline-none hover:bg-foreground/15 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11"
+            className={cn(
+              "flex min-w-0 cursor-pointer items-center text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11",
+              compact ? "min-h-6.5 gap-1.5 rounded-md px-2" : "min-h-7 gap-1 rounded-full px-2.5",
+              tone === "error"
+                ? "bg-error-surface hover:bg-error/15"
+                : tone === "warning"
+                  ? "bg-warning-surface hover:bg-warning/15"
+                  : compact
+                    ? "bg-foreground/[0.05] hover:bg-foreground/[0.09]"
+                    : "bg-foreground/[0.11] hover:bg-foreground/15",
+            )}
           />
         }
       >
-        <span className="text-primary">
-          <UsageRing remaining={remaining} />
+        <span
+          className={
+            tone === "error"
+              ? "text-error-foreground"
+              : tone === "warning"
+                ? "text-warning-foreground"
+                : "text-primary"
+          }
+        >
+          <UsageRing remaining={remaining} compact={compact} />
         </span>
         {showProviderName ? (
           <span
@@ -93,11 +129,22 @@ function ProviderWeeklyUsageBadge({
           </span>
         ) : null}
         {quotaLabel ? (
-          <span className="max-w-12 shrink-0 truncate text-muted-foreground sm:max-w-24">
+          <span className="max-w-16 shrink-0 truncate text-muted-foreground sm:max-w-24">
             {quotaLabel}
           </span>
         ) : null}
-        <span className="shrink-0 font-semibold tabular-nums text-foreground">
+        <span
+          className={cn(
+            "shrink-0 tabular-nums",
+            tone === "error"
+              ? "font-semibold text-error-foreground"
+              : tone === "warning"
+                ? "font-semibold text-warning-foreground"
+                : compact
+                  ? "font-medium text-foreground/85"
+                  : "font-semibold text-foreground",
+          )}
+        >
           {remaining === null ? t("Unknown") : `${remaining}%`}
         </span>
       </PopoverTrigger>
@@ -137,6 +184,7 @@ export function ProviderWeeklyUsage({
           {...(item.quotaWindow
             ? { quotaLabel: usageWindowLabel(item.quotaWindow, language) }
             : {})}
+          compact
           showProviderName
         />
       ))}

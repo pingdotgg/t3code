@@ -878,8 +878,24 @@ const make = Effect.gen(function* () {
         yield* setupTracker.stageStatus(
           threadId,
           "naming",
-          shouldNameBranch ? "pending" : "skipped",
+          shouldNameBranch ? "running" : "skipped",
         );
+        // Start branch naming alongside worktree provisioning so LLM latency overlaps checkout.
+        const branchName =
+          shouldNameBranch && initialMessage !== undefined
+            ? yield* generateBranchNameFor(project.workspaceRoot, initialMessage).pipe(
+                Effect.forkChild,
+              )
+            : null;
+        // Stop interrupted naming from being marked failed when an unrelated launch stage fails.
+        const skipRunningNaming = Effect.gen(function* () {
+          const currentNaming = (yield* setupTracker.get(threadId))?.stages.find(
+            (stage) => stage.id === "naming",
+          );
+          if (currentNaming?.status === "running") {
+            yield* setupTracker.stageStatus(threadId, "naming", "skipped");
+          }
+        });
         const prepared = yield* workspaceProvisioner.value
           .prepare({
             threadId,
@@ -899,11 +915,15 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.mapError(mapError(input, "provision-worktree", threadId)),
             Effect.onError((cause) =>
-              setupTracker.finish(
-                threadId,
-                Cause.hasInterruptsOnly(cause) ? "cancelled" : "failed",
-                Cause.hasInterruptsOnly(cause) ? null : failureDetail(Cause.squash(cause)),
-              ),
+              Effect.gen(function* () {
+                if (branchName !== null) yield* Fiber.interrupt(branchName);
+                yield* skipRunningNaming;
+                yield* setupTracker.finish(
+                  threadId,
+                  Cause.hasInterruptsOnly(cause) ? "cancelled" : "failed",
+                  Cause.hasInterruptsOnly(cause) ? null : failureDetail(Cause.squash(cause)),
+                );
+              }),
             ),
           );
         let naming: Fiber.Fiber<unknown> | null = null;
@@ -918,47 +938,58 @@ const make = Effect.gen(function* () {
               workspace: prepared.workspace,
             })
             .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
-          if (shouldNameBranch && initialMessage !== undefined) {
-            yield* setupTracker.stageStatus(threadId, "naming", "running");
-            naming = yield* generateBranchNameFor(project.workspaceRoot, initialMessage).pipe(
-              Effect.flatMap((name) =>
-                Effect.forEach(
-                  prepared.workspace.resources,
-                  (resource) => {
-                    const binding = prepared.workspace.bindings.find(
-                      (item) => item.resourceId === resource.id,
-                    )!;
-                    return binding.launchBranch === null
-                      ? Effect.void
-                      : renameBranchForThreads(
-                          resource.checkoutRoot,
-                          binding.launchBranch,
-                          resource.checkoutRoot,
-                          name,
-                        ).pipe(
-                          Effect.tap((branch) =>
-                            branch !== null &&
-                            prepared.workspace.bindings.some(
-                              (item) =>
-                                item.resourceId === resource.id &&
-                                item.rootId === prepared.workspace.primaryRootId,
-                            )
-                              ? setupTracker.update(threadId, (snapshot) => ({
-                                  ...snapshot,
-                                  branch,
-                                }))
-                              : Effect.void,
-                          ),
-                          Effect.asVoid,
-                        );
-                  },
-                  { discard: true },
-                ),
-              ),
+          if (branchName !== null) {
+            naming = yield* Fiber.join(branchName).pipe(
               Effect.matchEffect({
                 onFailure: (cause) =>
                   setupTracker.stageStatus(threadId, "naming", "failed", failureDetail(cause)),
-                onSuccess: () => setupTracker.stageStatus(threadId, "naming", "done"),
+                onSuccess: (name) =>
+                  // Finish all repo renames and metadata updates once renaming starts so launch
+                  // failure never leaves a workspace group half-renamed or out of sync with git.
+                  Effect.forEach(
+                    prepared.workspace.resources,
+                    (resource) => {
+                      const binding = prepared.workspace.bindings.find(
+                        (item) => item.resourceId === resource.id,
+                      )!;
+                      return binding.launchBranch === null
+                        ? Effect.void
+                        : renameBranchForThreads(
+                            resource.checkoutRoot,
+                            binding.launchBranch,
+                            resource.checkoutRoot,
+                            name,
+                          ).pipe(
+                            Effect.tap((branch) =>
+                              branch !== null &&
+                              prepared.workspace.bindings.some(
+                                (item) =>
+                                  item.resourceId === resource.id &&
+                                  item.rootId === prepared.workspace.primaryRootId,
+                              )
+                                ? setupTracker.update(threadId, (snapshot) => ({
+                                    ...snapshot,
+                                    branch,
+                                  }))
+                                : Effect.void,
+                            ),
+                            Effect.asVoid,
+                          );
+                    },
+                    { discard: true },
+                  ).pipe(
+                    Effect.matchEffect({
+                      onFailure: (cause) =>
+                        setupTracker.stageStatus(
+                          threadId,
+                          "naming",
+                          "failed",
+                          failureDetail(cause),
+                        ),
+                      onSuccess: () => setupTracker.stageStatus(threadId, "naming", "done"),
+                    }),
+                    Effect.uninterruptible,
+                  ),
               }),
               Effect.forkChild,
             );
@@ -991,15 +1022,21 @@ const make = Effect.gen(function* () {
           Effect.onInterrupt(() =>
             Effect.gen(function* () {
               if (naming !== null) yield* Fiber.interrupt(naming);
+              if (branchName !== null) yield* Fiber.interrupt(branchName);
               yield* prepared.cancel;
             }),
           ),
           Effect.onError((cause) =>
-            setupTracker.finish(
-              threadId,
-              Cause.hasInterruptsOnly(cause) ? "cancelled" : "failed",
-              failureDetail(Cause.squash(cause)),
-            ),
+            Effect.gen(function* () {
+              if (naming !== null) yield* Fiber.interrupt(naming);
+              if (branchName !== null) yield* Fiber.interrupt(branchName);
+              yield* skipRunningNaming;
+              yield* setupTracker.finish(
+                threadId,
+                Cause.hasInterruptsOnly(cause) ? "cancelled" : "failed",
+                Cause.hasInterruptsOnly(cause) ? null : failureDetail(Cause.squash(cause)),
+              );
+            }),
           ),
         );
         return;

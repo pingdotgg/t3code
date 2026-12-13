@@ -22,6 +22,7 @@ function record(input: {
   readonly startMs: number;
   readonly durationMs: number;
   readonly exit?: { readonly _tag: "Success" | "Failure" | "Interrupted"; readonly cause?: string };
+  readonly status?: { readonly code?: string; readonly message?: string };
   readonly attributes?: Readonly<Record<string, unknown>>;
   readonly events?: ReadonlyArray<unknown>;
 }) {
@@ -39,7 +40,9 @@ function record(input: {
     attributes: input.attributes ?? {},
     events: input.events ?? [],
     links: [],
-    exit: input.exit ?? { _tag: "Success" },
+    ...(input.status === undefined
+      ? { exit: input.exit ?? { _tag: "Success" } }
+      : { status: input.status }),
   });
 }
 
@@ -303,6 +306,36 @@ describe("TraceDiagnostics", () => {
           durationMs: 18_000,
           attributes: { "url.path": "/ilink/bot/getupdates" },
         },
+        {
+          name: "subscribeServerConfig",
+          traceId: "trace-config-stream",
+          spanId: "span-config-stream",
+          startMs: 8_700,
+          durationMs: 431_000,
+          attributes: {
+            "rpc.system.name": "effect_rpc",
+            "rpc.method": "subscribeServerConfig",
+          },
+          status: { code: "2", message: "SocketCloseError: 1006" },
+        },
+        {
+          name: "ws.rpc.orchestration.subscribeThread",
+          traceId: "trace-thread-stream",
+          spanId: "span-thread-stream",
+          startMs: 8_800,
+          durationMs: 240_000,
+          attributes: {
+            "rpc.system": "effect-rpc",
+            "rpc.method": "orchestration.subscribeThread",
+          },
+        },
+        {
+          name: "EnvironmentRpc.subscribe",
+          traceId: "trace-env-stream",
+          spanId: "span-env-stream",
+          startMs: 8_900,
+          durationMs: 600_000,
+        },
       ];
       const diagnostics = aggregateLines([
         ...longLived.map(record),
@@ -320,21 +353,163 @@ describe("TraceDiagnostics", () => {
           startMs: 9_100,
           durationMs: 1_400,
         }),
+        // Non-streaming RPC and initial subscription setup handlers stay eligible as slow spans.
+        record({
+          name: "ws.orchestrationV2.subscribeThread",
+          traceId: "trace-subscribe-setup",
+          spanId: "span-subscribe-setup",
+          startMs: 9_200,
+          durationMs: 1_300,
+        }),
       ]);
 
-      assert.equal(diagnostics.slowSpanCount, 2);
+      assert.equal(diagnostics.slowSpanCount, 3);
       assert.deepEqual(
         diagnostics.slowestSpans.map((span) => ({ name: span.name, traceId: span.traceId })),
         [
           { name: "tool.exec", traceId: "trace-request" },
           { name: "WechatClient.request", traceId: "trace-wechat-send" },
+          { name: "ws.orchestrationV2.subscribeThread", traceId: "trace-subscribe-setup" },
         ],
       );
-      assert.equal(diagnostics.failureCount, 1);
-      assert.equal(diagnostics.commonFailures.length, 1);
-      assert.equal(diagnostics.commonFailures[0]?.name, "WechatClient.request");
-      assert.equal(diagnostics.commonFailures[0]?.cause, "Poll failed");
-      assert.equal(diagnostics.commonFailures[0]?.count, 1);
+      assert.equal(diagnostics.failureCount, 2);
+      assert.deepEqual(
+        diagnostics.commonFailures.map((failure) => ({
+          name: failure.name,
+          cause: failure.cause,
+          count: failure.count,
+        })),
+        [
+          { name: "subscribeServerConfig", cause: "SocketCloseError: 1006", count: 1 },
+          { name: "WechatClient.request", cause: "Poll failed", count: 1 },
+        ],
+      );
+    }),
+  );
+
+  it.effect("collapses nested slow spans under their slowest covering ancestor", () =>
+    Effect.sync(() => {
+      const diagnostics = aggregateLines([
+        // Fast HTTP request forks a much longer background preparation span.
+        record({
+          name: "POST",
+          traceId: "trace-nested",
+          spanId: "span-http",
+          startMs: 1_000,
+          durationMs: 96,
+        }),
+        record({
+          name: "AntigravityTextGeneration.runJson",
+          traceId: "trace-nested",
+          spanId: "span-leaf",
+          parentSpanId: "span-text",
+          startMs: 3_000,
+          durationMs: 8_530,
+        }),
+        record({
+          name: "TextGeneration.generate",
+          traceId: "trace-nested",
+          spanId: "span-text",
+          parentSpanId: "span-prepare",
+          startMs: 2_900,
+          durationMs: 8_700,
+        }),
+        // Even through an excluded lifecycle span, a slower ancestor still dominates.
+        record({
+          name: "nested.inside.prompt",
+          traceId: "trace-nested",
+          spanId: "span-inner",
+          parentSpanId: "span-prompt",
+          startMs: 4_000,
+          durationMs: 3_500,
+        }),
+        record({
+          name: "session/prompt",
+          traceId: "trace-nested",
+          spanId: "span-prompt",
+          parentSpanId: "span-prepare",
+          startMs: 3_500,
+          durationMs: 4_000,
+        }),
+        record({
+          name: "ThreadLaunchService.prepareInBackground",
+          traceId: "trace-nested",
+          spanId: "span-prepare",
+          parentSpanId: "span-http",
+          startMs: 1_100,
+          durationMs: 10_800,
+        }),
+        // Independent slow siblings under an excluded lifecycle span both stay visible.
+        record({
+          name: "AntigravityAdapterV2.prompt",
+          traceId: "trace-turn",
+          spanId: "span-turn",
+          startMs: 20_000,
+          durationMs: 60_000,
+        }),
+        record({
+          name: "mcp.tool.first",
+          traceId: "trace-turn",
+          spanId: "span-tool-1",
+          parentSpanId: "span-turn",
+          startMs: 21_000,
+          durationMs: 2_200,
+        }),
+        record({
+          name: "mcp.tool.second",
+          traceId: "trace-turn",
+          spanId: "span-tool-2",
+          parentSpanId: "span-turn",
+          startMs: 25_000,
+          durationMs: 1_800,
+        }),
+        // An async forked child that outlives a slower parent is not enclosed by it.
+        record({
+          name: "POST",
+          traceId: "trace-fork",
+          spanId: "span-fork-parent",
+          startMs: 30_000,
+          durationMs: 2_000,
+        }),
+        record({
+          name: "BackgroundJob.run",
+          traceId: "trace-fork",
+          spanId: "span-fork-child",
+          parentSpanId: "span-fork-parent",
+          startMs: 31_900,
+          durationMs: 1_500,
+        }),
+        // Duplicate span lines across rotated boundaries appear once.
+        record({
+          name: "BackgroundJob.run",
+          traceId: "trace-fork",
+          spanId: "span-fork-child",
+          parentSpanId: "span-fork-parent",
+          startMs: 31_900,
+          durationMs: 1_500,
+        }),
+      ]);
+
+      assert.equal(diagnostics.slowSpanCount, 9);
+      assert.deepEqual(
+        diagnostics.slowestSpans.map((span) => ({
+          name: span.name,
+          traceId: span.traceId,
+          durationMs: span.durationMs,
+        })),
+        [
+          {
+            name: "ThreadLaunchService.prepareInBackground",
+            traceId: "trace-nested",
+            durationMs: 10_800,
+          },
+          { name: "mcp.tool.first", traceId: "trace-turn", durationMs: 2_200 },
+          { name: "POST", traceId: "trace-fork", durationMs: 2_000 },
+          { name: "mcp.tool.second", traceId: "trace-turn", durationMs: 1_800 },
+          { name: "BackgroundJob.run", traceId: "trace-fork", durationMs: 1_500 },
+          { name: "POST", traceId: "trace-nested", durationMs: 96 },
+        ],
+      );
     }),
   );
 
