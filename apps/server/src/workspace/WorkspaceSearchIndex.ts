@@ -285,6 +285,38 @@ function codePointBefore(line: string, index: number): string | undefined {
   return codePointAt(line, previousIndex);
 }
 
+// fff's grep filter grammar. A glob needs a wildcard plus a `/` or a lettered `{a,b}`, so
+// `api/users` is text but `(?i)api/users` is a glob. A word that starts with `\` is always text.
+function isGrepGlob(word: string): boolean {
+  const braces = /\{(.*)\}/s.exec(word)?.[1] ?? "";
+  return (
+    /[*?[{]/.test(word) && (word.includes("/") || (braces.includes(",") && /[A-Za-z]/.test(braces)))
+  );
+}
+
+function isGrepFilterWord(word: string): boolean {
+  if (word.startsWith("\\")) return false;
+  if (word.startsWith("*")) return /^\*\.[^*?[{]+$/.test(word) || isGrepGlob(word);
+  if (word.startsWith("!")) {
+    const inner = word.slice(1);
+    return (
+      isGrepFilterWord(inner) || (Buffer.byteLength(inner) >= 3 && /[\p{L}\p{N}]/u.test(inner))
+    );
+  }
+  if (word.startsWith("/")) return /[^/]/.test(word);
+  return word.endsWith("/") || word.startsWith("type:") || isGrepGlob(word);
+}
+
+function buildCaseInsensitiveRegexQuery(query: string): string {
+  const words = [...query.matchAll(/\S+/g)];
+  // fff greps a lone `src/` or `/src` folder word as text.
+  const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]![0]);
+  const searchWord = lonePath ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
+  if (!searchWord) return query;
+  const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
+  return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
+}
+
 function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">): {
   readonly searchQuery: string;
   readonly regexMode: boolean;
@@ -292,7 +324,9 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   if (input.caseSensitive) {
     return { searchQuery: input.query, regexMode: input.useRegex };
   }
-  if (input.useRegex) return { searchQuery: `(?i)${input.query}`, regexMode: true };
+  if (input.useRegex) {
+    return { searchQuery: buildCaseInsensitiveRegexQuery(input.query), regexMode: true };
+  }
   return foldsCase(input.query)
     ? { searchQuery: foldCaseForLiteralSearch(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
