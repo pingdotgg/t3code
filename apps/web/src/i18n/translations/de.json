@@ -1671,6 +1671,26 @@
       }
     ]
   ],
+  "dcf072b434919c36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Umgebungsidentität ", ["count"], "-mal geprüft"],
+        "other": ["Umgebungsidentität ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "57f4253f8b18e766": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Umgebungsidentität ", ["count"], "-mal zu prüfen"],
+        "other": ["Versucht, Umgebungsidentität ", ["count"], "-mal zu prüfen"]
+      }
+    ]
+  ],
   "a6d75673728ca8b7": [
     [
       "count",

@@ -51,6 +51,7 @@ export type T3McpToolSummaryAction =
   | "project-delete"
   | "project-clone"
   | "environment-read"
+  | "environment-identity-read"
   | "environment-links"
   | "environment-link"
   | "environment-unlink"
@@ -418,7 +419,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
   t3_environment_read: tool(
     ["Read", "Reading", "Read", "environment identity"],
-    "environment-read",
+    "environment-identity-read",
   ),
   t3_thread_handoff: tool(
     ["Ask", "Asking", "Asked", "to move this thread to another environment"],

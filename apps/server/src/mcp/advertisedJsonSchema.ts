@@ -144,7 +144,9 @@ const compact = (
     const only =
       branches.length === 1
         ? branches[0]
-        : (mergeTaggedObjects(branches) ?? preferObjectMapOverItemArray(branches));
+        : toolInput
+          ? (mergeTaggedObjects(branches) ?? preferObjectMapOverItemArray(branches))
+          : undefined;
     result = Predicate.isObject(only) ? { ...only, ...rest } : { ...rest, anyOf: branches };
   }
   return result;

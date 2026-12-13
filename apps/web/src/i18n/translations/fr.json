@@ -1671,6 +1671,26 @@
       }
     ]
   ],
+  "dcf072b434919c36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Identité de l’environnement vérifiée ", ["count"], " fois"],
+        "other": ["Identité de l’environnement vérifiée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "57f4253f8b18e766": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de vérifier l’identité de l’environnement ", ["count"], " fois"],
+        "other": ["Tentative de vérifier l’identité de l’environnement ", ["count"], " fois"]
+      }
+    ]
+  ],
   "a6d75673728ca8b7": [
     [
       "count",

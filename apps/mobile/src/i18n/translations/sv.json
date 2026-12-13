@@ -6145,6 +6145,26 @@
       }
     ]
   ],
+  "dcf072b434919c36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade miljöns identitet ", ["count"], " gång"],
+        "other": ["Kontrollerade miljöns identitet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "57f4253f8b18e766": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera miljöns identitet ", ["count"], " gång"],
+        "other": ["Försökte kontrollera miljöns identitet ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "a6d75673728ca8b7": [
     [
       "count",

@@ -1666,6 +1666,26 @@
       }
     ]
   ],
+  "dcf072b434919c36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Consultó la identidad del entorno ", ["count"], " vez"],
+        "other": ["Consultó la identidad del entorno ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "57f4253f8b18e766": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó consultar la identidad del entorno ", ["count"], " vez"],
+        "other": ["Intentó consultar la identidad del entorno ", ["count"], " veces"]
+      }
+    ]
+  ],
   "a6d75673728ca8b7": [
     [
       "count",

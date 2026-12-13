@@ -1915,6 +1915,30 @@
       }
     ]
   ],
+  "dcf072b434919c36": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Sprawdzono tożsamość środowiska ", ["count"], " razy"],
+        "many": ["Sprawdzono tożsamość środowiska ", ["count"], " razy"],
+        "one": ["Sprawdzono tożsamość środowiska ", ["count"], " raz"],
+        "other": ["Sprawdzono tożsamość środowiska ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "57f4253f8b18e766": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano sprawdzić tożsamość środowiska ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić tożsamość środowiska ", ["count"], " razy"],
+        "one": ["Próbowano sprawdzić tożsamość środowiska ", ["count"], " raz"],
+        "other": ["Próbowano sprawdzić tożsamość środowiska ", ["count"], " razy"]
+      }
+    ]
+  ],
   "a6d75673728ca8b7": [
     [
       "count",

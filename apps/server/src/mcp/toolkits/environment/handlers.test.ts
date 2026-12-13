@@ -191,6 +191,18 @@ describe("t3_settings_read", () => {
         schema: { properties: { branchNamePrefix: { type: "string" } } },
       });
       expect(read).not.toHaveProperty("schema.properties.cloudSpeechCredentials");
+      // Each preset form keeps its own required fields, as the update decodes them.
+      expect(yield* call("t3_settings_read", { keys: ["snoozePresets"] })).toMatchObject({
+        schema: {
+          properties: {
+            snoozePresets: {
+              items: {
+                anyOf: [{ required: ["kind", "minutes"] }, { required: ["kind", "day", "time"] }],
+              },
+            },
+          },
+        },
+      });
       expect(read).not.toHaveProperty("schema.properties.mcpServers");
       expect((read as { settings: ReadonlyArray<object> }).settings[1]).not.toHaveProperty("value");
       expect((read as { settings: ReadonlyArray<object> }).settings[0]).not.toHaveProperty("value");

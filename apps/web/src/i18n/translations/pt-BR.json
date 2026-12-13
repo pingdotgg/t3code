@@ -1666,6 +1666,26 @@
       }
     ]
   ],
+  "dcf072b434919c36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Verificou a identidade do ambiente ", ["count"], " vez"],
+        "other": ["Verificou a identidade do ambiente ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "57f4253f8b18e766": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou verificar a identidade do ambiente ", ["count"], " vez"],
+        "other": ["Tentou verificar a identidade do ambiente ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "a6d75673728ca8b7": [
     [
       "count",

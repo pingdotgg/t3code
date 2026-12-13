@@ -1504,6 +1504,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "environment-identity-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked environment identity ${{ count }} time`,
+                other: part`Checked environment identity ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check environment identity ${{ count }} time`,
+                other: part`Tried to check environment identity ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "environment-update": {
       const count = selected.length;
       label = done
