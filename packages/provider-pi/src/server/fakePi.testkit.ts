@@ -430,13 +430,16 @@ export const makeFakePi = Effect.fn("FakePi.make")(function* (options: FakePiOpt
         continue;
       }
       const response = respondTo(record);
+      let accepted = true;
       if (response !== null) {
-        yield* emit(
-          options.override === undefined ? response : yield* options.override(record, response),
-        );
+        const delivered =
+          options.override === undefined ? response : yield* options.override(record, response);
+        accepted = delivered["success"] !== false;
+        yield* emit(delivered);
       }
       if (
         record["type"] === "prompt" &&
+        accepted &&
         scripted &&
         !String(record["message"] ?? "").startsWith("/")
       ) {

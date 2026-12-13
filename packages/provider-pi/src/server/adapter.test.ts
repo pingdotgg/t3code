@@ -431,6 +431,7 @@ describe("PiAdapterV2", () => {
       });
       const prompt = yield* fake.takeRequest("prompt");
       assert.include(String(prompt["message"]), png.filePath);
+      assert.include(String(prompt["message"]), mislabelled.filePath);
       assert.deepEqual(prompt["images"], [
         { type: "image", data: "AQID", mimeType: "image/png" },
         { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
@@ -587,10 +588,11 @@ describe("PiAdapterV2", () => {
         yield* fake.emitAll(pi.assistantStart, pi.textEnd("User prompt completed"), pi.settled());
         yield* turn.awaitTerminal();
         assert.equal(harness.assistantText(turn), "User prompt completed");
-        assert.isNotNull(
+        assert.equal(
           harness
             .eventsOf("message.updated")
             .find((e) => e.message.text === "User prompt completed")?.message.runId,
+          turn.runId,
         );
         assert.isFalse(yield* wasDispatched(offer));
       }),
@@ -1888,6 +1890,9 @@ describe("PiAdapterV2", () => {
       const beforeSettle = harness.events().length;
       // pi-subagents can mark the run settled one snapshot before the member that ran last.
       yield* emitWorkflow("failed", "running", "failed");
+      yield* fake.emit(pi.toolEnd("marker-mid", "marker-mid", textResult("after")));
+      yield* awaitItem(harness, "dynamic_tool", (t) => t.toolName === "marker-mid");
+      assert.isTrue(yield* hasBg(providerThread, true));
       yield* emitWorkflow("failed", "complete", "failed");
       assert.deepEqual(yield* collectAfter("marker-2", beforeSettle), {
         statuses: ["completed", "failed"],
@@ -2596,8 +2601,10 @@ describe("PiAdapterV2", () => {
       yield* fake.takeRequest("compact");
       yield* fake.emit(pi.compactStart());
       yield* awaitItem(harness, "compaction");
+      const fresh = afterEvents(harness);
       yield* turn.interrupt();
       assert.isEmpty(fake.requestsOf("abort"));
+      yield* awaitSession(harness, "stopped", fresh);
       yield* fake.closeStdout;
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
     }),
@@ -2721,7 +2728,11 @@ describe("PiAdapterV2", () => {
       yield* fake.emit(
         pi.confirm("ui-trust-again", "Run project extensions?", "This project has .pi/extensions."),
       );
-      assert.equal((yield* fake.takeRequest("extension_ui_response"))["id"], "ui-trust-again");
+      const repeatRes = yield* fake.takeRequest("extension_ui_response");
+      assert.deepEqual(
+        { id: repeatRes["id"], confirmed: repeatRes["confirmed"] },
+        { id: "ui-trust-again", confirmed: true },
+      );
 
       yield* fake.emit(pi.confirm("ui-other", "Run project extensions?", "A different project."));
       const other = yield* harness.awaitRequest((r) => r.nativeRequestRef?.nativeId === "ui-other");
