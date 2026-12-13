@@ -1503,7 +1503,7 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
   }
 }
 
-function renumberFollowingItems(
+export function renumberFollowingItems(
   tr: Transaction,
   listPos: number,
   index: number,
