@@ -20,7 +20,8 @@ import * as Metrics from "./Metrics.ts";
 // Subtract the histogram's timer resolution; this can undercount stalls by up to RESOLUTION_MS.
 const RESOLUTION_MS = 1000;
 const STALL_THRESHOLD_MS = 2000;
-const SAMPLE_INTERVAL = "30 seconds";
+export const SAMPLE_INTERVAL_MS = 30_000;
+const SAMPLE_INTERVAL = `${SAMPLE_INTERVAL_MS} millis`;
 const STALL_LOG_MAX_BYTES = 256 * 1024;
 // Long enough that users felt it. Shorter stalls stay in the log only.
 const NOTICEABLE_STALL_MS = 5000;
@@ -106,8 +107,15 @@ const makeNodeSampler = Effect.gen(function* () {
   });
 });
 
-const stallMs = ({ delayMaxNs, activeMs }: EventLoopReadings) => {
-  const delayMs = Math.round(delayMaxNs / 1e6) - RESOLUTION_MS;
+/**
+ * The histogram can miss a stall that begins before a reset and ends after it: Node skips the
+ * first delay after a reset. The wall gap between samples still shows the late timer, so it is a
+ * lower bound for that stall. Both are filtered against idle time to keep sleep out.
+ */
+export const stallMs = ({ delayMaxNs, activeMs, elapsedMs }: EventLoopReadings) => {
+  const histogramDelayMs = Math.round(delayMaxNs / 1e6) - RESOLUTION_MS;
+  const wallGapMs = Math.round(elapsedMs - SAMPLE_INTERVAL_MS);
+  const delayMs = Math.max(histogramDelayMs, wallGapMs);
   // libuv clocks run during macOS/Windows sleep; idle poll time distinguishes it from stalls.
   if (delayMs <= STALL_THRESHOLD_MS || activeMs < delayMs) return undefined;
   return delayMs;
@@ -121,7 +129,11 @@ const recordGauges = Effect.fnUntraced(function* (readings: EventLoopReadings) {
   yield* Metric.update(Metrics.serverEventLoopUtilization, readings.utilization);
   yield* Metric.update(
     Metrics.serverEventLoopDelayMax,
-    Math.max(0, Math.round(readings.delayMaxNs / 1e6) - RESOLUTION_MS),
+    Math.max(
+      0,
+      Math.round(readings.delayMaxNs / 1e6) - RESOLUTION_MS,
+      Math.round(readings.elapsedMs - SAMPLE_INTERVAL_MS),
+    ),
   );
   if (readings.elapsedMs > 0) {
     yield* Metric.update(Metrics.serverCpuUtilization, cpuMs / readings.elapsedMs);
