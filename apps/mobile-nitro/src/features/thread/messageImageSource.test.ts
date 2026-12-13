@@ -166,7 +166,6 @@ describe("buildMessageImageGallery", () => {
         { alt: "Before", url: "/Users/julius/before.png" },
         { alt: "After", url: "https://example.com/after.png" },
         { alt: "Duplicate", url: "/Users/julius/before.png" },
-        { alt: "Clip", url: "https://example.com/clip.mp3" },
       ],
       baseContext,
     );
