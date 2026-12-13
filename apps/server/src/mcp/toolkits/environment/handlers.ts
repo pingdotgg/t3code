@@ -83,27 +83,11 @@ const jsonValue = (
   encoded: Record<string, Schema.Json | undefined>,
   key: AgentSettingKey,
 ) => encoded[key] ?? (settings[key] === null ? null : undefined);
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const MARK = /^\p{M}/u;
 
-// Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
-function cutInstructions(text: string, limit: number) {
-  const starts: number[] = [];
-  let count = 0;
-  for (const { index, segment } of graphemes.segment(text)) {
-    count += Array.from(segment).length;
-    if (count > limit) {
-      // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
-      let end = index;
-      while (end > 0 && MARK.test(text.slice(end, end + 2))) end = starts.pop() ?? 0;
-      return { text: text.slice(0, end), truncated: true };
-    }
-    starts.push(index);
-  }
-  return { text, truncated: false };
-}
-
-/** What `t3_environment_read` returned before `t3_settings_read`; linked older versions require it. */
+/**
+ * What `t3_environment_read` returned before `t3_settings_read`; linked older versions require it.
+ * The writing instructions stay out: only the user acts on them.
+ */
 export function preferences(settings: ServerSettings) {
   const {
     defaultThreadEnvMode,
@@ -112,7 +96,6 @@ export function preferences(settings: ServerSettings) {
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
-  const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
@@ -120,8 +103,8 @@ export function preferences(settings: ServerSettings) {
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
-      customInstructions: instructions.text,
-      truncated: instructions.truncated,
+      customInstructions: "",
+      truncated: false,
     },
   };
 }

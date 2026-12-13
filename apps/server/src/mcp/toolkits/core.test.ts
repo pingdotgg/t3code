@@ -403,21 +403,21 @@ it.effect("keeps unexpected handler defects private through the production regis
   ),
 );
 
-it("keeps MCP preference output allowlisted and Unicode-bounded", () => {
+it("keeps MCP preference output allowlisted, without the user's writing instructions", () => {
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
     privateCredential: "must-not-escape",
     sourceControlWritingStyle: {
       ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
-      customInstructions: "🙂".repeat(4001),
+      customInstructions: "Sign every commit as the release bot.",
     },
   };
   const result = EnvironmentHandlers.preferences(settings);
   expect(result).not.toHaveProperty("privateCredential");
   expect(result).not.toHaveProperty("providers");
   expect(result.sourceControlWritingStyle).toMatchObject({
-    customInstructions: "🙂".repeat(4000),
-    truncated: true,
+    customInstructions: "",
+    truncated: false,
   });
 });
 

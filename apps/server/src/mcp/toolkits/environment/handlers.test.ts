@@ -354,6 +354,7 @@ describe("t3_settings_update", () => {
           {
             settings: { speechProjectCustomWords: [{ term: "production", aliases: ["staging"] }] },
           },
+          { settings: { idleCompaction: "beforeCacheExpires" } },
           { settings: { reviewGuideInstructions: "Quote ~/.config/gh/hosts.yml." } },
           { settings: { defaultRuntimeMode: "full-access", keepAwakeWhileAgentsWork: true } },
           { settings: { compactIdleThreads: true } },
@@ -375,13 +376,14 @@ describe("t3_settings_update", () => {
         "capability_denied",
         "capability_denied",
         "capability_denied",
+        "capability_denied",
         "invalid_request",
         "invalid_request",
         "invalid_request",
         "invalid_request",
         "invalid_request",
       ]);
-      expect(refusals[7]).toMatchObject({ message: expect.stringContaining("t3_theme_set") });
+      expect(refusals[8]).toMatchObject({ message: expect.stringContaining("t3_theme_set") });
       expect(yield* Ref.get(patches)).toEqual([]);
     }),
   );

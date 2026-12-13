@@ -56,7 +56,7 @@ export const AGENT_SETTING_ACCESS = {
   simlockDeviceHostsEnabled: "user",
   sidebarAutoSettleAfterDays: "user",
   compactIdleThreads: "hidden",
-  idleCompaction: "write",
+  idleCompaction: "user",
   snoozeLimitedThreads: "write",
   autoResumeLimitedThreads: "user",
   snoozePresets: "write",

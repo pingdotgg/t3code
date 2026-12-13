@@ -391,7 +391,7 @@ const answering = (answers: ReadonlyArray<number | "drop" | { readonly body: str
   });
 };
 
-it.effect("tells the agent a linked environment too old for the tool needs an update", () =>
+it.effect("tells the agent a linked environment lacks the tool, and why it may", () =>
   Effect.gen(function* () {
     const probe = yield* probeThrough(
       answering([
@@ -402,7 +402,7 @@ it.effect("tells the agent a linked environment too old for the tool needs an up
     );
     const failed = yield* Effect.flip(probe);
     expect(failed.code).toBe("invalid_request");
-    expect(failed.message).toMatch(/older T3 Code without `probe`.*update it/);
+    expect(failed.message).toMatch(/has no `probe` tool.*turned off.*older T3 Code/);
   }),
 );
 
