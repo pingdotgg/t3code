@@ -194,6 +194,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
                       startedAt: at(1),
                       completedAt: running ? null : at(0),
                       detailsUrl: `https://${host}/${OWNER}/${REPO}/actions/runs/${minute}`,
+                      permalink: `https://${host}/${OWNER}/${REPO}/runs/${minute}`,
                       checkSuite: {
                         workflowRun: {
                           event: "pull_request",

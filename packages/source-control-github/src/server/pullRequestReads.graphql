@@ -39,6 +39,7 @@ fragment CheckContext on StatusCheckRollupContext {
     startedAt
     completedAt
     detailsUrl
+    permalink
     isRequired(pullRequestNumber: $number) @include(if: $required)
     checkSuite {
       workflowRun {
