@@ -1506,3 +1506,27 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
     markdown.lastIndexOf("x"),
   );
 });
+
+describe("ChatMarkdown math monospace", () => {
+  it.each([
+    ["$\\texttt{angular.z} + x$", "+"],
+    ["$\\texttt{linear.y} = 0$", "="],
+    ["$$\n\\texttt{a b}\n$$", null],
+  ])("lays %s out as wide as its monospace run is drawn", async (markdown, next) => {
+    settingsOverrides.mathRenderingEnabled = true;
+    await using _screen = await render(<ChatMarkdown cwd={undefined} text={markdown} />);
+    const svg = await vi.waitFor(() => {
+      const found = document.querySelector<SVGSVGElement>("[data-markdown-math] svg");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const texts = [...svg.querySelectorAll<SVGTextElement>("text")];
+    const mono = texts.find((text) => text.getAttribute("font-family") === "monospace")!;
+    const monoEnd = Number(mono.getAttribute("x")) + mono.getComputedTextLength();
+    if (next) {
+      const after = texts.find((text) => text.textContent === next)!;
+      expect(Number(after.getAttribute("x"))).toBeGreaterThanOrEqual(monoEnd);
+    }
+    expect(svg.viewBox.baseVal.x + svg.viewBox.baseVal.width).toBeGreaterThanOrEqual(monoEnd);
+  });
+});
