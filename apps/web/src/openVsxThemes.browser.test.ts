@@ -58,8 +58,8 @@ const tmTheme = (rules: string) => `<?xml version="1.0" encoding="UTF-8"?>
   <key>settings</key><array>${rules}</array>
 </dict></plist>`;
 
-const defaults = (foreground: string, background?: string) =>
-  `<dict><key>settings</key><dict><key>foreground</key><string>${foreground}</string>${background ? `<key>background</key><string>${background}</string>` : ""}</dict></dict>`;
+const defaults = (foreground?: string, background?: string) =>
+  `<dict><key>settings</key><dict>${foreground ? `<key>foreground</key><string>${foreground}</string>` : ""}${background ? `<key>background</key><string>${background}</string>` : ""}</dict></dict>`;
 
 const rule = (scope: string, foreground: string) =>
   `<dict><key>scope</key><string>${scope}</string><key>settings</key><dict><key>foreground</key><string>${foreground}</string></dict></dict>`;
@@ -68,7 +68,9 @@ describe("Open VSX themes", () => {
   it("imports a contributed TextMate theme", async () => {
     using _openVsx = await serveExtension(
       {
-        "themes/demo.tmTheme": tmTheme(defaults("#ddeeff", "#202030") + rule("keyword", "#ff22cc")),
+        "themes/demo.tmTheme": tmTheme(
+          defaults(undefined, "#202030") + defaults("#ddeeff") + rule("keyword", "#ff22cc"),
+        ),
       },
       [{ label: "Demo", uiTheme: "vs-dark", path: "./themes/demo.tmTheme" }],
     );
