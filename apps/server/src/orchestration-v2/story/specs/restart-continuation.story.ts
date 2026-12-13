@@ -123,7 +123,25 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     );
   });
 
-  it.effect("preserves a hold from Stop when an unrelated restart succeeds", () => {
+  it.effect("a later success releases unattended work after a failed continuation", () => {
+    const t1 = Thread.ref("restart-unattended");
+    const agent = { createdBy: "agent", creationSource: "server" } as const;
+    return autoContinueStory(
+      Story.runningTurn(t1, "task"),
+      Story.when(Thread.queue(t1, "user message"), Thread.queue(t1, "agent message", agent)),
+      Story.reconcile(),
+      Story.turnStarts(t1, /Continue where/),
+      Story.emit(Provider.turnFailed(t1, { message: "unavailable" })),
+      Story.when(Thread.send(t1, "later work", agent)),
+      Story.turnStarts(t1, "later work"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "agent message"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "queued:held", "failed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("a send during recovery waits behind a message paused by Stop", () => {
     const t1 = Thread.ref("cut-manual");
     return autoContinueStory(
       Story.runningTurn(t1, "task"),
@@ -132,10 +150,26 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       Story.turnInterrupts(t1),
       Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "server" })),
       Story.turnStarts(t1, "agent work"),
+      Story.when(Thread.queue(t1, "wake", { createdBy: "agent", creationSource: "provider" })),
       Story.reconcile(),
       Story.turnStarts(t1),
+      Story.when(Thread.queue(t1, "later message")),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["interrupted", "queued:held", "cancelled", "completed"]),
+      Story.turnStarts(t1, "wake"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, [
+        "interrupted",
+        "queued:held",
+        "cancelled",
+        "completed",
+        "queued:held",
+        "completed",
+      ]),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "review me"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "later message"),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 
