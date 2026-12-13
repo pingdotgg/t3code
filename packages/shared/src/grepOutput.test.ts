@@ -31,6 +31,17 @@ describe("parseGrepOutput", () => {
     ).toEqual([{ fileName: "/tmp/a:12:b.txt", line: 2, preview: "needle second" }]);
   });
 
+  it.each([
+    ["without", false],
+    ["with", true],
+  ] as const)("reads a timestamped log %s ripgrep -H", (_kind, withName) => {
+    const root = "build-2026-12-13T10:30:00.log";
+    const output = withName ? `${root}:7:failed\n` : "7:failed\n";
+    expect(parseGrepOutput(output, root, { searchedFile: true })).toEqual([
+      { fileName: root, line: 7, preview: "failed" },
+    ]);
+  });
+
   it("reads ripgrep's inline and heading forms", () => {
     expect(parseGrepOutput("a:0:b.txt:3:needle\n", ".")).toEqual([
       { fileName: "a:0:b.txt", line: 3, preview: "needle" },
