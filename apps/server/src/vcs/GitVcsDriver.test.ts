@@ -479,6 +479,16 @@ const racyEdit = (context: CaptureIndexChange) =>
 const backdate = ({ fs, path, cwd }: CaptureIndexChange) =>
   fs.utimes(path.join(cwd, "nested/large.txt"), 946_684_800, 946_684_800);
 
+// A key with no value is a valid Git true, which `git config --null` prints with no newline.
+const enableBareWorktreeConfig = ({ fs, path, cwd }: CaptureIndexChange) =>
+  Effect.gen(function* () {
+    const config = path.join(cwd, ".git/config");
+    yield* fs.writeFileString(
+      config,
+      `${yield* fs.readFileString(config)}[extensions]\n\tworktreeConfig\n`,
+    );
+  });
+
 const trackIgnoredFileOnBranch = ({ git, write }: CaptureIndexChange) =>
   Effect.gen(function* () {
     yield* git(["switch", "--quiet", "-c", "other"]);
@@ -698,6 +708,26 @@ it.effect.each([
     name: "its conversion config changed",
     reuses: false,
     change: ({ git }: CaptureIndexChange) => git(["config", "core.autocrlf", "true"]),
+  },
+  {
+    name: "its per-worktree conversion config changed under a bare worktreeConfig",
+    reuses: false,
+    setup: (context: CaptureIndexChange) =>
+      enableBareWorktreeConfig(context).pipe(
+        Effect.andThen(context.git(["config", "--worktree", "core.autocrlf", "false"])),
+      ),
+    change: ({ git }: CaptureIndexChange) => git(["config", "--worktree", "core.autocrlf", "true"]),
+  },
+  {
+    name: "its per-worktree clean filter changed under a bare worktreeConfig",
+    reuses: false,
+    setup: (context: CaptureIndexChange) =>
+      enableBareWorktreeConfig(context).pipe(
+        Effect.andThen(context.write(".git/info/attributes", "*.txt filter=upper\n")),
+        Effect.andThen(context.git(["config", "--worktree", "filter.upper.clean", "cat"])),
+      ),
+    change: ({ git }: CaptureIndexChange) =>
+      git(["config", "--worktree", "filter.upper.clean", "tr a-z A-Z"]),
   },
   {
     name: "its conversion config changed while the previous capture ran",

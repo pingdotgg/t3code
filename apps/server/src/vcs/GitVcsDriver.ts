@@ -1387,7 +1387,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     { readonly result: ExecuteGitResult; readonly expiresAt: number }
   >();
   const readsUnwatchedConfig = (stdout: string) =>
-    /(^|\0)(include\.|includeif\.|extensions\.worktreeconfig\n)/.test(stdout);
+    /(^|\0)(include\.|includeif\.|extensions\.worktreeconfig[\n\0])/.test(stdout);
   const readCaptureConfigCached = Effect.fnUntraced(function* (cwd: string, gitCommonDir: string) {
     const nowMs = yield* Clock.currentTimeMillis;
     const env = yield* HostProcess.Environment;
