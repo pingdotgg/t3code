@@ -2,6 +2,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
@@ -371,10 +372,16 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   return { latest: result.latest, preview: result.preview };
 });
 
+export const isDatabaseBusy = (cause: unknown) =>
+  SqlError.isSqlError(cause) && cause.reason._tag === "LockTimeoutError";
+
 // Closing a writer can checkpoint a WAL left by a crashed server, even without a single write.
-export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (filename: string) {
+export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
+  filename: string,
+  options?: { readonly writerWorker: boolean },
+) {
   yield* checkMigrations().pipe(
-    Effect.provide(NodeSqliteClient.layer({ filename, readonly: true })),
+    Effect.provide(NodeSqliteClient.layer({ ...options, filename, readonly: true })),
   );
 });
 

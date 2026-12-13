@@ -16,7 +16,8 @@ export function missingDatabaseError(databasePath: string) {
     // If the WAL cannot be inspected, do not assume it is empty.
   }
   return new Migrator.MigrationError({
-    kind: "BadState",
+    // Desktop treats BadState as a version mismatch. Only restoring the file can help here.
+    kind: "Failed",
     message: `The database at ${databasePath} is missing. Its write-ahead log may contain committed changes. Quit T3 Code and preserve the -wal and -shm files. Restore the matching database file or a complete backup before restarting.`,
   });
 }

@@ -12,6 +12,7 @@ import {
   BUILD_MIGRATION_HEAD,
   checkMigrations,
   checkDatabaseFile,
+  isDatabaseBusy,
   runMigrations,
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
@@ -125,7 +126,11 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       const error = missingDatabaseError(dbPath);
       if (error) return yield* error;
     } else if (yield* fs.exists(`${resolved}-wal`)) {
-      yield* checkDatabaseFile(dbPath).pipe(Effect.mapError(openError));
+      yield* checkDatabaseFile(dbPath).pipe(
+        // On contention the worker waits up to five seconds without blocking the event loop.
+        Effect.catchIf(isDatabaseBusy, () => checkDatabaseFile(dbPath, { writerWorker: true })),
+        Effect.mapError(openError),
+      );
     }
     return Layer.provideMerge(
       makeSetup(dbPath),

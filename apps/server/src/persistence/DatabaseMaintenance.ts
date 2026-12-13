@@ -14,9 +14,8 @@ import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
-import { isSqlError } from "effect/sql/SqlError";
 
-import { checkMigrations, checkDatabaseFile } from "./Migrations.ts";
+import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 
@@ -179,6 +178,17 @@ const readStorage = Effect.gen(function* () {
   };
 });
 
+const lockError =
+  (path: string) =>
+  <E>(cause: E) =>
+    isDatabaseBusy(cause) ? new DatabaseInUseError({ path, cause }) : cause;
+
+const checkBeforeMaintenance = Effect.fn("DatabaseMaintenance.checkBeforeMaintenance")(function* (
+  path: string,
+) {
+  yield* checkDatabaseFile(path).pipe(Effect.mapError(lockError(path)));
+});
+
 /**
  * Holds an exclusive lock on the connection's database. In WAL mode this is
  * refused while any other connection has the file open, even an idle one,
@@ -190,13 +200,7 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
   const sql = yield* SqlClient.SqlClient;
   yield* sql`PRAGMA busy_timeout = 0`;
   yield* sql`PRAGMA main.locking_mode = EXCLUSIVE`;
-  yield* sql`BEGIN EXCLUSIVE`.pipe(
-    Effect.mapError((cause) =>
-      isSqlError(cause) && cause.reason._tag === "LockTimeoutError"
-        ? new DatabaseInUseError({ path: databasePath, cause })
-        : cause,
-    ),
-  );
+  yield* sql`BEGIN EXCLUSIVE`.pipe(Effect.mapError(lockError(databasePath)));
   yield* sql`COMMIT`;
   yield* checkMigrations();
 });
@@ -269,7 +273,7 @@ const make = Effect.gen(function* () {
       onStep: (step: DatabaseCompactStep) => Effect.Effect<void> = () => Effect.void,
     ) {
       yield* locate(databasePath);
-      yield* checkDatabaseFile(databasePath);
+      yield* checkBeforeMaintenance(databasePath);
       const beforeBytes = Number((yield* fs.stat(databasePath)).size);
       const result = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -315,8 +319,8 @@ const make = Effect.gen(function* () {
     function* (databasePath: string) {
       const legacy = legacyPath(databasePath);
       if (!(yield* fs.exists(legacy))) return;
-      yield* checkDatabaseFile(databasePath);
-      yield* checkDatabaseFile(legacy);
+      yield* checkBeforeMaintenance(databasePath);
+      yield* checkBeforeMaintenance(legacy);
       // Delete the database before WAL to preserve commits if unlink fails.
       const removeFiles = Effect.forEach(
         ["", "-wal", "-shm"],
