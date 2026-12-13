@@ -44,6 +44,7 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.recent.previous",
   "thread.copyReference",
   "thread.settle",
+  "thread.unsettleLast",
   "thread.pin",
   "thread.popout",
   "thread.regenerateTitle",
