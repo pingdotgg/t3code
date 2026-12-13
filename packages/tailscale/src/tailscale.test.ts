@@ -460,10 +460,11 @@ describe("tailscale", () => {
     Effect.gen(function* () {
       const { state, layer } = layerEmptyServePort({ failServeBg: (call) => call === 1 });
       const scope = yield* Scope.make("sequential");
-      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+      const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
         Scope.provide(scope),
         Effect.provide(layer),
       );
+      assert.isFalse(published);
       assert.isNull(state.currentRoot);
 
       yield* TestClock.adjust(Duration.seconds(30));
@@ -482,7 +483,7 @@ describe("tailscale", () => {
         Effect.forkChild,
       );
       yield* TestClock.adjust(Duration.seconds(5));
-      yield* Fiber.join(fiber);
+      assert.isTrue(yield* Fiber.join(fiber));
       assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       yield* Scope.close(scope, Exit.void);
     }),
