@@ -11,7 +11,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
@@ -20,6 +22,21 @@ import * as Settings from "../serverSettings.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
+
+// Events that can change whether any run, background task or checks-pending watch is holding work.
+const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
+  "run.created",
+  "run.updated",
+  "provider-thread.updated",
+  "thread.pull-request-synced",
+  "thread.pull-request-link-updated",
+  // Carries a pull request unlink made through `thread.metadata.update`.
+  "thread.metadata-updated",
+  "thread.archived",
+  "thread.unarchived",
+  "thread.settled",
+  "thread.deleted",
+]);
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
@@ -139,6 +156,61 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
+// An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
+// request watch with checks running (or unanswered after a push). One waiting on a person must not
+// hold: it can stay open for days. Payload filters match their partial indexes; json_each throws on
+// a payload that is not JSON, which would stop run detection too.
+export const hasActiveWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('preparing', 'starting', 'running')
+      )
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
+          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
+        WHERE (CASE WHEN json_valid(provider_thread.payload_json)
+               THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+               ELSE 0 END)
+          -- Recovery skips deleted threads, so their pending tasks are never cleared.
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS owner
+            WHERE owner.thread_id = provider_thread.thread_id AND owner.deleted_at IS NOT NULL
+          )
+          AND EXISTS (
+            SELECT 1 FROM json_each(
+              CASE WHEN json_valid(provider_thread.payload_json)
+              THEN provider_thread.payload_json ELSE '{}' END,
+              '$.pendingBackgroundTasks'
+            ) AS task
+            WHERE json_extract(task.value, '$.awaited') = 1
+              OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
+          )
+      )
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads AS thread
+        WHERE thread.deleted_at IS NULL
+          AND thread.archived_at IS NULL
+          AND (CASE WHEN json_valid(thread.payload_json)
+               THEN json_type(thread.payload_json, '$.pullRequests[0]')
+               END) IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM json_each(
+              CASE WHEN json_valid(thread.payload_json) THEN thread.payload_json ELSE '{}' END,
+              '$.pullRequests'
+            ) AS link
+            WHERE json_type(link.value, '$.watch') = 'object'
+              AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
+              AND IFNULL(json_extract(link.value, '$.watch.checksPending'), 1) = 1
+          )
+      )
+    ) AS active
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows[0]?.active === 1;
+});
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
@@ -157,14 +229,9 @@ export const layer = Layer.effectDiscard(
     const sql = yield* SqlClient.SqlClient;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-    const hasActiveRun = sql<{ readonly active: number }>`
-      SELECT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('preparing', 'starting', 'running')
-      ) AS active
-    `.pipe(
-      Effect.map((rows) => rows[0]?.active === 1),
-      retryWithBackoff("keep-awake could not read active runs"),
+    const hasWork = hasActiveWork.pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      retryWithBackoff("keep-awake could not read active work"),
     );
     // Read the cursor before the snapshot so a run changing in between is replayed, not missed.
     const active = Stream.unwrap(
@@ -176,21 +243,15 @@ export const layer = Layer.effectDiscard(
             events
               .streamApplicationEvents({ afterSequence })
               .pipe(
-                Stream.filter(
-                  (stored) =>
-                    "event" in stored &&
-                    (stored.event.type === "run.created" || stored.event.type === "run.updated"),
-                ),
+                Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
               ),
           ),
         ),
       ),
     ).pipe(
-      Stream.mapEffect(() => hasActiveRun),
+      Stream.mapEffect(() => hasWork),
       // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
-      Stream.tapCause((cause) =>
-        Effect.logWarning("keep-awake run event stream failed", { cause }),
-      ),
+      Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
       Stream.retry(backoff),
     );
     const enabled = Stream.unwrap(

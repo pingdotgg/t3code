@@ -4,6 +4,7 @@ import { mFallback, msg, type M } from "gt-i18n";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
+  activeOrderKeyAt,
   activeSortKeys,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
@@ -173,7 +174,13 @@ export function createThreadMovePlanner(input: {
     if (step === null) return null;
     const nextIds = threadOrderAfterMove(orderedIds, step.movedId, step.destination);
     if (nextIds === null) return null;
-    const assignments = planPinnedReorder({ orderedIds: nextIds, keysById, movedId: step.movedId });
+    const assignments = planPinnedReorder({
+      orderedIds: nextIds,
+      keysById,
+      movedId: step.movedId,
+      // oxlint-disable-next-line effecttsgo/global-date -- Use the wall clock at drop time, as the web sidebar does.
+      topKey: input.section === "active" ? activeOrderKeyAt(Date.now()) : null,
+    });
     return assignments === null ||
       assignments.length === 0 ||
       assignments.some((assignment) => !writableIds.has(assignment.id))
