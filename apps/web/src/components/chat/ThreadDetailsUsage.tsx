@@ -481,6 +481,7 @@ function LimitRow({
           className={cn(
             "inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums",
             limitValueColor(tone),
+            tone && "light:brightness-85",
           )}
         >
           {ahead ? <TrendingUpIcon className="size-3" aria-hidden /> : null}
