@@ -126,7 +126,7 @@ function ChatWarningsControl(props: {
     readonly key: string;
     readonly open: boolean;
   } | null>(null);
-  const hasWarnings = providerStatus !== null || threadError !== null;
+  const hasWarnings = providerStatus !== null || Boolean(threadError);
   const currentKey = hasWarnings ? `${props.environmentId}\u0000${props.threadId}` : null;
   if (openState !== null && openState.key !== currentKey) {
     setOpenState(null);
