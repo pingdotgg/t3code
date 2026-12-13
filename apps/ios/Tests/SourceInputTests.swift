@@ -5,6 +5,38 @@ import XCTest
 
 final class SourceInputTests: XCTestCase {
     @MainActor
+    func testScrollingKeepsSourceVisibleBesideLineNumbers() async throws {
+        let editor = InlineSourceTextView()
+        editor.frame = CGRect(x: 0, y: 80, width: 320, height: 240)
+        editor.isEditable = false
+        editor.contentInsetAdjustmentBehavior = .never
+        try await editor.show(in: self)
+        editor.backgroundColor = .black
+        editor.textColor = .white
+        let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        editor.font = font
+        editor.text = String(repeating: "let total = distance + offset\n", count: 200)
+        editor.showLines(InlineSourceTextView.lines(in: editor.text), font: font)
+        editor.layoutIfNeeded()
+        editor.beginReadingScroll()
+
+        // TextKit can return correct positions while showing only the gutter. Sample just the code.
+        let bitmap = try XCTUnwrap(CGContext(data: nil, width: 128, height: 96, bitsPerComponent: 8, bytesPerRow: 128,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        let pixels = UnsafeBufferPointer(start: try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self), count: 128 * 96)
+        for y in stride(from: 100, through: 220, by: 5) {
+            editor.contentOffset.y = CGFloat(y)
+            editor.layoutIfNeeded()
+            CATransaction.flush()
+            bitmap.saveGState()
+            defer { bitmap.restoreGState() }
+            bitmap.translateBy(x: -96, y: -editor.bounds.minY - 72)
+            editor.layer.render(in: bitmap)
+            guard pixels.contains(where: { $0 > 80 }) else { return XCTFail("Source disappeared at \(y)") }
+        }
+    }
+
+    @MainActor
     func testFoldKeepsTheStartOfTheFileVisibleWhenTheCaretStillFits() async throws {
         let editor = InlineSourceTextView()
         editor.frame = CGRect(x: 0, y: 0, width: 430, height: 300)
