@@ -16,10 +16,12 @@ import {
   requireCloudSpeechKey,
   transcribeCloudPcm,
   getEnvironmentSpeechStatus,
+  prewarmEnvironmentSpeech,
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
@@ -42,6 +44,13 @@ export const voiceGrantAtom = Atom.make((get) => {
   const chosen = get(choice);
   if (chosen !== undefined) return chosen;
   return AsyncResult.getOrElse(get(storedGrant), () => null);
+});
+
+export const voiceRecordingGrantAtom = Atom.make((get) => {
+  const grant = get(voiceGrantAtom);
+  if (!grant) return null;
+  const session = get(environmentSession.sessionStateAtom(grant.destination.environmentId));
+  return sessionDeniesScope(session, AuthOrchestrationOperateScope) ? undefined : grant;
 });
 
 let choiceRevision = 0;
@@ -138,6 +147,24 @@ export function runSpeech<A, E>(
     { signal },
   );
 }
+
+/** The granted environment's connection while it can load a local speech model. */
+export const voicePrewarmConnectionAtom = Atom.make((get) => {
+  const grant = get(voiceGrantAtom);
+  return grant?.destination.kind === "environment"
+    ? get(voiceConnectionAtom(grant.destination.environmentId))
+    : null;
+});
+
+/** Loads the granted environment's model while a composer's mic is on screen. */
+export function prewarmVoiceDestination(prepared: PreparedConnection, canStart: () => boolean) {
+  prewarmEnvironmentSpeech(
+    prepared,
+    (effect) => runSpeech(effect),
+    () => canStart() && appAtomRegistry.get(voicePrewarmConnectionAtom) === prepared,
+  );
+}
+
 function environmentTranscriber(
   currentConnection: () => PreparedConnection | null,
   canSend: () => boolean,
@@ -270,7 +297,7 @@ export const voiceRouteAtom = Atom.make((get) => {
       connection &&
       environmentTranscriber(
         () => registry.get(connectionAtom),
-        () => registry.get(voiceGrantAtom) === grant,
+        () => registry.get(voiceRecordingGrantAtom) === grant,
         cloud,
       ),
   };

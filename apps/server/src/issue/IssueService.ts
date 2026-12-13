@@ -34,6 +34,8 @@ import {
   type IssueRef,
   type IssueScopeRef,
   type IssueSetStateInput,
+  type IssueSummariesInput,
+  type IssueSummary,
   type IssueTemplateList,
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
@@ -197,6 +199,9 @@ export class IssueService extends Context.Service<
   IssueService,
   {
     readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
+    readonly summaries: (
+      input: IssueSummariesInput,
+    ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
@@ -280,14 +285,10 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(project.repositoryIdentity)
       : repositoryIdentities.resolve(project.workspaceRoot)
     ).pipe(
-      Effect.flatMap((repositoryIdentity) =>
-        resolveStandaloneBindings(binding).pipe(
-          Effect.map((standalone) => [
-            ...standalone,
-            ...resolveGitHostBindings({ ...project, repositoryIdentity }),
-          ]),
-        ),
-      ),
+      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
+        ...standalone,
+        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
+      ]),
     );
 
   const listProjects = (filter: {
@@ -647,6 +648,20 @@ const make = Effect.gen(function* () {
     projectTitle: project.project.title,
     writable: project.writable,
     capabilities: project.api.capabilities,
+  });
+
+  const summaries = Effect.fn("IssueService.summaries")(function* (input: IssueSummariesInput) {
+    const project = yield* requireProject(input);
+    const read = project.api.getIssueSummaries;
+    if (!read) return yield* unsupported("summaries", "reading linked issues together");
+    const { tracker, host, scope } = project;
+    const items = yield* read({
+      cwd: project.project.workspaceRoot,
+      host,
+      scope,
+      keys: input.keys,
+    }).pipe(Effect.mapError(toIssueError("summaries")));
+    return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
   const detail: IssueService["Service"]["detail"] = (input) =>
@@ -1047,6 +1062,7 @@ const make = Effect.gen(function* () {
 
   return IssueService.of({
     list,
+    summaries,
     detail: traced("detail", detail),
     linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),

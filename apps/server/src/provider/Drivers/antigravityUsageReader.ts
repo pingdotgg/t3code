@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Uses node:fs stats (ctime), dirent walks, and direct readonly node:sqlite reads for high-throughput conversation scanning.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs stats (ctime), dirent walks, and direct readonly node:sqlite reads for high-throughput conversation scanning.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
@@ -854,7 +854,8 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
         let walPart = "-";
         try {
           const wal = await statFile(`${item.path}-wal`);
-          walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
+          // Our own read-only open creates an empty WAL; it holds no commits, so match a missing one.
+          if (wal.size > 0) walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
         } catch {}
         results[index] = {
           ...item,

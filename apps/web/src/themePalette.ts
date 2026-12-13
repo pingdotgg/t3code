@@ -1320,21 +1320,52 @@ export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance 
   return getThemeDefinition(theme)?.appearance ?? null;
 }
 
-export function themeIdFromName(name: string): string {
-  const label = name.trim().normalize("NFC").toLowerCase();
-  const normalized = label
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  if (normalized || !label) return normalized || "custom-theme";
+function normalizeThemeName(name: string): string {
+  return name.trim().normalize("NFC").toLowerCase();
+}
 
-  // Names without ASCII letters or digits still need independent, stable ids.
+function themeNameSlug(normalizedName: string): string {
+  return normalizedName.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+const NON_LATIN_LETTER_OR_NUMBER = /(?![\p{Script=Latin}0-9])[\p{L}\p{N}]/u;
+
+export function themeIdFromName(name: string): string {
+  const label = normalizeThemeName(name);
+  if (!label) return "custom-theme";
+  const slug = themeNameSlug(label);
+  if (slug && !NON_LATIN_LETTER_OR_NUMBER.test(label)) return slug.slice(0, 48);
+
+  // The slug drops other scripts, so these names hash to stay apart. The slug's end survives the
+  // length cut because numbered copies are told apart by it.
   let hash = 2_166_136_261;
   for (let index = 0; index < label.length; index += 1) {
     hash ^= label.charCodeAt(index);
     hash = Math.imul(hash, 16_777_619);
   }
-  return `theme-${(hash >>> 0).toString(36)}`;
+  const hashed = `theme-${(hash >>> 0).toString(36)}`;
+  const tail = slug.slice(hashed.length + 1 - 48).replace(/^-+/, "");
+  return tail ? `${hashed}-${tail}` : hashed;
+}
+
+/**
+ * Mixed-script names used to get their bare slug as id, or `<slug>-vscode` from a VS Code import
+ * when the slug is reserved. An import that derives the newer id for a theme installed under
+ * that id takes the installed id, so it still updates that theme.
+ */
+export function withInstalledThemeId(
+  theme: ThemeDefinition,
+  installed: ReadonlyArray<ThemeDefinition>,
+): ThemeDefinition {
+  const label = normalizeThemeName(theme.label);
+  const slug = themeNameSlug(label).slice(0, 48);
+  const earlierId = RESERVED_THEME_IDS.has(slug) ? `${slug}-vscode` : slug;
+  if (!earlierId || earlierId === theme.id || theme.id !== themeIdFromName(label)) return theme;
+  if (installed.some((existing) => existing.id === theme.id)) return theme;
+  const earlier = installed.find(
+    (existing) => existing.id === earlierId && normalizeThemeName(existing.label) === label,
+  );
+  return earlier ? { ...theme, id: earlier.id } : theme;
 }
 
 export class ThemeLibraryStorageError extends Schema.TaggedError<ThemeLibraryStorageError>()(

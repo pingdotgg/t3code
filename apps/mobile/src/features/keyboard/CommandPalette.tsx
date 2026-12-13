@@ -21,6 +21,7 @@ import {
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -103,6 +104,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   files: "doc.text",
+  agents: "person.2",
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
@@ -138,11 +140,13 @@ function PaletteRow(props: {
   ) : props.item.matchHint ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
       {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
+      {textDirectionIsolate(props.item.matchHint.text)}
       {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
         <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t3-bold")}>
           {part.text}
         </Text>
       ))}
+      {POP_DIRECTIONAL_ISOLATE}
     </Text>
   ) : props.item.detail ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
@@ -437,6 +441,7 @@ export function CommandPalette(props: {
     if (activeThreadRef) {
       const threadActions = [
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
+        ["agents", gt`Agents`, ["subagents", "agents", "workers"]],
         ["terminal", gt`Open terminal`, ["shell", "console"]],
         ["review", gt`Review changes`, ["diff", "git", "pull request"]],
         ["copyThreadReference", gt`Copy PR link or thread`, ["reference", "clipboard"]],
@@ -523,7 +528,11 @@ export function CommandPalette(props: {
         key: scopedThreadKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || gt`Untitled thread`,
-        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
         searchTerms: [],
         threadSearch: threadSearchSubject(
           thread,

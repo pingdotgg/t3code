@@ -367,6 +367,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
             reveal.setImage(UIImage(systemName: "eye"), for: .normal)
+            reveal.tintColor = .secondaryLabel
             reveal.accessibilityLabel = "Show"
             reveal.addAction(
               UIAction { [weak textField, weak reveal] _ in
@@ -415,15 +416,16 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func showToast(
-    message: String, actionTitle: String, onAction: any Callback<(), Void>,
+    message: String, actionTitle: String, inSidebar: Bool, onAction: any Callback<(), Void>,
     onDismiss: any Callback<(), Void>
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
-        guard let host = topViewController()?.view else { return }
+        guard let top = topViewController(), let screen = top.view else { return }
+        let sidebar = inSidebar ? ToastView.sidebarScreenView(over: top) : nil
         ToastView.show(
-          in: host, message: message, actionTitle: actionTitle, onAction: onAction,
-          onDismiss: onDismiss)
+          in: sidebar ?? screen, clearingBottomSearch: sidebar != nil, message: message,
+          actionTitle: actionTitle, onAction: onAction, onDismiss: onDismiss)
       }
     }
   }
@@ -614,7 +616,7 @@ private final class DatePickerController: UIViewController,
     super.init(nibName: nil, bundle: nil)
     self.title = title
     picker.datePickerMode = .dateAndTime
-    picker.preferredDatePickerStyle = .inline
+    picker.preferredDatePickerStyle = .wheels
     picker.minimumDate = minimum
     picker.date = max(initial, minimum ?? initial)
   }
@@ -636,8 +638,10 @@ private final class DatePickerController: UIViewController,
     navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .cancel,
       primaryAction: UIAction { [weak self] _ in self?.finish(nil) })
-    navigationItem.rightBarButtonItem = UIBarButtonItem(
+    let done = UIBarButtonItem(
       title: confirmTitle, style: .done, target: self, action: #selector(confirm))
+    done.tintColor = SheetController.confirmTint
+    navigationItem.rightBarButtonItem = done
   }
 
   @objc private func confirm() { finish(picker.date) }
@@ -1035,7 +1039,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   /// T3 Code's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
-  private static let primaryTintColor = UIColor { traits in
+  static let primaryTintColor = UIColor { traits in
     traits.userInterfaceStyle == .dark
       ? UIColor(red: 0x34 / 255.0, green: 0x6b / 255.0, blue: 0xf1 / 255.0, alpha: 1)
       : UIColor(red: 0x1b / 255.0, green: 0x4e / 255.0, blue: 0xd8 / 255.0, alpha: 1)
