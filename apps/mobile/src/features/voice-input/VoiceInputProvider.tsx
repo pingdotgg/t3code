@@ -30,6 +30,7 @@ import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   cloudVoiceKeysAtom,
   voiceGrantAtom,
+  voiceRecordingGrantAtom,
   voiceRouteAtom,
   voiceSpeechStatusAtom,
 } from "./voiceDestination";
@@ -148,6 +149,7 @@ export const voiceInputAtom = Atom.make((get) => {
     },
   });
   const session: VoiceInputSession = new VoiceInputSession({
+    retryFailedRecording: true,
     recorder,
     canStart: () => registry.get(voiceInputAvailableAtom),
     getTranscriber: () => {
@@ -194,7 +196,9 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
-  get.subscribe(voiceRouteAtom, () => session.controller.cancel());
+  // The route also changes on every reconnect, which must not discard a dictation.
+  get.mount(voiceRouteAtom);
+  get.subscribe(voiceRecordingGrantAtom, () => session.controller.cancel());
   get.subscribe(voiceInputAvailableAtom, (available) => {
     if (!available && session.controller.currentState.phase === "preparing") {
       session.controller.cancel();

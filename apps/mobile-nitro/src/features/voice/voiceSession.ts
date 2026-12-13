@@ -20,7 +20,12 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  dictationEnabledAtom,
+  getNativeVoice,
+  voiceRecordingGrantAtom,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -258,9 +263,15 @@ class GlobalVoiceSession {
 
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
-    this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
+    // The route also changes on every reconnect, which must not discard a dictation.
+    const unmountRoute = appAtomRegistry.mount(voiceRouteAtom);
+    const unsubscribeGrant = appAtomRegistry.subscribe(voiceRecordingGrantAtom, () => {
       this.controller?.cancel();
     });
+    this.unsubscribeRoute = () => {
+      unmountRoute();
+      unsubscribeGrant();
+    };
     this.unsubscribeDictation = appAtomRegistry.subscribe(dictationEnabledAtom, (enabled) => {
       if (!enabled && this.controller?.currentState.phase === "preparing") this.controller.cancel();
     });
@@ -271,6 +282,7 @@ class GlobalVoiceSession {
     });
     this.controller = new VoiceInputController({
       resolve: mNow,
+      retryFailedRecording: true,
       recorder: this.recorder,
       canStart: () => appAtomRegistry.get(dictationEnabledAtom),
       getTranscriber: () => {

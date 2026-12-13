@@ -1,3 +1,4 @@
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -66,6 +67,13 @@ export const voiceGrantAtom = Atom.make((get) => {
   if (chosen !== undefined) return chosen;
   return AsyncResult.getOrElse(get(storedGrant), () => null);
 }).pipe(Atom.withLabel("nitro:voice-grant"));
+
+export const voiceRecordingGrantAtom = Atom.make((get) => {
+  const grant = get(voiceGrantAtom);
+  if (!grant) return null;
+  const session = get(environmentSession.sessionStateAtom(grant.destination.environmentId));
+  return sessionDeniesScope(session, AuthOrchestrationOperateScope) ? undefined : grant;
+});
 
 let choiceRevision = 0;
 
@@ -206,15 +214,23 @@ export function runSpeech<A, E>(
 }
 
 function makeEnvironmentTranscriber(
-  prepared: PreparedConnection,
+  currentConnection: () => PreparedConnection | null,
   canSend: () => boolean,
   cloud?: CloudVoiceDestination,
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  // Resolved per request: a reconnect replaces the connection, and a recording made across it
+  // still belongs to the chosen environment.
+  const connection = () => {
+    const prepared = currentConnection();
+    if (!prepared) throw new Error("The environment is not connected.");
+    return prepared;
+  };
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
+      const prepared = connection();
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
         return "auto";
@@ -244,8 +260,9 @@ function makeEnvironmentTranscriber(
         : "auto";
     },
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
-    upload: async (pcm, signal) =>
-      (
+    upload: async (pcm, signal) => {
+      const prepared = connection();
+      return (
         await runSpeech(
           provider
             ? transcribeCloudPcm(
@@ -265,7 +282,8 @@ function makeEnvironmentTranscriber(
           signal,
           canSend,
         )
-      ).text,
+      ).text;
+    },
   });
 }
 
@@ -283,8 +301,8 @@ export const voiceRouteAtom = Atom.make((get) => {
     transcriber:
       connection &&
       makeEnvironmentTranscriber(
-        connection,
-        () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+        () => registry.get(connectionAtom),
+        () => registry.get(voiceRecordingGrantAtom) === grant,
         cloud,
       ),
   };
