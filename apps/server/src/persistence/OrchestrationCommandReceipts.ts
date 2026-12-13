@@ -42,10 +42,10 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       receipt: OrchestrationCommandReceipt,
     ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
 
-    readonly replaceLaunchResult: (
+    readonly changeSetupOwner: (
       commandId: CommandId,
       expected: string,
-      next: string,
+      next: string | null,
     ) => Effect.Effect<boolean, OrchestrationCommandReceiptRepositoryError>;
 
     readonly getByCommandId: (
@@ -159,18 +159,24 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ),
     );
 
-  const replaceLaunchResult: OrchestrationCommandReceiptRepository["Service"]["replaceLaunchResult"] =
-    (commandId, expected, next) =>
-      sql`
-      UPDATE orchestration_command_receipts SET launch_result = ${next}
-      WHERE command_id = ${commandId} AND launch_result = ${expected}
+  // JSON null releases a failed attempt and keeps the workspace request. SQL NULL completes setup.
+  const changeSetupOwner: OrchestrationCommandReceiptRepository["Service"]["changeSetupOwner"] = (
+    commandId,
+    expected,
+    next,
+  ) =>
+    sql`
+      UPDATE orchestration_command_receipts
+      SET launch_result = CASE WHEN ${next} IS NULL THEN '"empty"'
+        ELSE json_set(launch_result, '$.setupOwner', json(${next})) END
+      WHERE command_id = ${commandId} AND NULLIF(launch_result, '') -> '$.setupOwner' = ${expected}
       RETURNING command_id
     `.pipe(
-        Effect.map((rows) => rows.length === 1),
-        Effect.mapError(
-          toPersistenceSqlError("OrchestrationCommandReceiptRepository.replaceLaunchResult:query"),
-        ),
-      );
+      Effect.map((rows) => rows.length === 1),
+      Effect.mapError(
+        toPersistenceSqlError("OrchestrationCommandReceiptRepository.changeSetupOwner:query"),
+      ),
+    );
 
   const getByCommandId: OrchestrationCommandReceiptRepository["Service"]["getByCommandId"] = (
     input,
@@ -184,7 +190,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
 
   return {
     insertIfAbsent,
-    replaceLaunchResult,
+    changeSetupOwner,
     upsert,
     getByCommandId,
   } satisfies OrchestrationCommandReceiptRepository["Service"];

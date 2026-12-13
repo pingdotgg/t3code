@@ -38,6 +38,11 @@ because a missing run event after cleanup does not prove the original launch was
 Retry on the upgraded server with the original command ID. If the outcome of a pre-upgrade launch
 is unknown, inspect the thread and its runs before sending another prompt. A new ID requests new work.
 
+An older server could record a worktree before its setup script finished. Check that workspace
+before sending directly. Repeating the script automatically could repeat its side effects.
+If the server stopped after Git created a worktree but before the database recorded it, inspect
+the unused checkout. Its path and branch alone cannot prove which launch owns it.
+
 ## Client acknowledgement
 
 An accepted update RPC is only pending. Clients correlate the launcher's update ID with the

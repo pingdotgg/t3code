@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2ThreadLinkMetadata,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -16,6 +17,7 @@ import {
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadIssueKeysEqual } from "@t3tools/contracts";
+import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -490,7 +492,12 @@ export type ThreadCommand = (
       { readonly type: "thread.create" | "thread.metadata.update" }
     > & {
       readonly launchProjectId?: ProjectId;
-      readonly emptyLaunch?: "empty" | { readonly setupOwner: null };
+      readonly emptyLaunch?:
+        | "empty"
+        | {
+            readonly setupOwner: null;
+            readonly workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy;
+          };
     })
   | (Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
       /** Only a launch sending its first prompt separately needs an empty thread at commit. */
@@ -8229,6 +8236,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // Older servers bound the checkout before setup and recorded no completion.
+  // Hold automated first messages until a caller can check the workspace and send directly.
+  const legacySetupUnknown = Effect.fn("Orchestrator.legacySetupUnknown")(
+    function* (thread: OrchestrationV2AppThread) {
+      if (!(yield* eventSink.hasLegacyWorkspaceBinding(thread.id))) return false;
+      const settings = yield* serverSettings.getSettings;
+      const project = yield* projects.get(thread.projectId);
+      const scripts = resolveProjectScripts(settings, {
+        id: thread.projectId,
+        scripts: Option.getOrUndefined(project)?.scripts ?? [],
+      });
+      return setupProjectScript(scripts)?.async === false;
+    },
+    Effect.orElseSucceed(() => true),
+  );
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<ThreadCommand, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -8319,6 +8342,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.requireEmptyThreadInProject !== undefined || projection.runs.length === 0;
     if (firstPrompt) {
       guardDraft?.(launchDraft(projection.thread, command.requireEmptyThreadInProject));
+      if (
+        guardDraft !== undefined &&
+        projection.thread.worktreePath !== null &&
+        (command.creationSource === "server" ||
+          command.creationSource === "provider" ||
+          command.scheduledTaskId !== undefined ||
+          command.notification !== undefined) &&
+        (yield* legacySetupUnknown(projection.thread))
+      ) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: new LaunchDraftChangedError({
+            threadId: command.threadId,
+            reason: "unknown-setup",
+          }),
+        });
+      }
     }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);

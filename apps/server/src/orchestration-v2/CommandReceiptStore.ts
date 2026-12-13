@@ -1,4 +1,11 @@
-import { CommandId, NonNegativeInt, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  NonNegativeInt,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -53,7 +60,11 @@ export const SetupOwner = Schema.NullOr(
 // only after any blocking workspace setup has finished.
 const LaunchResult = Schema.Union([
   Schema.Literals(["draft", "empty"]),
-  Schema.Struct({ setupOwner: SetupOwner }),
+  Schema.Struct({
+    setupOwner: SetupOwner,
+    // Only a recovered pre-upgrade launch lacks the original workspace request.
+    workspaceStrategy: Schema.optionalKey(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+  }),
   Schema.Struct({ runId: RunId }),
 ]);
 
@@ -185,10 +196,10 @@ const layerBase: Layer.Layer<
         ),
       changeWorkspaceSetup: (commandId, owner, next) =>
         receipts
-          .replaceLaunchResult(
+          .changeSetupOwner(
             commandId,
-            JSON.stringify({ setupOwner: owner }),
-            JSON.stringify(next === "empty" ? next : { setupOwner: next }),
+            JSON.stringify(owner),
+            next === "empty" ? null : JSON.stringify(next),
           )
           .pipe(
             Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),

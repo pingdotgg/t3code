@@ -66,11 +66,15 @@ export type LaunchDraft = Pick<
   readonly allowExistingMessages: boolean;
 };
 
+export const unknownWorkspaceSetupMessage =
+  "The previous server did not record whether setup finished. Check the workspace before sending the prompt directly to the thread.";
+
 export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
   "LaunchDraftChangedError",
-  { threadId: ThreadId, reason: Schema.Literals(["invalid-draft", "preparing"]) },
+  { threadId: ThreadId, reason: Schema.Literals(["invalid-draft", "preparing", "unknown-setup"]) },
 ) {
   override get message(): string {
+    if (this.reason === "unknown-setup") return unknownWorkspaceSetupMessage;
     if (this.reason === "preparing")
       return "Try again after workspace setup finishes. If setup stopped, retry the original launch without a prompt and specify the worktree, or start a new thread.";
     return "The thread changed. Check its workspace and messages, then try again.";
@@ -274,6 +278,9 @@ export interface EventSinkV2Shape {
   readonly isUnboundLegacyMcpLaunch: (
     threadId: ThreadId,
     projectId: ProjectId,
+  ) => Effect.Effect<boolean, EventSinkStreamError>;
+  readonly hasLegacyWorkspaceBinding: (
+    threadId: ThreadId,
   ) => Effect.Effect<boolean, EventSinkStreamError>;
   readonly recoverUnboundLaunch: (
     commandId: CommandId,
@@ -1138,20 +1145,23 @@ const layerBase: Layer.Layer<
 
     // Older launches recorded even a root binding as a :workspace command.
     // A title edit is also a metadata update, but leaves the binding undecided.
+    const workspaceBindings = (threadId: ThreadId) => sql<{ readonly legacy: number }>`
+      SELECT command_type = 'thread.metadata.update' AND launch_result = '' AS legacy
+      FROM orchestration_command_receipts
+      WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
+        AND (command_type IN ('thread.workspace.move', 'thread.project.adopt-folder')
+          OR (command_type = 'thread.metadata.update' AND (
+            NULLIF(launch_result, '') IS NOT NULL OR (launch_result = ''
+              AND substr(CAST(command_id AS BLOB), -length(':workspace')) = CAST(':workspace' AS BLOB))
+          )))
+      ORDER BY result_sequence DESC LIMIT 1
+    `;
     const unboundDraft = (threadId: ThreadId, projectId: ProjectId) => sql`
       SELECT payload_json FROM orchestration_v2_projection_threads
       WHERE thread_id = ${threadId} AND project_id = ${projectId}
         AND archived_at IS NULL AND deleted_at IS NULL
         AND json_extract(payload_json, '$.worktreePath') IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_command_receipts
-          WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
-            AND (command_type IN ('thread.workspace.move', 'thread.project.adopt-folder')
-              OR (command_type = 'thread.metadata.update' AND (
-                NULLIF(launch_result, '') IS NOT NULL OR (launch_result = ''
-                  AND substr(CAST(command_id AS BLOB), -length(':workspace')) = CAST(':workspace' AS BLOB))
-              )))
-        )
+        AND NOT EXISTS (${workspaceBindings(threadId)})
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId})
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId})
     `;
@@ -1692,6 +1702,13 @@ const layerBase: Layer.Layer<
 
     return EventSinkV2.of({
       isUnboundLegacyMcpLaunch,
+      hasLegacyWorkspaceBinding: Effect.fn("orchestrationV2.EventSink.hasLegacyWorkspaceBinding")(
+        (threadId) =>
+          workspaceBindings(threadId).pipe(
+            Effect.map(([row]) => row?.legacy === 1),
+            Effect.mapError((cause) => new EventSinkStreamError({ threadId, cause })),
+          ),
+      ),
       getRunSetup: Effect.fn("orchestrationV2.EventSink.getRunSetup")((runId) =>
         sql<{ readonly workspace_setup: string | null }>`
           SELECT workspace_setup FROM orchestration_v2_projection_runs WHERE run_id = ${runId}

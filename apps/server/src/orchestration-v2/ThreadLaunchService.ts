@@ -187,8 +187,7 @@ export class ThreadLaunchRefusedError extends Schema.TaggedError<ThreadLaunchRef
   },
 ) {
   override get message(): string {
-    if (this.reason === "unknown-setup")
-      return "The previous server did not record whether setup finished. Check the workspace before sending the prompt directly to the thread.";
+    if (this.reason === "unknown-setup") return EventSink.unknownWorkspaceSetupMessage;
     if (this.reason === "preparing")
       return "Retry after workspace setup finishes. If setup stopped, retry the original launch without a prompt and specify the worktree, or start a new thread.";
     return this.reason === "invalid-draft"
@@ -1742,7 +1741,10 @@ const make = Effect.gen(function* () {
       const emptyLaunch =
         initialMessage === undefined
           ? ({
-              emptyLaunch: workspaceStrategy.type === "root" ? "empty" : { setupOwner: null },
+              emptyLaunch:
+                workspaceStrategy.type === "root"
+                  ? "empty"
+                  : { setupOwner: null, workspaceStrategy },
             } as const)
           : {};
       const claimDispatch =
@@ -1852,11 +1854,12 @@ const make = Effect.gen(function* () {
       ) {
         setup = { setupOwner: null };
       }
-      // An omitted MCP strategy defaults to root on replay. It cannot
-      // recover an interrupted checkout without the original worktree request.
+      // MCP resolves defaults only on the first request. A pre-upgrade
+      // receipt needs the caller to repeat the original worktree request.
+      const pendingWorkspace = setup?.workspaceStrategy ?? workspaceStrategy;
       if (
         initialMessage === undefined &&
-        workspaceStrategy.type === "root" &&
+        pendingWorkspace.type === "root" &&
         committedThread.worktreePath === null &&
         (setup !== undefined ||
           (legacyEmpty &&
@@ -1954,7 +1957,7 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       } else if (
         setup !== undefined &&
-        (workspaceStrategy.type !== "root" || committedThread.worktreePath !== null) &&
+        (pendingWorkspace.type !== "root" || committedThread.worktreePath !== null) &&
         (setup.setupOwner === null || !(yield* ownerIsLive(setup.setupOwner))) &&
         (yield* receipts
           .changeWorkspaceSetup(input.commandId, setup.setupOwner, setupOwner)
@@ -1990,12 +1993,12 @@ const make = Effect.gen(function* () {
                     },
                     reusedWorktree: {
                       baseRef:
-                        workspaceStrategy.type === "worktree"
-                          ? workspaceStrategy.baseRef
+                        pendingWorkspace.type === "worktree"
+                          ? pendingWorkspace.baseRef
                           : bound.branch,
                     },
                   }
-                : { workspaceStrategy }),
+                : { workspaceStrategy: pendingWorkspace }),
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
