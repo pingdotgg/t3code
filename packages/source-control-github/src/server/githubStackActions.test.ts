@@ -65,8 +65,16 @@ const graphQlHttp = (send: Send) =>
     }),
   );
 
-const runGitHubStackAction = (send: Send, input: Parameters<typeof runStackAction>[0]) =>
-  runStackAction(input).pipe(
+const runGitHubStackAction = (
+  send: Send,
+  input: Omit<Parameters<typeof runStackAction>[0], "resolveMergeMethod"> & {
+    mergeMethod?: "squash";
+  },
+) =>
+  runStackAction({
+    ...input,
+    resolveMergeMethod: () => Effect.succeed(input.mergeMethod ?? "merge"),
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(
         fakeGit,

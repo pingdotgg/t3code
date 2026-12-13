@@ -1299,7 +1299,6 @@ describe("viewer permission decoding", () => {
         ),
       ),
     ).toEqual({
-      mergeCapabilities: { merge: true, squash: false, rebase: true },
       autoMergeAllowed: true,
       canWrite: false,
       canTriage: false,
