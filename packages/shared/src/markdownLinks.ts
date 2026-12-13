@@ -485,13 +485,16 @@ function hasExternalScheme(path: string): boolean {
 }
 
 export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | null {
-  const prefix = /^sandbox:(?=\/|[A-Za-z]:[\\/])/i.exec(href);
+  const prefix = /^sandbox:/i.exec(href);
   if (!prefix) return null;
 
   const source = splitMarkdownLinkSearchAndHash(href.slice(prefix[0].length));
   const path = safeDecodeURIComponent(source.path);
   // A sandbox URI names a local file on the thread host, never a network share.
-  if (path.length < 2 || isNetworkPath(path) || path.includes("\0") || /[\t\r\n]/.test(path)) {
+  if (
+    !/^(?:\/|[A-Za-z]:[\\/])/.test(path) ||
+    path.length < 2 || isNetworkPath(path) || path.includes("\0") || /[\t\r\n]/.test(path)
+  ) {
     return null;
   }
   const position = splitFilePathPosition(
