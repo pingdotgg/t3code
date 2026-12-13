@@ -121,7 +121,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     // Reattaching a focused editor can animate back to the caret after layout.
     func finishAutomaticScroll() {
         guard !isTracking, !isDecelerating, let reading, reading.selection == selectedRange else { return }
-        showAnchor(reading)
+        showAnchor(at: reading.anchor, distance: reading.distance)
     }
 
     func beginReadingScroll(sideways: Bool = false) {
@@ -266,7 +266,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         if let columns, let x = saved.horizontalOffset, x.isFinite {
             columns.contentOffset.x = max(0, min(x, bounds.width - columns.bounds.width))
         }
-        showAnchor(saved)
+        showAnchor(at: saved.anchor, distance: saved.distance)
         // A nonempty selection has no insertion caret. Keep the saved top line
         // while the keyboard and syntax layout catch up with the restored text.
         if saved.showsCaret == true { revealSelectionOnLayout() }
@@ -354,16 +354,11 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         if anchor < source.length { anchor = source.rangeOfComposedCharacterSequence(at: anchor).location }
         if scroll.view == .linked, scroll.distance.isFinite {
             beginReadingScroll()
-            let selection = NSRange(location: anchor, length: 0)
-            selectedRange = selection
-            scrollRangeToVisible(selection)
-            layoutIfNeeded()
+            showLinkedSelection(NSRange(location: anchor, length: 0), distance: scroll.distance)
             if let columns, let x = scroll.horizontalOffset, x.isFinite {
                 pannedLink = true
                 columns.contentOffset.x = max(0, min(x, bounds.width - columns.bounds.width))
             }
-            followedSelection = (selection, false, scroll.distance)
-            setNeedsLayout()
             return
         }
         restore(SourcePosition(selection: NSRange(location: anchor, length: 0), anchor: anchor,
@@ -383,17 +378,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             selection = column.selection(in: line, countsBytes: countsBytes)
             selection.location += start
         }
-        selectedRange = selection
-        reading = nil
-        // Relocating TextKit's viewport directly can leave the previous
-        // paragraphs under the new highlight. Let UITextView scroll first.
-        repairedViewport = false
-        UIView.performWithoutAnimation {
-            scrollRangeToVisible(selection)
-            layoutIfNeeded()
-        }
-        // Keep the insertion point through later changes to estimated line heights.
-        followedSelection = (selection, false, bounds.inset(by: adjustedContentInset).height / 3)
+        showLinkedSelection(selection, distance: readingPage.height / 3)
         let marker = UIView()
         marker.isUserInteractionEnabled = false
         marker.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.2)
@@ -406,11 +391,24 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         }
     }
 
-    private func showAnchor(_ saved: SourcePosition) {
-        guard let anchor = position(from: beginningOfDocument, offset: saved.anchor) else { return }
+    private func showLinkedSelection(_ selection: NSRange, distance: CGFloat) {
+        repairedViewport = false
+        selectedRange = selection
+        // A separate scrollRangeToVisible can animate past the anchor or put
+        // the highlight over the first page while TextKit estimates the rest.
+        UIView.performWithoutAnimation {
+            layoutIfNeeded()
+            showAnchor(at: selection.location, distance: distance)
+        }
+        followedSelection = (selection, false, distance)
+        setNeedsLayout()
+    }
+
+    private func showAnchor(at offset: Int, distance: CGFloat) {
+        guard let anchor = position(from: beginningOfDocument, offset: offset) else { return }
         let minimum = -adjustedContentInset.top
         let maximum = contentSize.height - bounds.height + adjustedContentInset.bottom
-        let y = caretRect(for: anchor).minY - saved.distance + minimum
+        let y = caretRect(for: anchor).minY - distance + minimum
         let target = max(minimum, min(y, maximum))
         if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
     }
