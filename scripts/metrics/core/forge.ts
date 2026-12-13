@@ -315,7 +315,10 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
         case "PullRequestCheckContexts":
           data[`${prefix}repository`] = { pullRequest: single };
           break;
+        // Hosts other than github.com, like this one, now read details with the Enterprise query;
+        // older checkouts still ask for PullRequestCore.
         case "PullRequestCore":
+        case "PullRequestCoreEnterprise":
           data[`${prefix}repository`] = { ...repositorySettings, pullRequest: single };
           break;
         case "PullRequestActivity":
@@ -722,12 +725,12 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
           `fake GitHub: ${failures.length} client polls failed, first: ${failures[0]}`,
         );
       }
-      const missing = [
-        "PullRequestsByHead",
-        "PullRequestSearch",
-        "PullRequestCore",
-        "git fetch",
-      ].filter((key) => !counts.has(key));
+      const missing = ["PullRequestsByHead", "PullRequestSearch", "git fetch"].filter(
+        (key) => !counts.has(key),
+      );
+      if (!counts.has("PullRequestCore") && !counts.has("PullRequestCoreEnterprise")) {
+        missing.push("PullRequestCore");
+      }
       if (pushes > 0 && !fetchedPush) missing.push("a fetch that brought in a pushed commit");
       if (completedPolls === 0) missing.push("one full client poll (list, summary, checks)");
       if (missing.length > 0) {
