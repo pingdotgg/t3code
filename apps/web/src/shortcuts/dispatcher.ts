@@ -50,6 +50,28 @@ const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
 
+// A shell command can depend on the active chat's draft, turn and composer.
+const chatContexts = new WeakMap<
+  Document | Element,
+  (target: EventTarget | null) => ShortcutMatchContext
+>();
+
+export function registerChatShortcutContext(
+  owner: Document | Element,
+  read: (target: EventTarget | null) => ShortcutMatchContext,
+) {
+  chatContexts.set(owner, read);
+  return () => {
+    if (chatContexts.get(owner) === read) chatContexts.delete(owner);
+  };
+}
+
+export function readChatShortcutContext(doc: Document) {
+  const target = doc.activeElement;
+  const pane = target?.closest("[data-side-chat-pane]");
+  return chatContexts.get(pane ?? doc)?.(target);
+}
+
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   const doc = eventDocument(event);
   return {

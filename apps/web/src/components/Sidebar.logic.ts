@@ -64,7 +64,7 @@ import { isPreviewFocused } from "../lib/previewFocus";
 import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPickerVisibility";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { eventDocument } from "../lib/ownerWindow";
-import { isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { isInsideKeybindingCapture, readChatShortcutContext } from "../shortcuts/dispatcher";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -948,10 +948,7 @@ function threadPanelContext(routeThreadRef: ScopedThreadRef | null) {
 }
 
 export function unsettleShortcutContext(threadRef: ScopedThreadRef | null, doc: Document) {
-  return {
-    ...threadPanelContext(threadRef),
-    composerFocus: doc.activeElement?.getAttribute("data-testid") === "composer-editor",
-  };
+  return readChatShortcutContext(doc) ?? threadPanelContext(threadRef);
 }
 
 export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
