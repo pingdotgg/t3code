@@ -564,7 +564,7 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
   readonly getWorkspaceMoveBlocker: (
     records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
-  ) => Effect.Effect<"unfinished-work" | "checkpoint-capture" | null, OrchestratorProjectionError>;
+  ) => Effect.Effect<keyof typeof WORKSPACE_MOVE_BLOCKERS | null, OrchestratorProjectionError>;
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
@@ -721,6 +721,12 @@ function wakeWorkStartedAt(
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
+
+export const WORKSPACE_MOVE_BLOCKERS = {
+  "unfinished-work": "Finish or stop the thread's current work before moving it.",
+  "checkpoint-capture": "This thread is still saving a checkpoint. Try again after it finishes.",
+  "file-restore": "Wait for the file restore to finish before moving this thread.",
+} as const;
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
@@ -3901,32 +3907,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
-  // A file restore can be waiting on the provider after it checked which checkout to write.
-  const ensureNoFileRestore = Effect.fnUntraced(function* (
-    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type"> & {
-      readonly threadId: ThreadId;
-    },
-  ) {
-    if (
-      yield* effectOutbox
-        .hasUnsettledCheckpoint(command.threadId, "restore")
-        .pipe(mapDispatchError(command))
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "Wait for the file restore to finish before moving this thread.",
-      });
-    }
-  });
+  // A restore can be waiting on the provider after it checked which checkout to write.
+  const hasUnsettledFileRestore = (threadId: ThreadId) =>
+    effectOutbox
+      .hasUnsettledCheckpoint(threadId, "restore")
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
     "Orchestrator.getWorkspaceMoveBlocker",
   )(function* (records) {
     if (threadHasUnfinishedWork(records)) return "unfinished-work" as const;
-    return (yield* hasUnsettledCheckpointCapture(records.thread.id))
-      ? ("checkpoint-capture" as const)
-      : null;
+    if (yield* hasUnsettledCheckpointCapture(records.thread.id))
+      return "checkpoint-capture" as const;
+    return (yield* hasUnsettledFileRestore(records.thread.id)) ? ("file-restore" as const) : null;
   });
 
   const awaitLatestRunCapture = Effect.fn("Orchestrator.awaitLatestRunCapture")(
@@ -5334,13 +5327,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemTypes: [],
       });
       const blocker = yield* getWorkspaceMoveBlocker(records);
-      if (blocker !== null) {
-        return yield* reject(
-          blocker === "unfinished-work"
-            ? "Finish or stop the thread's current work before moving it."
-            : "This thread is still saving a checkpoint. Try again after it finishes.",
-        );
-      }
+      if (blocker !== null) return yield* reject(WORKSPACE_MOVE_BLOCKERS[blocker]);
       const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
       if (
         Option.isNone(target) ||
@@ -5363,8 +5350,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
+      if (workspaceChanged && (yield* hasUnsettledFileRestore(thread.id))) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: WORKSPACE_MOVE_BLOCKERS["file-restore"],
+        });
+      }
     }
-    if (workspaceChanged) yield* ensureNoFileRestore(command);
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
     const toolOverridesChanged =
@@ -6733,10 +6726,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     const thread = projection.thread;
     if (thread.deletedAt !== null) return yield* reject("is deleted.");
-    if (threadHasUnfinishedWork(projection)) {
-      return yield* reject("still has work in progress. Finish or stop it first.");
-    }
-    yield* ensureNoFileRestore(command);
+    const blocker = yield* getWorkspaceMoveBlocker(projection);
+    if (blocker !== null) return yield* reject(WORKSPACE_MOVE_BLOCKERS[blocker]);
     const current = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
     const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
     if (Option.isNone(target) || target.value.deletedAt !== null) {

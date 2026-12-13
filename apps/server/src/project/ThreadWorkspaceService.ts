@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 
 import {
   OrchestratorDispatchError,
-  threadHasUnfinishedWork,
+  WORKSPACE_MOVE_BLOCKERS,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -128,12 +128,15 @@ const make = Effect.gen(function* () {
     }
 
     for (const candidate of moveSet.values()) {
-      const records = yield* threads
+      const blocker = yield* threads
         .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
-        .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
-      if (threadHasUnfinishedWork(records)) {
+        .pipe(
+          Effect.flatMap(threads.getWorkspaceMoveBlocker),
+          Effect.mapError(fail(`Could not read "${candidate.title}".`)),
+        );
+      if (blocker !== null) {
         return yield* new ThreadWorkspaceError({
-          reason: `"${candidate.title}" is still working. Finish or stop it first.`,
+          reason: `"${candidate.title}" cannot move. ${WORKSPACE_MOVE_BLOCKERS[blocker]}`,
         });
       }
     }
@@ -215,12 +218,7 @@ const make = Effect.gen(function* () {
           Effect.mapError(fail("Could not read the thread's activity.")),
         );
       if (blocker !== null) {
-        return yield* new ThreadWorkspaceError({
-          reason:
-            blocker === "unfinished-work"
-              ? "Finish or stop the thread's current work before moving it."
-              : "This thread is still saving a checkpoint. Try again after it finishes.",
-        });
+        return yield* new ThreadWorkspaceError({ reason: WORKSPACE_MOVE_BLOCKERS[blocker] });
       }
       const projectId =
         target.type === "scratch"
