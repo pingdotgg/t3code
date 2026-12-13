@@ -436,6 +436,9 @@ const STEER_TOOL_GRACE_MS = 3_000;
 const STEER_MOVE_RETRY_WINDOW = "15 seconds";
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+// How long a Stop waits for the turn's result before it closes the CLI. The CLI answers an
+// interrupt with the result in milliseconds; booting a new one costs a second or more.
+const CLAUDE_INTERRUPT_RESULT_TIMEOUT = "2 seconds";
 // A wake turn waits at most this long for the CLI to apply a changed model selection.
 const CLAUDE_LIVE_SELECTION_TIMEOUT_MS = 10_000;
 // Matches the stderr tail the SDK keeps for a CLI it spawns itself.
@@ -6218,6 +6221,8 @@ interface ActiveClaudeTurnContext {
   heldResult: SDKResultMessage | undefined;
   // Claude can run another model than requested, such as when an organization disallows it.
   executedModel: string | undefined;
+  // Done once the turn is finalized; a Stop waits on it to keep the process.
+  readonly settled: Deferred.Deferred<void>;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -11810,6 +11815,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             next.delete(input.context.providerTurnId);
             return next;
           });
+          yield* Deferred.succeed(input.context.settled, undefined);
         });
 
         const emitAssistantTextArtifacts = Effect.fnUntraced(function* (input: {
@@ -16257,6 +16263,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               steerBackgroundMoves: new Set(),
               heldResult: undefined,
               executedModel: undefined,
+              settled: yield* Deferred.make<void>(),
             };
             const attachTurn = Effect.gen(function* () {
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
@@ -16558,6 +16565,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
         );
 
+        // Decided before the interrupt: the turn's result clears the roster that shows its work.
+        const interruptKeepsProcess = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+          context: ActiveClaudeTurnContext,
+        ) {
+          // A prompt or steer Claude has not taken could still run as a turn on a kept CLI.
+          const promptTaken =
+            context.promptUuid === null
+              ? context.nativeWakeStarted
+              : context.promptEcho === "confirmed";
+          if (
+            !promptTaken ||
+            context.pendingSteers.size > 0 ||
+            live.nativeThreadId !== context.nativeThreadId
+          ) {
+            return false;
+          }
+          // Closing the CLI is what ends background jobs, subagents and wakeups, so a Stop keeps it
+          // only when nothing of that runs. MCP servers are no turn's work and live with the CLI.
+          return !(
+            [...context.toolCalls.values()].some((call) => call.backgrounded) ||
+            (yield* liveProcessRunsBackgroundWork(live)) ||
+            scheduledWakeupsByNativeThread.has(live.nativeThreadId) ||
+            (yield* holdsBufferedWake(
+              live.nativeThreadId,
+              (yield* Ref.get(wakeBuffers)).get(live.nativeThreadId)?.messages ?? [],
+            ))
+          );
+        });
+
         const interruptTurn = Effect.fn("ClaudeAdapterV2.interruptTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2InterruptInput) {
             const existing = yield* Ref.get(queryContext);
@@ -16593,7 +16630,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 detail: `Claude provider thread ${turnInput.providerThread.id} has no live query.`,
               });
             }
-            if (currentTurn?.providerTurnId !== turnInput.providerTurnId) {
+            if (currentTurn === null || currentTurn.providerTurnId !== turnInput.providerTurnId) {
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver: CLAUDE_PROVIDER,
                 detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
@@ -16605,6 +16642,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return next;
             });
             if (!(yield* Deferred.isDone(existing.closed))) {
+              const keepProcess = yield* interruptKeepsProcess(existing, currentTurn);
               yield* existing.query.interrupt.pipe(
                 Effect.timeoutOption("10 seconds"),
                 // Teardown can close the CLI between the check and the write.
@@ -16614,6 +16652,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ),
                 ),
               );
+              // The CLI answers the interrupt with the turn's result and then takes the next
+              // prompt, so the next turn needs no new process.
+              const settled = keepProcess
+                ? yield* Deferred.await(currentTurn.settled).pipe(
+                    Effect.raceFirst(Deferred.await(existing.closed)),
+                    Effect.timeoutOption(CLAUDE_INTERRUPT_RESULT_TIMEOUT),
+                  )
+                : Option.none();
+              if (
+                Option.isSome(settled) &&
+                !(yield* Deferred.isDone(existing.closed)) &&
+                (yield* Ref.get(queryContext)) === existing &&
+                !existing.stopping
+              ) {
+                return;
+              }
               yield* existing.query.close.pipe(Effect.ignore);
             }
             const closed = yield* Deferred.await(existing.closed).pipe(

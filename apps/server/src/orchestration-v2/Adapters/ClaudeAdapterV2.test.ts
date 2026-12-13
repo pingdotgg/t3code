@@ -3590,13 +3590,17 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
         assert.deepEqual(moves, []);
       }
       const eventsBefore = h.harness.events().length;
-      yield* h.runtime.interruptTurn({
-        providerThread: h.providerThread,
-        providerTurnId: h.lastProviderTurn().id,
-      });
+      // This fake never answers the interrupt, so the Stop closes the CLI after its wait.
+      const interrupt = yield* h.runtime
+        .interruptTurn({
+          providerThread: h.providerThread,
+          providerTurnId: h.lastProviderTurn().id,
+        })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(interrupt);
       assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
 
-      yield* TestClock.adjust("2 seconds");
       if (readBy === "none") assert.deepEqual(moves, [toolUseId]);
 
       const notices = h.harness
@@ -4539,6 +4543,78 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
         );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  describe("Stop on a live CLI", () => {
+    // What Claude Code 2.1 sends a few milliseconds after an SDK interrupt of a streaming reply.
+    const interruptResult = F.result({
+      subtype: "error_during_execution",
+      isError: true,
+      result: "",
+      terminalReason: "aborted_streaming",
+      errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"],
+    });
+    const answersStops = {
+      onInterrupt: (claude: FakeClaudeQueryController) => claude.emit(interruptResult),
+    };
+    const startEchoedTurn = (
+      h: Effect.Success<ReturnType<typeof makeClaudeHarness>>,
+      text: string,
+    ) =>
+      Effect.gen(function* () {
+        yield* h.startTurn(text);
+        yield* h.claude.emitAndWait(
+          F.assistantText("Thinking it over.", {
+            userMessageUuids: [h.claude.promptUuid(h.claude.offers().length - 1)],
+          }),
+        );
+      });
+    const interrupt = (h: Effect.Success<ReturnType<typeof makeClaudeHarness>>) =>
+      h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+      });
+
+    it.effect("keeps the CLI for the next turn when Claude answers the Stop", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({ query: answersStops });
+        yield* startEchoedTurn(h, "Think for a long time.");
+        yield* interrupt(h);
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+
+        yield* h.startTurn("Do this instead.");
+        assert.equal((yield* h.finishTurn()).status, "completed");
+        assert.equal(h.claude.closeCount(), 0);
+        assert.equal(h.claude.openedInputs().length, 1);
+        assert.equal(h.claude.offers().length, 2);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("closes the CLI when Claude does not answer the Stop within the bound", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* startEchoedTurn(h, "Think for a long time.");
+        const stop = yield* interrupt(h).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("1999 millis");
+        assert.equal(h.claude.closeCount(), 0);
+        yield* TestClock.adjust("1 millis");
+        yield* Fiber.join(stop);
+        assert.equal(h.claude.closeCount(), 1);
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    // Closing the CLI is what ends a turn's background jobs, so Stop still closes it then.
+    it.effect("closes the CLI at once when the stopped turn runs background work", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({ query: answersStops });
+        yield* startEchoedTurn(h, "Start the build in the background.");
+        yield* h.claude.emitAndWait(wakeTaskStarted);
+        yield* interrupt(h);
+        assert.equal(h.claude.closeCount(), 1);
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+  });
 
   describe("MCP elicitations", () => {
     const approvalOnly: ElicitationRequest = {
