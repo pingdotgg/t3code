@@ -15,7 +15,7 @@ import {
   type ServerConfig,
   type SettlementProposal,
 } from "@t3tools/contracts";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
@@ -108,26 +108,33 @@ export interface LinkableMachine {
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
   /**
-   * Where the client knows it answers, most preferred first: the addresses it
-   * reports, then its saved routes, then its T3 Connect address. The server
+   * HTTPS and Tailscale origins come first. Within each group, prefer reported
+   * addresses, then saved routes, then the T3 Connect address. The server
    * keeps only those that answer as this machine. Empty for a machine reached
    * only over SSH or loopback, which name this client's device.
    */
   readonly urls: ReadonlyArray<string>;
 }
 
-/** A loopback address names whichever machine opens it: the linking server, not this one. */
-const isLoopbackUrl = (url: string) => {
-  const hostname = parsedUrl(url)?.hostname;
-  return hostname !== undefined && isLocalLoopbackHost(hostname);
-};
+function peerLinkUrls(urls: ReadonlyArray<string>) {
+  const preferred: Array<string> = [];
+  const other: Array<string> = [];
+  for (const url of new Set(urls)) {
+    const parsed = parsedUrl(url);
+    // Loopback names the linking server itself. Keep other refused addresses for diagnostics.
+    if (!parsed || isLocalLoopbackHost(parsed.hostname)) continue;
+    if (
+      parsed.protocol === "https:" ||
+      (parsed.protocol === "http:" && isTailnetHost(parsed.hostname))
+    ) {
+      preferred.push(url);
+    } else {
+      other.push(url);
+    }
+  }
+  return [...preferred, ...other];
+}
 
-/**
- * The catalog's machines other than the thread's own, in catalog order, then those only T3
- * Connect knows. `links` are the thread environment's; an expired one no longer counts as
- * linked. `connect` is what relay discovery found, and a server reaches a machine there as a
- * browser does, so its Connect address is usable.
- */
 function environmentLinkUrls(
   environment: EnvironmentPresentation,
   connect: ReadonlyMap<string, RelayDiscoveredEnvironment>,
@@ -141,9 +148,11 @@ function environmentLinkUrls(
     return url === null ? [] : [url];
   });
   const endpoint = connect.get(environmentId)?.environment.endpoint;
-  return [
-    ...new Set([...reported, ...routes, ...(endpoint === undefined ? [] : [endpoint.httpBaseUrl])]),
-  ];
+  return peerLinkUrls([
+    ...reported,
+    ...routes,
+    ...(endpoint === undefined ? [] : [endpoint.httpBaseUrl]),
+  ]);
 }
 
 /**
@@ -183,14 +192,7 @@ export function ownLinkUrls(input: {
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
 }): ReadonlyArray<string> {
   if (input.environment === undefined) return [];
-  return environmentLinkUrls(
-    input.environment,
-    input.connect,
-    input.environment.environmentId,
-  ).filter((url) => {
-    const host = URL.parse(url)?.hostname;
-    return host !== undefined && !isLocalLoopbackHost(host);
-  });
+  return environmentLinkUrls(input.environment, input.connect, input.environment.environmentId);
 }
 
 /**
@@ -216,6 +218,7 @@ export const linkReverseRequest = (input: {
     ? { access: input.access, ...(input.urls.length > 0 ? { urls: input.urls } : {}) }
     : undefined;
 
+/** Saved machines in catalog order, followed by those only T3 Connect knows. */
 export function linkableMachines(input: {
   readonly environments: ReadonlyArray<
     EnvironmentPresentation & { readonly environmentId: EnvironmentId }
@@ -239,9 +242,7 @@ export function linkableMachines(input: {
       connected: environment.connection.phase === "connected",
       connectOnly: false,
       linked: linkedIds.has(environment.environmentId),
-      urls: environmentLinkUrls(environment, input.connect, environment.environmentId).filter(
-        (url) => !isLoopbackUrl(url),
-      ),
+      urls: environmentLinkUrls(environment, input.connect, environment.environmentId),
     }));
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
   const connectOnly = [...input.connect.values()]
@@ -261,7 +262,7 @@ export function linkableMachines(input: {
         connected: false,
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
-        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
+        urls: peerLinkUrls([environment.endpoint.httpBaseUrl]),
       };
     });
   return [...saved, ...connectOnly];

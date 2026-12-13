@@ -254,6 +254,7 @@ export const layerLinkingEnvironment = <E = never>(
     SqlClient.SqlClient,
     E | Layer.Error<typeof Sqlite.layerMemory>
   > = Sqlite.layerMemory,
+  httpClient: typeof FetchHttpClient.layer = FetchHttpClient.layer,
 ) =>
   // Session cleanup rechecks the descriptor even when the test has already stopped the peer.
   // Finalizers capture the clock at layer construction. Keep ordinary call timing unchanged.
@@ -261,7 +262,7 @@ export const layerLinkingEnvironment = <E = never>(
     Layer.provideMerge(PeerLinks.layer),
     Layer.provideMerge(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
     Layer.provideMerge(database),
-    Layer.provideMerge(Layer.mergeAll(secrets, FetchHttpClient.layer)),
+    Layer.provideMerge(Layer.mergeAll(secrets, httpClient)),
     // Peers here are served on 127.0.0.1, so only `localhost` stands for this machine.
     Layer.provide(Layer.succeed(PeerLinks.LoopbackHost, (host) => host === "localhost")),
     // Services that act for this environment, such as delegation, name it too.

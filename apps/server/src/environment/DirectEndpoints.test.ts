@@ -1,8 +1,13 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Undici from "@effect/platform-node/Undici";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { it as effectIt } from "@effect/vitest";
+import { isTailnetHost } from "@t3tools/shared/hostClassification";
 import type * as NodeOS from "node:os";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";
@@ -15,9 +20,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import { descriptorOf, layerLinkingEnvironment, servePeer } from "../peer/PeerLinks.testkit.ts";
 import * as DirectEndpoints from "./DirectEndpoints.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { readIsolatedLinuxBridges, resolveBoundEndpoints } from "./DirectEndpoints.ts";
@@ -306,30 +313,37 @@ describe("readIsolatedLinuxBridges", () => {
   );
 });
 
-const TAILSCALE_STATUS_JSON = JSON.stringify({
-  Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
-});
+vi.mock("node:os", async (importOriginal) => ({
+  ...(await importOriginal<typeof NodeOS>()),
+  networkInterfaces: () => ({ tailscale0: vpnInterface("100.64.1.2") }),
+}));
 
-const layerTailscaleUp = Layer.succeed(
-  ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() =>
-    Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      }),
+const TAILSCALE_STATUS = {
+  BackendState: "Running",
+  Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
+};
+
+const layerTailscale = (status = TAILSCALE_STATUS) =>
+  Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make(() =>
+      Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.make(new TextEncoder().encode(JSON.stringify(status))),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      ),
     ),
-  ),
-);
+  );
 
 const T3_DESCRIPTOR_BODY = JSON.stringify({
   environmentId: "serve-test",
@@ -351,14 +365,14 @@ const layerServeProbe = (status: number) =>
     HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, status))),
   );
 
-const layerServeConfig = (host = "127.0.0.1") =>
+const layerServeConfig = ({ host = "127.0.0.1", tailscaleServeEnabled = true } = {}) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
       ...config,
       host,
       port: 3773,
-      tailscaleServeEnabled: true,
+      tailscaleServeEnabled,
       tailscaleServePort: 443,
     })),
   ).pipe(
@@ -372,26 +386,65 @@ const layerServeConfig = (host = "127.0.0.1") =>
     ),
   );
 
-const resolveWithServe = (probeStatus: number) =>
-  Effect.flatMap(DirectEndpoints.DirectEndpoints, (service) => service.resolve()).pipe(
+const makeEndpoints = (
+  options: {
+    readonly host?: string;
+    readonly tailscaleServeEnabled?: boolean;
+    readonly status?: typeof TAILSCALE_STATUS;
+    readonly probeStatus?: number;
+  } = {},
+) =>
+  DirectEndpoints.make.pipe(
     Effect.provide(
-      DirectEndpoints.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            layerServeConfig(),
-            layerTailscaleUp,
-            layerServeProbe(probeStatus),
-            NodeFileSystem.layer,
-          ),
-        ),
+      Layer.mergeAll(
+        layerServeConfig(options),
+        layerTailscale(options.status),
+        layerServeProbe(options.probeStatus ?? 502),
+        NodeFileSystem.layer,
       ),
     ),
   );
 
-describe("DirectEndpoints Tailscale Serve", () => {
+describe("DirectEndpoints Tailscale", () => {
+  effectIt.effect("links an IPv4-only peer over MagicDNS without Serve", () =>
+    Effect.gen(function* () {
+      const peer = descriptorOf("serve-test", "Box");
+      const box = yield* servePeer(peer, Layer.empty);
+      const service = yield* makeEndpoints({ host: "0.0.0.0", tailscaleServeEnabled: false });
+      const raw = "http://100.64.1.2:3773/";
+      const origin = "http://bb-1.tail1234.ts.net:3773";
+      const endpoints = yield* service.resolve();
+      expect(endpoints).toContainEqual({ kind: "tailnet", httpBaseUrl: raw });
+      expect(isTailnetHost(new URL(raw).hostname)).toBe(false);
+      expect((yield* PeerLinks.peerOrigin(raw).pipe(Effect.flip)).reason).toBe("unreachable");
+      const pairing = yield* box.auth.issuePairingCredential();
+      const [url, ...alternateUrls] = endpoints.map((endpoint) => endpoint.httpBaseUrl);
+      // Only remap the socket. OAuth checks the MagicDNS resource against the HTTP Host header.
+      const { hostname, port } = new URL(box.url);
+      const connect = Undici.buildConnector({});
+      const httpClient = NodeHttpClient.layerUndiciOptions({
+        connect: (options, callback) => connect({ ...options, hostname, port }, callback),
+      });
+      const laptop = yield* Layer.build(
+        layerLinkingEnvironment(descriptorOf("laptop", "Laptop"), undefined, undefined, httpClient),
+      );
+      const linked = yield* Context.get(laptop, PeerLinks.PeerLinks).link({
+        url: url!,
+        alternateUrls,
+        expectedEnvironmentId: peer.environmentId,
+        access: "auto",
+        pairingCode: pairing.credential,
+      });
+      expect(linked.urls).toEqual([origin]);
+      expect(endpoints).toContainEqual({ kind: "tailnet", httpBaseUrl: `${origin}/` });
+      expect(yield* service.resolveAvailable()).toEqual(endpoints);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   effectIt.effect("lists the tailnet name once Serve answers for this server", () =>
     Effect.gen(function* () {
-      expect(yield* resolveWithServe(200)).toEqual([
+      const service = yield* makeEndpoints({ probeStatus: 200 });
+      expect(yield* service.resolve()).toEqual([
         { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
       ]);
     }),
@@ -409,9 +462,9 @@ describe("DirectEndpoints Tailscale Serve", () => {
         const service = yield* DirectEndpoints.make.pipe(
           Effect.provide(
             Layer.mergeAll(
-              layerServeConfig("192.168.1.10"),
+              layerServeConfig({ host: "192.168.1.10" }),
               NodeFileSystem.layer,
-              layerTailscaleUp,
+              layerTailscale(),
               Layer.succeed(
                 HttpClient.HttpClient,
                 HttpClient.make((request) =>
@@ -453,9 +506,33 @@ describe("DirectEndpoints Tailscale Serve", () => {
       }),
   );
 
-  effectIt.effect("leaves the tailnet name out when Serve is not forwarding", () =>
+  effectIt.effect("a failed Serve probe leaves only routes the listener serves directly", () =>
     Effect.gen(function* () {
-      expect(yield* resolveWithServe(502)).toEqual([]);
+      const loopback = yield* makeEndpoints();
+      expect(yield* loopback.resolve()).toEqual([]);
+      const tailnet = yield* makeEndpoints({ host: "100.64.1.2" });
+      expect(yield* tailnet.resolve()).toEqual([
+        { kind: "tailnet", httpBaseUrl: "http://100.64.1.2:3773/" },
+        { kind: "tailnet", httpBaseUrl: "http://bb-1.tail1234.ts.net:3773/" },
+      ]);
+    }),
+  );
+
+  effectIt.effect.each([
+    { state: "Stopped", name: "bb-1.tail1234.ts.net." },
+    { state: "Running", name: "" },
+    { state: "Running", name: "box.example.com" },
+    { state: "Running", name: "box.example.com/path.ts.net" },
+  ])("omits an unusable MagicDNS name ($state, $name)", ({ state, name }) =>
+    Effect.gen(function* () {
+      const service = yield* makeEndpoints({
+        host: "100.64.1.2",
+        tailscaleServeEnabled: false,
+        status: { BackendState: state, Self: { ...TAILSCALE_STATUS.Self, DNSName: name } },
+      });
+      expect(yield* service.resolve()).toEqual([
+        { kind: "tailnet", httpBaseUrl: "http://100.64.1.2:3773/" },
+      ]);
     }),
   );
 });

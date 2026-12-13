@@ -319,11 +319,11 @@ describe("linkableMachines", () => {
     ).toEqual([]);
   });
 
-  it("also offers the Connect address of a machine saved by direct address, last", () => {
+  it("offers peer-compatible reported, saved and Connect addresses before plain HTTP", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const vps = presentation("environment-vps", "VPS", {
-      saved: ["http://192.168.1.20:3773"],
-      reported: ["https://vps.ts.net"],
+      saved: ["http://192.168.1.20:3773", "http://[fd7a:115c:a1e0::1]:3773"],
+      reported: ["http://100.64.1.2:3773", "https://vps.ts.net", "http://vps.ts.net:3773"],
     });
     const [listed] = linkableMachines({
       environments: [here, vps],
@@ -333,8 +333,11 @@ describe("linkableMachines", () => {
     });
     expect(listed?.urls).toEqual([
       "https://vps.ts.net",
-      "http://192.168.1.20:3773",
+      "http://vps.ts.net:3773",
+      "http://[fd7a:115c:a1e0::1]:3773",
       "https://environment-vps.t3.example",
+      "http://100.64.1.2:3773",
+      "http://192.168.1.20:3773",
     ]);
   });
 

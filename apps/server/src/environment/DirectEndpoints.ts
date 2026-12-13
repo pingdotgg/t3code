@@ -186,8 +186,7 @@ export const make = Effect.gen(function* () {
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
-  const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
-  const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
+  const boundEndpoints = Effect.gen(function* () {
     const interfaces = NodeOS.networkInterfaces();
     const isolatedBridges =
       platform === "linux" && isWildcardHost(config.host)
@@ -195,51 +194,75 @@ export const make = Effect.gen(function* () {
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
-    const endpoints = [
-      ...resolveBoundEndpoints({
-        platform,
-        host: config.host,
-        port: config.port,
-        interfaces,
-        onCloudVm: yield* onCloudVm,
-        ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
-      }),
-    ];
-    const servedUrl = yield* Ref.get(servedEndpoint);
-    if (Option.isSome(servedUrl)) endpoints.push({ kind: "tailnet", httpBaseUrl: servedUrl.value });
-    return endpoints;
+    return resolveBoundEndpoints({
+      platform,
+      host: config.host,
+      port: config.port,
+      interfaces,
+      onCloudVm: yield* onCloudVm,
+      ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
+    });
   });
 
-  const resolve = Effect.gen(function* () {
-    // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-    if (config.tailscaleServeEnabled) {
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
-          const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName,
-            servePort: config.tailscaleServePort,
-          });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-          );
-        }),
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
-      yield* Ref.set(servedEndpoint, servedUrl);
+  const discoverNames = Effect.gen(function* () {
+    const [elapsed, status] = yield* readTailscaleStatus.pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
+      Effect.orElseSucceed(() => Option.none()),
+      Effect.timed,
+    );
+    if (Option.isNone(status) || status.value.running === false) return null;
+    const { magicDnsName } = status.value;
+    if (
+      magicDnsName === null ||
+      URL.parse(`https://${magicDnsName}`)?.hostname !== magicDnsName.toLowerCase()
+    ) {
+      return null;
     }
-    return yield* resolveAvailable();
+    if (!config.tailscaleServeEnabled) return { magicDnsName, servedUrl: null };
+
+    // Serve can forward to a loopback listener or to a different server on this machine.
+    const baseUrl = buildTailscaleHttpsBaseUrl({
+      magicDnsName,
+      servePort: config.tailscaleServePort,
+    });
+    const reachable = yield* probeTailscaleHttpsEndpoint({
+      baseUrl,
+      environmentId,
+      timeout: Duration.subtract(TAILSCALE_ENDPOINT_TIMEOUT, elapsed),
+    }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+    return { magicDnsName, servedUrl: reachable ? baseUrl : null };
   });
+
+  const cachedNames = yield* Ref.make<Effect.Success<typeof discoverNames>>(null);
+  const onTailnet = (bound: ReadonlyArray<ServerDirectEndpoint>) =>
+    bound.some((endpoint) => endpoint.kind === "tailnet");
+  const withNames = (
+    bound: ReadonlyArray<ServerDirectEndpoint>,
+    names: Effect.Success<typeof discoverNames>,
+  ) => {
+    if (names === null) return bound;
+    const endpoints = [...bound];
+    if (names.servedUrl !== null) endpoints.push({ kind: "tailnet", httpBaseUrl: names.servedUrl });
+    // A raw Tailscale IPv4 address is indistinguishable from CGNAT to a linking peer.
+    if (onTailnet(bound) && isTailnetHost(names.magicDnsName)) {
+      endpoints.push({
+        kind: "tailnet",
+        httpBaseUrl: `http://${names.magicDnsName}:${config.port}/`,
+      });
+    }
+    return endpoints;
+  };
 
   return DirectEndpoints.of({
-    resolveAvailable,
-    resolve: Effect.fn("DirectEndpoints.resolve")(function () {
-      return resolve;
+    resolveAvailable: Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
+      return withNames(yield* boundEndpoints, yield* Ref.get(cachedNames));
+    }),
+    resolve: Effect.fn("DirectEndpoints.resolve")(function* () {
+      const bound = yield* boundEndpoints;
+      const names = config.tailscaleServeEnabled || onTailnet(bound) ? yield* discoverNames : null;
+      yield* Ref.set(cachedNames, names);
+      return withNames(bound, names);
     }),
   });
 });
