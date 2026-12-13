@@ -390,49 +390,6 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
   );
 }
 
-const LEVEL_PILL_WIDTH = 160;
-const LEVEL_PILL_HEIGHT = 36;
-// Clears the native scroll-to-latest button: on iOS it is centered in the 50 points above the composer.
-const LEVEL_PILL_GAP = 60;
-const LEVEL_PILL_BAR_HEIGHT = 20;
-
-/**
- * The level for a draft that already had text when dictation began. It hangs above the composer
- * column out of flow, so the column's bounds, which set the conversation's inset, do not change.
- */
-function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
-  return (
-    <View
-      isUserInteractionEnabled={false}
-      layout={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        top: -(LEVEL_PILL_HEIGHT + LEVEL_PILL_GAP),
-        alignItems: "center",
-      }}
-    >
-      <ComposerSurface radius={LEVEL_PILL_HEIGHT / 2}>
-        <View
-          layout={{
-            width: LEVEL_PILL_WIDTH,
-            height: LEVEL_PILL_HEIGHT,
-            marginLeft: 12,
-            marginRight: 12,
-          }}
-        >
-          <Waveform
-            levels={props.levels}
-            width={LEVEL_PILL_WIDTH}
-            top={(LEVEL_PILL_HEIGHT - LEVEL_PILL_BAR_HEIGHT) / 2}
-            height={LEVEL_PILL_BAR_HEIGHT}
-          />
-        </View>
-      </ComposerSurface>
-    </View>
-  );
-}
-
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
 function ComposerNotice(props: {
   readonly icon: string;
@@ -776,10 +733,9 @@ export function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
-  // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
-  // placeholder. A draft that already had text stays readable, and its level floats above instead.
+  // Keep the bars over an empty draft until the transcript lands so the placeholder never flashes.
   const coversDraft = !dictation.draftHadText && (recording || transcribing);
-  const levelFloats = dictation.draftHadText && (recording || phase === "transcribing");
+  const inlineLevel = dictation.draftHadText && (recording || phase === "transcribing");
   const dictationBusy = phase === "preparing" || transcribing;
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
@@ -1238,7 +1194,14 @@ export function Composer(props: {
     }
   };
 
-  const attachButton = (
+  // Attachments are disabled during dictation. Reuse that space without reflowing the draft.
+  const leadingControl = inlineLevel ? (
+    <View layout={{ width: BUTTON, height: BUTTON, alignItems: "center" }}>
+      <View layout={{ width: 28, height: BUTTON }}>
+        <Waveform levels={dictation.levels} width={28} top={TEXT_INSET} height={LINE_HEIGHT} />
+      </View>
+    </View>
+  ) : (
     <AttachButton
       size={BUTTON}
       enabled={editable && !dictating}
@@ -1336,7 +1299,6 @@ export function Composer(props: {
         hasThread={props.run !== undefined}
         onEdit={menuEdit}
       />
-      {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard
@@ -1473,7 +1435,7 @@ export function Composer(props: {
           }}
         >
           <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-            {expanded ? null : attachButton}
+            {expanded ? null : leadingControl}
             <View
               layout={{
                 flex: 1,
@@ -1610,7 +1572,7 @@ export function Composer(props: {
           </View>
           {expanded ? (
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              {attachButton}
+              {leadingControl}
               {trailingControls}
             </View>
           ) : null}
