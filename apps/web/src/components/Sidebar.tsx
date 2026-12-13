@@ -1898,7 +1898,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return false;
     }
     const matches = isSearchingThreads ? new Set(threadSearchResultKeys) : null;
-    const thread = listedSettledThreads.find(
+    const candidates = isSearchingThreads ? settledThreads : listedSettledThreads;
+    const thread = candidates.find(
       (candidate) =>
         (matches === null || matches.has(threadShellKey(candidate))) &&
         threadTriagePermitted(candidate.environmentId),
