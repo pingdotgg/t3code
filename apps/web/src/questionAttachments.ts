@@ -345,10 +345,13 @@ export function setQuestionAttachmentsAside(
   thread: ScopedThreadRef,
 ): string[] | null {
   const moving = countDraftAttachments(key);
+  const preparing = countPreparingComposerImages(key);
+  const { getComposerDraft } = useComposerDraftStore.getState();
+  const sameDraft = getComposerDraft(target) === getComposerDraft(thread);
+  const max = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
   if (
-    [target, thread].some(
-      (draft) => countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-    )
+    countDraftAttachments(target) + (sameDraft ? moving : moving - preparing) > max ||
+    countDraftAttachments(thread) + (sameDraft ? moving : preparing) > max
   ) {
     return null;
   }

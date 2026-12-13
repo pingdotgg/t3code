@@ -5,15 +5,18 @@
  */
 
 import { useNavigate } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
 import { CircleUserRoundIcon, SettingsIcon } from "lucide-react";
 
 import { forkAccount } from "./fork-config";
 import { SharedTooltipTrigger } from "./components/ui/shared-tooltip";
 import { useGT } from "gt-react";
+import { hasMcpFailuresAtom } from "./state/presentation";
 
 export function ForkSidebarFooterAccount() {
   const gt = useGT();
   const navigate = useNavigate();
+  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   return (
     <SharedTooltipTrigger
       render={
@@ -33,7 +36,15 @@ export function ForkSidebarFooterAccount() {
           >
             {forkAccount.name}
           </span>
-          <SettingsIcon className="ms-auto size-4 shrink-0 text-sidebar-muted-foreground" />
+          <span className="relative ms-auto flex size-4 shrink-0 items-center justify-center">
+            <SettingsIcon className="size-4 text-sidebar-muted-foreground" />
+            {hasMcpFailures ? (
+              <span
+                aria-hidden
+                className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+              />
+            ) : null}
+          </span>
         </button>
       }
       label={gt`Settings`}

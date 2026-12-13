@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - plain local servers stand in for LAN services.
+// oxlint-disable effecttsgo/node-builtin-import -- plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";

@@ -504,7 +504,7 @@ private final class SwipeActionButton: UIButton {
   init(action: SwipeAction, labelColor: UIColor) {
     super.init(frame: .zero)
     accessibilityLabel = action.accessibilityLabel
-    pill.backgroundColor = cssColor(action.fill) ?? .tintColor
+    pill.backgroundColor = cssColor(action.fill) ?? .secondarySystemFill
     pill.isUserInteractionEnabled = false
     icon.image = UIImage(systemName: action.systemImage)
     icon.tintColor = cssColor(action.iconColor) ?? .white
