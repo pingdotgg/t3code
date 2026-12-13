@@ -1,7 +1,9 @@
+import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTree } from "../../markdown/wordsHast";
-import { isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+
+import { highlighterLanguageOf, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
 
 describe("isClosedCodeFence", () => {
   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
@@ -41,5 +43,15 @@ describe("isClosedCodeFence in a blockquote", () => {
 
   it("recognizes a genuine quoted closing fence", () => {
     expect(quotedPre([...body, "> ```"].join("\n"))).toBe(true);
+  });
+});
+
+describe("shader highlighting", () => {
+  it("maps shader fences and files to a bundled grammar", () => {
+    expect(highlighterLanguageOf("metal")).toBe("cpp");
+    expect(highlighterLanguageOf("slang")).toBe("hlsl");
+    expect(getFiletypeFromFileName("Shaders.metal")).toBe("cpp");
+    expect(getFiletypeFromFileName("bloom.comp")).toBe("glsl");
+    expect(getFiletypeFromFileName("Lighting.hlsli")).toBe("hlsl");
   });
 });

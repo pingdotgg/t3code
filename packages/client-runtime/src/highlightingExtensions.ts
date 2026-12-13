@@ -24,9 +24,20 @@ const SHADER_DIALECTS: Record<string, string> = { metal: "cpp", slang: "hlsl" };
 for (const [extension, language] of Object.entries(SHADER_DIALECTS)) {
   setCustomExtension(extension, language);
 }
-for (const extension of "geom tesc tese comp rgen rint rahit rchit rmiss rcall vsh fsh".split(
-  " ",
-)) {
+for (const extension of [
+  "geom",
+  "tesc",
+  "tese",
+  "comp",
+  "rgen",
+  "rint",
+  "rahit",
+  "rchit",
+  "rmiss",
+  "rcall",
+  "vsh",
+  "fsh",
+]) {
   setCustomExtension(extension, "glsl");
 }
 for (const extension of ["hlsli", "fxh", "cg", "cginc", "compute", "usf", "ush"]) {
