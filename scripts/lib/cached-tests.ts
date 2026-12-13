@@ -106,7 +106,7 @@ export function cachedTestTasks(
       typeof file !== "string" ||
       NodePath.isAbsolute(file) ||
       file.split(/[\\/]/).includes("..") ||
-      !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)
+      !/\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(file)
     ) {
       throw new Error("Cached tests must be test files inside the checkout");
     }
