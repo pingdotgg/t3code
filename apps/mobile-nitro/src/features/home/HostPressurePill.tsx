@@ -7,6 +7,8 @@ import {
   hideHostPressure,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -22,11 +24,14 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
+import { useNavigation } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -35,6 +40,7 @@ import {
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -428,6 +434,12 @@ function HostPressureAgentRow(props: {
     orchestrationEnvironment.forceStopThread.permissionAtom(props.environmentId),
   );
   const [stopping, setStopping] = useState(false);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const canMove =
+    useCanMoveThreads(props.environmentId) &&
+    thread !== null &&
+    threadCanStartHandoff(thread.handoff) &&
+    threadRuntimeCanArchive(thread.runtime);
   const name =
     thread?.title ??
     (threadId === null ? m(msg`${{ agent: props.agent.agent }} (shared)`) : props.agent.agent);
@@ -471,6 +483,17 @@ function HostPressureAgentRow(props: {
       <Text fontSize={13} color={theme.muted}>
         {usage}
       </Text>
+      {threadId !== null && canMove ? (
+        <Pressable
+          onPress={() =>
+            navigation.push("ThreadHandoff", { environmentId: props.environmentId, threadId })
+          }
+        >
+          <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
+            {m(msg("Move"))}
+          </Text>
+        </Pressable>
+      ) : null}
       {threadId !== null && props.canForceStop && permitted ? (
         <Pressable
           onPress={() => {
