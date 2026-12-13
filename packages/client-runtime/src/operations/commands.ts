@@ -263,6 +263,7 @@ export interface RespondToThreadUserInputInput extends ThreadCommandInput {
 }
 
 export interface DismissThreadUserInputInput extends ThreadCommandInput {
+  readonly forkRevision?: number | undefined; // fork: inbox
   readonly requestId: RuntimeRequestId;
 }
 
@@ -1174,6 +1175,7 @@ export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThre
   function* (input: DismissThreadUserInputInput) {
     return yield* dispatch({
       type: "thread.user-input.dismiss",
+      ...(input.forkRevision === undefined ? {} : { forkRevision: input.forkRevision }), // fork: inbox
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       requestId: input.requestId,

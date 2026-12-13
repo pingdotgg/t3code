@@ -1,3 +1,10 @@
+import {
+  forkWatchSignIn,
+  type ForkSignInTarget,
+} from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
+import { threadEnvironment } from "../../state/threads"; // fork: inbox
+import { appAtomRegistry } from "../../rpc/atomRegistry"; // fork: inbox
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime"; // fork: inbox
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -34,6 +41,7 @@ import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
 export function ProviderAuthenticationSection({
+  inbox, // fork: inbox
   environmentId,
   environmentLabel,
   instanceId,
@@ -45,6 +53,7 @@ export function ProviderAuthenticationSection({
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
+  readonly inbox?: ForkSignInTarget; // fork: inbox
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -303,7 +312,10 @@ export function ProviderAuthenticationSection({
               >
                 <T>Cancel</T>
               </Button>
-            ) : !active && !needsExternalSetup && provider.setup?.canAuthenticate !== false ? (
+            ) : !(inbox && signedIn) &&
+              !active &&
+              !needsExternalSetup &&
+              provider.setup?.canAuthenticate !== false ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -319,6 +331,23 @@ export function ProviderAuthenticationSection({
                           ? { methodId }
                           : {}),
                       },
+                    }).then((result) => {
+                      // fork: inbox — bind only the attempt initiated here.
+                      if (inbox && result._tag === "Success")
+                        forkWatchSignIn(
+                          appAtomRegistry,
+                          serverEnvironment.providerAuthState(target),
+                          inbox,
+                          result.value,
+                          (command) => {
+                            void runAtomCommand(
+                              appAtomRegistry,
+                              threadEnvironment.respondToUserInput,
+                              command,
+                            );
+                          },
+                        );
+                      return result;
                     }),
                   )
                 }
@@ -334,7 +363,10 @@ export function ProviderAuthenticationSection({
                       : gt`Sign in`}
               </Button>
             ) : null}
-            {!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
+            {!inbox &&
+            !active &&
+            signedIn &&
+            (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
               <Button
                 size="sm"
                 variant="ghost"

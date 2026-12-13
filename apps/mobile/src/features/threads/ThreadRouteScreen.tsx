@@ -1571,6 +1571,7 @@ function ThreadRouteContent(
         activePendingApproval={requests.activePendingApproval}
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}
+        inboxBar={requests.inboxBar} // fork: inbox
         activePendingUserInput={requests.activePendingUserInput}
         activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
         activePendingUserInputAnswers={requests.activePendingUserInputAnswers}

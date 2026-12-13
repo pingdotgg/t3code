@@ -1,3 +1,4 @@
+import { recordInbox } from "./ForkInbox.ts"; // fork: inbox
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -812,6 +813,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
+    case "fork.inbox.record": // fork: inbox
     case "comma_draft.record": // fork: comma-drafts
       return command.threadId;
     case "thread.fork":
@@ -13023,6 +13025,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      // fork: inbox. Old dismissals carry no revision. Answers carry it in their question id.
+      if (
+        approvalTurnItem?.type === "user_input_request" &&
+        approvalTurnItem.questions[0]?.forkRevision &&
+        (command.decision === "decline" || command.decision === "cancel") &&
+        (command.forkRevision ?? 1) !== approvalTurnItem.questions[0].forkRevision
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The question changed. Review the latest revision before dismissing.",
+        });
+      }
       // Adapters forward answer keys verbatim, so a key that names no question is lost silently.
       if (
         runtimeRequest.responseCapability.type === "live" &&
@@ -13475,6 +13490,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           requestId: command.requestId,
+          forkRevision: command.forkRevision, // fork: inbox
           decision: "cancel",
         },
         events,
@@ -18535,6 +18551,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "feedback_request.record":
         yield* dispatchFeedbackRequestRecord(command, events);
+        break;
+      case "fork.inbox.record": // fork: inbox
+        for (const event of yield* recordInbox(command, projectionStore).pipe(
+          mapDispatchError(command),
+        )) {
+          yield* emit(events, command)(event);
+        }
         break;
       case "comma_draft.record": // fork: comma-drafts
         yield* dispatchCommaDraftRecord(command, events);

@@ -1,3 +1,4 @@
+import { ForkInboxBar, type ForkInboxBarProps } from "./ForkInboxBar"; // fork: inbox
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -297,6 +298,7 @@ export interface ThreadDetailScreenProps {
   readonly activePendingApproval: PendingApproval | null;
   readonly activePendingApprovals: ReadonlyArray<PendingApproval>;
   readonly respondingApprovalId: RuntimeRequestId | null;
+  readonly inboxBar?: ForkInboxBarProps; // fork: inbox
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly activePendingUserInputAnswers: Record<string, string | ReadonlyArray<string>> | null;
@@ -1339,6 +1341,12 @@ function ThreadDetailBody(
     if (activeUserInputRequestId === null) {
       return;
     }
+    // fork: inbox — the iOS card covers the row above the composer.
+    if (props.inboxBar?.choices.length) {
+      Keyboard.dismiss();
+      props.inboxBar.select(null);
+      return;
+    }
     if (userInputCollapsed) {
       setUserInputToggle({ requestId: activeUserInputRequestId, collapsed: false });
     } else {
@@ -2001,6 +2009,10 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
+                    {/* fork: inbox */}
+                    {props.inboxBar &&
+                      !props.activePendingApproval &&
+                      !props.activePendingUserInput && <ForkInboxBar {...props.inboxBar} />}
                     <ReadAloudBar
                       environmentId={props.environmentId}
                       threadId={props.selectedThread.id}

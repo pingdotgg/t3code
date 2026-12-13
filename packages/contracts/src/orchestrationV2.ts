@@ -1,3 +1,4 @@
+import { ForkInboxCommand } from "./forkInbox.ts"; // fork: inbox
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { ForkCommaDraftFields, ForkCommaDraftRecordCommand } from "./forkCommaDrafts.ts"; // fork: comma-drafts
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
@@ -1727,6 +1728,9 @@ export const OrchestrationV2PlanStep = Schema.Struct({
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
 
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
+  forkSignInInstanceId: Schema.optional(ProviderInstanceId), // fork: inbox
+  forkContext: Schema.optional(Schema.String), // fork: inbox
+  forkRevision: Schema.optional(PositiveInt), // fork: inbox
   id: TrimmedNonEmptyString,
   header: TrimmedNonEmptyString,
   question: TrimmedNonEmptyString,
@@ -2213,6 +2217,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("user_input_request"),
       requestId: RuntimeRequestId,
+      forkPriorQuestions: Schema.optional(Schema.Array(OrchestrationV2UserInputQuestion)), // fork: inbox
       questions: Schema.Array(OrchestrationV2UserInputQuestion),
       questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
       responseMode: Schema.optional(Schema.Literal("message")),
@@ -4009,6 +4014,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),
+    forkRevision: Schema.optional(PositiveInt), // fork: inbox
     commandId: CommandId,
     threadId: ThreadId,
     requestId: RuntimeRequestId,
@@ -4022,6 +4028,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
+    forkRevision: Schema.optional(PositiveInt), // fork: inbox
     commandId: CommandId,
     threadId: ThreadId,
     requestId: RuntimeRequestId,
@@ -4112,6 +4119,7 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  ForkInboxCommand, // fork: inbox
   ForkCommaDraftRecordCommand, // fork: comma-drafts
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({

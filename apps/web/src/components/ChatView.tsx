@@ -1,3 +1,4 @@
+import { ForkInboxBar } from "./chat/ForkInboxBar"; // fork: inbox
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -1684,6 +1685,7 @@ export default function ChatView(props: ChatViewProps) {
   const {
     pendingApprovals,
     pendingUserInputs,
+    inboxBar, // fork: inbox
     activePendingApproval,
     activePendingUserInput,
     activePendingIsResponding,
@@ -4314,6 +4316,22 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
+                            {/* fork: inbox */}
+                            {composerMounted &&
+                              !activePendingApproval &&
+                              (!activePendingUserInput ||
+                                activePendingUserInput.responseMode === "message") && (
+                                <ForkInboxBar
+                                  key={activeThread.id}
+                                  environmentId={activeThread.environmentId}
+                                  threadId={activeThread.id}
+                                  botAsks={
+                                    (activeThread.botReport?.asks ?? 0) +
+                                    (activeThread.botReport?.owed ?? 0)
+                                  }
+                                  {...inboxBar}
+                                />
+                              )}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}

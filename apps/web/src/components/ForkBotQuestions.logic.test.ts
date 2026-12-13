@@ -103,6 +103,24 @@ const shape = (result: ReturnType<typeof buildForkBotCards>) =>
   );
 
 describe("buildForkBotCards", () => {
+  it("does not label independent Inbox decisions as follow-ups", () => {
+    const result = buildForkBotCards(
+      [{ ...picker("ads", "t-ads", "2026-12-05T03:00:00Z"), requestId: "fork:inbox:demo:1" }],
+      [],
+      [],
+      { ...noSession, answeredBots: new Map([["env\nads", { header: "Earlier" }]]) },
+    );
+    expect(result.groups[0]?.[0]?.followUpTo).toBeNull();
+  });
+  it("keeps a draft independent of an unrelated async decision", () => {
+    const result = buildForkBotCards(
+      [{ ...picker("ads", "t-ads", "2026-12-05T03:00:00Z"), requestId: "fork:inbox:ask:1" }],
+      [],
+      [draft("t-ads", "d-one", "2026-12-05T02:00:00Z")],
+      noSession,
+    );
+    expect(shape(result)).toEqual([["draft+d-one", "picker:ads"]]);
+  });
   it("groups cards by bot, placing each group where its first card sorts by due date", () => {
     const result = buildForkBotCards(
       [
@@ -134,7 +152,7 @@ describe("buildForkBotCards", () => {
     ]);
   });
 
-  it("asks only decides that carry a question, counts older ones, and leaves do items out", () => {
+  it("shows actionable tasks alongside decisions and counts legacy asks separately", () => {
     const result = buildForkBotCards(
       [],
       [
@@ -145,7 +163,7 @@ describe("buildForkBotCards", () => {
       [],
       noSession,
     );
-    expect(shape(result)).toEqual([["item:ADS-1"]]);
+    expect(shape(result)).toEqual([["item:ADS-3", "item:ADS-1"]]);
     expect(result.olderAsks.map((entry) => entry.item.id)).toEqual(["ADS-2"]);
   });
 

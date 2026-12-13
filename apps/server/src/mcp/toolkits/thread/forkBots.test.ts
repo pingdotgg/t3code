@@ -147,6 +147,38 @@ it.effect("set_bot refuses a missing bot file and lists the available ids", () =
   }).pipe(Effect.provide(withServer(dispatched)));
 });
 
+it.effect("posts independent decisions in the calling thread without requiring a bot", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server.callTool({
+      name: "t3_ask_user",
+      arguments: {
+        questions: [
+          { header: "Audio", question: "Which intro?", context: "A is shorter.", options: [] },
+          { header: "Cover", question: "Which photo?", context: "B has credits.", options: [] },
+        ],
+      },
+    });
+    expect(result.isError).toBe(false);
+    expect(dispatched).toMatchObject([
+      {
+        type: "fork.inbox.record",
+        threadId,
+        session: scope.thread?.providerSessionId,
+        change: { type: "ask" },
+      },
+    ]);
+    expect(result.structuredContent).toMatchObject({
+      requestIds: [expect.any(String), expect.any(String)],
+    });
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+    Effect.provideService(McpSchema.McpServerClient, client),
+    Effect.provide(Layer.merge(bots(listing), withServer(dispatched))),
+  );
+});
+
 const reportStatus = (args: Record<string, unknown>) =>
   Effect.flatMap(McpServer.McpServer, (server) =>
     server.callTool({ name: "t3_bot_status", arguments: args }),

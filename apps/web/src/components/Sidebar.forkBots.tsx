@@ -214,7 +214,7 @@ export function BotsHeader(props: {
       })`Owned threads listed in place. Click to nest them under their bots`;
   const mapLabel = gt({ context: "sidebar bots section" })`Open the bots map`;
   const sessionLabel = gt({ context: "sidebar bots section" })`Start /here with every bot`;
-  const questionsLabel = gt({ context: "sidebar bots section" })`Answer every bot's questions`;
+  const questionsLabel = gt({ context: "sidebar bots section" })`Inbox`;
   const startSessions = useStartForkBotSessions();
   const navigate = useNavigate();
   const sessionTargets = forkBotSessionTargets(section.threads);

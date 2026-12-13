@@ -7,6 +7,8 @@ import {
   ThreadId,
   type ScopedThreadRef,
   NodeId,
+  ProviderInstanceId,
+  type ProviderAuthState,
   ProviderSessionId,
   RuntimeRequestId,
   TurnItemId,
@@ -22,6 +24,8 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
+  forkWatchSignIn,
+  forkInboxSelection, // fork: inbox
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -246,6 +250,34 @@ const projection: OrchestrationV2ThreadProjection = {
 };
 
 describe("pending v2 questions", () => {
+  // fork: inbox
+  it("leaves chat available until a decision is selected and prioritizes a live callback", () => {
+    const first = derivePendingThreadRequests(projection).userInputs[0]!;
+    const second = { ...first, requestId: RuntimeRequestId.make("second") };
+    const requests = [first, second];
+    const bundle = {
+      ...first,
+      questions: [...first.questions, { ...first.questions[0]!, id: "follow-up" }],
+    };
+    expect(forkInboxSelection([bundle, second], second.requestId)).toEqual({
+      choices: [],
+      active: [bundle],
+    });
+    expect(forkInboxSelection(requests, null)).toEqual({ choices: requests, active: [] });
+    expect(forkInboxSelection(requests, second.requestId).active).toEqual([second]);
+    expect(forkInboxSelection([first], second.requestId).active).toEqual([]);
+    const live = {
+      requestId,
+      questions: first.questions,
+      createdAt: first.createdAt,
+      dismissible: false,
+      responseCapability: "live" as const,
+    };
+    expect(forkInboxSelection([live, second], second.requestId)).toEqual({
+      choices: [],
+      active: [live],
+    });
+  });
   it("keeps message responses available after the originating runtime exits", () => {
     expect(projection.providerSessions).toEqual([]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([
@@ -541,4 +573,45 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(hiddenLength > 0).toBe(text.length > limit.length);
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
+});
+
+// fork: inbox
+it("resumes only the sign-in started for this request, once, without passing back provider data", () => {
+  const registry = AtomRegistry.make();
+  const instanceId = ProviderInstanceId.make("codex");
+  const target = {
+    threadRef: { environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("sign-in") },
+    requestId,
+    questionId: "decision-2",
+    instanceId,
+  };
+  const attempt: ProviderAuthState = {
+    instanceId,
+    flowId: "first",
+    phase: "waiting",
+    expiresAt: null,
+    authorizationUrl: "https://example.invalid/private",
+    message: "private",
+  };
+  const atom = Atom.make(AsyncResult.success<ProviderAuthState>(attempt));
+  const respond = vi.fn();
+  const retry = { ...attempt, flowId: "retry" };
+  forkWatchSignIn(registry, atom, target, attempt, respond);
+  registry.set(atom, AsyncResult.success({ ...attempt, phase: "failed" }));
+  registry.set(atom, AsyncResult.success({ ...attempt, phase: "succeeded" }));
+  expect(respond).not.toHaveBeenCalled();
+  forkWatchSignIn(registry, atom, target, retry, respond);
+  registry.set(atom, AsyncResult.success({ ...attempt, phase: "succeeded" }));
+  expect(respond).not.toHaveBeenCalled();
+  registry.set(atom, AsyncResult.success({ ...retry, phase: "succeeded" }));
+  registry.set(atom, AsyncResult.success({ ...retry, phase: "succeeded" }));
+  expect(respond.mock.calls).toEqual([
+    [
+      {
+        environmentId: "remote",
+        input: { threadId: "sign-in", requestId, answers: { "decision-2": "Signed in to codex." } },
+      },
+    ],
+  ]);
+  registry.dispose();
 });

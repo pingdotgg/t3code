@@ -371,6 +371,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "schedule-run",
   ),
   t3_queue: tool(["Manage", "Managing", "Managed", "queued messages"], "queue-edit"),
+  // fork: inbox
+  t3_ask_user: tool(["Ask", "Asking", "Asked", "the user"], "question-list"),
+  t3_list_requests: tool(["List", "Listing", "Listed", "open decisions"], "question-list"),
+  t3_update_request: tool(["Update", "Updating", "Updated", "a decision"], "question-read"),
   t3_pending_request: tool(
     ["Handle", "Handling", "Handled", "pending questions"],
     "question-respond",

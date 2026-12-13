@@ -1,3 +1,6 @@
+import { ForkWaitingCards } from "./ForkWaitingCards"; // fork: inbox
+import { forkInboxThreads } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
+import { Chip } from "../../components/ui/Chip"; // fork: inbox
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { useGT, useMessages } from "gt-react-native";
 
@@ -520,14 +523,18 @@ export function HomeScreen(props: HomeScreenProps) {
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  // fork: inbox
+  const [onlyWaiting, setOnlyWaiting] = useState(false);
+  const waitingThreads = forkInboxThreads(props.threads);
+  const showWaiting = onlyWaiting && waitingThreads.length > 0;
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
-    threads: props.threads,
-    pendingTasks: props.pendingTasks,
+    threads: showWaiting ? waitingThreads : props.threads, // fork: inbox
+    pendingTasks: showWaiting ? [] : props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
     searchQuery: props.searchQuery,
@@ -960,6 +967,19 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {/* fork: inbox */}
+      {waitingThreads.length && !selectionMode ? (
+        <View className="items-start px-5 pb-2">
+          <Chip
+            label={gt`Waiting` + " · " + waitingThreads.length}
+            selected={showWaiting}
+            onPress={() => setOnlyWaiting(!showWaiting)}
+          />
+        </View>
+      ) : null}
+      {showWaiting && !selectionMode && visibleThreads.length > 0 && (
+        <ForkWaitingCards threads={visibleThreads} />
+      )}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

@@ -1,3 +1,4 @@
+import { makeForkBotQuestions } from "./ForkBotQuestions.ts";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -146,6 +147,86 @@ const apply = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
   );
 
 it.layer(layerTest)("fork fleet search", (it) => {
+  it.effect(
+    "indexes only the destination of a live credential call and keeps an email draft independent",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const inbox = yield* makeForkBotQuestions;
+        const project = ProjectId.make("project:credentials");
+        const tid = ThreadId.make("thread:credentials");
+        yield* createProject(project);
+        yield* apply([thread(tid, project)]);
+        const now = DateTime.formatIso(at(1));
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+        VALUES ('run:cred',${tid},1,'codex','codex','running',${now},'{}')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+        VALUES ('secret:1',${tid},'run:cred',1,'secret_request','waiting',${now},'{"secretStatus":"pending","reason":"private-example"}'),
+        ('comma-draft:1',${tid},'run:cred',2,'comma_draft','completed',${now},${JSON.stringify({ platform: "gmail", startedAt: now, draftStatus: "open", text: "Hello", url: "https://example.invalid", conversationId: "conv" })})`;
+        const result = yield* inbox;
+        assert.deepStrictEqual(result.secretThreads, [tid]);
+        assert.isFalse(JSON.stringify(result).includes("private-example"));
+        assert.deepStrictEqual(
+          result.drafts.map((d) => d.platform),
+          ["gmail"],
+        );
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='run:cred'`;
+        assert.deepStrictEqual((yield* inbox).secretThreads, []);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='rolled_back' WHERE run_id='run:cred'`;
+        assert.lengthOf((yield* inbox).drafts, 0);
+      }),
+  );
+  it.effect("keeps a regular thread decision searchable after it leaves the Inbox", () =>
+    Effect.gen(function* () {
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const inbox = yield* makeForkBotQuestions;
+      const project = ProjectId.make("project:music");
+      const tid = ThreadId.make("thread:music");
+      yield* createProject(project);
+      yield* apply([thread(tid, project)]);
+      const requestId = "fork:inbox:mix:0";
+      const questions = [
+        {
+          id: "decision-1",
+          question: "Which version?",
+          header: "Mix",
+          options: [],
+          forkRevision: 1,
+          forkContext: "Compare the harpsichord intros.",
+        },
+      ];
+      yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id,thread_id,node_id,provider_turn_id,kind,status,created_at,resolved_at,payload_json)
+        VALUES (${requestId},${tid},'node:mix',NULL,'user_input','pending',${DateTime.formatIso(at(1))},NULL,
+          ${JSON.stringify({ responseCapability: { type: "message" } })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,node_id,ordinal,type,status,updated_at,payload_json)
+        VALUES (${"item:" + requestId},${tid},'node:mix',1,'user_input_request','waiting',${DateTime.formatIso(at(1))},
+          ${JSON.stringify({ requestId, questions })})`;
+      assert.deepStrictEqual(
+        (yield* inbox).questions.map((q) => q.questions[0]?.forkContext),
+        [questions[0]!.forkContext],
+      );
+      yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved' WHERE runtime_request_id=${requestId}`;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET status='completed', payload_json=${JSON.stringify({ requestId, questions, questionAnswer: { answers: { "decision-1": "Overture" } } })} WHERE turn_item_id=${"item:" + requestId}`;
+      assert.lengthOf((yield* inbox).questions, 0);
+      for (const query of ["harpsichord", "Overture"]) {
+        assert.deepStrictEqual(
+          (yield* search.search({ query })).matches.map((m) => m.threadId),
+          [tid],
+        );
+        assert.deepStrictEqual(
+          (yield* search.searchThreads({ query, projectId: project })).matches.map(
+            (m) => m.threadId,
+          ),
+          [tid],
+        );
+      }
+    }),
+  );
   it.effect("finds messages agents sent in, as bot-sent, and keeps them out of client search", () =>
     Effect.gen(function* () {
       const search = yield* ThreadSearch.ThreadSearch;

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import {
+  searchableThreadCondition,
   foldedMessageSearchText,
   indexedMessageCondition,
   recreateMessageSearchTriggers,
@@ -88,7 +89,7 @@ export const pickerAnswerHitsQuery = (
       ON threads.thread_id = requests.thread_id
     INNER JOIN projection_projects AS projects
       ON projects.project_id = threads.project_id
-    WHERE requests.kind = 'user_input'
+    WHERE requests.kind = 'user_input' AND requests.runtime_request_id NOT GLOB 'fork:inbox:*'
       AND json_valid(requests.payload_json)
       AND json_type(requests.payload_json, '$.answers') = 'object'
       AND threads.deleted_at IS NULL
@@ -155,3 +156,38 @@ export const mergeRankedMatches = <
   }
   return merged;
 };
+
+// Bound the unindexed read to recent Inbox cards. The primary-key prefix excludes unrelated tool payloads.
+export const inboxHitsQuery = (
+  sql: SqlClient.SqlClient,
+  input: Parameters<typeof pickerAnswerHitsQuery>[1] & { readonly fleet?: boolean },
+) => sql`
+  WITH cards AS MATERIALIZED (
+    SELECT i.thread_id AS "threadId", i.turn_item_id AS "messageId", i.updated_at AS "messageCreatedAt",
+      threads.project_id AS "projectId", i.payload_json AS payload
+    FROM orchestration_v2_projection_turn_items i
+    JOIN orchestration_v2_projection_threads threads ON threads.thread_id=i.thread_id
+    JOIN projection_projects projects ON projects.project_id=threads.project_id
+    WHERE i.turn_item_id GLOB 'item:fork:inbox:*' AND i.type='user_input_request'
+      AND ${searchableThreadCondition(sql, "threads", input.fleet)}
+      AND projects.deleted_at IS NULL
+      AND (${input.projectIds} IS NULL OR threads.project_id IN (SELECT value FROM json_each(${input.projectIds})))
+      AND i.thread_id NOT IN (SELECT value FROM json_each(${input.excludedThreadIds}))
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.run_id=i.run_id AND r.status='rolled_back')
+    ORDER BY i.updated_at DESC LIMIT 1000
+  ), documents AS MATERIALIZED (
+    SELECT "threadId","messageId","messageCreatedAt","projectId",'assistant' AS source,'agent' AS author,
+      json_extract(payload,'$.questions[0].question') || char(10) ||
+      json_extract(payload,'$.questions[0].forkContext') || char(10) ||
+      coalesce((SELECT group_concat(json_extract(value,'$.label')||' '||json_extract(value,'$.description'),char(10)) FROM json_each(payload,'$.questions[0].options')),'') || char(10) ||
+      coalesce((SELECT group_concat(atom, ', ') FROM json_tree(payload,'$.questionAnswer.answers') WHERE type='text'),'') || char(10) ||
+      coalesce(json_extract(payload,'$.title'),'') || char(10) ||
+      coalesce((SELECT group_concat(atom, char(10)) FROM json_tree(payload,'$.forkPriorQuestions') WHERE key IN ('question','forkContext','label','description') AND type='text'),'') AS text
+    FROM cards
+  )
+  SELECT * FROM documents WHERE text IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM json_each(${input.substrings}) AS substring
+    WHERE instr(lower(documents.text), json_extract(substring.value,'$.token'))=0
+    AND NOT documents.text GLOB json_extract(substring.value,'$.accentInsensitive'))
+  LIMIT ${input.hitLimit}
+`;

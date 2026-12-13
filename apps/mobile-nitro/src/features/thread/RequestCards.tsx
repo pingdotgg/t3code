@@ -1,3 +1,4 @@
+import { ForkInboxSignIn } from "./ForkInboxSignIn.tsx"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
@@ -309,6 +310,8 @@ export function PendingUserInputCard(props: {
   readonly canOperate: boolean;
   readonly onStop: (() => void) | null;
   readonly composerShowsStop: boolean;
+  readonly onBackToChat?: (() => void) | undefined; // fork: inbox
+  readonly inline?: boolean; // fork: inbox
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -397,8 +400,26 @@ export function PendingUserInputCard(props: {
             const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
             return (
               <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
-                <MessageMarkdown threadRef={props.threadRef} text={question.question} />
-                {question.header.trim() && question.header.trim() !== question.question.trim() ? (
+                {/* fork: inbox — show context with its question */}
+                <MessageMarkdown
+                  threadRef={props.threadRef}
+                  text={
+                    question.forkContext
+                      ? question.question + "\n\n" + question.forkContext
+                      : question.question
+                  }
+                />
+                {question.forkSignInInstanceId && (
+                  <ForkInboxSignIn
+                    threadRef={props.threadRef}
+                    requestId={request.requestId}
+                    questionId={question.id}
+                    instanceId={question.forkSignInInstanceId}
+                  />
+                )}
+                {!question.forkContext &&
+                question.header.trim() &&
+                question.header.trim() !== question.question.trim() ? (
                   <Text fontSize={14} fontWeight="medium" color={theme.secondary}>
                     {question.header}
                   </Text>
@@ -504,18 +525,22 @@ export function PendingUserInputCard(props: {
         </ScrollViewContent>
       </ScrollView>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <View
-          layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-          style={{ background: theme.subtle, cornerRadius: 22 }}
-        >
-          <Icon name="chevron.down" size={16} color={theme.icon} />
-          <MenuOverlay
-            items={[]}
-            onSelect={NOOP_SELECT}
-            accessibilityTitle={m(msg("Collapse user input"))}
-            onPress={() => setCollapsed(true)}
-          />
-        </View>
+        {!props.inline && (
+          <View
+            layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            style={{ background: theme.subtle, cornerRadius: 22 }}
+          >
+            <Icon name="chevron.down" size={16} color={theme.icon} />
+            <MenuOverlay
+              items={[]}
+              onSelect={NOOP_SELECT}
+              accessibilityTitle={
+                props.onBackToChat ? m(msg("Back to chat")) : m(msg("Collapse user input"))
+              }
+              onPress={props.onBackToChat ?? (() => setCollapsed(true))}
+            />
+          </View>
+        )}
         <View layout={{ flex: 1 }}>
           <Button
             label={m(msg("Submit answers"))}
@@ -532,7 +557,7 @@ export function PendingUserInputCard(props: {
           label={m(msg("Dismiss without answering"))}
           tone="text"
           fullWidth
-          disabled={responding}
+          disabled={!props.canOperate || responding}
           onPress={() => void dismissUserInput(props.threadRef, request)}
         />
       ) : null}

@@ -50,6 +50,7 @@ import {
   mergeRankedMatches,
   messageAuthor,
   pickerAnswerHitsQuery,
+  inboxHitsQuery, // fork: inbox
   userAuthoredFirst,
 } from "./ForkFleetSearch.ts"; // fork: fleet-search
 
@@ -609,6 +610,11 @@ export const make = Effect.gen(function* () {
     execute: (request) => messageHitsQuery(sql, request),
   });
   // fork: fleet-search
+  const inboxRows = SqlSchema.findAll({
+    Request: SearchRequest,
+    Result: SearchRow,
+    execute: (request) => inboxHitsQuery(sql, request),
+  }); // fork: inbox
   const pickerRows = SqlSchema.findAll({
     Request: SearchRequest,
     Result: SearchRow,
@@ -769,9 +775,10 @@ export const make = Effect.gen(function* () {
         };
         const messages = yield* searchRows(request);
         // fork: fleet-search. Picker answers have no index, so every token narrows them.
-        if (input.fleet !== true) return messages;
         const { substrings } = buildMessageSearch(input.query, false) ?? messageSearch;
-        return [...messages, ...(yield* pickerRows({ ...request, substrings }))];
+        const hits = [...messages, ...(yield* inboxRows({ ...request, substrings }))]; // fork: inbox
+        if (input.fleet !== true) return hits;
+        return [...hits, ...(yield* pickerRows({ ...request, substrings }))];
       }),
     );
     const best = new Map<ThreadId, Hit>();

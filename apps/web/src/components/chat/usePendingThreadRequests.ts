@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import {
   derivePendingThreadRequests,
+  forkInboxSelection,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -339,11 +340,19 @@ export function usePendingThreadRequests(input: {
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
       : derivePendingApprovals(pendingRequests.approvals);
-  const pendingUserInputs =
+  const allUserInputs =
     pendingRequests.userInputs.length === 0
       ? NO_PENDING_USER_INPUTS
       : derivePendingUserInputs(pendingRequests.userInputs);
+  // fork: inbox. Async requests take over the answer controls only when selected.
+  const [selectedRequest, selectRequest] = useState<RuntimeRequestId | null>(null);
+  const { choices, active: pendingUserInputs } = forkInboxSelection(allUserInputs, selectedRequest);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
+  const inboxBar = {
+    requests: choices,
+    selected: activePendingUserInput?.requestId ?? null,
+    select: selectRequest,
+  };
   const activePendingRequestKey = userInputDraftKey(
     environmentId,
     activeThreadId,
@@ -517,7 +526,12 @@ export function usePendingThreadRequests(input: {
     );
     const result = await dismissThreadUserInput({
       environmentId,
-      input: { threadId: activeThreadId, requestId },
+      input: {
+        threadId: activeThreadId,
+        requestId,
+        forkRevision: allUserInputs.find((r) => r.requestId === requestId)?.questions[0]
+          ?.forkRevision,
+      }, // fork: inbox
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -727,6 +741,7 @@ export function usePendingThreadRequests(input: {
   return {
     pendingApprovals,
     pendingUserInputs,
+    inboxBar, // fork: inbox
     activePendingApproval,
     activePendingUserInput,
     activePendingIsResponding,

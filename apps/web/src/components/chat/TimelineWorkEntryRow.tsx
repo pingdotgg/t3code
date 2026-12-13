@@ -1,3 +1,4 @@
+import { ForkInboxHistory } from "./ForkInboxHistory"; // fork: inbox
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
@@ -347,6 +348,20 @@ type WorkEntryRowProps = {
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const item = props.workEntry.projectedItem?.item;
+  // fork: inbox
+  if (item?.type === "user_input_request" && item.questions[0]?.forkRevision) {
+    return (
+      <ForkInboxHistory item={item}>
+        {item.questionAnswer && (
+          <QuestionAnswerHistory
+            answer={item.questionAnswer}
+            questions={item.questions}
+            attachmentsOnly
+          />
+        )}
+      </ForkInboxHistory>
+    );
+  }
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type !== "notification" || childThreadId === undefined) {
@@ -912,9 +927,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
 }
 
 function QuestionAnswerHistory({
+  attachmentsOnly, // fork: inbox
   answer,
   questions,
 }: {
+  attachmentsOnly?: boolean; // fork: inbox
   answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
 }) {
@@ -940,12 +957,12 @@ function QuestionAnswerHistory({
         );
         return (
           <div key={questionId} className="space-y-1">
-            {answer.questionTextById?.[questionId] ? (
+            {!attachmentsOnly && answer.questionTextById?.[questionId] ? (
               <p className="whitespace-pre-wrap text-sm text-muted-foreground">
                 {answer.questionTextById[questionId]}
               </p>
             ) : null}
-            {answerText ? (
+            {!attachmentsOnly && answerText ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
             ) : null}
             <div className="flex flex-wrap gap-2">

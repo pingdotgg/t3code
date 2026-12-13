@@ -1,3 +1,6 @@
+import { ForkInboxSignIn } from "./ForkInboxSignIn"; // fork: inbox
+import { useMediaQuery } from "~/hooks/useMediaQuery"; // fork: inbox
+import { ForkDecisionOption } from "./ForkDecisionPrompt"; // fork: inbox
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
@@ -96,6 +99,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
   const gt = useGT();
+  const phone = useMediaQuery("(max-width: 767px)"); // fork: inbox
   // Message-mode requests remain answerable after their provider turn ends.
   const canRespond = prompt.responseCapability !== "not_resumable";
   const responseDisabled = disabled || isResponding || !canRespond;
@@ -142,7 +146,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
-    if (activeQuestion?.multiSelect) {
+    // fork: inbox. Selecting and submitting are separate actions in both views.
+    if (activeQuestion?.multiSelect || activeQuestion?.forkRevision) {
       onToggleOption(questionId, optionValue);
       return;
     }
@@ -248,26 +253,45 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         className="px-4 py-1.5"
       >
         <ComposerBanner.Content>
-          <span
-            className={cn(
-              "min-w-0 text-muted-foreground",
-              isCollapsed ? "max-w-1/2 truncate" : "wrap-anywhere",
-            )}
-            dir={textDirection(activeQuestion.header)}
-          >
-            {activeQuestion.header}
-          </span>
-          {isCollapsed ? (
+          {/* fork: inbox */}
+          {activeQuestion.forkContext ? (
+            <span
+              className={cn(
+                "min-w-0 text-base leading-snug font-semibold text-foreground",
+                isCollapsed ? "truncate" : "wrap-anywhere",
+                questionTextAlign,
+              )}
+              dir={markdownProseDirection(activeQuestion.question)}
+            >
+              {activeQuestion.question}
+            </span>
+          ) : (
             <>
-              <ComposerBanner.Separator />
               <span
-                className={cn("min-w-0 flex-1 truncate text-secondary-label", questionTextAlign)}
-                dir={markdownProseDirection(activeQuestion.question)}
+                className={cn(
+                  "min-w-0 text-muted-foreground",
+                  isCollapsed ? "max-w-1/2 truncate" : "wrap-anywhere",
+                )}
+                dir={textDirection(activeQuestion.header)}
               >
-                {activeQuestion.question}
+                {activeQuestion.header}
               </span>
+              {isCollapsed ? (
+                <>
+                  <ComposerBanner.Separator />
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate text-secondary-label",
+                      questionTextAlign,
+                    )}
+                    dir={markdownProseDirection(activeQuestion.question)}
+                  >
+                    {activeQuestion.question}
+                  </span>
+                </>
+              ) : null}
             </>
-          ) : null}
+          )}
         </ComposerBanner.Content>
         <ComposerBanner.Actions className="gap-0">
           {prompt.questions.length > 1 ? (
@@ -301,13 +325,22 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       <CollapsiblePanel>
         <ComposerBanner.Scroll>
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
+            {/* fork: inbox — show context with its question */}
             <ChatMarkdown
-              text={activeQuestion.question}
+              text={activeQuestion.forkContext ?? activeQuestion.question}
               cwd={cwd}
               threadRef={threadRef}
               lineBreaks
               className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
             />
+            {activeQuestion.forkSignInInstanceId && (
+              <ForkInboxSignIn
+                threadRef={threadRef}
+                requestId={prompt.requestId}
+                questionId={activeQuestion.id}
+                instanceId={activeQuestion.forkSignInInstanceId}
+              />
+            )}
             {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
             <div className="-ms-2 mt-1.5 sm:-ms-1.5">
               {activeQuestion.options.map((option, index) => {
@@ -334,20 +367,25 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         <OptionRadio checked={isSelected} />
                       )}
                     </span>
-                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
-                        {option.label}
-                      </span>
-                      {option.description && option.description !== option.label ? (
-                        <span
-                          className="text-secondary-label text-2xs"
-                          dir={textDirection(option.description)}
-                        >
-                          {option.description}
+                    {/* fork: inbox */}
+                    {activeQuestion.forkContext && !phone ? (
+                      <ForkDecisionOption option={option} />
+                    ) : (
+                      <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                        <span className="text-sm font-medium" dir={textDirection(option.label)}>
+                          {option.label}
                         </span>
-                      ) : null}
-                    </div>
-                    {index < 9 ? (
+                        {option.description && option.description !== option.label ? (
+                          <span
+                            className="text-secondary-label text-2xs"
+                            dir={textDirection(option.description)}
+                          >
+                            {option.description}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+                    {!backgroundThread && index < 9 ? (
                       <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
                         <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
                       </span>

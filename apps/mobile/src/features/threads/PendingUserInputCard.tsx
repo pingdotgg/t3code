@@ -1,3 +1,4 @@
+import { ForkInboxSignIn } from "./ForkInboxSignIn"; // fork: inbox
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
@@ -42,6 +43,7 @@ import {
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {
+  readonly inline?: boolean; // fork: inbox
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null;
@@ -253,15 +255,30 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           const draft = props.drafts[question.id];
           return (
             <View key={question.id} className="gap-2 pt-1">
+              {/* fork: inbox — show context with its question */}
               <QuestionText
-                markdown={question.question}
+                markdown={
+                  question.forkContext
+                    ? question.question + "\n\n" + question.forkContext
+                    : question.question
+                }
                 environmentId={props.environmentId}
                 threadId={props.threadId}
                 workspaceRoot={props.workspaceRoot}
                 setDirection={setDirection}
                 preserveSoftBreaks
               />
-              {question.header.trim() && question.header.trim() !== question.question.trim() ? (
+              {question.forkSignInInstanceId && (
+                <ForkInboxSignIn
+                  threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
+                  requestId={props.pendingUserInput.requestId}
+                  questionId={question.id}
+                  instanceId={question.forkSignInInstanceId}
+                />
+              )}
+              {!question.forkContext &&
+              question.header.trim() &&
+              question.header.trim() !== question.question.trim() ? (
                 <Text
                   textRole="footnote"
                   className="font-t3-medium text-foreground-secondary"
@@ -370,11 +387,17 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         })}
       </ScrollView>
       <View className="flex-row items-center gap-3">
-        <ControlPill
-          accessibilityLabel={gt`Collapse user input`}
-          icon="chevron.down"
-          onPress={props.onToggleCollapsed}
-        />
+        {!props.inline && (
+          <ControlPill
+            accessibilityLabel={
+              props.pendingUserInput.responseMode === "message" && count === 1
+                ? gt`Back to chat`
+                : gt`Collapse user input`
+            }
+            icon="chevron.down"
+            onPress={props.onToggleCollapsed}
+          />
+        )}
         <View className="min-w-0 flex-1">
           <Button
             label={gt`Submit answers`}
@@ -390,7 +413,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         <Button
           label={gt`Dismiss without answering`}
           tone="text"
-          disabled={isResponding}
+          disabled={!props.canOperateThread || isResponding}
           onPress={() => void props.onDismiss()}
         />
       ) : null}
@@ -401,6 +424,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       ) : null}
     </Animated.View>
   );
+  if (props.inline) return card; // fork: inbox
   return (
     <Animated.View
       className="relative"

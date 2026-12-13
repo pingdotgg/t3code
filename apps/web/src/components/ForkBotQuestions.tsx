@@ -1,3 +1,10 @@
+import { ComposerSurface, composerMainSurfaceClassName } from "./chat/ComposerSurface";
+import { ComposerPrimaryActions } from "./chat/ComposerPrimaryActions";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { ComposerPendingUserInputPanel } from "./chat/ComposerPendingUserInputPanel";
+import { ComposerBanner } from "./chat/ComposerBanner";
+import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { ForkInboxSignIn } from "./chat/ForkInboxSignIn"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -18,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
   AuthOrchestrationOperateScope,
+  RuntimeRequestId,
   type EnvironmentId,
   type ForkBotDraft,
   type ForkBotQueueEntry,
@@ -29,6 +37,7 @@ import { timedSnoozePresets } from "@t3tools/client-runtime/state/thread-settled
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
+  MessageSquareIcon,
   AlarmClockOffIcon,
   ArrowUpRightIcon,
   ChevronRightIcon,
@@ -44,7 +53,8 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { useClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
 import { usePendingUserInputAnswers } from "../questionAttachments";
-import { useThreadShell } from "../state/entities";
+import { SecretRequestCard } from "./chat/SecretRequestCard";
+import { useQuietThreadProjection, useThreadShell } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { refreshForkBotQuestions, useForkBot, useForkBotQuestions } from "../state/forkBots";
 import { serverEnvironment } from "../state/server";
@@ -53,6 +63,7 @@ import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { cn, isMacPlatform, newMessageId } from "../lib/utils";
+import { ForkDecisionPrompt, ForkDecisionOption } from "./chat/ForkDecisionPrompt";
 import ChatMarkdown from "./ChatMarkdown";
 import { COMMA_DRAFT_ICON, commaDraftFailureMessage } from "./chat/CommaDraftCard";
 import { OptionRadio } from "./chat/ComposerPendingUserInputPanel";
@@ -170,54 +181,7 @@ const cardKey = (card: Card) =>
       ? forkBotItemKey(card)
       : forkBotDraftKey(card);
 
-/** Fork: one place to answer every bot's questions, live pickers and logged asks alike. */
-export function ForkBotQuestionsPage() {
-  const gt = useGT();
-  const { pending, questions, drafts, items, bots, sidebarOrder } = useForkBotQuestions();
-  const { answeredBots, answeredRequests, answeredItems, sendingItems, answeredDrafts } =
-    useForkBotQuestionsSession();
-  // The minute tick is a UTC time with its `Z` cut off.
-  const nowMinute = `${useNowMinute()}Z`;
-  const [shown, setShown] = useState<readonly string[]>([]);
-  const [selectedDepartment, setSelectedDepartment] = useState<string | null>(null);
-  const built = buildForkBotCards(
-    questions.filter((question) => !answeredRequests.has(forkBotRequestKey(question))),
-    items,
-    drafts.filter((draft) => !answeredDrafts.has(forkBotDraftKey(draft))),
-    {
-      sidebarOrder,
-      answeredBots,
-      answeredItems: new Set([...answeredItems, ...sendingItems]),
-      nowMs: Date.parse(nowMinute),
-    },
-  );
-  const { order, groups: allGroups } = holdForkBotCardOrder(
-    pending ? [] : shown,
-    built.groups.flat(),
-    cardKey,
-  );
-  if (!pending && (order.length !== shown.length || order.some((k, i) => k !== shown[i]))) {
-    setShown(order);
-  }
-  const totalCardCount = allGroups.reduce((sum, cards) => sum + cards.length, 0);
-  const activeDepartment = totalCardCount > 0 ? selectedDepartment : null;
-  const departments = buildForkBotDepartments(allGroups.flat(), bots, activeDepartment);
-  const visibleGroups =
-    activeDepartment === null
-      ? allGroups
-      : allGroups.filter(
-          (cards) => resolveForkBotDepartment(cards[0]!, bots).id === activeDepartment,
-        );
-  const olderAsks = filterByForkBotDepartment(built.olderAsks, bots, activeDepartment);
-  const snoozed = filterByForkBotDepartment(built.snoozed, bots, activeDepartment);
-  const selectedDepartmentLabel =
-    departments.find((department) => department.id === activeDepartment)?.label ?? "";
-  const panelThread = useForkBotQuestionsPanel(
-    allGroups.map((cards) =>
-      scopeThreadRef(cards[0]!.environmentId, ThreadId.make(cards[0]!.threadId)),
-    ),
-  );
-
+function useSubmissionUndo() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs imperative undo toast and window keydown/pagehide listeners with submissionBuffer while mounted
   useEffect(() => {
     let toastId: ReturnType<typeof toastManager.add> | null = null;
@@ -280,18 +244,112 @@ export function ForkBotQuestionsPage() {
       }
     };
   }, []);
+}
+
+// The bot report on the shell holds counts only. Load its full decisions on demand.
+export function ForkThreadDecisions({
+  environmentId,
+  threadId,
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+}) {
+  const gt = useGT();
+  const { pending, questions, items } = useForkBotQuestions();
+  const { answeredBots, answeredItems, sendingItems } = useForkBotQuestionsSession();
+  const nowMs = Date.parse(`${useNowMinute()}Z`);
+  useSubmissionUndo();
+  const belongs = (entry: { environmentId: EnvironmentId; threadId: string }) =>
+    entry.environmentId === environmentId && entry.threadId === threadId;
+  const decisions = buildForkBotCards(
+    questions.filter(belongs),
+    items.filter(belongs),
+    [] as Draft[],
+    {
+      sidebarOrder: [],
+      answeredBots,
+      answeredItems: new Set([...answeredItems, ...sendingItems]),
+      nowMs,
+    },
+  )
+    .groups.flat()
+    .filter((card) => card.kind === "item");
+  return (
+    <div className="max-h-[min(46dvh,32rem)] space-y-3 overflow-y-auto overscroll-contain px-2 py-1">
+      {decisions.length ? (
+        decisions.map((card) => <ForkBotQuestionCard key={cardKey(card)} card={card} />)
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {pending ? gt`Loading questions…` : gt`No open questions.`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Fork: one place to answer every thread's questions, live pickers and logged asks alike. */
+export function ForkBotQuestionsPage() {
+  const gt = useGT();
+  const { pending, questions, drafts, items, bots, sidebarOrder, secretThreads } =
+    useForkBotQuestions();
+  const { answeredBots, answeredRequests, answeredItems, sendingItems, answeredDrafts } =
+    useForkBotQuestionsSession();
+  // The minute tick is a UTC time with its `Z` cut off.
+  const nowMinute = `${useNowMinute()}Z`;
+  const [shown, setShown] = useState<readonly string[]>([]);
+  const [selectedDepartment, setSelectedDepartment] = useState<string | null>(null);
+  const built = buildForkBotCards(
+    questions.filter((question) => !answeredRequests.has(forkBotRequestKey(question))),
+    items,
+    drafts.filter((draft) => !answeredDrafts.has(forkBotDraftKey(draft))),
+    {
+      sidebarOrder,
+      answeredBots,
+      answeredItems: new Set([...answeredItems, ...sendingItems]),
+      nowMs: Date.parse(nowMinute),
+    },
+  );
+  const { order, groups: allGroups } = holdForkBotCardOrder(
+    pending ? [] : shown,
+    built.groups.flat(),
+    cardKey,
+  );
+  if (!pending && (order.length !== shown.length || order.some((k, i) => k !== shown[i]))) {
+    setShown(order);
+  }
+  const totalCardCount = allGroups.reduce((sum, cards) => sum + cards.length, 0);
+  const activeDepartment = totalCardCount > 0 ? selectedDepartment : null;
+  const departments = buildForkBotDepartments(allGroups.flat(), bots, activeDepartment);
+  const visibleGroups =
+    activeDepartment === null
+      ? allGroups
+      : allGroups.filter(
+          (cards) => resolveForkBotDepartment(cards[0]!, bots).id === activeDepartment,
+        );
+  const count = totalCardCount + secretThreads.length;
+  const olderAsks = filterByForkBotDepartment(built.olderAsks, bots, activeDepartment);
+  const snoozed = filterByForkBotDepartment(built.snoozed, bots, activeDepartment);
+  const selectedDepartmentLabel =
+    departments.find((department) => department.id === activeDepartment)?.label ?? "";
+  const panelThread = useForkBotQuestionsPanel(
+    allGroups.map((cards) =>
+      scopeThreadRef(cards[0]!.environmentId, ThreadId.make(cards[0]!.threadId)),
+    ),
+  );
+
+  useSubmissionUndo();
   return (
     <SidebarInset className="relative h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b">
-          <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{gt`Bot questions`}</h1>
-          {totalCardCount > 0 ? (
-            <span className="text-xs text-muted-foreground tabular-nums">{totalCardCount}</span>
+          <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{gt`Inbox`}</h1>
+          {count > 0 ? (
+            <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
           ) : null}
         </WorkspacePageHeader>
         <ScrollArea className="min-h-0 flex-1" observeContent>
-          <WorkspacePageContainer className="gap-6 px-3 sm:px-6">
-            {totalCardCount > 0 ? (
+          <WorkspacePageContainer className="max-w-3xl gap-6 px-3 pt-4 sm:px-6 sm:pt-7">
+            {departments.length > 1 || activeDepartment !== null ? (
               <div
                 data-testid="fork-bot-department-filters"
                 role="group"
@@ -350,14 +408,12 @@ export function ForkBotQuestionsPage() {
                 ))}
               </div>
             ) : null}
-            {totalCardCount === 0 ? (
+            {count === 0 ? (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 {pending ? <Spinner size="xs" /> : null}
-                {pending
-                  ? gt`Loading bot questions…`
-                  : gt`No bot is waiting on an answer. New questions appear here as bots ask them.`}
+                {pending ? gt`Loading questions…` : gt`No open questions.`}
               </p>
-            ) : visibleGroups.length === 0 ? (
+            ) : visibleGroups.length === 0 && activeDepartment !== null ? (
               <div
                 data-testid="fork-bot-department-empty"
                 className="flex items-center gap-3 text-sm text-muted-foreground"
@@ -381,6 +437,14 @@ export function ForkBotQuestionsPage() {
                 </section>
               ))
             )}
+            {activeDepartment === null &&
+              secretThreads.map((ref) => (
+                <InboxAction
+                  key={ref.environmentId + "-" + ref.threadId}
+                  thread={ref}
+                  label={gt`Enter credentials in thread`}
+                />
+              ))}
             {olderAsks.length > 0 ? <OlderAsks entries={olderAsks} /> : null}
             {snoozed.length > 0 ? <SnoozedAsks entries={snoozed} now={nowMinute} /> : null}
           </WorkspacePageContainer>
@@ -391,22 +455,75 @@ export function ForkBotQuestionsPage() {
   );
 }
 
+function InboxAction({
+  thread,
+  label,
+}: {
+  thread: ReturnType<typeof scopeThreadRef>;
+  label: string;
+}) {
+  const projection = useQuietThreadProjection(thread)?.projection;
+  const source = useThreadShell(thread);
+  const live = projection?.visibleTurnItems.flatMap(({ item, visibility, sourceThreadId }) =>
+    visibility === "local" &&
+    sourceThreadId === thread.threadId &&
+    item.type === "secret_request" &&
+    item.secretStatus === "pending" &&
+    item.status === "waiting"
+      ? [
+          <SecretRequestCard
+            key={item.id}
+            item={item}
+            environmentId={thread.environmentId}
+            visibility={visibility}
+          />,
+        ]
+      : [],
+  );
+
+  if (!source) return null;
+  return (
+    <article className="rounded-2xl border bg-card p-4 shadow-xs">
+      <Link
+        to="/$environmentId/$threadId"
+        params={buildThreadRouteParams(thread)}
+        className="flex items-center gap-3 rounded-lg p-2 text-sm hover:bg-muted"
+      >
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="truncate text-xs text-muted-foreground">{source.title}</span>
+          {!live?.length && <span className="break-words">{label}</span>}
+        </span>
+        <ArrowUpRightIcon className="size-4 shrink-0" />
+      </Link>
+      {live}
+    </article>
+  );
+}
+
 function BotGroupHeader(props: { readonly card: Card }) {
   const group = props.card;
   const gt = useGT();
   const bot = useForkBot(group.environmentId, group.botId);
+  const thread = useThreadShell(scopeThreadRef(group.environmentId, ThreadId.make(group.threadId)));
   return (
     <header className="flex min-w-0 items-center gap-2">
-      <ForkBotIcon bot={bot} className="size-4" />
-      <h2 className="min-w-0 truncate text-sm font-medium">{bot?.name ?? group.botId}</h2>
+      {group.botId.startsWith("thread:") ? (
+        <MessageSquareIcon className="size-4 text-muted-foreground" />
+      ) : (
+        <ForkBotIcon bot={bot} className="size-4" />
+      )}
+      <h2 className="min-w-0 truncate text-sm font-medium">
+        {bot?.name ?? thread?.title ?? group.botId}
+      </h2>
       <Link
         to="/$environmentId/$threadId"
         params={buildThreadRouteParams(
           scopeThreadRef(group.environmentId, ThreadId.make(group.threadId)),
         )}
-        className="ms-auto shrink-0 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        className="ms-auto inline-flex min-h-8 shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
       >
         {gt`Open thread`}
+        <ArrowUpRightIcon className="size-3.5" />
       </Link>
     </header>
   );
@@ -419,17 +536,28 @@ function BotGroupHeader(props: { readonly card: Card }) {
  */
 function ForkBotQuestionCard(props: { readonly card: Card }) {
   const { card } = props;
+  const phone = useMediaQuery("(max-width: 767px)");
   const gt = useGT();
   const bot = useForkBot(card.environmentId, card.botId);
   const threadRef = scopeThreadRef(card.environmentId, ThreadId.make(card.threadId));
   const thread = useThreadShell(threadRef);
-  const questions =
+  const questions: readonly OrchestrationV2UserInputQuestion[] =
     card.kind === "picker"
       ? card.questions
       : card.kind === "item"
-        ? [forkBotAskQuestion(card.item)]
+        ? card.item.kind === "do"
+          ? [
+              {
+                id: card.item.id,
+                header: card.item.id,
+                question: card.item.summary,
+                options: [{ label: gt`Done`, description: gt`Done` }],
+                allowCustomAnswer: true,
+              },
+            ]
+          : [{ ...forkBotAskQuestion(card.item), forkContext: card.item.context }]
         : [];
-  const context = card.kind === "item" ? [card.item.context] : card.context;
+  const context = card.kind === "item" ? [] : card.context;
   const draftKey = userInputDraftKey(
     card.environmentId,
     card.threadId,
@@ -440,6 +568,9 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
   const answers = buildPendingUserInputAnswers(questions, drafts);
   const canOperate = useEnvironmentScope(card.environmentId, AuthOrchestrationOperateScope);
   const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
+  const dismiss = useOrchestrationCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
@@ -616,14 +747,24 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
       label,
       restore: () => restoreForkBotQuestion(picker),
       dispatch: async () => {
-        const result = await respond({
-          environmentId: picker.environmentId,
-          input: {
-            threadId: picker.threadId,
-            requestId: picker.requestId,
-            answers: forkBotPickerDismissAnswers(picker.questions),
-          },
-        });
+        const result =
+          picker.responseCapability === "message"
+            ? await dismiss({
+                environmentId: picker.environmentId,
+                input: {
+                  threadId: picker.threadId,
+                  requestId: picker.requestId,
+                  forkRevision: picker.questions[0]?.forkRevision,
+                },
+              })
+            : await respond({
+                environmentId: picker.environmentId,
+                input: {
+                  threadId: picker.threadId,
+                  requestId: picker.requestId,
+                  answers: forkBotPickerDismissAnswers(picker.questions),
+                },
+              });
         settleForkBotQuestion(
           picker,
           result._tag === "Success" || isAtomCommandInterrupted(result)
@@ -683,10 +824,31 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
     sendItemAnswer(item, forkBotItemDismiss(item.item.id), "dismiss", { followUp: false });
   };
 
+  const single = questions.length === 1 ? questions[0] : undefined;
+  const mobileQuestion =
+    phone &&
+    single &&
+    !card.drafts.length &&
+    !context.length &&
+    (card.kind === "item" || (card.kind === "picker" && card.responseCapability === "message"))
+      ? single
+      : null;
+  const dismissQuestion = () => {
+    if (card.kind === "item") dismissItem(card);
+    else if (card.kind === "picker") dismissPicker(card);
+  };
+  const submit = () => {
+    if (card.kind === "item") submitItem(card);
+    else submitWithDrafts(card);
+  };
   return (
     <article
       data-testid="fork-bot-question-card"
-      className="flex flex-col gap-3 rounded-xl border bg-card p-3 sm:p-4"
+      className={
+        mobileQuestion
+          ? "flex min-w-0 flex-col gap-1"
+          : "flex min-w-0 flex-col gap-4 rounded-2xl border border-foreground/10 bg-card p-4 shadow-xs sm:gap-5 sm:p-6"
+      }
     >
       {card.due === null && card.followUpTo === null ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -731,16 +893,121 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
           </CollapsiblePanel>
         </Collapsible>
       ) : null}
-      {questions.map((question) => (
-        <QuestionBlock
-          key={question.id}
-          question={question}
-          draft={drafts[question.id]}
-          disabled={!baseAnswerable}
-          threadRef={threadRef}
-          onChange={(next) => setDraft(question.id, next)}
-        />
-      ))}
+      {mobileQuestion ? (
+        <ComposerSurface.Shell>
+          <ComposerBanner.Attachment>
+            <ComposerBanner.Root variant="info">
+              <BackgroundThreadContext value={true}>
+                <ComposerPendingUserInputPanel
+                  pendingUserInputs={[
+                    {
+                      requestId:
+                        card.kind === "picker" ? card.requestId : RuntimeRequestId.make(draftKey),
+                      createdAt: card.kind === "picker" ? card.createdAt : "",
+                      questions: [
+                        { ...mobileQuestion, multiSelect: mobileQuestion.multiSelect ?? false },
+                      ],
+                      responseMode: "message",
+                      responseCapability: "message",
+                      dismissible: dismissable,
+                    },
+                  ]}
+                  threadRef={threadRef}
+                  cwd={undefined}
+                  disabled={!answerable}
+                  respondingRequestIds={[]}
+                  answers={drafts}
+                  questionIndex={0}
+                  onToggleOption={(id, value) => {
+                    setDraft(
+                      id,
+                      togglePendingUserInputOptionSelection(mobileQuestion, drafts[id], value),
+                    );
+                    return true;
+                  }}
+                  onAdvance={() => {}}
+                  onDismiss={dismissQuestion}
+                />
+              </BackgroundThreadContext>
+            </ComposerBanner.Root>
+          </ComposerBanner.Attachment>
+          <ComposerSurface.Host>
+            <form
+              className={composerMainSurfaceClassName()}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (ready && answerable) submit();
+              }}
+            >
+              <div className="px-1.5 pt-1.5 text-base">
+                {mobileQuestion.allowCustomAnswer !== false && (
+                  <Textarea
+                    unstyled
+
+                    aria-label={gt`Other answer for ${{ header: mobileQuestion.header }}`}
+                    placeholder={gt`Write your own answer`}
+                    disabled={!answerable}
+                    value={drafts[mobileQuestion.id]?.customAnswer ?? ""}
+                    onChange={(event) =>
+                      setDraft(
+                        mobileQuestion.id,
+                        setPendingUserInputCustomAnswer(
+                          mobileQuestion,
+                          drafts[mobileQuestion.id],
+                          event.target.value,
+                        ),
+                      )
+                    }
+                    rows={1}
+                  />
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2 px-2.5 pb-2">
+                {error && (
+                  <p role="alert" className="me-auto text-xs text-destructive-foreground">
+                    {error}
+                  </p>
+                )}
+                {card.kind === "item" && card.item.kind === "decide" && (
+                  <SnoozeMenu entry={card} disabled={!canOperate} />
+                )}
+                <ComposerPrimaryActions
+                  compact
+                  canOperateThread={answerable}
+                  pendingAction={{
+                    questionIndex: 0,
+                    isLastQuestion: true,
+                    canAdvance: ready,
+                    isResponding: false,
+                    isComplete: ready,
+                  }}
+                  isRunning={false}
+                  canInterrupt={false}
+                  isSendBusy={false}
+                  sendDisabledReason={null}
+                  isEnvironmentUnavailable={false}
+                  isPreparingWorktree={false}
+                  hasSendableContent={ready}
+                  onPreviousPendingQuestion={() => {}}
+                  onInterrupt={() => {}}
+                />
+              </div>
+            </form>
+          </ComposerSurface.Host>
+        </ComposerSurface.Shell>
+      ) : (
+        questions.map((question) => (
+          <QuestionBlock
+            key={question.id}
+            question={question}
+            requestId={card.kind === "picker" ? card.requestId : undefined}
+            draft={drafts[question.id]}
+            disabled={!baseAnswerable}
+            threadRef={threadRef}
+            onChange={(next) => setDraft(question.id, next)}
+          />
+        ))
+      )}
       {card.drafts.map((draft, index) => (
         <DraftBlock
           key={forkBotDraftKey(draft)}
@@ -749,48 +1016,48 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
           disabled={!baseAnswerable}
         />
       ))}
-      <footer className="flex flex-wrap items-center justify-end gap-2">
-        {error === null ? null : (
-          <p className="me-auto text-xs text-destructive-foreground">{error}</p>
-        )}
-        {card.kind === "picker" && card.responseCapability === "not_resumable" ? (
-          <p className="me-auto text-xs text-muted-foreground">
-            {gt`This question can no longer be answered here. Open the thread.`}
-          </p>
-        ) : null}
-        {showDismiss ? (
+      {!mobileQuestion && (
+        <footer className="flex flex-wrap items-center justify-end gap-2">
+          {error === null ? null : (
+            <p className="me-auto text-xs text-destructive-foreground">{error}</p>
+          )}
+          {card.kind === "picker" && card.responseCapability === "not_resumable" ? (
+            <p className="me-auto text-xs text-muted-foreground">
+              {gt`This question can no longer be answered here. Open the thread.`}
+            </p>
+          ) : null}
+          {showDismiss ? (
+            <Button
+              size="sm-touch"
+              className="me-auto"
+              variant="ghost-muted"
+              data-testid="fork-bot-question-dismiss"
+              disabled={!dismissable}
+              onClick={dismissQuestion}
+            >
+              <T context="verb, drop a bot question without answering">Dismiss</T>
+            </Button>
+          ) : null}
+          {/* A live picker has an agent blocked on it, so only a logged ask can wait. */}
+          {card.kind === "item" && card.item.kind === "decide" ? (
+            <SnoozeMenu entry={card} disabled={!canOperate} />
+          ) : null}
           <Button
-            size="sm"
-            variant="ghost-muted"
-            data-testid="fork-bot-question-dismiss"
-            disabled={!dismissable}
-            onClick={() => {
-              if (card.kind === "item") dismissItem(card);
-              else if (card.kind === "picker") dismissPicker(card);
-            }}
+            size="lg"
+            variant={ready && answerable ? "default" : "secondary"}
+            disabled={!answerable || !ready}
+            onClick={submit}
           >
-            <T context="verb, drop a bot question without answering">Dismiss</T>
+            {questions.length === 0
+              ? choices.length > 0 && choices.every((choice) => choice.decision === "clarify")
+                ? gt`Reply to agent`
+                : gt`Submit`
+              : questions.length > 1
+                ? gt`Submit answers`
+                : gt`Submit answer`}
           </Button>
-        ) : null}
-        {/* A live picker has an agent blocked on it, so only a logged ask can wait. */}
-        {card.kind === "item" ? <SnoozeMenu entry={card} disabled={!canOperate} /> : null}
-        <Button
-          size="sm"
-          disabled={!answerable || !ready}
-          onClick={() => {
-            if (card.kind === "item") submitItem(card);
-            else submitWithDrafts(card);
-          }}
-        >
-          {questions.length === 0
-            ? choices.length > 0 && choices.every((choice) => choice.decision === "clarify")
-              ? gt`Reply to agent`
-              : gt`Submit`
-            : questions.length > 1
-              ? gt`Submit answers`
-              : gt`Submit answer`}
-        </Button>
-      </footer>
+        </footer>
+      )}
     </article>
   );
 }
@@ -936,6 +1203,7 @@ function OlderAsk(props: {
 }
 
 function QuestionBlock(props: {
+  readonly requestId: import("@t3tools/contracts").RuntimeRequestId | undefined;
   readonly question: OrchestrationV2UserInputQuestion;
   readonly draft: PendingUserInputDraftAnswer | undefined;
   readonly disabled: boolean;
@@ -945,54 +1213,62 @@ function QuestionBlock(props: {
   const { question, draft, disabled } = props;
   const gt = useGT();
   return (
-    <fieldset className="flex min-w-0 flex-col gap-1.5 border-t pt-3" disabled={disabled}>
-      <Badge variant="outline" size="sm" className="self-start">
-        {question.header}
-      </Badge>
-      <ChatMarkdown
-        text={question.question}
-        cwd={undefined}
+    <fieldset
+      aria-label={question.question}
+      className="flex min-w-0 flex-col gap-3.5 [&+fieldset]:mt-1 [&+fieldset]:border-t [&+fieldset]:pt-5"
+      disabled={disabled}
+    >
+      <ForkDecisionPrompt
+        question={question.question}
+        context={question.forkContext}
         threadRef={props.threadRef}
-        lineBreaks
-        className="text-sm text-foreground/85 wrap-anywhere"
       />
-      <div className="-mx-1.5 flex flex-col">
-        {recommendedFirst(question.options).map((option) => {
-          const value = option.value ?? option.label;
-          const selected = isPendingUserInputOptionSelected(question, draft, value);
-          return (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={selected}
-              onClick={() =>
-                props.onChange(togglePendingUserInputOptionSelection(question, draft, value))
-              }
-              className={optionClassName(selected)}
-            >
-              <span className="pointer-events-none flex h-5 shrink-0 items-center">
-                {question.multiSelect ? (
-                  <CheckboxMark checked={selected} variant="contrast" />
-                ) : (
-                  <OptionRadio checked={selected} />
+      {question.forkSignInInstanceId && props.requestId && (
+        <ForkInboxSignIn
+          threadRef={props.threadRef}
+          requestId={props.requestId}
+          questionId={question.id}
+          instanceId={question.forkSignInInstanceId}
+        />
+      )}
+      {question.options.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {recommendedFirst(question.options).map((option) => {
+            const value = option.value ?? option.label;
+            const selected = isPendingUserInputOptionSelected(question, draft, value);
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={selected}
+                onClick={() =>
+                  props.onChange(togglePendingUserInputOptionSelection(question, draft, value))
+                }
+                className={cn(
+                  "flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
+                  selected
+                    ? "border-primary/70 bg-primary/5 text-foreground"
+                    : "border-foreground/12 bg-background/50 hover:border-foreground/25 hover:bg-muted/40",
                 )}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-sm font-medium wrap-anywhere">{option.label}</span>
-                {option.description !== option.label ? (
-                  <span className="text-2xs text-secondary-label wrap-anywhere">
-                    {option.description}
-                  </span>
-                ) : null}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+              >
+                <span className="pointer-events-none flex h-5 shrink-0 items-center">
+                  {question.multiSelect ? (
+                    <CheckboxMark checked={selected} variant="contrast" />
+                  ) : (
+                    <OptionRadio checked={selected} />
+                  )}
+                </span>
+                <ForkDecisionOption option={option} />
+              </button>
+            );
+          })}
+        </div>
+      )}
       {question.allowCustomAnswer === false ? null : (
         <Textarea
+          size="lg"
           aria-label={gt`Other answer for ${{ header: question.header }}`}
-          placeholder={gt`Other: answer in your own words`}
+          placeholder={gt`Write your own answer`}
           value={draft?.customAnswer ?? ""}
           onChange={(event) =>
             props.onChange(setPendingUserInputCustomAnswer(question, draft, event.target.value))

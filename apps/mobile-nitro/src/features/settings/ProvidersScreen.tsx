@@ -1,3 +1,8 @@
+import {
+  forkWatchSignIn,
+  type ForkSignInTarget,
+} from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
+import { threadEnvironment } from "../../state/threads.ts"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -113,12 +118,13 @@ function EnvironmentProviders(props: {
   );
 }
 
-function ProviderAccount(props: {
+export function ProviderAccount(props: {
+  readonly inbox?: ForkSignInTarget; // fork: inbox
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly provider: ServerProvider;
 }) {
-  const { environmentId, provider } = props;
+  const { environmentId, provider, inbox } = props; // fork: inbox
   const m = useMessages();
   const theme = useTheme();
   const instanceId = provider.instanceId;
@@ -156,9 +162,17 @@ function ProviderAccount(props: {
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
-  const canSignIn = !active && !needsExternalSetup && provider.enabled && provider.installed;
+  const canSignIn =
+    !(inbox && signedIn) &&
+    !active &&
+    !needsExternalSetup &&
+    provider.enabled &&
+    provider.installed;
   const canSignOut =
-    !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
+    !inbox &&
+    !active &&
+    signedIn &&
+    (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
   const disabled = pending || authError !== null || discovering || state === null;
   const url: string | null =
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
@@ -203,7 +217,20 @@ function ProviderAccount(props: {
         appAtomRegistry,
         serverEnvironment.startProviderAuth,
         methodId === undefined ? target : { environmentId, input: { instanceId, methodId } },
-      ),
+      ).then((result) => {
+        // fork: inbox — bind only the attempt initiated here.
+        if (inbox && result._tag === "Success")
+          forkWatchSignIn(
+            appAtomRegistry,
+            serverEnvironment.providerAuthState(target),
+            inbox,
+            result.value,
+            (command) => {
+              void runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, command);
+            },
+          );
+        return result;
+      }),
     );
 
   const status =

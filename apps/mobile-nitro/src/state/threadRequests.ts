@@ -24,6 +24,8 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts"; // fork: inbox
+import { readEnvironmentScope } from "./server.ts"; // fork: inbox
 import { appAtomRegistry } from "./registry.ts";
 import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
 
@@ -153,6 +155,8 @@ export async function declineForSend(
 }
 
 export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
+  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope))
+    return Promise.resolve(undefined); // fork: inbox
   const answers = buildPendingUserInputAnswers(
     request.questions,
     userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
@@ -169,10 +173,16 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
 }
 
 export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
+  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope))
+    return Promise.resolve(undefined); // fork: inbox
   return whileResponding(request.requestId, () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.dismissUserInput, {
       environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, requestId: request.requestId },
+      input: {
+        threadId: ref.threadId,
+        requestId: request.requestId,
+        forkRevision: request.questions[0]?.forkRevision,
+      }, // fork: inbox
     }),
   );
 }

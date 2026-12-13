@@ -1550,6 +1550,17 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+  // fork: inbox
+  actionItems.push({
+    kind: "action",
+    value: "action:inbox",
+    searchTerms: ["inbox", "questions", "decisions", "bots"],
+    title: gt`Inbox`,
+    icon: <BotIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/bots/questions" });
+    },
+  });
 
   if (projects.length > 0) {
     const activeProjectTitle =

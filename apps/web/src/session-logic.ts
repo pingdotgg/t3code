@@ -1,3 +1,4 @@
+import { forkInboxAnswerVisibleOnCard } from "@t3tools/contracts"; // fork: inbox
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
@@ -618,7 +619,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     return undefined;
   };
 
-  // An answer that started a later run stays a normal message at that run's position.
+  // Native answers that start a later run stay at that run’s position.
   const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
     input.visibleTurnItems.flatMap(({ item }) =>
       item.type === "user_input_request" && item.questionAnswer
@@ -639,7 +640,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     if (
       item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
+      forkInboxAnswerVisibleOnCard(foldedAnswerRunIdByMessageId, item.messageId, item.runId) // fork: inbox
     )
       continue;
     const createdAt = projectedItemCreatedAt(row);

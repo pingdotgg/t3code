@@ -60,7 +60,13 @@ describe("subagent shell events", () => {
     expect(
       shouldPublishShellApplicationEvent(stored("child", "turn-item.updated"), subagents),
     ).toBe(false);
-    for (const itemType of ["secret_request", "link_request", "user_message"]) {
+    for (const itemType of [
+      "secret_request",
+      "link_request",
+      "user_message",
+      "user_input_request",
+      "comma_draft",
+    ]) {
       expect(
         shouldPublishShellApplicationEvent(
           stored("child", "turn-item.updated", itemType),
@@ -939,6 +945,46 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
       Stream.runCollect,
       Effect.map((items) => Array.from(items)),
     );
+
+  // fork: inbox
+  it.effect(
+    "delivers Inbox revisions between token updates, even when only updatedAt changes",
+    () =>
+      Effect.gen(function* () {
+        const shell = fullShell("a");
+        const batch = (sequence: number, type: string) => {
+          const [stored] = coalesceShellApplicationEvents(
+            [type, "assistant_message"].map((item, index) =>
+              toShellApplicationEvent({
+                sequence: sequence + index,
+                event: { threadId: shell.id, type: "turn-item.updated", payload: { type: item } },
+              } as ApplicationStoredEvent),
+            ),
+          );
+          if (!stored || !("event" in stored)) throw new Error("missing thread event");
+          return shellStreamItemFromThreadShell({
+            stored,
+            shell: { ...shell, updatedAt: at(sequence) },
+          });
+        };
+        const sent = yield* runWithOptions(
+          [
+            batch(1, "assistant_message"),
+            batch(3, "user_input_request"),
+            batch(5, "assistant_message"),
+            batch(7, "secret_request"),
+            batch(9, "comma_draft"),
+          ],
+          { acceptShellDeltas: true },
+        );
+        expect(sent).toMatchObject([
+          { kind: "thread.updated", sequence: 2 },
+          { kind: "thread.patched", sequence: 4, patch: { updatedAt: at(3) } },
+          { kind: "thread.patched", sequence: 8, patch: { updatedAt: at(7) } },
+          { kind: "thread.patched", sequence: 10, patch: { updatedAt: at(9) } },
+        ]);
+      }),
+  );
 
   it.effect(
     "emits thread.patched (>80% smaller), updatedAt-only patches, and cursor heartbeats after an authoritative snapshot",

@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "../i18n/messages";
 import {
   type ForkBotAskItem,
   type ForkBotItem,
@@ -15,6 +17,7 @@ interface CardSource {
 }
 
 interface PickerSource extends CardSource {
+  readonly requestId?: string;
   readonly createdAt: string;
   readonly questions: ReadonlyArray<{ readonly header: string; readonly question: string }>;
 }
@@ -32,7 +35,9 @@ export interface ForkBotLoggedItem extends CardSource {
 }
 
 /** A logged decide the user can answer here, because it carries its question and options. */
-export type ForkBotLoggedAsk<I extends ForkBotLoggedItem> = I & { readonly item: ForkBotAskItem };
+export type ForkBotLoggedAsk<I extends ForkBotLoggedItem> = I & {
+  readonly item: ForkBotAskItem | (ForkBotItem & { readonly kind: "do" });
+};
 
 interface CardExtras<D extends DraftSource> {
   readonly due: number | null;
@@ -89,9 +94,7 @@ export function buildForkBotCards<
     input.answeredBots.get(key(source.environmentId, source.botId))?.header ?? null;
   const namedByPicker = (entry: I) =>
     pickers.some((picker) => sameThread(entry, picker) && pickerNamesItem(picker, entry.item.id));
-  const unanswered = items.filter(
-    (entry) => entry.item.kind === "decide" && !input.answeredItems.has(forkBotItemKey(entry)),
-  );
+  const unanswered = items.filter((entry) => !input.answeredItems.has(forkBotItemKey(entry)));
   const snoozed = unanswered
     .filter((entry) => isForkBotItemSnoozed(entry.item, input.nowMs))
     .toSorted(
@@ -105,7 +108,9 @@ export function buildForkBotCards<
   const pickerOf = (draft: D) => {
     const after = pickers.filter(
       (picker) =>
-        sameThread(picker, draft) && Date.parse(picker.createdAt) >= Date.parse(draft.createdAt),
+        !picker.requestId?.startsWith("fork:inbox:") &&
+        sameThread(picker, draft) &&
+        Date.parse(picker.createdAt) >= Date.parse(draft.createdAt),
     );
     return after.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))[0];
   };
@@ -125,7 +130,7 @@ export function buildForkBotCards<
       ...picker,
       kind: "picker" as const,
       due: dues.length > 0 ? Math.min(...dues) : null,
-      followUpTo: followUpTo(picker),
+      followUpTo: picker.requestId?.startsWith("fork:inbox:") ? null : followUpTo(picker),
       drafts: draftsOf.get(picker) ?? [],
     };
   });
@@ -137,7 +142,7 @@ export function buildForkBotCards<
     drafts: [draft],
   }));
   const itemCards = open.flatMap((entry) =>
-    isForkBotAskItem(entry.item)
+    entry.item.kind === "do" || isForkBotAskItem(entry.item)
       ? [
           {
             ...(entry as ForkBotLoggedAsk<I>),
@@ -176,7 +181,9 @@ export function buildForkBotCards<
   return {
     groups: [...groups.values()],
     /** Decides logged before they carried a question, which their bot has to ask again. */
-    olderAsks: open.filter((entry) => !isForkBotAskItem(entry.item)),
+    olderAsks: open.filter(
+      (entry) => entry.item.kind === "decide" && !isForkBotAskItem(entry.item),
+    ),
     /** Asks the user snoozed past `nowMs`, which have no card: soonest to return first. */
     snoozed,
   };
@@ -284,6 +291,8 @@ export function resolveForkBotDepartment(
   source: Pick<CardSource, "environmentId" | "botId">,
   bots: ReadonlyMap<string, ForkBotDepartmentBot>,
 ): Omit<ForkBotDepartment, "count"> {
+  if (source.botId.startsWith("thread:"))
+    return { id: "threads", label: m(msg("Threads")), iconBotKey: null };
   const botKey = key(source.environmentId, source.botId);
   const bot = bots.get(botKey);
   if (bot?.group !== undefined) {
@@ -305,6 +314,8 @@ function resolveEmptyDepartment(
   selectedId: string,
   bots: ReadonlyMap<string, ForkBotDepartmentBot>,
 ): ForkBotDepartment {
+  if (selectedId === "threads")
+    return { id: selectedId, label: m(msg("Threads")), iconBotKey: null, count: 0 };
   if (selectedId.startsWith("group:")) {
     const group = selectedId.slice("group:".length);
     const lead = findGroupLead(group, bots);
@@ -778,7 +789,7 @@ export function settleForkBotQuestion(
         errors: new Map(state.errors).set(requestKey, error),
       };
     }
-    if (options?.followUp === false) return {};
+    if (options?.followUp === false || question.requestId.startsWith("fork:inbox:")) return {};
     return {
       answeredBots: new Map(state.answeredBots).set(key(question.environmentId, question.botId), {
         header: question.questions[0]?.header ?? "",
@@ -837,7 +848,12 @@ export const forkBotRequestKey = (question: {
 
 /** Includes the question, so a bot that asks again under the same id gets a fresh card. */
 export const forkBotItemKey = (entry: ForkBotLoggedItem) =>
-  [entry.environmentId, entry.threadId, entry.item.id, entry.item.question ?? ""].join("\n");
+  [
+    entry.environmentId,
+    entry.threadId,
+    entry.item.id,
+    entry.item.kind === "do" ? entry.item.summary : (entry.item.question ?? ""),
+  ].join("\n");
 
 export const forkBotDraftKey = (draft: {
   readonly environmentId: string;

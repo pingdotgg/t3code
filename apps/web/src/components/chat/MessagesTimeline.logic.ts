@@ -1721,6 +1721,7 @@ function workShownAsFinalAnswerOnly(
   return (
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
+    work.id.startsWith("item:fork:inbox:") || // fork: inbox
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
@@ -2109,6 +2110,7 @@ export function deriveMessagesTimelineRows(
         entry.entry.itemType === "system_notice" ||
         entry.entry.itemType === "notification" ||
         entry.entry.itemType === "todo_list" ||
+        entry.entry.id.startsWith("item:fork:inbox:") || // fork: inbox
         entry.entry.questionAnswer !== undefined ||
         isPendingApproval(entry.entry) ||
         !runIdIsActiveResponse(entry.entry.runId) ||
@@ -2446,6 +2448,7 @@ export function deriveMessagesTimelineRows(
         timelineEntry.entry.itemType === "system_notice" ||
         timelineEntry.entry.itemType === "notification" ||
         timelineEntry.entry.itemType === "todo_list" ||
+        timelineEntry.entry.id.startsWith("item:fork:inbox:") || // fork: inbox
         timelineEntry.entry.questionAnswer !== undefined
       ) {
         nextRows.push({
@@ -2475,6 +2478,7 @@ export function deriveMessagesTimelineRows(
             nextEntry.entry.itemType === "system_notice" ||
             nextEntry.entry.itemType === "notification" ||
             nextEntry.entry.itemType === "todo_list" ||
+            nextEntry.entry.id.startsWith("item:fork:inbox:") || // fork: inbox
             nextEntry.entry.questionAnswer !== undefined ||
             isPendingApproval(nextEntry.entry) ||
             activeWorkEntryIds.has(nextEntry.id) ||

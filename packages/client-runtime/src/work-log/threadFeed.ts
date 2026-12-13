@@ -1,3 +1,4 @@
+import { forkInboxAnswerVisibleOnCard } from "@t3tools/contracts"; // fork: inbox
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
@@ -3239,7 +3240,7 @@ export function buildThreadFeed(
   };
   // Thread-wide facts that change rows anywhere in the feed. A cached prefix
   // is reused only while these match the build that produced it.
-  // An answer that started a later run stays a normal message at that run's position.
+  // Native answers that start a later run stay at that run’s position.
   const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
   for (const { item } of visibleTurnItems) {
@@ -3304,7 +3305,7 @@ export function buildThreadFeed(
       continue;
     if (
       item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
+      forkInboxAnswerVisibleOnCard(foldedAnswerRunIdByMessageId, item.messageId, item.runId) // fork: inbox
     )
       continue;
     if (

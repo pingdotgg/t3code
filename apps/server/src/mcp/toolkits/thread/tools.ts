@@ -1,3 +1,4 @@
+import { inboxTools } from "./forkInbox.ts"; // fork: inbox
 import {
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
@@ -144,6 +145,8 @@ const QueueTool = Tool.make("t3_queue", {
   .annotate(Tool.Destructive, true);
 
 const question = Schema.Struct({
+  forkContext: Schema.optional(Schema.String), // fork: inbox
+  forkRevision: Schema.optional(Schema.Number), // fork: inbox
   id: Schema.String,
   header: Schema.String,
   question: Schema.String,
@@ -306,5 +309,6 @@ export const ThreadToolkit = Toolkit.make(
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
+  ...inboxTools, // fork: inbox
   ForkBotStatusTool, // fork: bots
 );

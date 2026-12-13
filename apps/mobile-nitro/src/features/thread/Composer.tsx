@@ -1,3 +1,4 @@
+import { ForkInboxBar } from "./ForkInboxBar.tsx"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import {
@@ -568,6 +569,10 @@ export function Composer(props: {
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
+    readonly inbox?: {
+      choices: readonly ThreadPendingUserInput[];
+      select: (id: string | null) => void;
+    }; // fork: inbox
     readonly userInput: ThreadPendingUserInput | null;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
@@ -1338,11 +1343,16 @@ export function Composer(props: {
       />
       {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {/* fork: inbox */}
+      {props.run?.inbox && !props.run.userInput && <ForkInboxBar {...props.run.inbox} />}
       {props.run?.userInput ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}
           threadRef={props.threadRef}
           request={props.run.userInput}
+          onBackToChat={
+            props.run.inbox?.choices.length ? () => props.run?.inbox?.select(null) : undefined
+          }
           canOperate={canOperate}
           onStop={onStop}
           composerShowsStop={showStop}

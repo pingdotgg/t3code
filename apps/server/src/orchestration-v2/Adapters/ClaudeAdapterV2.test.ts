@@ -507,7 +507,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     browserToolsAvailable: true,
   });
 
-  it("pre-approves only read-only t3-code tools in a read-only sandbox", () => {
+  it("pre-approves read-only tools and own-thread Inbox communication in a read-only sandbox", () => {
     const threadId = ThreadId.make("thread-claude-mcp-read-only");
     const mcpSession = mcpSessionFor(threadId);
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
@@ -520,6 +520,8 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       allowedTools: [
         ...ClaudeAdapterV2.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
         ...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
+        "mcp__t3-code__t3_ask_user",
+        "mcp__t3-code__t3_update_request", // fork: inbox
       ],
       mcpServers: T3_MCP_SERVERS,
     });
@@ -779,6 +781,16 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     });
   const append = (input: Parameters<typeof options>[0]) =>
     (options(input).systemPrompt as { readonly append?: string }).append ?? "";
+
+  // fork: inbox
+  it("routes Claude questions through the Inbox only with T3 MCP", () => {
+    assert.include(
+      options({ mcp: true, deviceToolsAvailable: false }).disallowedTools ?? [],
+      "AskUserQuestion",
+    );
+    assert.isUndefined(options({ mcp: false, deviceToolsAvailable: false }).disallowedTools);
+    assert.include(append({ mcp: true, deviceToolsAvailable: false }), "t3_ask_user");
+  });
 
   it("gives a session with device or browser access that block, and the ToolSearch line for devices", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });

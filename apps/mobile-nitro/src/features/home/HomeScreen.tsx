@@ -1,3 +1,5 @@
+import { ForkWaitingCards } from "./ForkWaitingCards.tsx"; // fork: inbox
+import { forkInboxThreads } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -188,7 +190,10 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   shelfGap: null;
-  chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
+  chips: {
+    readonly waiting?: readonly EnvironmentThreadShell[];
+    readonly groups: ReadonlyArray<FilterGroup | ChipButton>;
+  };
   thread: ThreadRowData;
   threadFolder: ThreadRowData;
   threadSlim: ThreadRowData;
@@ -238,7 +243,12 @@ const SHELF_PREFERENCE = {
 
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
-  chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
+  chips: ({ item }) => (
+    <View>
+      <MenuChips groups={item.data.groups} inset={20} />
+      {item.data.waiting?.length ? <ForkWaitingCards threads={item.data.waiting} /> : null}
+    </View>
+  ), // fork: inbox
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadFolder: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
@@ -348,7 +358,7 @@ const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowDa
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
-  chips: (left, right) => left.key === right.key,
+  chips: (left, right) => left.key === right.key && left.data.waiting === right.data.waiting,
   thread: sameThreadRow,
   threadFolder: sameThreadRow,
   threadSlim: sameThreadRow,
@@ -700,10 +710,25 @@ function ChatsContent() {
     projectOptions,
     saveFilters,
   ]);
+  // fork: inbox
+  const [onlyWaiting, setOnlyWaiting] = useState(false);
+  const waitingThreads = useMemo(() => forkInboxThreads(threads), [threads]);
+  const showWaiting = onlyWaiting && waitingThreads.length > 0;
+  const inboxThreads = showWaiting ? waitingThreads : threads;
   const listChips = useMemo(
     (): ReadonlyArray<FilterGroup | ChipButton> =>
       recalledQuery === null
-        ? chipGroups
+        ? waitingThreads.length
+          ? [
+              ...chipGroups,
+              {
+                id: "waiting",
+                label: m(msg("Waiting")) + " · " + waitingThreads.length,
+                active: showWaiting,
+                onPress: () => setOnlyWaiting(!showWaiting),
+              },
+            ]
+          : chipGroups
         : [
             {
               id: "recalled-search",
@@ -714,7 +739,7 @@ function ChatsContent() {
             },
             ...chipGroups,
           ],
-    [changeQuery, chipGroups, recalledQuery],
+    [changeQuery, chipGroups, recalledQuery, waitingThreads.length, showWaiting, m],
   );
 
   const searchEnvironmentIds =
@@ -853,7 +878,7 @@ function ChatsContent() {
     () =>
       buildThreadListV2Items({
         pendingOrder,
-        threads,
+        threads: inboxThreads, // fork: inbox
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
         searchQuery: query,
@@ -877,7 +902,7 @@ function ChatsContent() {
       }),
     [
       pendingOrder,
-      threads,
+      inboxThreads,
       environmentFilter,
       projectRefs,
       query,
@@ -916,7 +941,7 @@ function ChatsContent() {
     () =>
       buildThreadListV2ListItems({
         items: layout.items,
-        pendingTasks,
+        pendingTasks: showWaiting ? [] : pendingTasks, // fork: inbox
         projectFolders: layout.projectFolders,
         workingCount: layout.workingCount,
         workingShelfExpanded,
@@ -934,6 +959,7 @@ function ChatsContent() {
       }),
     [
       layout,
+      showWaiting,
       pendingTasks,
       workingShelfExpanded,
       snoozedShelfExpanded,
@@ -1068,9 +1094,19 @@ function ChatsContent() {
       : listChips;
     return {
       rowChips: groups,
-      rowChipsKey: `${chipsKey}:select=${hasVisibleThreads ? (selectionMode ? "on" : "off") : "none"}`,
+      rowChipsKey: `${chipsKey}:waiting=${waitingThreads.length}-${showWaiting}:select=${hasVisibleThreads ? (selectionMode ? "on" : "off") : "none"}`,
     };
-  }, [listChips, chipsKey, hasVisibleThreads, m, selectionMode, cancelSelection, startMultiSelect]);
+  }, [
+    listChips,
+    chipsKey,
+    waitingThreads.length,
+    showWaiting,
+    hasVisibleThreads,
+    m,
+    selectionMode,
+    cancelSelection,
+    startMultiSelect,
+  ]);
 
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -1291,7 +1327,9 @@ function ChatsContent() {
     // A recalled search has no other visible sign, so its chip shows on Android too.
     const shownChips =
       Platform.OS === "android"
-        ? rowChips.filter((chip) => "id" in chip && chip.id === "recalled-search")
+        ? rowChips.filter(
+            (chip) => "id" in chip && (chip.id === "recalled-search" || chip.id === "waiting"),
+          )
         : rowChips;
     const chips =
       environmentCount > 0 && shownChips.length > 0
@@ -1299,7 +1337,10 @@ function ChatsContent() {
             {
               type: "chips" as const,
               key: `chips:${recalledQuery ?? ""}:${rowChipsKey}`,
-              data: { groups: shownChips },
+              data: {
+                groups: shownChips,
+                ...(showWaiting && !selectionMode ? { waiting: visibleThreads } : {}),
+              },
             },
           ]
         : [];
@@ -1436,6 +1477,9 @@ function ChatsContent() {
     focused,
     hasAnyThreads,
     environmentCount,
+    showWaiting,
+    selectionMode,
+    visibleThreads,
     rowChipsKey,
     rowChips,
     gap,

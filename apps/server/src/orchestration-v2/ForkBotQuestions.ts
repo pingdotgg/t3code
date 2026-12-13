@@ -47,7 +47,7 @@ interface DraftRow {
 }
 
 /**
- * Fork: every open picker and open Comma draft on a live bot thread, for the one view that answers
+ * Fork: open questions across threads and Comma drafts, for the one view that answers
  * them all. The questions stay out of thread shells; only this view reads them.
  */
 export const makeForkBotQuestions = Effect.gen(function* () {
@@ -84,31 +84,28 @@ export const makeForkBotQuestions = Effect.gen(function* () {
       ORDER BY c.ordinal
     ) WHERE text IS NOT NULL AND trim(text) <> ''
   )`;
-  const liveBotThread = sql`
-    t.archived_at IS NULL
-    AND t.deleted_at IS NULL
-    AND json_extract(t.payload_json, '$.botId') IS NOT NULL
-  `;
-
   const readQuestions = Effect.gen(function* () {
     const rows = yield* sql<QuestionRow>`
       SELECT
         r.thread_id AS "threadId",
-        json_extract(t.payload_json, '$.botId') AS "botId",
+        COALESCE(json_extract(t.payload_json, '$.botId'), 'thread:' || t.thread_id) AS "botId",
         r.runtime_request_id AS "requestId",
         r.created_at AS "createdAt",
         json_extract(r.payload_json, '$.responseCapability.type') AS capability,
         json_extract(i.payload_json, '$.questions') AS questions,
-        ${contextBeforeItem} AS context
+        CASE WHEN json_extract(i.payload_json, '$.questions[0].forkRevision') IS NOT NULL
+          OR json_extract(t.payload_json, '$.botId') IS NULL THEN '[]'
+          ELSE ${contextBeforeItem} END AS context
       FROM orchestration_v2_projection_runtime_requests r
       JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
       JOIN orchestration_v2_projection_turn_items i
-        ON i.provider_turn_id = r.provider_turn_id
+        ON i.thread_id = r.thread_id AND i.node_id = r.node_id
         AND i.type = 'user_input_request'
         AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id
       WHERE r.status = 'pending'
         AND r.kind = 'user_input'
-        AND ${liveBotThread}
+        AND t.archived_at IS NULL AND t.deleted_at IS NULL
+        AND (json_extract(t.payload_json, '$.botId') IS NOT NULL OR json_extract(r.payload_json, '$.responseCapability.type') = 'message')
       ORDER BY r.created_at
     `;
     return rows.flatMap((row): ForkBotQuestion[] => {
@@ -132,14 +129,14 @@ export const makeForkBotQuestions = Effect.gen(function* () {
   });
 
   const readDrafts = Effect.gen(function* () {
-    // Bot threads first: the (thread_id, type) index then finds each one's drafts.
+    // Restrict the lookup to the Comma card id range before reading draft bodies.
     const rows = yield* sql<DraftRow>`
       SELECT
         i.thread_id AS "threadId",
-        json_extract(t.payload_json, '$.botId') AS "botId",
+        COALESCE(json_extract(t.payload_json, '$.botId'), 'thread:' || t.thread_id) AS "botId",
         i.turn_item_id AS "turnItemId",
         json_extract(i.payload_json, '$.startedAt') AS "createdAt",
-        ${contextBeforeItem} AS context,
+        CASE WHEN json_extract(t.payload_json, '$.botId') IS NULL THEN '[]' ELSE ${contextBeforeItem} END AS context,
         json_extract(i.payload_json, '$.conversationId') AS "conversationId",
         json_extract(i.payload_json, '$.platform') AS platform,
         json_extract(i.payload_json, '$.recipientName') AS "recipientName",
@@ -148,11 +145,11 @@ export const makeForkBotQuestions = Effect.gen(function* () {
         json_extract(i.payload_json, '$.text') AS text,
         json_extract(i.payload_json, '$.attachments') AS attachments,
         json_extract(i.payload_json, '$.url') AS url
-      FROM orchestration_v2_projection_threads t
-      CROSS JOIN orchestration_v2_projection_turn_items i
-        ON i.thread_id = t.thread_id
-        AND i.type = 'comma_draft'
-      WHERE ${liveBotThread}
+      FROM orchestration_v2_projection_turn_items i
+      JOIN orchestration_v2_projection_threads t ON t.thread_id=i.thread_id
+      WHERE i.turn_item_id GLOB 'comma-draft:*' AND i.type = 'comma_draft'
+        AND t.archived_at IS NULL AND t.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.run_id=i.run_id AND r.status='rolled_back')
         AND json_extract(i.payload_json, '$.draftStatus') = 'open'
       ORDER BY i.ordinal
     `;
@@ -187,11 +184,24 @@ export const makeForkBotQuestions = Effect.gen(function* () {
     });
   });
 
-  return Effect.all({ questions: readQuestions, drafts: readDrafts }).pipe(
+  const secretThreads = sql<{ threadId: ForkBotQuestion["threadId"] }>`
+    SELECT DISTINCT i.thread_id AS "threadId"
+    FROM orchestration_v2_projection_turn_items i
+    JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id AND r.thread_id=i.thread_id
+    JOIN orchestration_v2_projection_threads t ON t.thread_id=i.thread_id
+    WHERE i.status='waiting' AND json_extract(i.payload_json,'$.secretStatus')='pending'
+      AND i.type='secret_request' AND r.status IN ('preparing','starting','running','waiting')
+      AND t.archived_at IS NULL AND t.deleted_at IS NULL
+  `.pipe(Effect.map((rows) => rows.map((row) => row.threadId)));
+  return Effect.all({ questions: readQuestions, drafts: readDrafts, secretThreads }).pipe(
     Effect.map((result) => result satisfies ForkBotQuestionsResult),
     Effect.catchCause((cause) =>
       Effect.logWarning("bots: questions read failed", { cause }).pipe(
-        Effect.as({ questions: [], drafts: [] } satisfies ForkBotQuestionsResult),
+        Effect.as({
+          questions: [],
+          drafts: [],
+          secretThreads: [],
+        } satisfies ForkBotQuestionsResult),
       ),
     ),
   );

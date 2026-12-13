@@ -1,3 +1,4 @@
+import { inboxHandlers } from "./forkInbox.ts"; // fork: inbox
 import {
   type CommandId,
   type ProviderUserInputAnswers,
@@ -372,6 +373,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
+        // fork: inbox. A message-mode answer is delivered as a human message.
+        if (item.questions.some((question) => question.forkRevision !== undefined)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Only the user can answer this Inbox request.",
+          });
+        }
         const questionIds = new Set(item.questions.map((question) => question.id));
         const result = yield* threads
           .dispatch({
@@ -388,6 +396,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
+  ...inboxHandlers, // fork: inbox
   t3_bot_status: forkBotStatusHandler, // fork: bots
   t3_submit_output: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {

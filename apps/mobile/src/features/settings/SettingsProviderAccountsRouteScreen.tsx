@@ -1,3 +1,10 @@
+import {
+  forkWatchSignIn,
+  type ForkSignInTarget,
+} from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
+import { threadEnvironment } from "../../state/threads"; // fork: inbox
+import { appAtomRegistry } from "../../state/atom-registry"; // fork: inbox
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime"; // fork: inbox
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -146,7 +153,8 @@ function canManageProvider(provider: ServerProvider) {
   );
 }
 
-function ProviderAccount({
+export function ProviderAccount({
+  inbox, // fork: inbox
   environment,
   provider,
   divider,
@@ -154,6 +162,7 @@ function ProviderAccount({
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
   readonly divider: boolean;
+  readonly inbox?: ForkSignInTarget; // fork: inbox
 }) {
   const gt = useGT();
   const environmentId = environment.environmentId;
@@ -259,7 +268,7 @@ function ProviderAccount({
     provider.installed;
   const signInDisabled = disabled || state === null;
   const canSignOut =
-    !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate);
+    !inbox && !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate);
   const showCallback =
     Boolean(url) && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction);
   const usesCredentials =
@@ -302,7 +311,24 @@ function ProviderAccount({
       ]
     : [];
   function startSignIn(methodId?: string) {
-    void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
+    void run(() =>
+      start(methodId ? { environmentId, input: { instanceId, methodId } } : target).then(
+        (result) => {
+          // fork: inbox — bind only the attempt initiated here.
+          if (inbox && result._tag === "Success")
+            forkWatchSignIn(
+              appAtomRegistry,
+              serverEnvironment.providerAuthState(target),
+              inbox,
+              result.value,
+              (command) => {
+                void runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, command);
+              },
+            );
+          return result;
+        },
+      ),
+    );
   }
   function signOut() {
     Dialog.alert(
@@ -387,7 +413,7 @@ function ProviderAccount({
         void run(() => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }));
       }}
     />
-  ) : signedIn && !active && accountActions.length > 0 ? (
+  ) : !inbox && signedIn && !active && accountActions.length > 0 ? (
     <Menu
       accessible
       accessibilityRole="button"

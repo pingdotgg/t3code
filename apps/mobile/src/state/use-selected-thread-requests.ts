@@ -34,6 +34,7 @@ import {
 } from "@t3tools/contracts";
 import {
   type PendingThreadRequests,
+  forkInboxSelection, // fork: inbox
   type ThreadUserInputQuestion,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
@@ -199,6 +200,15 @@ function collectAnsweredRequestDrafts(
 }
 
 export function useSelectedThreadRequests() {
+  const { selectedThread } = useThreadSelection();
+  return useThreadRequestsForInbox(selectedThread, useSelectedThreadPendingRequests());
+}
+// fork: inbox — keep attachment preparation, shared drafts and permission checks on one path.
+export function useThreadRequestsForInbox(
+  selectedThreadShell: { readonly id: ThreadId; readonly environmentId: EnvironmentId } | null,
+  pendingRequests: PendingThreadRequests | null | undefined,
+  first = false,
+) {
   const respondToApproval = useAtomCommand(
     threadEnvironment.respondToApproval,
     "thread approval response",
@@ -211,8 +221,7 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const { selectedThread: selectedThreadShell } = useThreadSelection();
-  const pendingRequests = useSelectedThreadPendingRequests();
+
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
@@ -221,7 +230,16 @@ export function useSelectedThreadRequests() {
   const activePendingApprovals = pendingRequests?.approvals ?? EMPTY_PENDING_REQUESTS.approvals;
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
-  const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  // fork: inbox
+  const [selected, select] = useState<RuntimeRequestId | null>(null);
+  const { choices, active } = forkInboxSelection(
+    activePendingUserInputs,
+    first && !activePendingUserInputs.some((r) => r.requestId === selected)
+      ? (activePendingUserInputs[0]?.requestId ?? null)
+      : selected,
+  );
+  const activePendingUserInput = active[0] ?? null;
+  const inboxBar = { choices, selected: activePendingUserInput?.requestId ?? null, select };
   const questionServerConfig = useEnvironmentServerConfig(
     activePendingUserInput ? (selectedThreadShell?.environmentId ?? null) : null,
   );
@@ -476,6 +494,7 @@ export function useSelectedThreadRequests() {
     const result = await dismissUserInput({
       environmentId: selectedThreadShell.environmentId,
       input: {
+        forkRevision: activePendingUserInput.questions[0]?.forkRevision, // fork: inbox
         threadId: selectedThreadShell.id,
         requestId: activePendingUserInput.requestId,
       },
@@ -496,6 +515,7 @@ export function useSelectedThreadRequests() {
   return {
     activePendingApproval,
     activePendingApprovals,
+    inboxBar, // fork: inbox
     activePendingUserInput,
     activePendingUserInputDrafts,
     activePendingUserInputAnswers,

@@ -1,3 +1,4 @@
+import { forkInboxSelection } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
@@ -419,7 +420,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
-  const userInput = requests?.userInputs[0] ?? null;
+  // fork: inbox
+  const [selectedRequest, selectRequest] = useState<string | null>(null);
+  const { active, choices } = forkInboxSelection(requests?.userInputs ?? [], selectedRequest);
+  const userInput = approval === null ? (active[0] ?? null) : null;
   const runControls = useThreadRunControls(threadRef);
   const [feedCache] = useState(createThreadFeedCache);
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
@@ -1655,7 +1659,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               workspaceMissing={missingWorkspace !== null}
               run={{
                 controls: runControls,
-                userInput: approval === null ? userInput : null,
+                inbox: { choices: approval === null ? choices : [], select: selectRequest }, // fork: inbox
+                userInput,
                 approvals: userInput === null ? (requests?.approvals ?? []) : [],
                 promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
                 onStop: stop,

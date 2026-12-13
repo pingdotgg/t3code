@@ -662,3 +662,10 @@ export function createChildThreadApprovalsAtom(input: {
   const empty = Atom.make<ReadonlyArray<ChildThreadApproval>>([]);
   return (ref: ScopedThreadRef | null) => (ref === null ? empty : family(threadKey(ref)));
 }
+export {
+  type ForkSignInTarget,
+  forkWatchSignIn,
+  forkInboxSelection,
+  forkInboxThreads,
+  forkInboxLabel,
+} from "./forkInbox.ts"; // fork: inbox
