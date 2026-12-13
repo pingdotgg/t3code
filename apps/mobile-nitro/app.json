@@ -4,5 +4,8 @@
   "ios": {
     "project": "ios/ReactNitro.xcodeproj",
     "scheme": "ReactNitro"
+  },
+  "bundler": {
+    "plugins": ["./bundler/stripImportMetaEnv.ts"]
   }
 }

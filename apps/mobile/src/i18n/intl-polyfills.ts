@@ -79,18 +79,23 @@ if (Platform.OS === "android") {
         (options != null && Object.getPrototypeOf(options) !== Object.prototype) ||
         (required === "date" && options?.timeStyle !== undefined) ||
         (required === "time" && options?.dateStyle !== undefined) ||
+        (options?.timeZone === undefined &&
+          (options?.timeZoneName !== undefined ||
+            options?.timeStyle === "full" ||
+            options?.timeStyle === "long")) ||
         Number.isNaN(this.getTime())
       )
         return native.call(this, locales, options);
       // Intl.Locale objects stringify to their tags; JSON would collapse them all to {}. Without an
-      // explicit zone the key carries the local offset, a cheap native read, so a device zone change
-      // gets a new formatter; reading the zone's name would mean building a formatter per call.
+      // explicit zone, a UTC formatter shows the wall time shifted by the date's native local offset,
+      // which follows device zone changes; a formatter bound to the device zone would keep its old
+      // zone, and naming the current zone would mean building a formatter per call.
+      const local = options?.timeZone === undefined;
       const key = JSON.stringify([
         required,
         defaults,
         typeof locales === "object" ? [locales].flat().map(String) : locales,
         options,
-        options?.timeZone === undefined ? this.getTimezoneOffset() : null,
       ]);
       let formatter = formatters.get(key);
       if (!formatter) {
@@ -103,6 +108,7 @@ if (Platform.OS === "android") {
           !(required !== "date" && has(timeFields));
         formatter = new Intl.DateTimeFormat(locales, {
           ...options,
+          ...(local ? { timeZone: "UTC" } : {}),
           ...(needsDefaults && defaults !== "time"
             ? { year: "numeric", month: "numeric", day: "numeric" }
             : {}),
@@ -112,7 +118,9 @@ if (Platform.OS === "android") {
         });
         formatters.set(key, formatter);
       }
-      return formatter.format(this);
+      return formatter.format(
+        local ? new Date(this.getTime() - this.getTimezoneOffset() * 60_000) : this,
+      );
     };
   Date.prototype.toLocaleString = cachedDateMethod(Date.prototype.toLocaleString, "any", "all");
   Date.prototype.toLocaleDateString = cachedDateMethod(

@@ -489,6 +489,30 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  // regression: #52086 a launch while the Windows installer was still running flagged a failure
+  it.effect("waits for a recent install to finish before flagging it as not applied", () => {
+    const harness = makeHarness({
+      installRecord: JSON.stringify({
+        fromVersion: "1.2.3",
+        targetVersion: "1.2.4",
+        startedAt: 1_000,
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(31_000);
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.isUndefined((yield* updates.getState).notAppliedVersion);
+        assert.isDefined(harness.previousInstallRecord());
+
+        yield* TestClock.adjust("5 minutes");
+        assert.equal((yield* updates.getState).notAppliedVersion, "1.2.4");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   // regression: #19291 an install that did apply was still flagged as not applied
   it.effect("does not flag an install that applied", () => {
     const harness = makeHarness({

@@ -49,13 +49,7 @@ export function FilePasswordPrompt(props: {
             ? m(msg("Incorrect password. Try again."))
             : m(msg("This file requires a password."))}
         </Text>
-        <Button
-          label={m(msg("Unlock"))}
-          icon="lock"
-          tone="primary"
-          fullWidth
-          onPress={openPrompt}
-        />
+        <Button label={m(msg("Unlock"))} icon="lock" fullWidth onPress={openPrompt} />
       </View>
     </View>
   );
