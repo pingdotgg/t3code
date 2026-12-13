@@ -52,7 +52,7 @@ import { DeepMutable } from "effect/Types";
 import {
   createModelSelection,
   draftModelPickMatchesThread,
-  modelSelectionForNewThread,
+  modelSelectionForReuse,
   normalizeCustomModelSlug,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
@@ -1422,9 +1422,13 @@ export function deriveEffectiveComposerModelState(input: {
       instanceId: input.selectedInstanceId ?? baseSelection.instanceId,
       model: selectedModel,
     });
+  const fallbackSelection =
+    draft?.modelSelectionExplicit && activeSelection
+      ? modelSelectionForReuse(baseSelection ?? null)
+      : baseSelection;
   const storedOptions = optionsFrom(
     !draftPicksOtherModel && (draftOptions === null || storedIsShownModel)
-      ? selectionsByInstance(baseSelection)
+      ? selectionsByInstance(fallbackSelection)
       : null,
   );
 
@@ -3410,7 +3414,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const base = existing ?? createEmptyThreadDraft();
             const nextMap: typeof stickyMap = {};
             for (const selection of Object.values(stickyMap)) {
-              const next = modelSelectionForNewThread(selection ?? null);
+              const next = modelSelectionForReuse(selection ?? null);
               if (next) nextMap[next.instanceId] = next;
             }
             if (

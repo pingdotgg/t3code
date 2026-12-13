@@ -552,9 +552,7 @@ export function isStickyModelOption(option: ProviderOptionSelection): boolean {
   return option.id !== "reasoningEffort" || option.value !== "persistent";
 }
 
-export function modelSelectionForNewThread(
-  selection: ModelSelection | null,
-): ModelSelection | null {
+export function modelSelectionForReuse(selection: ModelSelection | null): ModelSelection | null {
   if (!selection?.options || selection.options.every(isStickyModelOption)) return selection;
   return createModelSelection(
     selection.instanceId,

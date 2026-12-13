@@ -6,7 +6,7 @@ import type {
   ProjectId,
   ScopedProjectRef,
 } from "@t3tools/contracts";
-import { modelSelectionForNewThread } from "@t3tools/shared/model";
+import { modelSelectionForReuse } from "@t3tools/shared/model";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
 type ComposerModelSelectionState = Pick<
@@ -55,7 +55,7 @@ export function resolveNewThreadModelSelectionOverride(input: {
     input.projectDefaultSelection ??
     (input.carrySourceDraftId === input.destinationDraftId
       ? null
-      : modelSelectionForNewThread(input.carrySelection))
+      : modelSelectionForReuse(input.carrySelection))
   );
 }
 
