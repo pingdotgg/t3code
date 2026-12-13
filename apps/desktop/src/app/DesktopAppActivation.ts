@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Local socket ownership checks need lstat, an atomic rename, and a directory watch at the Node adapter boundary.
+// oxlint-disable effecttsgo/global-timers -- The socket server owns an unreferenced timer outside the Effect runtime.
 import { pipe } from "effect/Function";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -12,7 +13,10 @@ import {
   DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
 } from "@t3tools/contracts";
-import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
+import {
+  MACOS_SOCKET_RECLAIM_INTERVAL_MS,
+  resolveDesktopAppControlAddress,
+} from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -106,6 +110,7 @@ function closeServer(server: NodeNet.Server): Promise<void> {
 }
 
 export async function startDesktopAppControlServer(input: {
+  readonly platform: NodeJS.Platform;
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
@@ -246,6 +251,8 @@ export async function startDesktopAppControlServer(input: {
   };
   let watcher: NodeFS.FSWatcher | null = null;
   const watchDirectory = (directory: string) => {
+    // Closing a directory watch can block Electron's main thread on the macOS FSEvents daemon.
+    if (input.platform === "darwin") return;
     watcher?.close();
     watcher = null;
     try {
@@ -257,10 +264,17 @@ export async function startDesktopAppControlServer(input: {
       input.onReclaimError(error);
     }
   };
+  let pollTimer: NodeJS.Timeout | undefined;
+  const checkSocket = async () => {
+    await reclaim().catch(input.onReclaimError);
+    if (!closed && input.platform === "darwin") {
+      pollTimer = setTimeout(checkSocket, MACOS_SOCKET_RECLAIM_INTERVAL_MS).unref();
+    }
+  };
   if (input.directory !== null) {
     watchDirectory(input.directory);
     // Catch a removal that happened before the watcher started.
-    reclaim().catch(input.onReclaimError);
+    void checkSocket();
   }
 
   return {
@@ -268,6 +282,7 @@ export async function startDesktopAppControlServer(input: {
     close: async () => {
       if (closed) return;
       closed = true;
+      clearTimeout(pollTimer);
       // Reclaim can replace the watcher; close it afterward.
       await pendingReclaim;
       watcher?.close();
@@ -336,6 +351,7 @@ export const make = Effect.gen(function* () {
         try: () =>
           startDesktopAppControlServer({
             ...address,
+            platform: desktopEnvironment.platform,
             userId,
             handle: (request) => broker.request(request),
             cancel: (requestId) => broker.cancel(requestId),
