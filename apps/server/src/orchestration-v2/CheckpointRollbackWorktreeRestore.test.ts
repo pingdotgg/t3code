@@ -228,6 +228,7 @@ const makeRollbackHarness = Effect.fn("makeRollbackHarness")(function* (options:
       detach: () => Effect.void,
       otherWorkingThreads: () => Effect.succeed([]),
       releaseUnlessBusy: () => Effect.succeed(true),
+      holdForTurnStart: (_input, effect) => effect,
       forgetLoadedProviderThread: () => Effect.void,
       subscribePromptSuggestion: () => Stream.empty,
     }),

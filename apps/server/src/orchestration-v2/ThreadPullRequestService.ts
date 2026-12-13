@@ -177,9 +177,12 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  // Subagents refresh after their own runs, so sweeps can skip their payloads.
   const readThreadSnapshot = ({ threadId, backfill }: RefreshRequest) =>
     orchestrator.getPullRequestSnapshot(
-      threadId === null ? { unsettledOnly: !(backfill || pendingBackfill.size > 0) } : { threadId },
+      threadId === null
+        ? { excludeSubagents: true, unsettledOnly: !(backfill || pendingBackfill.size > 0) }
+        : { threadId },
     );
 
   // The tracked repositories a thread changed each have their own branch, so an open pull
@@ -259,17 +262,18 @@ export const make = Effect.gen(function* () {
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
-    const [threadSnapshot, projectShells] = yield* Effect.all([
-      readThreadSnapshot(request),
-      projectStore.listShells(),
-    ]);
-    // Subagent children refresh after their own runs; sweeping them costs a lookup each per minute.
-    const snapshotThreads =
+    const { threads: snapshotThreads, snapshotSequence } = yield* readThreadSnapshot(request);
+    const requested =
       request.threadId === null
-        ? threadSnapshot.threads.filter(
-            (thread) => thread.lineage.relationshipToParent !== "subagent",
-          )
-        : threadSnapshot.threads;
+        ? undefined
+        : snapshotThreads.find((thread) => thread.id === request.threadId);
+    // A thread without a branch can still link pull requests from its tracked folders.
+    const projectShells =
+      request.threadId === null
+        ? yield* projectStore.listShells()
+        : requested?.archivedAt === null
+          ? yield* projectStore.listShells({ projectIds: [requested.projectId] })
+          : [];
     const projects = new Map(projectShells.map((project) => [project.id, project]));
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     if (request.backfill) {
@@ -507,7 +511,7 @@ export const make = Effect.gen(function* () {
                   commandId: CommandId.make(`server:thread-pull-request:${thread.id}:${uuid}`),
                   threadId: thread.id,
                   projectId: project.id,
-                  snapshotSequence: threadSnapshot.snapshotSequence,
+                  snapshotSequence,
                   expected: {
                     workspaceRoot: project.workspaceRoot,
                     branch: thread.branch,
@@ -545,10 +549,6 @@ export const make = Effect.gen(function* () {
       { concurrency: 32, discard: true },
     );
 
-    const requested =
-      request.threadId === null
-        ? undefined
-        : snapshotThreads.find((thread) => thread.id === request.threadId);
     const requestedProject =
       requested === undefined ? undefined : projects.get(requested.projectId);
     if (requested !== undefined && requestedProject !== undefined) {

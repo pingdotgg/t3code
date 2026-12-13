@@ -1,6 +1,7 @@
 import { DatabaseReclaimError, type DatabaseStorageStatus } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -21,9 +22,7 @@ import { forkParked } from "../serverActivation.ts";
 
 // Bound each reclaim pass to one minute of churn.
 const RECLAIM_PAGES_PER_PASS = 1024;
-// Concurrent writes can refill pages the pass already counted, so re-read the freelist in chunks
-// instead of once: 16 PRAGMAs per pass, and a pass stops as soon as no free page remains.
-const RECLAIM_FREELIST_CHECK_STRIDE = 64;
+const RECLAIM_BATCH_SIZE = 4;
 const COMPACTION_INTERVAL = Duration.hours(6);
 // A gated pass must retry soon after the host frees up, not skip a whole six-hour interval.
 const COMPACTION_DEFERRED_RETRY_INTERVAL = Duration.minutes(10);
@@ -58,10 +57,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
   const restart = yield* ServerRestart;
-  const reclaimFiles = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
-  let reclaimFailure = Option.getOrUndefined(
-    yield* fs.readFileString(reclaimFiles.failure).pipe(Effect.option),
-  );
+  const pending = yield* DatabaseMaintenance.ReclaimOnExit;
+  const failure = DatabaseMaintenance.reclaimFailurePath(path, config.dbPath);
+  let reclaimFailure = Option.getOrUndefined(yield* fs.readFileString(failure).pipe(Effect.option));
 
   // The notice shows host-shell quoting verbatim; desktop needs its launcher because t3 is absent from PATH.
   const { command: compactCommand } = yield* resolveHostCliCommand("doctor", [
@@ -72,6 +70,10 @@ const make = Effect.gen(function* () {
   const doctorTargetsThisDatabase =
     path.resolve(config.dbPath) ===
     path.resolve(config.baseDir, "userdata", path.basename(config.dbPath));
+  const openedFile =
+    restart && pending && doctorTargetsThisDatabase
+      ? yield* fs.stat(config.dbPath).pipe(Effect.orElseSucceed(() => null))
+      : null;
   // Only VACUUM changes these, and doctor refuses to VACUUM while a server has the database open.
   let layout:
     | {
@@ -113,7 +115,7 @@ const make = Effect.gen(function* () {
       reclaimableBytes,
       incrementalVacuumEnabled: incrementalVacuum,
       compactCommand,
-      canReclaim: restart !== null,
+      canReclaim: openedFile !== null,
       ...(reclaimFailure === undefined ? {} : { reclaimFailure }),
     };
     // Every set reaches each open Storage page; most passes change nothing.
@@ -130,35 +132,38 @@ const make = Effect.gen(function* () {
     : backgroundPolicy.value.shouldRunHostWork;
 
   const reclaimPass = Effect.suspend(() => {
-    let page = 0;
+    let reclaimed = 0;
+    // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
+    const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
+      const writer = yield* sql.reserve;
+      return yield* writer.execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined).pipe(
+        Effect.map((rows) => {
+          reclaimed += rows.length;
+          return rows.length;
+        }),
+        Effect.uninterruptible,
+      );
+    }, Effect.scoped);
     return Effect.gen(function* () {
       if (!(yield* readLayout).incrementalVacuum) return 0;
-      // The driver steps once per statement; incremental_vacuum frees one page per step. Yield
-      // between pages, and re-read the freelist per chunk so writes that reuse free pages stop it.
-      let remainingInChunk = 0;
-      while (page < RECLAIM_PAGES_PER_PASS) {
-        if (remainingInChunk === 0) {
-          const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-          const freeCount = free[0]?.freelist_count ?? 0;
-          if (freeCount === 0) break;
-          remainingInChunk = Math.min(
-            freeCount,
-            RECLAIM_FREELIST_CHECK_STRIDE,
-            RECLAIM_PAGES_PER_PASS - page,
-          );
-        }
-        yield* sql`PRAGMA incremental_vacuum(1)`;
-        yield* Effect.yieldNow;
-        page += 1;
-        remainingInChunk -= 1;
+      const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+      const limit = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
+      while (reclaimed < limit) {
+        // Immediately rejoining the writer queue increases foreground write latency.
+        if (reclaimed > 0) yield* Effect.sleep(2);
+        const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
+        // A foreground write can reuse free pages between batches.
+        if ((yield* reclaimBatch(batch)) < batch) break;
       }
-      return page;
+      return reclaimed;
     }).pipe(
-      Effect.ensuring(Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", page))),
+      Effect.ensuring(
+        Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
+      ),
       Effect.catch((cause) =>
         Effect.logWarning("Database space reclamation failed", { cause }).pipe(Effect.as(0)),
       ),
-      // The pass owns the span; tracing each page's two PRAGMAs floods the server trace.
+      // The pass owns the span; tracing each batch floods the server trace.
       Effect.withTracerEnabled(false),
       Effect.withSpan("DatabaseStorage.reclaim"),
     );
@@ -238,48 +243,50 @@ const make = Effect.gen(function* () {
   );
 
   const requestReclaim = Effect.gen(function* () {
-    if (restart === null || !doctorTargetsThisDatabase) {
+    if (restart === null || pending === null || openedFile === null) {
       return yield* new DatabaseReclaimError({
         reason: `Stop T3 Code on this machine, then run: ${compactCommand}`,
       });
     }
     // Only databases without automatic shrinking need it; a stale dialog can ask after another client's repair.
-    if ((yield* readLayout).autoVacuum !== 0) {
+    const { autoVacuum, databaseBytes, reclaimableBytes } =
+      yield* DatabaseMaintenance.readStorage.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    if (autoVacuum !== 0) {
       return yield* new DatabaseReclaimError({
         reason: "This database already shrinks on its own. Nothing to reclaim.",
       });
     }
-    const { databaseBytes, reclaimableBytes } = yield* readPages;
-    const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(
+    yield* DatabaseMaintenance.checkReclaimSpace(
       config.dbPath,
       databaseBytes - reclaimableBytes,
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
-    if (shortfall !== null) {
+    if (!DatabaseMaintenance.sameDatabase(openedFile, yield* fs.stat(config.dbPath))) {
       return yield* new DatabaseReclaimError({
-        reason: `Reclaiming needs ${formatGiB(shortfall.neededBytes)} of free disk space on this machine. ${formatGiB(shortfall.freeBytes)} is free.`,
+        reason: "The database changed. Restart T3 Code and try again.",
       });
     }
-    yield* fs.remove(reclaimFiles.failure, { force: true });
+    yield* fs.remove(failure, { force: true });
     reclaimFailure = undefined;
     yield* publishStatus;
     const requestedAt = yield* Clock.currentTimeMillis;
-    // One step: a request interrupted between them would repair on some unrelated later exit.
-    yield* Effect.uninterruptible(
-      fs.writeFileString(reclaimFiles.request, String(requestedAt)).pipe(
-        // Reply before stopping: the restart closes this connection.
-        Effect.andThen(restart.pipe(Effect.delay("500 millis"), Effect.forkDetach)),
-      ),
-    );
+    yield* Deferred.succeed(pending, { file: openedFile, requestedAt, restart });
     yield* Effect.logInfo("Restarting to reclaim database space");
   }).pipe(
-    Effect.mapError((cause) =>
-      cause._tag === "DatabaseReclaimError"
-        ? cause
-        : new DatabaseReclaimError({ reason: "Could not prepare the repair. Try again." }),
-    ),
+    Effect.mapError((cause) => {
+      if (cause._tag === "DatabaseReclaimError") return cause;
+      if (cause._tag === "DiskSpaceCheckError") {
+        return new DatabaseReclaimError({ reason: cause.message });
+      }
+      if (cause._tag === "DatabaseInsufficientSpaceError") {
+        return new DatabaseReclaimError({
+          reason: `Reclaiming needs ${formatGiB(cause.neededBytes)} of free disk space on this machine. ${formatGiB(cause.freeBytes)} is free.`,
+        });
+      }
+      return new DatabaseReclaimError({ reason: "Could not prepare the repair. Try again." });
+    }),
     Effect.withSpan("DatabaseStorage.requestReclaim"),
   );
 

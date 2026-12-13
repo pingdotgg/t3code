@@ -610,6 +610,7 @@ export const ProviderEvents = {
         const now = yield* DateTime.now;
         const subagentId = childSubagentId(input.child);
         const settled = input.status !== "running";
+        const childRootNodeId = NodeId.make(`node:native:${input.child}:root`);
         return {
           events: [
             {
@@ -672,6 +673,28 @@ export const ProviderEvents = {
                         })),
                       },
                     }),
+              },
+            },
+            // Like the Claude adapter: the child's runless root turn follows the task.
+            {
+              type: "node.updated",
+              driver: turn.driver,
+              node: {
+                id: childRootNodeId,
+                threadId: input.child,
+                runId: null,
+                parentNodeId: null,
+                rootNodeId: childRootNodeId,
+                kind: "root_turn",
+                status: input.status,
+                countsForRun: false,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: settled ? now : null,
               },
             },
           ],

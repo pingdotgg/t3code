@@ -184,6 +184,7 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
+  SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
@@ -1677,8 +1678,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
   },
 );
 
-const SHELL_EVENT_BATCH_SIZE = 512;
-
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (input: {
     readonly afterSequence?: number;
@@ -2722,7 +2721,8 @@ export const layerWsRpc = (
                       ThreadManagementService.withCreationProvenance(command, {
                         createdBy: "user",
                         creationSource:
-                          "creationSource" in command ? command.creationSource : "web",
+                          ("creationSource" in command ? command.creationSource : undefined) ??
+                          "web",
                       }),
                       {
                         managesProviders: currentSession.scopes.includes(AuthProvidersManageScope),

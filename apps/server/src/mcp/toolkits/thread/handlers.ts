@@ -445,6 +445,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             commandId: yield* newCommandId(),
             requestId,
             answers,
+            createdBy: "agent",
+            creationSource: "mcp",
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };

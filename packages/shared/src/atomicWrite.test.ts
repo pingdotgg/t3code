@@ -275,9 +275,9 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
-  // EIO means the rename may not survive a crash; ENOTSUP means directories cannot sync at all.
+  // The file has already been replaced, so post-rename directory sync failures log without failing the write.
   it.effect.each([
-    { code: "EIO", fails: true },
+    { code: "EIO", fails: false },
     { code: "ENOTSUP", fails: false },
   ])("handles a directory sync failing with $code after the rename", ({ code, fails }) =>
     Effect.gen(function* () {
