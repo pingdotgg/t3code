@@ -50,7 +50,8 @@ node scripts/release-local/testflight.ts --app-version <iOS-version> --build <bu
 Omit `--release` for a standalone iOS build. The command refuses to edit a build that already has
 an answer. Apple controls email delivery; changing notes cannot resend an earlier notification.
 
-TestFlight only emails the internal testers in App Store Connect, not S3 Connect accounts. After
+TestFlight only emails the internal testers in App Store Connect, not S3 Connect accounts. Pass
+`-f email_users=false` to the fast workflow to skip the S3 Connect email. By default, after
 publishing, both workflows email the changelog to every S3 Connect account (verified primary
 addresses of the relay's Clerk users) from `releases@mail.bpafreereceipts.com` through Cloudflare
 Email Sending, one message per person. Releases with no user-facing commits send no email. The account's quota is 200 messages a day. Preview the

@@ -13,6 +13,10 @@ on:
         description: Build the iOS app and upload it to TestFlight
         type: boolean
         default: true
+      email_users:
+        description: Email the changelog to S3 Connect users
+        type: boolean
+        default: true
       dry_run:
         description: Build and sign everything, but publish, upload and tag nothing
         type: boolean
@@ -315,6 +319,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Email S3 Connect users
+        if: inputs.email_users
         shell: bash
         env:
           CLERK_SECRET_KEY: ${{ secrets.SLOP3_CLERK_SECRET_KEY }}
