@@ -16,24 +16,44 @@ export interface SidebarRouteReveal {
   pendingKey: string | null;
   // A draft's first send names its thread without navigating; the user is not looking for it.
   pendingInPlace?: boolean;
+  // Only a real route change (not initial mount, in-place send, or post-load ancestor lookup)
+  // may widen a user-chosen project scope.
+  pendingWidensScope?: boolean;
+  observedSourceKey?: string | null;
 }
 
 function pendingSidebarRouteReveal(
   reveal: SidebarRouteReveal,
   routeKey: string | null,
   inPlace = false,
+  sourceKey?: string | null,
 ): string | null {
   if (routeKey === null) return null;
   if (reveal.observedKey !== routeKey) {
+    const hadObserved = reveal.observedKey !== null;
+    const resolvedSourceKey = sourceKey ?? routeKey;
+    const sameRouteSource =
+      sourceKey !== undefined &&
+      reveal.observedSourceKey !== undefined &&
+      reveal.observedSourceKey === resolvedSourceKey;
     reveal.observedKey = routeKey;
+    reveal.observedSourceKey = resolvedSourceKey;
     reveal.pendingKey = routeKey;
     reveal.pendingInPlace = inPlace;
+    reveal.pendingWidensScope = sameRouteSource
+      ? reveal.pendingWidensScope === true
+      : hadObserved && !inPlace;
   }
   return reveal.pendingKey;
 }
 
 function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
   reveal.pendingKey = null;
+  reveal.pendingWidensScope = false;
+}
+
+export function suppressSidebarRouteScopeWiden(reveal: SidebarRouteReveal): void {
+  reveal.pendingWidensScope = false;
 }
 
 // Each route change and each mount scroll to the open thread once. Render records
@@ -113,17 +133,33 @@ type RevealableThread = VisibleThreadListThread;
 export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
   readonly reveal: SidebarRouteReveal;
   readonly routeKey: string | null;
+  readonly routeSourceKey?: string | null;
   readonly routeKeyInPlace: boolean;
   readonly isSearching: boolean;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly findThread: (key: string) => T | undefined;
 }): { readonly pendingKey: string | null; readonly widensScope: boolean } {
-  const { reveal, routeKey, isSearching, scopedProjectKeys, delegatedUnderParent, findThread } =
-    input;
-  const pendingKey = pendingSidebarRouteReveal(reveal, routeKey, input.routeKeyInPlace);
+  const {
+    reveal,
+    routeKey,
+    routeSourceKey,
+    isSearching,
+    scopedProjectKeys,
+    delegatedUnderParent,
+    findThread,
+  } = input;
+  const pendingKey = pendingSidebarRouteReveal(
+    reveal,
+    routeKey,
+    input.routeKeyInPlace,
+    routeSourceKey,
+  );
   // Search results replace the thread list; the reveal waits for it to return.
-  const thread = pendingKey === null || isSearching ? undefined : findThread(pendingKey);
+  const thread =
+    pendingKey === null || isSearching || reveal.pendingWidensScope === false
+      ? undefined
+      : findThread(pendingKey);
   const widensScope =
     thread !== undefined &&
     scopedProjectKeys !== null &&
