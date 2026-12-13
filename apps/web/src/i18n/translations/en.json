@@ -11992,15 +11992,16 @@
       "v": "v"
     }
   ],
-  "a22910dd2aed8f9b": [
-    "Send this to ",
+  "92a0394608aef4dc": [
+    "Send this public Tailscale link to ",
     {
       "i": 1,
       "v": "v"
     },
     "."
   ],
-  "28f1f5dd101e178b": "It works once, and their browser needs to reach this machine, for example over Tailscale.",
+  "410edd3461bed4f6": "It works once in any browser, with no Tailscale account required.",
+  "309bf912bf1ac8d1": "Creating public link…",
   "fd10d26cf062a1f3": "Create link",
   "0dabcaa70128c1e9": "You cannot create routines here.",
   "eb1664ea304c7510": "No model is available",

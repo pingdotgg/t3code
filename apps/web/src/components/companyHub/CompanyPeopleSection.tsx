@@ -505,26 +505,42 @@ export function InviteLinkDialog(props: {
   readonly onClose: () => void;
 }) {
   const invite = useAtomCommand(companyMembers.invite, { label: "invite teammate" });
-  const [link, setLink] = useState<{ readonly url: string } | { readonly error: string } | null>(
-    null,
-  );
+  const [minting, setMinting] = useState(false);
+  const [link, setLink] = useState<
+    | { readonly url: string; readonly isPublicTailscale: boolean; readonly notice?: string }
+    | { readonly error: string }
+    | null
+  >(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const gt = useGT();
 
   const mint = async () => {
-    const minted = await invite({
-      environmentId: props.environmentId,
-      input: {
-        memberId: props.member.recordId,
-        label: props.member.name,
-        ...(props.member.role === "admin" ? { scopes: COMPANY_ADMIN_SCOPES } : {}),
-      },
-    });
-    setLink(
-      minted._tag === "Success"
-        ? { url: memberInviteUrl(minted.value.host, minted.value.credential) }
-        : { error: failureMessage(squashAtomCommandFailure(minted)) },
-    );
+    setMinting(true);
+    try {
+      const minted = await invite({
+        environmentId: props.environmentId,
+        input: {
+          memberId: props.member.recordId,
+          label: props.member.name,
+          ...(props.member.role === "admin" ? { scopes: COMPANY_ADMIN_SCOPES } : {}),
+        },
+      });
+      setLink(
+        minted._tag === "Success"
+          ? {
+              url: memberInviteUrl(minted.value.host, minted.value.credential, {
+                isPublicTailscale: minted.value.isPublicTailscale,
+              }),
+              isPublicTailscale: minted.value.isPublicTailscale,
+              ...(minted.value.publicHostNotice === undefined
+                ? {}
+                : { notice: minted.value.publicHostNotice }),
+            }
+          : { error: failureMessage(squashAtomCommandFailure(minted)) },
+      );
+    } finally {
+      setMinting(false);
+    }
   };
 
   return (
@@ -543,34 +559,36 @@ export function InviteLinkDialog(props: {
           </DialogTitle>
           <DialogDescription>
             <T>
-              Send this to <Var>{props.member.name}</Var>.
+              Send this public Tailscale link to <Var>{props.member.name}</Var>.
             </T>{" "}
-            <T>
-              It works once, and their browser needs to reach this machine, for example over
-              Tailscale.
-            </T>
+            <T>It works once in any browser, with no Tailscale account required.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {link === null ? (
-            <Button size="sm" className="self-start" onClick={() => void mint()}>
-              <T>Create link</T>
+            <Button size="sm" className="self-start" disabled={minting} onClick={() => void mint()}>
+              {minting ? <T>Creating public link…</T> : <T>Create link</T>}
             </Button>
           ) : "error" in link ? (
             <p role="alert" className="text-sm text-destructive">
               {link.error}
             </p>
           ) : (
-            <div className="flex items-center gap-2">
-              <Input readOnly value={link.url} aria-label={gt`Invite link`} className="min-w-0" />
-              <Button
-                size="icon-sm"
-                variant="outline"
-                aria-label={gt`Copy invite link`}
-                onClick={() => copyToClipboard(link.url)}
-              >
-                {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-              </Button>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                <Input readOnly value={link.url} aria-label={gt`Invite link`} className="min-w-0" />
+                <Button
+                  size="icon-sm"
+                  variant="outline"
+                  aria-label={gt`Copy invite link`}
+                  onClick={() => copyToClipboard(link.url)}
+                >
+                  {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+                </Button>
+              </div>
+              {!link.isPublicTailscale && link.notice ? (
+                <p className="text-xs text-muted-foreground">{link.notice}</p>
+              ) : null}
             </div>
           )}
         </DialogPanel>

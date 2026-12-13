@@ -45,8 +45,15 @@ export const memberFields = (input: {
   role: input.role,
 });
 
-/** The hosted app when the machine is reachable over HTTPS, else the machine's own page. */
-export function memberInviteUrl(host: string, credential: string): string {
+/** Direct public Tailscale link to this T4 server when available, else hosted or local pairing URL. */
+export function memberInviteUrl(
+  host: string,
+  credential: string,
+  options?: { readonly isPublicTailscale?: boolean },
+): string {
+  if (options?.isPublicTailscale === true) {
+    return resolveDesktopPairingUrl(host, credential);
+  }
   return resolveHostedPairingUrl(host, credential) ?? resolveDesktopPairingUrl(host, credential);
 }
 

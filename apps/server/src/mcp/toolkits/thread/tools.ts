@@ -27,7 +27,6 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -275,7 +274,7 @@ const ThreadAttachCodebaseTool = Tool.make("t3_thread_attach_codebase", {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
-  dependencies: [...commandTool.dependencies, ProjectService.ProjectService],
+  dependencies: commandTool.dependencies,
 })
   .annotate(Tool.Title, "Attach or detach thread codebase")
   .annotate(Tool.Strict, true)

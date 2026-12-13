@@ -4,7 +4,12 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
-import { everyoneSummaries, type Member, personThreads } from "./companyPeople.logic";
+import {
+  everyoneSummaries,
+  type Member,
+  memberInviteUrl,
+  personThreads,
+} from "./companyPeople.logic";
 import type { Employee } from "./companyTeam.logic";
 
 const environmentId = EnvironmentId.make("environment-test");
@@ -85,5 +90,15 @@ describe("everyoneSummaries", () => {
     expect(personThreads(threads, "sam", credit).map((entry) => entry.id)).toEqual(
       byKey["member:sam"],
     );
+  });
+});
+
+describe("memberInviteUrl", () => {
+  it("uses the direct public Tailscale URL for public company invites", () => {
+    expect(
+      memberInviteUrl("https://19wburnett.tailf71b45.ts.net", "tok-123", {
+        isPublicTailscale: true,
+      }),
+    ).toBe("https://19wburnett.tailf71b45.ts.net/pair#token=tok-123");
   });
 });

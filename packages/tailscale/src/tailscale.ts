@@ -463,6 +463,20 @@ export class TailscaleServeHttpsDisabledError extends Schema.TaggedError<Tailsca
   }
 }
 
+class TailscaleFunnelUnavailableError extends Schema.TaggedError<TailscaleFunnelUnavailableError>()(
+  "TailscaleFunnelUnavailableError",
+  {
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+/** HTTPS ports Tailscale Funnel can publish on the public internet. */
+const TAILSCALE_FUNNEL_PORTS = [443, 8443, 10000] as const;
+
 export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(function* (input: {
   readonly localPort: number;
   readonly servePort?: number;
@@ -490,6 +504,8 @@ export interface TailscaleServeRoute {
   readonly mount?: string;
   /** The machine name a web route serves under. */
   readonly host?: string;
+  /** True when Tailscale Funnel exposes this route publicly on the internet. */
+  readonly isFunnel?: boolean;
   /** A target, such as a name, that may dial this server or another service on the same port. */
   readonly ambiguous?: string;
   /** The Tailscale Service it belongs to, or `foreground` for a `tailscale serve` still running. */
@@ -549,6 +565,7 @@ const TailscaleServeConfigJson = Schema.Struct({
       }),
     ),
   ),
+  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
 });
 const TailscaleServeStatusJson = Schema.Struct({
   ...TailscaleServeConfigJson.fields,
@@ -654,9 +671,22 @@ export const parseTailscaleServeRoutesTo = (
       const servePort = Number(hostPort.slice(separator + 1));
       if (!Number.isInteger(servePort)) return [];
       const host = hostPort.slice(0, separator);
+      const isFunnel =
+        config?.AllowFunnel?.[hostPort] === true || status.value?.AllowFunnel?.[hostPort] === true;
       return Object.entries(site.Handlers ?? {}).flatMap(([mount, handler]) => {
         const reach = handler.Proxy === undefined ? undefined : reached(expandProxy(handler.Proxy));
-        return reach === undefined ? [] : [{ servePort, mount, host, ...reach, ...scope }];
+        return reach === undefined
+          ? []
+          : [
+              {
+                servePort,
+                mount,
+                host,
+                ...(isFunnel ? { isFunnel: true } : {}),
+                ...reach,
+                ...scope,
+              },
+            ];
       });
     });
     return [...tcp, ...web];
@@ -756,6 +786,102 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
         : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
     );
     return live.includes(true) ? ("other" as const) : ("dead" as const);
+  },
+);
+
+/**
+ * Returns the public HTTPS origin if Tailscale Funnel already exposes `target` at `/`.
+ */
+export const findTailscaleFunnelUrl = (
+  rawServeStatusJson: string,
+  target: { readonly host: string; readonly port: number },
+): string | null => {
+  const routes = parseTailscaleServeRoutesTo(rawServeStatusJson, target);
+  if (routes === undefined) return null;
+  const match = routes.find(
+    (route) =>
+      route.isFunnel === true &&
+      route.mount === "/" &&
+      route.host !== undefined &&
+      route.host.length > 0,
+  );
+  if (match === undefined || match.host === undefined) return null;
+  return new URL(
+    buildTailscaleHttpsBaseUrl({ magicDnsName: match.host, servePort: match.servePort }),
+  ).origin;
+};
+
+/**
+ * Ensures this server is reachable over a public Tailscale Funnel HTTPS origin.
+ * Reuses an existing Funnel route, upgrades an existing Serve route on a Funnel port,
+ * or claims the first free Funnel port (443, 8443, 10000) without clobbering live apps.
+ */
+export const ensureTailscaleFunnel = Effect.fn("tailscale.ensureTailscaleFunnel")(
+  function* (input: {
+    readonly localPort: number;
+    readonly localHost?: string;
+    readonly preferredPorts?: ReadonlyArray<number>;
+  }): Effect.fn.Return<
+    string,
+    | TailscaleCommandError
+    | TailscaleStatusParseError
+    | TailscaleServeHttpsDisabledError
+    | TailscaleFunnelUnavailableError,
+    ChildProcessSpawner.ChildProcessSpawner | NetService.NetService
+  > {
+    const status = yield* readTailscaleStatus;
+    if (status.magicDnsName === null) {
+      return yield* new TailscaleFunnelUnavailableError({
+        reason: "Tailscale has no MagicDNS hostname on this machine.",
+      });
+    }
+    if (status.httpsServeEnabled === false) {
+      return yield* new TailscaleServeHttpsDisabledError();
+    }
+    const localHost = input.localHost ?? "127.0.0.1";
+    const target = { host: localHost.replace(/^\[|\]$/gu, ""), port: input.localPort };
+    const rawStatus = yield* readTailscaleOutput("serve", ["serve", "status", "--json"]).pipe(
+      Effect.orElseSucceed(() => "null"),
+    );
+    const existing = findTailscaleFunnelUrl(rawStatus, target);
+    if (existing !== null) return existing;
+
+    const allowedPorts = new Set<number>(TAILSCALE_FUNNEL_PORTS);
+    const routes = parseTailscaleServeRoutesTo(rawStatus, target) ?? [];
+    const existingOurFunnelPort = routes.find(
+      (route) =>
+        route.mount === "/" && route.owner === undefined && allowedPorts.has(route.servePort),
+    )?.servePort;
+
+    const candidatePorts = [
+      ...(existingOurFunnelPort === undefined ? [] : [existingOurFunnelPort]),
+      ...(input.preferredPorts ?? TAILSCALE_FUNNEL_PORTS),
+    ].filter((port, index, list) => allowedPorts.has(port) && list.indexOf(port) === index);
+
+    let chosenPort: number | undefined;
+    for (const port of candidatePorts) {
+      const holder = yield* readTailscaleServeRootHolder(port, target).pipe(
+        Effect.orElseSucceed(() => "other" as const),
+      );
+      if (holder === "none" || holder === "ours" || holder === "dead") {
+        chosenPort = port;
+        break;
+      }
+    }
+    if (chosenPort === undefined) {
+      return yield* new TailscaleFunnelUnavailableError({
+        reason:
+          "All Tailscale Funnel ports (443, 8443, 10000) are already in use by other services.",
+      });
+    }
+
+    yield* runTailscaleCommand(
+      ["funnel", "--bg", `--https=${chosenPort}`, `http://${localHost}:${input.localPort}`],
+      TAILSCALE_SERVE_TIMEOUT,
+    );
+    return new URL(
+      buildTailscaleHttpsBaseUrl({ magicDnsName: status.magicDnsName, servePort: chosenPort }),
+    ).origin;
   },
 );
 

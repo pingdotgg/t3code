@@ -331,6 +331,10 @@ export const AuthPairingCredentialResult = Schema.Struct({
   purpose: Schema.optionalKey(Schema.Literal("peer-link")),
   /** Set when the code approves one agent sign-in at this level. Older servers omit it. */
   access: Schema.optionalKey(AuthMcpClientAccess),
+  /** Public HTTPS origin (e.g. Tailscale Funnel) for company invites. Older servers omit it. */
+  publicHost: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Explanation when a public Tailscale Funnel link could not be enabled automatically. */
+  publicHostNotice: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AuthPairingCredentialResult = typeof AuthPairingCredentialResult.Type;
 

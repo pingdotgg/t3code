@@ -459,61 +459,73 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
-  t3_thread_attach_codebase: Effect.fn("mcp.t3_thread_attach_codebase")(function* (input) {
-    const { threads, projection } = yield* readThread(input.threadId);
-    const projects = yield* ProjectService.ProjectService;
-    if (input.detach === true) {
+  t3_thread_attach_codebase: writesThread((input) =>
+    Effect.gen(function* () {
+      const { threads, projection } = yield* readThread(input.threadId);
+      if (input.detach === true) {
+        const result = yield* threads
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: yield* newCommandId(),
+            threadId: projection.thread.id,
+            attachedCodebaseProjectId: null,
+          })
+          .pipe(Effect.mapError(dispatchFailure));
+        return {
+          sequence: result.sequence,
+          attached: false,
+          codebaseProjectId: null,
+        };
+      }
+
+      const projectsOption = yield* Effect.serviceOption(ProjectService.ProjectService);
+      if (Option.isNone(projectsOption)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "Project metadata is unavailable on this server.",
+        });
+      }
+      const projects = projectsOption.value;
+
+      let targetCodebaseId = input.codebaseProjectId ?? null;
+      if (targetCodebaseId === null) {
+        const company = yield* resolveCompanyShell(projects, projection.thread.projectId).pipe(
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        targetCodebaseId = Option.isSome(company)
+          ? (company.value.codebaseProjectId ?? null)
+          : null;
+      }
+      if (targetCodebaseId === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "No codebase is linked to this company. Specify `codebaseProjectId` explicitly.",
+        });
+      }
+      const codebase = yield* projects
+        .getShell(targetCodebaseId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(codebase) || codebase.value.archivedAt != null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The target codebase project is unavailable.",
+        });
+      }
       const result = yield* threads
         .dispatch({
           type: "thread.metadata.update",
           commandId: yield* newCommandId(),
           threadId: projection.thread.id,
-          attachedCodebaseProjectId: null,
+          attachedCodebaseProjectId: codebase.value.id,
         })
         .pipe(Effect.mapError(dispatchFailure));
       return {
         sequence: result.sequence,
-        attached: false,
-        codebaseProjectId: null,
+        attached: true,
+        codebaseProjectId: codebase.value.id,
+        codebaseTitle: codebase.value.title,
+        codebasePath: codebase.value.workspaceRoot,
       };
-    }
-
-    let targetCodebaseId = input.codebaseProjectId ?? null;
-    if (targetCodebaseId === null) {
-      const company = yield* resolveCompanyShell(projects, projection.thread.projectId).pipe(
-        Effect.orElseSucceed(() => Option.none()),
-      );
-      targetCodebaseId = Option.isSome(company) ? (company.value.codebaseProjectId ?? null) : null;
-    }
-    if (targetCodebaseId === null) {
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: "No codebase is linked to this company. Specify `codebaseProjectId` explicitly.",
-      });
-    }
-    const codebase = yield* projects
-      .getShell(targetCodebaseId)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(codebase) || codebase.value.archivedAt != null) {
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: "The target codebase project is unavailable.",
-      });
-    }
-    const result = yield* threads
-      .dispatch({
-        type: "thread.metadata.update",
-        commandId: yield* newCommandId(),
-        threadId: projection.thread.id,
-        attachedCodebaseProjectId: codebase.value.id,
-      })
-      .pipe(Effect.mapError(dispatchFailure));
-    return {
-      sequence: result.sequence,
-      attached: true,
-      codebaseProjectId: codebase.value.id,
-      codebaseTitle: codebase.value.title,
-      codebasePath: codebase.value.workspaceRoot,
-    };
-  }),
+    }),
+  ),
 });

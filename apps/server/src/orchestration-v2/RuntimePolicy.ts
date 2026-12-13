@@ -196,7 +196,7 @@ export const layerFromProjectStore: Layer.Layer<
           attachedCodebaseId !== null && attachedCodebaseId !== input.thread.projectId
             ? yield* projects.get(attachedCodebaseId).pipe(
                 Effect.map(Option.getOrUndefined),
-                Effect.catch(() => Effect.succeed(undefined)),
+                Effect.orElseSucceed(() => undefined),
               )
             : undefined;
         const workspace = (() => {
@@ -232,24 +232,25 @@ export const layerFromProjectStore: Layer.Layer<
           project !== null &&
           (project.isCompany === true || project.companyProjectId != null)
         ) {
+          const companyShell =
+            project.isCompany === true || project.companyProjectId == null
+              ? project
+              : yield* projects.get(project.companyProjectId).pipe(
+                  Effect.map(Option.getOrUndefined),
+                  Effect.orElseSucceed(() => undefined),
+                );
+          const isCompanyCodebase =
+            companyShell?.codebaseProjectId != null &&
+            companyShell.codebaseProjectId === project.projectId;
           const isCodeWorkspace =
-            project.repositoryIdentity != null ||
-            input.thread.worktreePath !== null ||
-            hasTrackedGitRepo;
+            isCompanyCodebase || input.thread.worktreePath !== null || hasTrackedGitRepo;
           if (!isCodeWorkspace) {
-            const companyShell =
-              project.isCompany === true || project.companyProjectId == null
-                ? project
-                : yield* projects.get(project.companyProjectId).pipe(
-                    Effect.map(Option.getOrUndefined),
-                    Effect.catch(() => Effect.succeed(undefined)),
-                  );
             const linkedCodebaseId = companyShell?.codebaseProjectId ?? null;
             const linkedCodebase =
               linkedCodebaseId !== null
                 ? yield* projects.get(linkedCodebaseId).pipe(
                     Effect.map(Option.getOrUndefined),
-                    Effect.catch(() => Effect.succeed(undefined)),
+                    Effect.orElseSucceed(() => undefined),
                   )
                 : undefined;
             taskContext = {

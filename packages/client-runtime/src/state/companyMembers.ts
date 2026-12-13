@@ -25,6 +25,7 @@ import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAut
 import { createEnvironmentCommand } from "./runtime.ts";
 
 const REQUEST_TIMEOUT_MS = 8_000;
+const INVITE_REQUEST_TIMEOUT_MS = 15_000;
 
 export class CompanyMemberAccessError extends Schema.TaggedError<CompanyMemberAccessError>()(
   "CompanyMemberAccessError",
@@ -44,8 +45,10 @@ export const isCompanyMemberAccessError = Schema.is(CompanyMemberAccessError);
 
 export interface CompanyMemberInvite {
   readonly credential: string;
-  /** The address the invited browser pairs with. */
+  /** The address the invited browser pairs with (public Tailscale Funnel origin when available). */
   readonly host: string;
+  readonly isPublicTailscale: boolean;
+  readonly publicHostNotice?: string;
 }
 
 /** What a member holds on this environment: their sessions and unused invites. */
@@ -101,7 +104,7 @@ const invite = Effect.fn("clientRuntime.state.companyMembers.invite")(function* 
     group: "auth",
     method: "POST",
     url: (urls) => urls.pairingCredential(),
-    timeoutMs: REQUEST_TIMEOUT_MS,
+    timeoutMs: INVITE_REQUEST_TIMEOUT_MS,
     request: ({ client, headers }) =>
       client.pairingCredential({
         headers,
@@ -112,7 +115,12 @@ const invite = Effect.fn("clientRuntime.state.companyMembers.invite")(function* 
         },
       }),
   }).pipe(Effect.mapError(toAccessError));
-  return { credential: minted.credential, host: hostOf(connection.prepared) };
+  return {
+    credential: minted.credential,
+    host: minted.publicHost ?? hostOf(connection.prepared),
+    isPublicTailscale: minted.publicHost !== undefined,
+    ...(minted.publicHostNotice === undefined ? {} : { publicHostNotice: minted.publicHostNotice }),
+  };
 });
 
 const revoke = Effect.fn("clientRuntime.state.companyMembers.revoke")(function* (input: {

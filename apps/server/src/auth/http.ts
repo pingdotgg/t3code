@@ -26,10 +26,15 @@ import { parseOAuthScope } from "@t3tools/shared/oauthScope";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
+import { ensureTailscaleFunnel } from "@t3tools/tailscale";
+import * as NetService from "@t3tools/shared/Net";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import * as Cookies from "effect/http/Cookies";
 import * as HttpEffect from "effect/http/HttpEffect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -37,6 +42,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
+import * as ServerConfig from "../config.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
@@ -283,6 +289,48 @@ export const layerAuthenticatedAuth = Layer.effect(
   }),
 );
 
+const TAILSCALE_INVITE_FUNNEL_TIMEOUT = Duration.seconds(10);
+
+const resolvePublicInviteHost = Effect.fn("environment.auth.resolvePublicInviteHost")(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const net = yield* Effect.serviceOption(NetService.NetService);
+  if (Option.isNone(config) || Option.isNone(spawner) || Option.isNone(net)) {
+    return {} as const;
+  }
+  const host = config.value.host;
+  const localHost =
+    host === undefined || isWildcardHost(host) || host === "::" ? "127.0.0.1" : host;
+  return yield* ensureTailscaleFunnel({
+    localPort: config.value.port,
+    localHost,
+  }).pipe(
+    Effect.timeoutOption(TAILSCALE_INVITE_FUNNEL_TIMEOUT),
+    Effect.map((result) =>
+      Option.isSome(result)
+        ? ({ publicHost: result.value } as const)
+        : ({
+            publicHostNotice:
+              "Timed out enabling a public Tailscale Funnel link; using the direct server address instead.",
+          } as const),
+    ),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not enable public Tailscale Funnel for company invite", {
+        cause,
+      }).pipe(
+        Effect.as({
+          publicHostNotice:
+            cause instanceof Error && cause.message.trim().length > 0
+              ? cause.message
+              : "Could not enable a public Tailscale Funnel link; using the direct server address instead.",
+        } as const),
+      ),
+    ),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+    Effect.provideService(NetService.NetService, net.value),
+  );
+});
+
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "auth",
@@ -515,10 +563,18 @@ export const layer = HttpApiBuilder.group(
                 return yield* failEnvironmentScopeRequired(delegatedScope);
               }
             }
-            return yield* serverAuth.issuePairingCredential({
+            const issued = yield* serverAuth.issuePairingCredential({
               ...args.payload,
               scopes: delegatedScopes,
             });
+            if (args.payload.memberId === undefined) {
+              return issued;
+            }
+            const publicInvite = yield* resolvePublicInviteHost();
+            return {
+              ...issued,
+              ...publicInvite,
+            };
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("pairing_credential_issuance_failed", error),

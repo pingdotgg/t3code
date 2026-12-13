@@ -11,9 +11,12 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 
 import {
+  ensureTailscaleFunnel,
   ensureTailscaleServe,
+  findTailscaleFunnelUrl,
   parseTailscaleExitNode,
   parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
@@ -502,4 +505,74 @@ describe("tailscale", () => {
       assert.deepEqual(killGraces, [500, 500, 500, 500]);
     });
   });
+
+  it("detects public Tailscale Funnel origins while ignoring tailnet-only Serve routes", () => {
+    const raw = JSON.stringify({
+      Web: {
+        "box.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+        "box.tail.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+        "box.tail.ts.net:10000": { Handlers: { "/": { Proxy: "http://127.0.0.1:3790" } } },
+      },
+      AllowFunnel: {
+        "box.tail.ts.net:8443": true,
+        "box.tail.ts.net:10000": true,
+      },
+    });
+    assert.equal(
+      findTailscaleFunnelUrl(raw, { host: "127.0.0.1", port: 3773 }),
+      "https://box.tail.ts.net:8443",
+    );
+    assert.equal(
+      findTailscaleFunnelUrl(raw, { host: "127.0.0.1", port: 3790 }),
+      "https://box.tail.ts.net:10000",
+    );
+    assert.equal(findTailscaleFunnelUrl(raw, { host: "127.0.0.1", port: 9999 }), null);
+  });
+
+  it.effect(
+    "upgrades an existing tailnet Serve port to public Funnel without clobbering others",
+    () => {
+      const commands: Array<ReadonlyArray<string>> = [];
+      const serveStatus = JSON.stringify({
+        Web: {
+          "box.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+          "box.tail.ts.net:10000": { Handlers: { "/": { Proxy: "http://127.0.0.1:3790" } } },
+        },
+        AllowFunnel: {
+          "box.tail.ts.net:10000": true,
+        },
+      });
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          commands.push(args);
+          if (args[0] === "status") {
+            return {
+              stdout:
+                '{"BackendState":"Running","Self":{"DNSName":"box.tail.ts.net.","CapMap":{"https":[]}}}',
+            };
+          }
+          if (args[0] === "serve" && args[1] === "status") {
+            return { stdout: serveStatus };
+          }
+          return { stdout: "" };
+        }),
+        Layer.mock(NetService.NetService)({
+          hasListenerOnHost: () => Effect.succeed(true),
+        }),
+      );
+
+      return Effect.gen(function* () {
+        const publicUrl = yield* ensureTailscaleFunnel({ localPort: 3773 }).pipe(
+          Effect.provide(layer),
+        );
+        assert.equal(publicUrl, "https://box.tail.ts.net");
+        assert.deepEqual(commands.at(-1), [
+          "funnel",
+          "--bg",
+          "--https=443",
+          "http://127.0.0.1:3773",
+        ]);
+      });
+    },
+  );
 });
