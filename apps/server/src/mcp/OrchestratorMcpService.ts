@@ -1901,23 +1901,6 @@ const make = Effect.gen(function* () {
       ?.slug;
   });
 
-  const defaultModelSelection = Effect.fn("OrchestratorMcpService.defaultModelSelection")(
-    function* (projectId: ProjectId) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-      );
-      const project = yield* projects
-        .getById(projectId)
-        .pipe(
-          Effect.mapError((error) =>
-            failure("orchestration_error", `Unable to read project ${projectId}: ${error.message}`),
-          ),
-        );
-      return resolveProjectSettings(settings, projectId, Option.getOrNull(project)).settings
-        .defaultModelSelection;
-    },
-  );
-
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
@@ -3199,12 +3182,17 @@ const make = Effect.gen(function* () {
           enabledForCaller(provider) ? provider : { ...provider, enabled: false },
           orchestrationCapableInstanceIds.has(provider.instanceId),
         );
-      const defaultSelection =
+      const project =
         parent === undefined
-          ? settings.defaultModelSelection
-          : yield* defaultModelSelection(parent.thread.projectId).pipe(
-              Effect.orElseSucceed(() => null),
-            );
+          ? Option.none()
+          : yield* projects
+              .getById(parent.thread.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+      const defaultSelection = resolveProjectSettings(
+        settings,
+        parent?.thread.projectId ?? null,
+        Option.getOrNull(project),
+      ).settings.defaultModelSelection;
       const defaultProvider = providers.find(
         (provider) => provider.instanceId === defaultSelection?.instanceId,
       );
