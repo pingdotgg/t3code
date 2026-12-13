@@ -175,7 +175,8 @@ function UsageMeter({
           data-sidebar-usage-meter={account.key}
           aria-label={`${label}, ${description}`}
           onClick={onOpenUsage}
-          className="relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-full outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-sidebar-row-active data-[popup-open]:bg-sidebar-row-hover"
+          /* Fork stamp (Ajay, 2026-12-13): the meter ring stays bare — no hover/active fill. */
+          className="relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
     >
@@ -415,11 +416,11 @@ export const SidebarUsageMeters = memo(function SidebarUsageMeters() {
         <>
           <div
             ref={cardRef}
-            // Centered quick-glance (Ajay, 2026-12-12): one row, shrinks with the sidebar to a
-            // floor and then only the rings that fit still show — the trailing fade makes the
-            // cut read as an ellipsis. Safe center falls back to start alignment once the
-            // rings overflow, so the fade only ever eats the trailing edge.
-            className="mx-auto flex w-fit min-w-16 max-w-[75%] flex-nowrap items-center [justify-content:safe_center] gap-0.5 overflow-hidden rounded-(--control-radius) bg-sidebar-control-surface p-1 [mask-image:linear-gradient(to_right,black_calc(100%-10px),transparent)] group-data-[collapsible=icon]:hidden"
+            // Centered quick-glance (Ajay, 2026-12-12): one row, shrinks to a floor then only the
+            // rings that fit still show — the trailing fade makes the cut read as an ellipsis;
+            // safe center falls back to start alignment once the rings overflow.
+            // Fork stamp (Ajay, 2026-12-13): no pill background — rings float on the canvas.
+            className="mx-auto flex w-fit min-w-16 max-w-[75%] flex-nowrap items-center [justify-content:safe_center] gap-0.5 overflow-hidden rounded-(--control-radius) p-1 [mask-image:linear-gradient(to_right,black_calc(100%-10px),transparent)] group-data-[collapsible=icon]:hidden"
           >
             {rings.map((ring) => (
               <UsageMeter
