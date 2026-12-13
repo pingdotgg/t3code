@@ -214,6 +214,31 @@ describe("handoff budget", () => {
     assert.isAtMost(historyCost(selected.messages, selected.context), budget);
   });
 
+  it("keeps the last file change when a later command and conversation fill the budget", () => {
+    const budget = 64_000;
+    const paths = Array.from({ length: 24 }, (_, i) => `src/file${i}.ts`);
+    const edit: OrchestrationV2HistoricalMessage = {
+      ...message("a2", "assistant", `File change: ${paths.join(", ")}`),
+      kind: "file_change",
+    };
+    const check: OrchestrationV2HistoricalMessage = {
+      ...message("c204-1", "assistant", "$ step 1\nTests passed"),
+      kind: "command_execution",
+    };
+    const candidates = [
+      message("u1", "user", "Fix the export"),
+      edit,
+      ...Array.from({ length: 200 }, (_, i) => message(`a${i + 3}`, "assistant", "x".repeat(400))),
+      check,
+      message("a204", "assistant", "Done"),
+    ];
+    const selected = selectHistory({ messages: candidates, coverage: "runs 1-204", budget });
+    assert.isAbove(selected.omittedItems, 0);
+    assert.include(selected.messages, edit);
+    assert.include(selected.messages, check);
+    assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+  });
+
   it("reserves the latest user slot for an instruction before a bare /compact", () => {
     const budget = 64_000;
     const instruction = message(
