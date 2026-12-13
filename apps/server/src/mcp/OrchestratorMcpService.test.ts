@@ -1996,7 +1996,11 @@ describe("OrchestratorMcpService provider resolution", () => {
       },
     ];
 
-    const capabilitiesWith = (search?: string, providers = catalog) =>
+    const capabilitiesWith = (
+      search?: string,
+      providers = catalog,
+      defaultModelSelection?: { instanceId: ProviderInstanceId; model: string },
+    ) =>
       Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.capabilities(scope, search === undefined ? {} : { search });
@@ -2021,6 +2025,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   providerModelPreferences: {
                     [opencodeInstanceId]: { hiddenModels: ["oc/m02"], modelOrder: ["oc/m12"] },
                   },
+                  ...(defaultModelSelection === undefined ? {} : { defaultModelSelection }),
                 }),
                 providerRegistryLayer(providers),
                 adapterRegistryLayer([codexInstanceId, opencodeInstanceId]),
@@ -2140,6 +2145,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           { id: "gpt-3" },
           { id: "my-alpha" },
         ]);
+      }),
+    );
+
+    it.effect("tells the agent which instance and model are the user's default", () =>
+      Effect.gen(function* () {
+        // Several instances can list the same model; only the default says which one the user means.
+        const withoutDefault = yield* capabilitiesWith();
+        const withDefault = yield* capabilitiesWith(undefined, catalog, {
+          instanceId: opencodeInstanceId,
+          model: "oc/m05",
+        });
+        assert.notDeepEqual(withDefault, withoutDefault);
       }),
     );
   });
