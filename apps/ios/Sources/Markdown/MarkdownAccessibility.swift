@@ -3,6 +3,7 @@ import UIKit
 class AccessibleTextView: UITextView {
     var readingScroll: UIScrollView? { self }
     var accessibilityOpenURL: ((URL) -> Void)?
+    var replyDate: Date? { didSet { if oldValue != replyDate { invalidateReadingWindow() } } }
     var accessibilityBeginReading: (() -> Void)?
     private let reading = ReadingWindow()
 
@@ -113,16 +114,23 @@ private final class ReadingWindow: NSObject {
             // An activation already in flight must not follow a replacement URL.
             let stop = if let existing, existing.link == link { existing } else { ReadingStop(accessibilityContainer: view) }
             stop.range = range
+            stop.text = label
             stop.link = link
             stop.code = attributes[.chatCodeSurface] != nil
             stop.leading = stops.isEmpty && range.location > 0 && view.textLayoutManager != nil
             stop.accessibilityFrameInContainerSpace = frame
             stop.accessibilityTraits = link == nil ? .staticText : .link
+            let spoken: String
+            if let link, link.scheme == "t3-file" || link.scheme == "file", let date = view.replyDate {
+                let target = WorkspaceLink(link)
+                let line = target.line.map { String(localized: "Line \($0)") }
+                spoken = [label, line, date.formatted(date: .omitted, time: .standard)].compactMap { $0 }.joined(separator: ", ")
+            } else { spoken = label }
             if let level = attributes[.accessibilityTextHeadingLevel] {
                 stop.accessibilityTraits.insert(.header)
-                stop.accessibilityAttributedLabel = NSAttributedString(string: label, attributes: [.accessibilityTextHeadingLevel: level])
+                stop.accessibilityAttributedLabel = NSAttributedString(string: spoken, attributes: [.accessibilityTextHeadingLevel: level])
             } else {
-                stop.accessibilityLabel = label
+                stop.accessibilityLabel = spoken
             }
             stops.append(stop)
         }
@@ -188,6 +196,7 @@ private final class ReadingWindow: NSObject {
 
 private final class ReadingStop: UIAccessibilityElement {
     var range = NSRange()
+    var text = ""
     var link: URL?
     var code = false
     var leading = false
@@ -196,7 +205,7 @@ private final class ReadingStop: UIAccessibilityElement {
     private var view: AccessibleTextView? {
         guard let view = accessibilityContainer as? AccessibleTextView, view.usesReadingWindow,
               NSMaxRange(range) <= view.textStorage.length,
-              view.textStorage.mutableString.substring(with: range).trimmingCharacters(in: .newlines) == accessibilityLabel
+              view.textStorage.mutableString.substring(with: range).trimmingCharacters(in: .newlines) == text
         else { return nil }
         return view
     }
@@ -241,7 +250,7 @@ private final class ReadingStop: UIAccessibilityElement {
             var actions = [
                 UIAccessibilityCustomAction(name: String(localized: "Copy")) { [weak self] _ in
                     guard let self, view != nil else { return false }
-                    UIPasteboard.general.string = accessibilityLabel
+                    UIPasteboard.general.string = text
                     return true
                 },
                 UIAccessibilityCustomAction(name: String(localized: "Select text")) { [weak self] _ in

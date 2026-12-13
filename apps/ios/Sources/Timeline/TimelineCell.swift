@@ -299,6 +299,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         if self.text?.hasAccessories == true, text?.hasAccessories != true { body.updateAccessories([:]) }
         accessoryWindow = -.infinity ..< .infinity
         self.item = item
+        body.replyDate = item?.createdAt
         self.text = text
         body.isHidden = item?.text.isEmpty != false
         bubble.isHidden = item?.kind != .user
