@@ -1461,10 +1461,11 @@ export function ThreadSearchPullRequestNumber({
       (reference) =>
         reference != null && pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query),
     );
+  const currentNumber = pr?.number ?? stored?.number;
   const presentation = resolveThreadPullRequestBadgePresentation(
     {
       badge,
-      number: pr?.number ?? stored?.number,
+      number: currentNumber,
       url: pr?.url ?? stored?.url,
       status: prStatusIndicator(pr, linked?.sourceControlProvider, m),
     },
@@ -1475,7 +1476,12 @@ export function ThreadSearchPullRequestNumber({
   const searchedNumber = Number(/^#?(\d+)$/.exec(query.trim())?.[1]);
   const number = threadSearchPullRequests(thread).some((link) => link.number === searchedNumber)
     ? searchedNumber
-    : (pr?.number ?? stored?.number);
+    : currentNumber;
+  // Only stacks omit the current number. A branch match can differ even with one linked PR.
+  let label = presentation.label;
+  if (number !== undefined && (badge?.kind === "stack" || number !== currentNumber)) {
+    label = presentation.more > 0 ? `#${number}, ${presentation.label}` : `#${number}`;
+  }
   const aggregate = badge !== null && (badge.kind === "stack" || badge.others > 0);
   const state = aggregate
     ? badge.state
@@ -1486,12 +1492,8 @@ export function ThreadSearchPullRequestNumber({
         : pr.state;
   return (
     <span
-      aria-label={
-        // Aggregate labels describe the current link or only a count; name the shown number too.
-        number !== undefined && presentation.more > 0
-          ? `#${number}, ${presentation.label}`
-          : presentation.label
-      }
+      role="img"
+      aria-label={label}
       className={cn(
         "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
         settled
