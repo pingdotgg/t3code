@@ -47,6 +47,7 @@ Code's workflows need paid runners and their secrets, so each one is disabled on
 Only ours run, all named `moorage-*.yml`:
 
 - `moorage-checks.yml`: the checks for a pull request's changed files.
+- `moorage-nightly-tests.yml`: the full test suites, every night on `main`, or by hand.
 - `moorage-iphone-pictures.yml`: pictures of the phone app on an iPhone and an iPad simulator. It
   runs only by hand, from the Actions page or by giving a pull request the label `iphone pictures`.
 
