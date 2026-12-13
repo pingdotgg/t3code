@@ -247,9 +247,14 @@ function wrapCommandForCompletion(
   switch (shell) {
     case "powershell": {
       // PowerShell also reads typographic apostrophes as single quotes.
-      const script = `\r${body}\r$global:__t3ok = $?\r`.replace(/['\u2018-\u201b]/g, "$&$&");
-      // Parse the script at run time: a syntax error or a throw would otherwise drop the sentinel.
-      return `$global:LASTEXITCODE = $null; $global:__t3ok = $true; try { & ([scriptblock]::Create('${script}')); $__t3c = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($__t3ok) { 0 } else { 1 } } catch { $_ | Out-Host; $__t3c = 1 }; Write-Host "${sentinel}$__t3c"`;
+      const script = `\r${body}\r`.replace(/['\u2018-\u201b]/g, "$&$&");
+      return [
+        `$global:LASTEXITCODE = $null; $global:__t3ok = $true; $__t3s = '${script}'`,
+        // Parse the script at run time: a syntax error or a throw would otherwise drop the sentinel.
+        // Only the script itself sees its `$?`, and a script of named blocks takes no statement after them.
+        "try { $__t3b = [scriptblock]::Create($__t3s); if ($__t3b.Ast.EndBlock.Unnamed) { $__t3b = [scriptblock]::Create($__t3s + '$global:__t3ok = $?') }; & $__t3b; $__t3c = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($__t3ok) { 0 } else { 1 } } catch { $_ | Out-Host; $__t3c = 1 }",
+        `Write-Host "${sentinel}$__t3c"`,
+      ].join("; ");
     }
     case "fish":
       return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
