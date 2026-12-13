@@ -201,9 +201,8 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           failures.flatMap((failure) => {
             const { source, disabled } = failureRemoval(failure, settings);
             const { name, definedBy, projectId } = failure;
-            return source && !disabled
-              ? [[JSON.stringify([name, definedBy, projectId]), { name, source }] as const]
-              : [];
+            const key = JSON.stringify([name, definedBy, projectId]);
+            return source && !disabled ? [[key, { key, name, source }] as const] : [];
           }),
         ).values(),
       ]
@@ -571,6 +570,7 @@ function RemoveAllMcpServers({
 }: {
   readonly environmentId: EnvironmentId;
   readonly servers: ReadonlyArray<{
+    readonly key: string;
     readonly name: string;
     readonly source: McpServerRemoveSource;
   }>;
@@ -639,8 +639,12 @@ function RemoveAllMcpServers({
                   configs stay there, and you can turn them back on under Found in your agents.
                 </T>
               </span>
-              <span className="mt-2 block max-h-40 overflow-y-auto break-all">
-                {confirmed.map(({ name }) => name).join(", ")}
+              <span className="mt-2 block max-h-40 overflow-y-auto">
+                {confirmed.map(({ key, name }) => (
+                  <span key={key} className="block break-all">
+                    {name}
+                  </span>
+                ))}
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
