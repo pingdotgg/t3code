@@ -191,26 +191,18 @@ export function isPendingScratchProject(
 }
 
 /**
- * The server creates No project on first use, which needs a connection. Until it exists, an
- * environment whose cached config offers it gets this stand-in, so a task can be queued offline;
- * the outbox opens the real one when it delivers a task queued for the stand-in.
+ * The server creates No project on first use, which needs a connection. Each environment whose
+ * cached config offers it gets this stand-in, so a task can be queued offline; the outbox opens
+ * the real one when it delivers a task queued for the stand-in. The stand-in stays listed once the
+ * real one exists, so a draft or queued task already holding its id still resolves.
  */
 export function pendingScratchProject(input: {
-  readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly environmentId: EnvironmentId;
   readonly scratchWorkspaceRoot: string | null | undefined;
   readonly title: string;
 }): EnvironmentProject | null {
   const workspaceRoot = input.scratchWorkspaceRoot ?? null;
-  if (
-    workspaceRoot === null ||
-    input.projects.some(
-      (project) =>
-        project.environmentId === input.environmentId && isScratchProject(project, workspaceRoot),
-    )
-  ) {
-    return null;
-  }
+  if (workspaceRoot === null) return null;
   return {
     environmentId: input.environmentId,
     id: pendingScratchProjectId(input.environmentId),
@@ -224,7 +216,7 @@ export function pendingScratchProject(input: {
   };
 }
 
-/** `projects` plus each environment's No project stand-in, where it needs one. */
+/** `projects` followed by the No project stand-in of each environment that offers it. */
 export function withPendingScratchProjects(
   projects: ReadonlyArray<EnvironmentProject>,
   serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>,
@@ -232,7 +224,6 @@ export function withPendingScratchProjects(
 ): ReadonlyArray<EnvironmentProject> {
   const pending = [...serverConfigs].flatMap(([environmentId, config]) => {
     const project = pendingScratchProject({
-      projects,
       environmentId,
       scratchWorkspaceRoot: config.scratchWorkspaceRoot,
       title,

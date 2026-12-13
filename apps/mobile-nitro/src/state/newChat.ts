@@ -218,7 +218,6 @@ export async function startNewChat(input: {
     ) ??
     (isPendingScratchProject({ environmentId, id: draft.projectId })
       ? pendingScratchProject({
-          projects: appAtomRegistry.get(environmentProjects.projectsAtom),
           environmentId,
           scratchWorkspaceRoot: config?.scratchWorkspaceRoot,
           title: mNow(msg("No project")),

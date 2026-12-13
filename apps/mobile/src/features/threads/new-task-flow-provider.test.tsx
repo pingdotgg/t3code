@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { pendingScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { createEnvironmentSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -331,6 +332,24 @@ it("switches environments to the matching project, not a never-opened No project
   await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
 
   expect(screen.current.selectedProject).toEqual(notesThere);
+});
+
+it("keeps a No project draft on No project once the real one exists", async () => {
+  using screen = setup();
+  const regular = project("one", "regular");
+  const opened = { ...project("one", "opened"), workspaceRoot: "/scratch" };
+  mocks.projects.mockReturnValue([regular, opened]);
+  mocks.serverConfigs.mockReturnValue(
+    new Map([[EnvironmentId.make("one"), { scratchWorkspaceRoot: "/scratch" }]]),
+  );
+  const standIn = pendingScratchProject({
+    environmentId: EnvironmentId.make("one"),
+    scratchWorkspaceRoot: "/scratch",
+    title: "No project",
+  })!;
+  await screen.render(true, standIn);
+
+  expect(screen.current.selectedProject).toEqual(standIn);
 });
 
 it("does not send a saved draft to another project after its project is removed", async () => {

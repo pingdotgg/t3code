@@ -122,7 +122,6 @@ export function useNewChatContext(draft: NewChatDraft) {
     environmentId === null
       ? null
       : pendingScratchProject({
-          projects: storedEnvironmentProjects,
           environmentId,
           scratchWorkspaceRoot: config?.scratchWorkspaceRoot,
           title: m(msg("No project")),

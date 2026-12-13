@@ -39,7 +39,7 @@ describe("withPendingScratchProjects", () => {
     updatedAt: "2026-07-01T00:00:00.000Z",
   });
 
-  it("stands in for No project only where the environment offers it and has none yet", () => {
+  it("stands in for No project wherever the environment offers it, opened or not", () => {
     const regular = project("regular", "environment", "/work/regular");
     const scratch = project("scratch", "used", "/used-scratch");
     const projects = withPendingScratchProjects(
@@ -55,7 +55,8 @@ describe("withPendingScratchProjects", () => {
     expect(projects.slice(0, 2)).toEqual([regular, scratch]);
     expect(projects.slice(2)).toMatchObject([
       { environmentId: "environment", workspaceRoot: "/scratch", isScratch: true },
+      { environmentId: "used", workspaceRoot: "/used-scratch", isScratch: true },
     ]);
-    expect(projects.map(isPendingScratchProject)).toEqual([false, false, true]);
+    expect(projects.map(isPendingScratchProject)).toEqual([false, false, true, true]);
   });
 });
