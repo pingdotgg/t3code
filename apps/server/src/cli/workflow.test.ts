@@ -146,3 +146,21 @@ it.effect("cancel sends --reason, and steers nothing when the run cannot take it
     }
   }),
 );
+
+it.effect("list pages with --limit and --before, and says on stderr when more runs follow", () =>
+  Effect.gen(function* () {
+    const page =
+      (more: boolean): McpBridge.McpToolSession["call"] =>
+      () =>
+        Effect.succeed({ structuredContent: { runs: [makeRun("completed")], more } });
+    // Stderr is kept across calls in a test, so the quiet last page goes first.
+    const last = yield* runCli(["list", "--limit", "1", "--before", "run-0"], page(false));
+    assert.isUndefined(last.error);
+    assert.deepStrictEqual(last.calls, [{ action: "list", limit: 1, before: "run-0" }]);
+    assert.deepStrictEqual(last.errors, []);
+
+    const first = yield* runCli(["list", "--limit", "1"], page(true));
+    assert.deepStrictEqual(first.calls, [{ action: "list", limit: 1 }]);
+    assert.include(first.errors, "More runs follow: pass --before run-1 for the next page.");
+  }),
+);

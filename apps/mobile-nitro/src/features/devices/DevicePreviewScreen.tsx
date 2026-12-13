@@ -21,6 +21,7 @@ import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -328,19 +329,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               paddingRight: insets.right + 12,
             }}
           >
-            <View
-              layout={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                padding: 6,
-                borderWidth: 1,
-              }}
-              style={{
-                background: theme.glassFallback,
-                borderColor: theme.border,
-                cornerRadius: 28,
-              }}
+            <GlassSurface
+              cornerRadius={28}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
             >
               <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={onClose} />
               <Text
@@ -348,6 +339,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="label"
                 textAlign="center"
                 layout={{ flex: 1 }}
               >
@@ -374,7 +366,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
                   onSelect={handleMenuSelect}
                 />
               </RoundButton>
-            </View>
+            </GlassSurface>
           </View>
         </View>
       ) : (
@@ -385,19 +377,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
             alignSelf: "center",
           }}
         >
-          <View
-            layout={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              padding: 6,
-              borderWidth: 1,
-            }}
-            style={{
-              background: theme.glassFallback,
-              borderColor: theme.border,
-              cornerRadius: 28,
-            }}
+          <GlassSurface
+            cornerRadius={28}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
           >
             <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={onClose} />
             <RoundButton
@@ -406,7 +388,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               scheme={scheme}
               onPress={() => setControlsVisible(true)}
             />
-          </View>
+          </GlassSurface>
         </View>
       )}
     </View>

@@ -254,18 +254,18 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
             {fileName}
           </Text>
           {directory === "" ? null : (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {directory}
             </Text>
           )}
           {file.previousPath ? (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {m(msg`Renamed from ${{ path: file.previousPath }}`)}
             </Text>
           ) : null}
         </View>
         <DiffStats additions={file.additions} deletions={file.deletions} />
-        {props.viewed ? <Icon name="checkmark.circle.fill" size={18} color={theme.done} /> : null}
+        {props.viewed ? <Icon name="checkmark.circle.fill" size={18} color={theme.online} /> : null}
         <Icon name="chevron.right" size={12} color={theme.iconMuted} />
       </View>
       <View layout={SEPARATOR_HEIGHT_LAYOUT} style={separatorStyle(theme)} />

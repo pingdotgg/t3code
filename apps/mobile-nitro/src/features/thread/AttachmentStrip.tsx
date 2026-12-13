@@ -130,7 +130,7 @@ function FileTile(props: { readonly name: string }) {
         fontSize={11}
         color={theme.foreground}
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
         layout={{ alignSelf: "stretch" }}
       >
         {props.name}
