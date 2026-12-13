@@ -520,7 +520,10 @@ import {
   ProjectContextGetInput,
   ProjectContextInstructions,
   ProjectContextSetInstructionsInput,
+  ProjectContextSetMemoryStatusInput,
   ProjectContextSnapshot,
+  ProjectContextUpsertMemoryInput,
+  ProjectMemoryEntry,
 } from "./projectContext.ts";
 
 export const WS_METHODS = {
@@ -536,6 +539,8 @@ export const WS_METHODS = {
   projectsCreateFromThread: "projects.createFromThread",
   projectContextGet: "projectContext.get",
   projectContextSetInstructions: "projectContext.setInstructions",
+  projectContextUpsertMemory: "projectContext.upsertMemory",
+  projectContextSetMemoryStatus: "projectContext.setMemoryStatus",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -1844,6 +1849,18 @@ const WsProjectContextSetInstructionsRpc = Rpc.make(WS_METHODS.projectContextSet
   error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectContextUpsertMemoryRpc = Rpc.make(WS_METHODS.projectContextUpsertMemory, {
+  payload: ProjectContextUpsertMemoryInput,
+  success: ProjectMemoryEntry,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectContextSetMemoryStatusRpc = Rpc.make(WS_METHODS.projectContextSetMemoryStatus, {
+  payload: ProjectContextSetMemoryStatusInput,
+  success: ProjectMemoryEntry,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
 export const ThreadWorkspaceDestination = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
@@ -2886,6 +2903,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsProjectContextGetRpc,
   WsProjectContextSetInstructionsRpc,
+  WsProjectContextUpsertMemoryRpc,
+  WsProjectContextSetMemoryStatusRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,

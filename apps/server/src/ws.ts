@@ -3969,6 +3969,46 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectContextUpsertMemory]: (input) =>
+          projectContext
+            .upsertMemory({
+              ...input,
+              actor: { kind: "user" },
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextError({
+                    operation:
+                      cause._tag === "ProjectContextStorageError"
+                        ? cause.operation
+                        : "upsert memory",
+                    projectId: cause.projectId,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            ),
+        [WS_METHODS.projectContextSetMemoryStatus]: (input) =>
+          projectContext
+            .setMemoryStatus({
+              ...input,
+              actor: { kind: "user" },
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextError({
+                    operation:
+                      cause._tag === "ProjectContextStorageError"
+                        ? cause.operation
+                        : "update memory status",
+                    projectId: cause.projectId,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            ),
         [WS_METHODS.projectCloneCancel]: (input) =>
           projectCloneTracker.cancel(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
         [WS_METHODS.projectCloneRetry]: (input) =>

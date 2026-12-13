@@ -277,7 +277,10 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 <BookTextIcon aria-hidden className="size-3.5" />
                 <T>Context</T>
                 {props.projectContextSnapshot !== null &&
-                props.projectContextSnapshot.instructions.trim().length > 0 ? (
+                (props.projectContextSnapshot.instructions.trim().length > 0 ||
+                  props.projectContextSnapshot.memories.some(
+                    (entry) => entry.status === "active",
+                  )) ? (
                   <span aria-hidden className="size-1.5 rounded-full bg-primary" />
                 ) : null}
               </Toggle>

@@ -30,8 +30,24 @@ export function createProjectContextAtoms<R, E>(
       refreshContext(target.environmentId, target.input.projectId, registry),
   });
 
+  const upsertMemory = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:upsert-memory",
+    tag: WS_METHODS.projectContextUpsertMemory,
+    onSuccess: (target, registry) =>
+      refreshContext(target.environmentId, target.input.projectId, registry),
+  });
+
+  const setMemoryStatus = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:set-memory-status",
+    tag: WS_METHODS.projectContextSetMemoryStatus,
+    onSuccess: (target, registry) =>
+      refreshContext(target.environmentId, target.input.projectId, registry),
+  });
+
   return {
     get,
     setInstructions,
+    upsertMemory,
+    setMemoryStatus,
   };
 }
