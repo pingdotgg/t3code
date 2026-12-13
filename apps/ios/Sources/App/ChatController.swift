@@ -423,9 +423,8 @@ final class ChatController: UIViewController {
 
     private func updateBarButtons() {
         guard !coveredByTool else { return }
-        // On Duo, UIKit repeatedly registers for trait changes when reconfiguring standard bar icons.
         if workspace?.hasHinge == true, showList.customView == nil {
-            for item in [showList, previousThread, actionButton, filesButton] { item.installChatButton() }
+            for item in [showList, previousThread, actionButton, filesButton] { item.installDuoButton() }
         }
         // The cover's clock shares this bar. Two trailing buttons displace
         // both the thread title and the machine name.
@@ -1369,8 +1368,10 @@ final class ChatController: UIViewController {
     }
 }
 
-private extension UIBarButtonItem {
-    func installChatButton() {
+extension UIBarButtonItem {
+    // Each fold adds more trait registrations to standard image items. Keep a
+    // single button in the bar and let UIKit handle the native Back item.
+    func installDuoButton() {
         var style = UIButton.Configuration.plain()
         style.contentInsets = .zero
         style.cornerStyle = .capsule
@@ -1389,7 +1390,7 @@ private extension UIBarButtonItem {
         updateChatButton()
     }
 
-    func updateChatButton() {
+    fileprivate func updateChatButton() {
         guard let button = customView as? UIButton else { return }
         var style = button.configuration
         style?.image = image ?? primaryAction?.image

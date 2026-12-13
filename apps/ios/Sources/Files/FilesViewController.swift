@@ -117,6 +117,16 @@ final class FileActionList: SettingsList {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = super.tableView(tableView, cellForRowAt: indexPath)
+        let row = sections[indexPath.section].rows[indexPath.row]
+        // The system symbol can otherwise supply the name of the entire row.
+        cell.isAccessibilityElement = true
+        cell.accessibilityLabel = row.title
+        cell.accessibilityValue = row.detail
+        return cell
+    }
+
     func show(_ actions: [UIAction], in heading: String, canPerform: @escaping () -> Bool) {
         contentUnavailableConfiguration = nil
         let rows: [Row] = actions.filter { !$0.attributes.contains(.disabled) }.map { action in

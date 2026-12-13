@@ -788,6 +788,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if enclosingWorkspace?.hasHinge == true {
             let button = UIBarButtonItem(image: UIImage(systemName: "pencil"), primaryAction: edit)
             button.accessibilityLabel = edit.title
+            button.installDuoButton()
             return button
         }
         return UIBarButtonItem(systemItem: .edit, primaryAction: edit)
@@ -804,6 +805,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             let find = UIBarButtonItem(systemItem: .search, primaryAction: findAction)
             find.accessibilityIdentifier = "file.find"
             find.accessibilityLabel = String(localized: "Find")
+            if enclosingWorkspace?.hasHinge == true { find.installDuoButton() }
             items.append(find)
         }
         if let action { items.append(action) }
@@ -855,6 +857,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             var leading = navigationItem.leftBarButtonItems ?? []
             if !leading.contains(optionsButton) {
                 optionsButton.accessibilityLabel = String(localized: "File actions")
+                if optionsButton.customView == nil { optionsButton.installDuoButton() }
                 leading.append(optionsButton)
                 navigationItem.leftBarButtonItems = leading
             }
@@ -1833,6 +1836,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         placeEditorAction(button)
         doneButton.isEnabled = !saving
         optionsButton.isEnabled = !saving
+        (optionsButton.customView as? UIButton)?.isEnabled = !saving
         button.isEnabled = operation != .local
         button.customView?.isUserInteractionEnabled = !saving
         let enabled = canEditDraft && operation != .local
