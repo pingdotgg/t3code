@@ -105,6 +105,17 @@ it.effect("a provider thread with background tasks still running keeps the machi
       `;
 
     yield* insertProviderThread("finished", []);
+    // A background command the agent does not wait on is usually a dev server.
+    yield* insertProviderThread("dev-server", [
+      { kind: "command", taskId: "task-0", command: "vp run dev" },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+
+    yield* insertProviderThread("awaited-command", [
+      { kind: "command", taskId: "task-2", command: "sleep 240", awaited: true },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+    yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = 'awaited-command'`;
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
 
     // The turn has ended (no run), but a Claude background subagent is still running.
