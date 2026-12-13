@@ -1,6 +1,7 @@
 import * as NodeBuffer from "node:buffer";
 
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -1372,10 +1373,90 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "config",
         "--null",
         "--get-regexp",
-        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
+        // Includes and per-worktree config are listed so a reused read can tell it would miss them.
+        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*|include\\..*|includeif\\..*|extensions\\.worktreeconfig)$",
       ],
       allowNonZeroExit: true,
     });
+
+  const CAPTURE_CONFIG_REUSE_MS = 60_000;
+  const CAPTURE_CONFIG_REUSE_CAPACITY = 256;
+  const captureConfigs = new Map<
+    string,
+    { readonly sources: string; readonly result: ExecuteGitResult; readonly expiresAt: number }
+  >();
+  // The environment picks the global and system files and can carry config of its own.
+  const configEnvironment = (env: NodeJS.ProcessEnv) =>
+    JSON.stringify(
+      Object.entries(env).filter(([name]) =>
+        /^(GIT_CONFIG|HOME$|XDG_CONFIG_HOME$|USERPROFILE$|HOMEDRIVE$|HOMEPATH$)/i.test(name),
+      ),
+    );
+  let globalConfigFiles:
+    | { readonly environment: string; readonly files: ReadonlyArray<string> | null }
+    | undefined;
+  // Git names the global and system files it reads (2.42+). Null when it cannot, when one is
+  // disabled, or when a path is relative: Git resolves that from where it happens to stand.
+  const readGlobalConfigFiles = Effect.fnUntraced(function* (cwd: string, environment: string) {
+    if (globalConfigFiles?.environment === environment) return globalConfigFiles.files;
+    const [global, system] = yield* Effect.forEach(
+      ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"],
+      (name) =>
+        execute({
+          operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+          cwd,
+          args: ["var", name],
+          allowNonZeroExit: true,
+        }),
+      { concurrency: 2 },
+    );
+    const files = `${global!.stdout}${system!.stdout}`.split("\n").filter((file) => file !== "");
+    const known =
+      global!.exitCode === 0 &&
+      system!.exitCode === 0 &&
+      files.every((file) => path.isAbsolute(file));
+    globalConfigFiles = { environment, files: known ? files : null };
+    return globalConfigFiles.files;
+  });
+
+  /**
+   * The capture config, read again only once a file it comes from changed. Consecutive captures of
+   * a folder otherwise run the same command every turn. Config Git reads from files not watched
+   * here (includes, per-worktree config) is never reused, and nothing is reused for long.
+   */
+  const readCaptureConfigReusing = Effect.fnUntraced(function* (cwd: string, gitCommonDir: string) {
+    const environment = configEnvironment(yield* HostProcess.Environment);
+    const files = yield* readGlobalConfigFiles(cwd, environment).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (files === null) return yield* readCaptureConfig(cwd);
+    // Stat before the read: a file rewritten in between is then read again next time.
+    const sources = `${environment}\0${(yield* Effect.forEach(
+      [path.join(gitCommonDir, "config"), ...files],
+      (file) => CheckpointCaptureIndex.statSignature(fileSystem, file),
+      { concurrency: "unbounded" },
+    )).join("\0")}`;
+    const now = yield* Clock.currentTimeMillis;
+    const kept = captureConfigs.get(gitCommonDir);
+    if (kept !== undefined && kept.sources === sources && kept.expiresAt > now) return kept.result;
+    captureConfigs.delete(gitCommonDir);
+    const result = yield* readCaptureConfig(cwd);
+    if (
+      result.exitCode > 1 ||
+      /(?:^|\0)(?:include\.|includeif\.|extensions\.worktreeconfig)/.test(result.stdout)
+    ) {
+      return result;
+    }
+    captureConfigs.set(gitCommonDir, {
+      sources,
+      result,
+      expiresAt: now + CAPTURE_CONFIG_REUSE_MS,
+    });
+    if (captureConfigs.size > CAPTURE_CONFIG_REUSE_CAPACITY) {
+      captureConfigs.delete(captureConfigs.keys().next().value!);
+    }
+    return result;
+  });
 
   // The working-tree root is never ignored. Probe a subdirectory without the trailing slash
   // Git adds to ".", which a blank or whitespace-only ignore line matches as an empty pattern.
@@ -1411,7 +1492,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const { headMoves, config, workspaceIgnored } = yield* Effect.all(
         {
           headMoves: head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
-          config: readCaptureConfig(input.cwd),
+          config: readCaptureConfigReusing(input.cwd, gitCommonDir),
           workspaceIgnored: isWorkspaceIgnored(input.cwd, prefix),
         },
         { concurrency: "unbounded" },
@@ -2395,7 +2476,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: input.cwd,
         }),
         fingerprint: Effect.gen(function* () {
-          const config = yield* readCaptureConfig(input.cwd);
+          const config = yield* readCaptureConfigReusing(input.cwd, gitCommonDir);
           return yield* captureIndexes.fingerprint({
             cwd: input.cwd,
             config: `${config.exitCode}\0${config.stdout}`,

@@ -479,6 +479,23 @@ const racyEdit = (context: CaptureIndexChange) =>
 const backdate = ({ fs, path, cwd }: CaptureIndexChange) =>
   fs.utimes(path.join(cwd, "nested/large.txt"), 946_684_800, 946_684_800);
 
+// Git reads the server's own environment, so the override is set on the process and put back.
+const serverEnv = process.env;
+const useGlobalConfig = (file: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const previous = serverEnv.GIT_CONFIG_GLOBAL;
+      serverEnv.GIT_CONFIG_GLOBAL = file;
+      return previous;
+    }),
+    (previous) =>
+      Effect.sync(() => {
+        if (previous === undefined) delete serverEnv.GIT_CONFIG_GLOBAL;
+        else serverEnv.GIT_CONFIG_GLOBAL = previous;
+      }),
+  );
+const upperFilter = (clean: string) => `[filter "upper"]\n\tclean = ${clean}\n`;
+
 const trackIgnoredFileOnBranch = ({ git, write }: CaptureIndexChange) =>
   Effect.gen(function* () {
     yield* git(["switch", "--quiet", "-c", "other"]);
@@ -698,6 +715,41 @@ it.effect.each([
     name: "its conversion config changed",
     reuses: false,
     change: ({ git }: CaptureIndexChange) => git(["config", "core.autocrlf", "true"]),
+  },
+  {
+    name: "its clean filter changed in the global config",
+    reuses: false,
+    setup: ({ write, path, cwd }: CaptureIndexChange) =>
+      write(".git/info/attributes", "*.txt filter=upper\n").pipe(
+        Effect.andThen(write(".git/team.gitconfig", upperFilter("cat"))),
+        Effect.andThen(useGlobalConfig(path.join(cwd, ".git/team.gitconfig"))),
+      ),
+    change: ({ write }: CaptureIndexChange) =>
+      write(".git/team.gitconfig", upperFilter("tr a-z A-Z")),
+  },
+  {
+    name: "its clean filter changed in a relative global config, captured from a subfolder",
+    workspace: "nested",
+    reuses: false,
+    // Git opens the override from the working-tree root, which no path built here can assume.
+    setup: ({ write }: CaptureIndexChange) =>
+      write(".git/info/attributes", "*.txt filter=upper\n").pipe(
+        Effect.andThen(write(".git/team.gitconfig", upperFilter("cat"))),
+        Effect.andThen(useGlobalConfig(".git/team.gitconfig")),
+      ),
+    change: ({ write }: CaptureIndexChange) =>
+      write(".git/team.gitconfig", upperFilter("tr a-z A-Z")),
+  },
+  {
+    name: "its clean filter changed in an included config file",
+    reuses: false,
+    setup: ({ write, git }: CaptureIndexChange) =>
+      write(".git/info/attributes", "*.txt filter=upper\n").pipe(
+        Effect.andThen(write(".git/team.gitconfig", upperFilter("cat"))),
+        Effect.andThen(git(["config", "include.path", "team.gitconfig"])),
+      ),
+    change: ({ write }: CaptureIndexChange) =>
+      write(".git/team.gitconfig", upperFilter("tr a-z A-Z")),
   },
   {
     name: "its conversion config changed while the previous capture ran",
@@ -1599,6 +1651,9 @@ it.effect.each(["committed", "unborn"] as const)(
       assert.deepStrictEqual(commands, [
         "rev-parse",
         ...(head === "committed" ? ["log"] : []),
+        // Once per driver, Git names the global and system config files it reads.
+        "var",
+        "var",
         "config",
         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
         "add",
@@ -2066,6 +2121,9 @@ it.effect("copies a checkpoint only while a capture would record the same files"
     yield* write("untracked.txt", "new\n");
     yield* fileSystem.makeDirectory(file("nested"));
     yield* write("nested/file.txt", "nested\n");
+
+    // An include keeps a config read from being reused, so each one is a command to count.
+    yield* git(["config", "include.path", "absent.gitconfig"]);
 
     let ordinal = 1;
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal), excludePaths });
