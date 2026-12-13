@@ -3605,6 +3605,14 @@ describe("AcpAdapterV2", () => {
                         (_, tick) => `tick ${tick + 1}\n`,
                       ).join(""),
                     })),
+                    // A stored title change still reaches live viewers with its output.
+                    {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: "ticker",
+                      title: "Waiting for input",
+                      status: "in_progress",
+                      rawOutput: "tick 1\ntick 2\ntick 3\ntick 4\ntick 5\nContinue?",
+                    },
                     // The command arrives with the first output; it is stored at once.
                     {
                       sessionUpdate: "tool_call",
@@ -3745,7 +3753,7 @@ describe("AcpAdapterV2", () => {
       const stored = (toolCallId: string) =>
         items.filter((item) => item.nativeItemRef?.nativeId === toolCallId);
       for (const [toolCallId, output, flushed] of [
-        ["ticker", "tick 1\ntick 2\ntick 3\ntick 4\ntick 5\n", true],
+        ["ticker", "tick 1\ntick 2\ntick 3\ntick 4\ntick 5\nContinue?", true],
         ["text-ticker", "tock 5", true],
         ["alternating", "chunk 1\nchunk 2\nchunk 3\n", true],
         ["meta-ticker", undefined, false],
@@ -3778,14 +3786,16 @@ describe("AcpAdapterV2", () => {
       );
       assert.include(JSON.stringify(powershell[1]), "line 30");
       assert.deepEqual(liveOutput("ticker"), [
-        { chunk: "tick 1\ntick 2\n", replace: false },
+        { chunk: "tick 1\n", replace: false },
+        { chunk: "tick 2\n", replace: false },
         { chunk: "tick 3\n", replace: false },
         { chunk: "tick 4\n", replace: false },
         { chunk: "tick 5\n", replace: false },
+        { chunk: "Continue?", replace: false },
       ]);
       assert.deepEqual(
         liveOutput("text-ticker").map(({ chunk, replace }) => `${replace}:${chunk}`),
-        ["false:tock 2", "true:tock 3", "true:tock 4", "true:tock 5"],
+        ["false:tock 1", "true:tock 2", "true:tock 3", "true:tock 4", "true:tock 5"],
       );
     }).pipe(Effect.provide(layerTest)),
   );

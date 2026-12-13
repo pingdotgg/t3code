@@ -7098,23 +7098,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inputVariant,
             });
           }
-          if (status === "running" && persistence !== "persist") {
-            if (turnItem.type === "command_execution") {
-              const output = turnItem.output ?? "";
-              const sent = context.liveCommandOutput.get(toolCall.toolCallId) ?? "";
-              if (output !== sent) {
-                const appends = output.startsWith(sent);
-                context.liveCommandOutput.set(toolCall.toolCallId, output);
-                yield* emitProviderEvent({
-                  type: "command_output.delta",
-                  driver,
-                  threadId: context.input.threadId,
-                  itemId: turnItemId,
-                  chunk: appends ? output.slice(sent.length) : output,
-                  ...(appends ? {} : { replace: true }),
-                });
-              }
+          // Viewers prefer the live tail over stored rows, so every running update keeps it current.
+          if (status === "running" && turnItem.type === "command_execution") {
+            const output = turnItem.output ?? "";
+            const sent = context.liveCommandOutput.get(toolCall.toolCallId) ?? "";
+            if (output !== sent) {
+              const appends = output.startsWith(sent);
+              context.liveCommandOutput.set(toolCall.toolCallId, output);
+              yield* emitProviderEvent({
+                type: "command_output.delta",
+                driver,
+                threadId: context.input.threadId,
+                itemId: turnItemId,
+                chunk: appends ? output.slice(sent.length) : output,
+                ...(appends ? {} : { replace: true }),
+              });
             }
+          }
+          if (status === "running" && persistence !== "persist") {
             // Storing a snapshot per output update grows storage with updates times output, so
             // output-only changes are stored at most once per interval and then once trailing.
             const stored = context.storedRunningTools.get(toolCall.toolCallId);
