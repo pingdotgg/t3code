@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test observes a real cleanup-shell spawn failure.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
@@ -26,7 +26,9 @@ vi.mock("node:child_process", { spy: true });
 
 afterEach(() => vi.restoreAllMocks());
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall command", (it) => {
+const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+
+it.layer(layerTest)("t3 uninstall command", (it) => {
   it.effect.each([
     {
       label: "names another home's service it leaves installed",

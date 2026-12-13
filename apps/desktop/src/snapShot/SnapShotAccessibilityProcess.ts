@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off -- Helper timeouts run at child-process callback boundaries outside Effect fibers.
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node child process.
+// oxlint-disable effecttsgo/global-timers -- Helper timeouts run at child-process callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only helper owns a Node child process.
 
 import * as NodeChildProcess from "node:child_process";
 
