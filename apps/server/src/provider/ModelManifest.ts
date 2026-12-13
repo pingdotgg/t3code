@@ -15,6 +15,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { routineSpan } from "@t3tools/shared/observability";
 import { ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
@@ -299,7 +300,9 @@ export const layerModelCatalog = Layer.effect(
   Effect.gen(function* () {
     const manifest = yield* ModelManifest;
     return ModelCatalog.ModelCatalog.of({
-      current: Effect.fn("ModelCatalog.current")(function* (driverKind: ProviderDriverKind) {
+      current: Effect.fn("ModelCatalog.current", { attributes: routineSpan })(function* (
+        driverKind: ProviderDriverKind,
+      ) {
         const data = yield* manifest.current;
         const nowMs = yield* Clock.currentTimeMillis;
         return resolveProviderCatalog(data, driverKind, nowMs) ?? undefined;

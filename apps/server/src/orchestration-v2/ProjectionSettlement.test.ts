@@ -415,8 +415,9 @@ it.effect("sql: pull request sweeps decode only threads written since the last r
         "orchestration_v2.projection_row_count",
         "orchestration_v2.decode_cache_hit_count",
         "orchestration_v2.decode_cache_miss_count",
+        "t3.trace.routine",
       ].map((key) => sweepSpans[0]?.attributes.get(key)),
-      [2, 1, 1],
+      [2, 1, 1, true],
     );
     assert.strictEqual(second.get(unchanged), first.get(unchanged));
     assert.notStrictEqual(second.get(changed), first.get(changed));

@@ -55,9 +55,19 @@ const secretName = (generation: string) => `wechat-${generation}`;
 const Credential = Schema.Struct({
   token: Schema.String,
   contextToken: Schema.optional(Schema.String),
+  contextTokenUpdatedAt: Schema.optional(Schema.Number),
   contextExpired: Schema.optional(Schema.Boolean),
   bindingCode: Schema.optional(Schema.String),
 });
+const classifyDeliveryKind = (generation: string, deliveryId: string) => {
+  const prefix = `${generation}:`;
+  const logicalId = deliveryId.startsWith(prefix) ? deliveryId.slice(prefix.length) : deliveryId;
+  if (logicalId.startsWith("inbound:")) return "reply" as const;
+  if (logicalId.startsWith("run:")) return "run" as const;
+  if (logicalId.startsWith("request:")) return "request" as const;
+  if (logicalId.startsWith("push:")) return "push" as const;
+  return "other" as const;
+};
 const decodeCredential = Schema.decodeEffect(Schema.fromJsonString(Credential));
 const encodeCredential = Schema.encodeEffect(Schema.fromJsonString(Credential));
 const decodeIncoming = Schema.decodeEffect(Schema.fromJsonString(Store.Incoming));
@@ -422,6 +432,41 @@ const make = Effect.gen(function* () {
             WechatError: Effect.fn("WechatBridge.deliveryFailed")(function* (cause) {
               error = cause.reason;
               if (cause.reason === "credentials") runtimeStatus = "reconnect_required";
+              const nextStatus =
+                cause.reason === "network"
+                  ? ("unknown" as const)
+                  : delivery.attempts < 2 &&
+                      cause.reason !== "credentials" &&
+                      cause.reason !== "context_expired"
+                    ? ("pending" as const)
+                    : ("failed" as const);
+              const deliveryKind = classifyDeliveryKind(connection.generation, delivery.id);
+              const hasContextToken = Boolean(auth.contextToken);
+              const contextTokenAgeMs =
+                auth.contextTokenUpdatedAt === undefined
+                  ? null
+                  : Math.max(0, now - auth.contextTokenUpdatedAt);
+              const attempt = delivery.attempts + 1;
+              yield* Effect.annotateCurrentSpan({
+                "wechat.reason": cause.reason,
+                "wechat.delivery_kind": deliveryKind,
+                "wechat.delivery_attempt": attempt,
+                "wechat.delivery_next_status": nextStatus,
+                "wechat.has_context_token": hasContextToken,
+                "wechat.text_length": delivery.text.length,
+                ...(contextTokenAgeMs === null
+                  ? {}
+                  : { "wechat.context_token_age_ms": contextTokenAgeMs }),
+              });
+              yield* Effect.logWarning("WeChat delivery failed", {
+                reason: cause.reason,
+                deliveryKind,
+                attempt,
+                nextStatus,
+                hasContextToken,
+                contextTokenAgeMs,
+                textLength: delivery.text.length,
+              });
               if (cause.reason === "context_expired") {
                 yield* saveCredential(connection.generation, {
                   token: auth.token,
@@ -429,17 +474,7 @@ const make = Effect.gen(function* () {
                   ...(auth.bindingCode ? { bindingCode: auth.bindingCode } : {}),
                 }).pipe(Effect.ignore);
               }
-              yield* store.updateDelivery(
-                delivery.id,
-                cause.reason === "network"
-                  ? "unknown"
-                  : delivery.attempts < 2 &&
-                      cause.reason !== "credentials" &&
-                      cause.reason !== "context_expired"
-                    ? "pending"
-                    : "failed",
-                now + 30000,
-              );
+              yield* store.updateDelivery(delivery.id, nextStatus, now + 30000);
             }),
           }),
         );
@@ -463,7 +498,9 @@ const make = Effect.gen(function* () {
         let current = yield* store.connection;
         if (!current?.enabled || current.generation !== connection.generation) return;
         if (current.enabledAt !== connection.enabledAt) {
-          yield* store.receive(current.generation, [], result.cursor);
+          if (result.cursor !== current.cursor) {
+            yield* store.receive(current.generation, [], result.cursor);
+          }
           return;
         }
         const enabledAt = current.enabledAt;
@@ -497,30 +534,32 @@ const make = Effect.gen(function* () {
 
         const contextToken = allowed.findLast((message) => message.context_token)?.context_token;
         if (contextToken) {
+          const contextTokenUpdatedAt = yield* Clock.currentTimeMillis;
           yield* saveCredential(current.generation, {
             token: auth.token,
             contextToken,
+            contextTokenUpdatedAt,
             ...(auth.bindingCode ? { bindingCode: auth.bindingCode } : {}),
           });
           if (error === "context_expired") error = null;
         }
-        yield* store.receive(
-          current.generation,
-          allowed
-            .map((message) => ({
-              id: String(message.message_id),
-              text: message.item_list
-                .flatMap((item) => (item.type === 1 && item.text_item ? [item.text_item.text] : []))
-                .join("\n")
-                .trim(),
-            }))
-            .filter((message) => message.text.length > 0 && message.text.length <= 32000),
-          result.cursor,
-        );
+        const incoming = allowed
+          .map((message) => ({
+            id: String(message.message_id),
+            text: message.item_list
+              .flatMap((item) => (item.type === 1 && item.text_item ? [item.text_item.text] : []))
+              .join("\n")
+              .trim(),
+          }))
+          .filter((message) => message.text.length > 0 && message.text.length <= 32000);
+        const persist = incoming.length > 0 || result.cursor !== current.cursor;
+        if (persist) {
+          yield* store.receive(current.generation, incoming, result.cursor);
+        }
         // Empty long-poll ticks must not clear a send-side expired reply window error.
         if (error !== "context_expired") error = null;
         runtimeStatus = "connected";
-        const processed = yield* processInbox((yield* store.connection)!);
+        const processed = yield* processInbox(persist ? (yield* store.connection)! : current);
         yield* publish();
         if (allowed.length > 0 || processed) yield* wakeUp;
       }),
@@ -758,6 +797,9 @@ const make = Effect.gen(function* () {
               ? saveCredential(connection.generation, {
                   token: auth.token,
                   ...(auth.contextToken ? { contextToken: auth.contextToken } : {}),
+                  ...(auth.contextToken && auth.contextTokenUpdatedAt !== undefined
+                    ? { contextTokenUpdatedAt: auth.contextTokenUpdatedAt }
+                    : {}),
                   ...(auth.bindingCode ? { bindingCode: auth.bindingCode } : {}),
                 })
               : Effect.void,

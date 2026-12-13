@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -545,5 +546,46 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         );
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
     }),
+  );
+
+  it.effect(
+    "marks discoverFolders and its internal scan as routine, leaving interactive scan non-routine",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspaceRoot = yield* makeTempDir;
+        yield* fileSystem.makeDirectory(path.join(workspaceRoot, "api", ".git"), {
+          recursive: true,
+        });
+
+        const ended: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              ended.push(span);
+            };
+            return span;
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          yield* WorkspaceFolders.discoverFolders(workspaceRoot);
+          const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+          yield* workspaceFolders.scan({ workspaceRoot });
+        }).pipe(Effect.withTracer(tracer), Effect.provide(layerFor()));
+
+        const discoverSpans = ended.filter((span) => span.name === "WorkspaceFolders.discover");
+        assert.equal(discoverSpans.length, 1);
+        assert.equal(discoverSpans[0]?.attributes.get("t3.trace.routine"), true);
+
+        const scanSpans = ended.filter((span) => span.name === "WorkspaceFolders.scan");
+        assert.equal(scanSpans.length, 2);
+        assert.equal(scanSpans[0]?.attributes.get("t3.trace.routine"), true);
+        assert.equal(scanSpans[1]?.attributes.has("t3.trace.routine"), false);
+      }),
   );
 });

@@ -6,6 +6,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -47,7 +48,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const queue = yield* Queue.unbounded<ProviderContinuationRequest>();
     return {
-      offer: Effect.fn("ProviderContinuationRequests.offer")(function (
+      offer: Effect.fn("ProviderContinuationRequests.offer", { attributes: routineSpan })(function (
         request: ProviderContinuationRequest,
       ) {
         return Queue.offer(queue, request).pipe(Effect.asVoid);

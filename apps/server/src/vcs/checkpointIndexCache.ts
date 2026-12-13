@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { routineSpan } from "@t3tools/shared/observability";
 import { indexEntryStat, invalidateChangedIndexStats, parseIndex } from "./gitIndexStat.ts";
 
 const MAX_INDEX_BYTES = 1024 * 1024;
@@ -108,23 +109,24 @@ export function makeCheckpointIndexCache() {
       ),
   );
   /** Nanosecond index identity and racy-git boundary; returns null while index.lock exists. */
-  const statIndexFingerprint = Effect.fn("CheckpointIndexCache.statIndexFingerprint")(
-    (indexPath: string) =>
-      Effect.tryPromise({
-        try: async (): Promise<IndexFingerprint | null> => {
-          try {
-            await NodeFSP.access(`${indexPath}.lock`);
-            return null;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
-          }
-          const stat = await NodeFSP.stat(indexPath, { bigint: true });
-          const timestamp = Number((stat.mtimeNs - 1_000_000n) / 1_000_000_000n);
-          if (timestamp <= 0) return null;
-          return { fingerprint: fingerprint(stat), timestamp };
-        },
-        catch: (cause) => new CheckpointIndexCacheError({ operation: "stat", cause }),
-      }).pipe(Effect.orElseSucceed(() => null)),
+  const statIndexFingerprint = Effect.fn("CheckpointIndexCache.statIndexFingerprint", {
+    attributes: routineSpan,
+  })((indexPath: string) =>
+    Effect.tryPromise({
+      try: async (): Promise<IndexFingerprint | null> => {
+        try {
+          await NodeFSP.access(`${indexPath}.lock`);
+          return null;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+        }
+        const stat = await NodeFSP.stat(indexPath, { bigint: true });
+        const timestamp = Number((stat.mtimeNs - 1_000_000n) / 1_000_000_000n);
+        if (timestamp <= 0) return null;
+        return { fingerprint: fingerprint(stat), timestamp };
+      },
+      catch: (cause) => new CheckpointIndexCacheError({ operation: "stat", cause }),
+    }).pipe(Effect.orElseSucceed(() => null)),
   );
   const remember = Effect.fn("CheckpointIndexCache.remember")((seed: IndexSeed, target: string) =>
     Effect.tryPromise({

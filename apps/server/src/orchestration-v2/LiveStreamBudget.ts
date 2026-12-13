@@ -1,3 +1,4 @@
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
@@ -36,10 +37,9 @@ function serializedSize(value: object): number {
   return bytes;
 }
 
-export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* (limits?: {
-  readonly maxItems?: number;
-  readonly maxSerializedBytes?: number;
-}) {
+export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget", {
+  attributes: routineSpan,
+})(function* (limits?: { readonly maxItems?: number; readonly maxSerializedBytes?: number }) {
   const maxItems = limits?.maxItems ?? LIVE_STREAM_MAX_ITEMS;
   const maxSerializedBytes = limits?.maxSerializedBytes ?? LIVE_STREAM_MAX_SERIALIZED_BYTES;
   const failed = yield* Deferred.make<never, LiveStreamBufferError>();

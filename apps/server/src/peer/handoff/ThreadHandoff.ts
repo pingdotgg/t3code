@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import { describeDraftContext } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -1792,7 +1793,7 @@ const make = Effect.gen(function* () {
   );
 
   /** A pending move whose turn ended departs; one a restart cut short is settled. */
-  const settle = Effect.fn("ThreadHandoff.settle")(
+  const settle = Effect.fn("ThreadHandoff.settle", { attributes: routineSpan })(
     function* (threadId: ThreadId) {
       // Every ended turn settles its thread; read history only when a move is pending.
       const shell = yield* threads.getThreadRecords(threadId, []);

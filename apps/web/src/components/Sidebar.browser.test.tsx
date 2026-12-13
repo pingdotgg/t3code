@@ -102,18 +102,22 @@ vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
   isCommandPaletteOpen: () => false,
 }));
-const chromeMock = vi.hoisted(() => ({ renderFooter: false }));
+const chromeMock = vi.hoisted(() => ({ renderFooter: false, renderHeader: false }));
 vi.mock("./sidebar/SidebarChrome", async (original) => {
   const actual = await original<typeof import("./sidebar/SidebarChrome")>();
   const Footer = actual.SidebarChromeFooter;
+  const Header = actual.SidebarChromeHeader;
+  const EnvironmentPicker = actual.SidebarEnvironmentPicker;
   return {
     ...actual,
-    SidebarChromeHeader: () => null,
+    SidebarChromeHeader: (props: Parameters<typeof Header>[0]) =>
+      chromeMock.renderHeader ? <Header {...props} /> : null,
     SidebarChromeFooter: (props: {
       archivedActive?: boolean;
       onToggleArchived?: (() => void) | undefined;
     }) => (chromeMock.renderFooter ? <Footer {...props} /> : null),
-    SidebarEnvironmentPicker: () => null,
+    SidebarEnvironmentPicker: (props: Parameters<typeof EnvironmentPicker>[0]) =>
+      chromeMock.renderHeader ? <EnvironmentPicker {...props} /> : null,
   };
 });
 vi.mock("../lib/archivedThreadsState", { spy: true });
@@ -471,6 +475,129 @@ describe("sidebar environment filter", () => {
         false,
       ),
     );
+  });
+
+  it("keeps the chosen project filter across initial mount, pending reveals, and environment switches", async () => {
+    using stack = new DisposableStack();
+    chromeMock.renderHeader = true;
+    stack.defer(() => {
+      chromeMock.renderHeader = false;
+    });
+    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
+    stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys(previousScopeKeys));
+
+    const repositoryIdentity = {
+      canonicalKey: "github.com/acme/shared-repo",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/shared-repo.git",
+      },
+      displayName: "acme/shared-repo",
+    };
+    const remoteEnvId = EnvironmentId.make("remote");
+    const offlineEnvId = EnvironmentId.make("offline");
+    const sharedLocal = { ...project("shared-local"), repositoryIdentity };
+    const sharedRemote = {
+      ...project("shared-remote"),
+      repositoryIdentity,
+      environmentId: remoteEnvId,
+    };
+    const otherRemote = {
+      ...project("other-remote"),
+      environmentId: remoteEnvId,
+    };
+    const otherRemoteThread = {
+      ...threadShell(otherRemote.id, 1),
+      environmentId: remoteEnvId,
+    };
+    const otherRemoteRouteRef: ScopedThreadRef = {
+      environmentId: otherRemoteThread.environmentId,
+      threadId: otherRemoteThread.id,
+    };
+
+    preferences(stack)(remoteEnvId);
+    useUiStateStore.getState().setSidebarProjectScopeKeys([repositoryIdentity.canonicalKey]);
+    vi.mocked(useProjects).mockReturnValue([sharedLocal, sharedRemote, otherRemote]);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: sharedLocal.environmentId, label: "Local" },
+      { environmentId: remoteEnvId, label: "Remote" },
+      { environmentId: offlineEnvId, label: "OfflineBox" },
+    ]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      otherRemoteThread,
+      { ...threadShell(sharedRemote.id, 2), environmentId: remoteEnvId },
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: otherRemoteRouteRef,
+    });
+    stack.defer(() => vi.mocked(useThreadRouteTarget).mockReset());
+
+    const routeReveal: {
+      observedKey: string | null;
+      pendingKey: string | null;
+      pendingWidensScope?: boolean;
+    } = { observedKey: null, pendingKey: null };
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={routeReveal} />
+      </SidebarProvider>,
+    );
+
+    // Initial mount must not wipe the persisted project filter even though the open Remote thread
+    // is in other-remote and hidden solely by the project scope.
+    await expect
+      .element(screen.getByRole("combobox", { name: "Projects: shared-remote" }))
+      .toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      repositoryIdentity.canonicalKey,
+    ]);
+
+    // Switching to an environment with no loaded projects reads as All projects without wiping
+    // the persisted scope, so returning to All environments restores it.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Filter by environment: Remote", exact: true }),
+    );
+    await userEvent.click(page.getByRole("menuitemradio", { name: /OfflineBox/ }));
+    await expect
+      .element(screen.getByRole("combobox", { name: "All projects", exact: true }))
+      .toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      repositoryIdentity.canonicalKey,
+    ]);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Filter by environment: OfflineBox", exact: true }),
+    );
+    await userEvent.click(page.getByRole("menuitemradio", { name: "All environments" }));
+    await expect
+      .element(screen.getByRole("combobox", { name: "Projects: acme/shared-repo" }))
+      .toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      repositoryIdentity.canonicalKey,
+    ]);
+
+    // A stale pending reveal for other-remote must not revert manually picking acme/shared-repo
+    // back to All projects.
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects: acme/shared-repo" }));
+    await userEvent.click(page.getByRole("option", { name: /other-remote/ }));
+    await expect
+      .element(screen.getByRole("combobox", { name: "Projects: other-remote" }))
+      .toBeVisible();
+
+    const otherKey = scopedThreadKey(otherRemoteRouteRef);
+    routeReveal.observedKey = otherKey;
+    routeReveal.pendingKey = otherKey;
+    routeReveal.pendingWidensScope = true;
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects: other-remote" }));
+    await userEvent.click(page.getByRole("option", { name: /acme\/shared-repo/ }));
+    await expect
+      .element(screen.getByRole("combobox", { name: "Projects: acme/shared-repo" }))
+      .toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      repositoryIdentity.canonicalKey,
+    ]);
   });
 });
 

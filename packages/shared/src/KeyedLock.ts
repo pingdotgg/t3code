@@ -4,6 +4,8 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import { routineSpan } from "./routineSpan.ts";
+
 export interface KeyedLock<Key> {
   readonly withLock: <A, E, R>(key: Key, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly activeKeys: Effect.Effect<ReadonlyArray<Key>>;
@@ -17,9 +19,9 @@ interface LockEntry {
 /**
  * Not reentrant: taking a key while already holding it deadlocks.
  */
-export const make = Effect.fn("KeyedLock.make")(function* <Key>(): Effect.fn.Return<
-  KeyedLock<Key>
-> {
+export const make = Effect.fn("KeyedLock.make", { attributes: routineSpan })(function* <
+  Key,
+>(): Effect.fn.Return<KeyedLock<Key>> {
   const locks = yield* Ref.make<ReadonlyMap<Key, LockEntry>>(new Map());
 
   const acquire = (key: Key) =>

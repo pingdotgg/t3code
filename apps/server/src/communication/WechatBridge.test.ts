@@ -25,6 +25,7 @@ import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import * as Secrets from "../auth/ServerSecretStore.ts";
 import * as Events from "../orchestration-v2/EventSink.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -122,10 +123,12 @@ const requestEvent = (now: DateTime.Utc, kind: "command" | "user_input" = "comma
 
 const setup = Effect.fn("WechatBridgeTest.setup")(function* (options?: {
   failSend?: boolean;
+  failSendReason?: WechatError["reason"];
   inbound?: boolean;
   binding?: boolean;
   nested?: boolean;
   pendingLogin?: boolean;
+  updates?: (poll: number) => ReturnType<Client.WechatClient["Service"]["updates"]>;
 }) {
   const loginStarted = yield* Queue.unbounded<void>();
   const loginGate = yield* Deferred.make<never, WechatError>();
@@ -169,7 +172,9 @@ const setup = Effect.fn("WechatBridgeTest.setup")(function* (options?: {
           }),
     updates: () =>
       Effect.gen(function* () {
-        yield* Queue.offer(received, ++polls);
+        const poll = ++polls;
+        yield* Queue.offer(received, poll);
+        if (options?.updates) return yield* options.updates(poll);
         if (!options?.inbound || polls > 1) return yield* Effect.never;
         return {
           messages: [
@@ -197,7 +202,9 @@ const setup = Effect.fn("WechatBridgeTest.setup")(function* (options?: {
     send: (_account, input) =>
       Queue.offer(sent, input.text).pipe(
         Effect.andThen(
-          options?.failSend ? Effect.fail(new WechatError({ reason: "network" })) : Effect.void,
+          options?.failSend
+            ? Effect.fail(new WechatError({ reason: options.failSendReason ?? "network" }))
+            : Effect.void,
         ),
       ),
   });
@@ -1145,5 +1152,171 @@ it.effect(
           Stream.runDrain,
         );
       }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect(
+  "skips store.receive write transactions on empty polls with unchanged cursor and runs them on cursor or message updates",
+  () =>
+    Effect.gen(function* () {
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const receiveSpans = () => spans.filter((span) => span.name === "WechatStore.receive");
+      const spanCountsAtPollStart: Array<number> = [];
+      const fixture = yield* setup({
+        updates: (poll) => {
+          spanCountsAtPollStart.push(receiveSpans().length);
+          switch (poll) {
+            case 1:
+              return Effect.succeed({ messages: [], cursor: "" });
+            case 2:
+              return Effect.succeed({ messages: [], cursor: "next" });
+            case 3:
+              return Effect.succeed({
+                messages: [
+                  {
+                    message_id: 10,
+                    from_user_id: "user",
+                    create_time_ms: 1,
+                    message_type: 1,
+                    item_list: [{ type: 1, text_item: { text: "hello" } }],
+                  },
+                ],
+                cursor: "next",
+              });
+            case 4:
+              return Effect.succeed({
+                messages: [
+                  {
+                    message_id: 11,
+                    from_user_id: "stranger",
+                    create_time_ms: 1,
+                    message_type: 1,
+                    item_list: [{ type: 1, text_item: { text: "ignored" } }],
+                  },
+                ],
+                cursor: "next",
+              });
+            default:
+              return Effect.never;
+          }
+        },
+      });
+      yield* Effect.gen(function* () {
+        const bridge = yield* Bridge.WechatBridge;
+        yield* bridge.start;
+        assert.equal(yield* Queue.take(fixture.received), 1);
+
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* Queue.take(fixture.received), 2);
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* Queue.take(fixture.received), 3);
+        assert.equal((yield* fixture.store.connection)?.cursor, "next");
+
+        const input = yield* Queue.take(fixture.dispatched);
+        assert.equal(input.text, "hello");
+        yield* bridge.subscribe.pipe(
+          Stream.filter((state) => state.deliveries.some((row) => row.preview.includes("已接收"))),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* Queue.take(fixture.received), 4);
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* Queue.take(fixture.received), 5);
+        assert.deepEqual(spanCountsAtPollStart, [0, 0, 1, 2, 2]);
+      }).pipe(Effect.provide(fixture.layer), Effect.withTracer(tracer));
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect(
+  "records contextTokenUpdatedAt on inbound refresh and annotates sanitized delivery failure diagnostics",
+  () =>
+    Effect.gen(function* () {
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const fixture = yield* setup({
+        failSend: true,
+        failSendReason: "protocol",
+        updates: (poll) =>
+          poll === 1
+            ? Effect.succeed({
+                messages: [
+                  {
+                    message_id: 20,
+                    from_user_id: "user",
+                    create_time_ms: 1,
+                    message_type: 1,
+                    context_token: "fresh-context-secret-12345",
+                    item_list: [{ type: 1, text_item: { text: "ping" } }],
+                  },
+                ],
+                cursor: "after-refresh",
+              })
+            : Effect.never,
+      });
+      yield* Effect.gen(function* () {
+        const bridge = yield* Bridge.WechatBridge;
+        yield* bridge.start;
+        assert.equal(yield* Queue.take(fixture.received), 1);
+        yield* Queue.take(fixture.dispatched);
+        yield* Queue.take(fixture.sent);
+
+        const saved = JSON.parse(new TextDecoder().decode(fixture.bytes.get("wechat-test"))) as {
+          contextToken?: string;
+          contextTokenUpdatedAt?: number;
+        };
+        assert.equal(saved.contextToken, "fresh-context-secret-12345");
+        assert.isNumber(saved.contextTokenUpdatedAt);
+
+        yield* TestClock.adjust("90 seconds");
+        const pushText = "secret proactive push payload";
+        yield* bridge.send(pushText);
+        // Drain the retried reply deliveries triggered during the 90s clock advance.
+        let sentText = yield* Queue.take(fixture.sent);
+        while (sentText !== pushText) {
+          sentText = yield* Queue.take(fixture.sent);
+        }
+        assert.equal(sentText, pushText);
+
+        yield* bridge.subscribe.pipe(
+          Stream.filter((state) => state.deliveries.some((row) => row.preview === pushText)),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        const failureSpans = spans.filter((span) => span.name === "WechatBridge.deliveryFailed");
+        const pushFailure = failureSpans.find(
+          (span) => span.attributes.get("wechat.delivery_kind") === "push",
+        );
+        assert.isDefined(pushFailure);
+        assert.equal(pushFailure?.attributes.get("wechat.reason"), "protocol");
+        assert.equal(pushFailure?.attributes.get("wechat.delivery_attempt"), 1);
+        assert.equal(pushFailure?.attributes.get("wechat.delivery_next_status"), "pending");
+        assert.equal(pushFailure?.attributes.get("wechat.has_context_token"), true);
+        assert.equal(pushFailure?.attributes.get("wechat.text_length"), pushText.length);
+        assert.isAtLeast(
+          Number(pushFailure?.attributes.get("wechat.context_token_age_ms")),
+          90_000,
+        );
+        for (const span of failureSpans) {
+          for (const value of span.attributes.values()) {
+            assert.notInclude(String(value), pushText);
+            assert.notInclude(String(value), "fresh-context-secret-12345");
+          }
+        }
+      }).pipe(Effect.provide(fixture.layer), Effect.withTracer(tracer));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
 );

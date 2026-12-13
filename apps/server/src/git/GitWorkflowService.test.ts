@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
+import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -86,6 +87,64 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           Layer.provideMerge(VcsProcess.layer),
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-ref-named-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("marks currentBranch and its git probe spans as routine", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-current-branch-" });
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      yield* driver.execute({ operation: "test.initRepo", cwd, args: ["init", "-b", "main"] });
+
+      const ended: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            ended.push(span);
+          };
+          return span;
+        },
+      });
+
+      const branch = yield* workflow.currentBranch(cwd).pipe(Effect.withTracer(tracer));
+      assert.equal(branch, "main");
+
+      const currentBranchSpans = ended.filter(
+        (span) => span.name === "GitWorkflowService.currentBranch",
+      );
+      const serviceSpan = currentBranchSpans.find((span) => !span.attributes.has("git.operation"));
+      const gitExecuteSpan = currentBranchSpans.find(
+        (span) => span.attributes.get("git.operation") === "GitWorkflowService.currentBranch",
+      );
+      assert.isDefined(serviceSpan);
+      assert.equal(serviceSpan?.attributes.get("t3.trace.routine"), true);
+      assert.isDefined(gitExecuteSpan);
+      assert.equal(gitExecuteSpan?.attributes.get("t3.trace.routine"), true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        GitWorkflowService.layer.pipe(
+          Layer.provide(
+            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+              detect: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
+            }),
+          ),
+          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-current-branch-" }).pipe(
               Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
             ),
           ),

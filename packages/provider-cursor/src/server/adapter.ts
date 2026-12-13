@@ -11,6 +11,7 @@ import type {
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import {
   isOrchestrationV2WorkActive,
@@ -1112,9 +1113,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CursorAgentSdk.CURSOR_PROVIDER,
-    getCapabilities: Effect.fn("CursorAdapter.getCapabilities")(function () {
-      return Effect.succeed(CursorProviderCapabilitiesV2);
-    }),
+    getCapabilities: Effect.fn("CursorAdapter.getCapabilities", { attributes: routineSpan })(
+      function () {
+        return Effect.succeed(CursorProviderCapabilitiesV2);
+      },
+    ),
     planSelectionTransition: Effect.fn("CursorAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),

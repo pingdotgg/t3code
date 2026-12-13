@@ -12,6 +12,7 @@ import type {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import {
   defaultInstanceIdForDriver,
   type ModelSelection,
@@ -1111,9 +1112,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
     instanceId: options.instanceId,
     driver: OPENCODE_PROVIDER,
     checksVersionAtHandshake: true,
-    getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities")(function () {
-      return Effect.succeed(OpenCodeProviderCapabilitiesV2);
-    }),
+    getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities", { attributes: routineSpan })(
+      function () {
+        return Effect.succeed(OpenCodeProviderCapabilitiesV2);
+      },
+    ),
     planSelectionTransition: Effect.fn("OpencodeAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),

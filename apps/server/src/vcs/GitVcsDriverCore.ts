@@ -2973,7 +2973,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--symbolic-full-name",
         `refs/remotes/${remoteName}/HEAD`,
       ],
-      { allowNonZeroExit: true },
+      { allowNonZeroExit: true, routine: true },
     ).pipe(
       Effect.map((result) => {
         if (result.exitCode !== 0) {

@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -843,9 +844,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     return false;
   });
 
-  const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked")(function* (
-    item: OrchestrationV2ThreadStreamItem,
-  ) {
+  const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked", {
+    attributes: routineSpan,
+  })(function* (item: OrchestrationV2ThreadStreamItem) {
     if (item.kind === "synchronized") {
       yield* Ref.set(awaitingCompletion, false);
       yield* SubscriptionRef.updateSome(state, (current) =>
@@ -1508,140 +1509,142 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   > =>
     subscribeDynamicWithInput(
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
-      Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
-        yield* startAttempt;
-        const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);
-        if (deltaRetryDelay !== undefined) {
-          yield* setStreamError(THREAD_SYNC_ERROR);
-          yield* Effect.sleep(deltaRetryDelay);
-        }
-        const current = yield* SubscriptionRef.get(state);
-        // Imports can restore a deleted thread under its id. Check once per attempt
-        // for an event-confirmed deletion, distinct from a cold open that got a 404.
-        if (httpSession !== session) {
-          httpSession = session;
-          httpMisses = 0;
-        } else if (httpMisses >= maxHttpMisses) {
-          return yield* Effect.never;
-        }
-        const recheckDeletion = authoritativelyDeleted && httpMisses === 0;
+      Effect.fn("EnvironmentThreadState.makeSubscribeInput", { attributes: routineSpan })(
+        function* (session) {
+          yield* startAttempt;
+          const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);
+          if (deltaRetryDelay !== undefined) {
+            yield* setStreamError(THREAD_SYNC_ERROR);
+            yield* Effect.sleep(deltaRetryDelay);
+          }
+          const current = yield* SubscriptionRef.get(state);
+          // Imports can restore a deleted thread under its id. Check once per attempt
+          // for an event-confirmed deletion, distinct from a cold open that got a 404.
+          if (httpSession !== session) {
+            httpSession = session;
+            httpMisses = 0;
+          } else if (httpMisses >= maxHttpMisses) {
+            return yield* Effect.never;
+          }
+          const recheckDeletion = authoritativelyDeleted && httpMisses === 0;
 
-        const config = yield* Effect.option(session.initialConfig);
-        yield* Ref.set(awaitingCompletion, true);
-        yield* markSynchronizing;
-        yield* Ref.set(resumingLive, false);
+          const config = yield* Effect.option(session.initialConfig);
+          yield* Ref.set(awaitingCompletion, true);
+          yield* markSynchronizing;
+          yield* Ref.set(resumingLive, false);
 
-        // A server that pages snapshots sends the same bounded window over the
-        // socket, so a cold open can skip the HTTP round trip.
-        if (session.transport === "noise" && Option.isSome(historyController))
-          yield* Ref.set(acceptsBoundedSocketSnapshots, true);
-        const socketOnly =
-          session.transport !== "noise" &&
-          !recheckDeletion &&
-          Option.isNone(current.data) &&
-          canLoadHistory &&
-          Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
-          !(yield* Ref.getAndSet(socketOpenTried, true));
-        yield* Ref.set(socketOnlyOpen, socketOnly);
+          // A server that pages snapshots sends the same bounded window over the
+          // socket, so a cold open can skip the HTTP round trip.
+          if (session.transport === "noise" && Option.isSome(historyController))
+            yield* Ref.set(acceptsBoundedSocketSnapshots, true);
+          const socketOnly =
+            session.transport !== "noise" &&
+            !recheckDeletion &&
+            Option.isNone(current.data) &&
+            canLoadHistory &&
+            Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
+            !(yield* Ref.getAndSet(socketOpenTried, true));
+          yield* Ref.set(socketOnlyOpen, socketOnly);
 
-        if (session.transport !== "noise" && Option.isNone(current.data) && !socketOnly) {
-          const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
-            Effect.flatMap(
-              Option.match({
-                onSome: Effect.succeed,
-                onNone: () =>
-                  SubscriptionRef.changes(supervisor.prepared).pipe(
-                    Stream.filter(Option.isSome),
-                    Stream.map((value) => value.value),
-                    Stream.runHead,
-                    Effect.map(Option.getOrThrow),
-                  ),
-              }),
-            ),
-          );
-          const allowDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
-          const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
-            prepared.transport === "noise"
-              ? { _tag: "unavailable" }
-              : yield* snapshotLoader.load(
-                  prepared,
-                  threadId,
-                  allowDeferredTurns ? undefined : { deferTurns: false },
-                );
-          switch (httpResult._tag) {
-            case "present": {
-              httpMisses = 0;
-              authoritativelyDeleted = false;
-              if (canLoadHistory && httpResult.history !== undefined) {
-                yield* Ref.set(acceptsBoundedSocketSnapshots, true);
-              }
-              // Atomic projection + progressive meta so a settled bounded window
-              // never persists as a complete full-timeline cache entry. Socket
-              // snapshots still go through applyItem (resetHistory).
-              yield* applyLock.withPermits(1)(
-                Effect.gen(function* () {
-                  yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
-                  const history: ThreadHistoryMeta =
-                    httpResult.history !== undefined
-                      ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
-                      : EMPTY_THREAD_HISTORY_META;
-                  yield* setThread(httpResult.snapshot.projection, { history });
-                  yield* remember;
+          if (session.transport !== "noise" && Option.isNone(current.data) && !socketOnly) {
+            const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onSome: Effect.succeed,
+                  onNone: () =>
+                    SubscriptionRef.changes(supervisor.prepared).pipe(
+                      Stream.filter(Option.isSome),
+                      Stream.map((value) => value.value),
+                      Stream.runHead,
+                      Effect.map(Option.getOrThrow),
+                    ),
                 }),
-              );
-              break;
-            }
-            case "missing": {
-              if (recheckDeletion) return yield* Effect.never;
-              if (current.status !== "deleted") yield* setDeleted();
-              httpMisses += 1;
-              if (httpMisses >= maxHttpMisses) return yield* Effect.never;
-              yield* Effect.sleep(
-                subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses - 1),
-              );
-              yield* Queue.offer(resubscribes, undefined);
-              return yield* Effect.never;
-            }
-            case "unavailable": {
-              if (recheckDeletion) return yield* Effect.never;
-              break;
+              ),
+            );
+            const allowDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
+            const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
+              prepared.transport === "noise"
+                ? { _tag: "unavailable" }
+                : yield* snapshotLoader.load(
+                    prepared,
+                    threadId,
+                    allowDeferredTurns ? undefined : { deferTurns: false },
+                  );
+            switch (httpResult._tag) {
+              case "present": {
+                httpMisses = 0;
+                authoritativelyDeleted = false;
+                if (canLoadHistory && httpResult.history !== undefined) {
+                  yield* Ref.set(acceptsBoundedSocketSnapshots, true);
+                }
+                // Atomic projection + progressive meta so a settled bounded window
+                // never persists as a complete full-timeline cache entry. Socket
+                // snapshots still go through applyItem (resetHistory).
+                yield* applyLock.withPermits(1)(
+                  Effect.gen(function* () {
+                    yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
+                    const history: ThreadHistoryMeta =
+                      httpResult.history !== undefined
+                        ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
+                        : EMPTY_THREAD_HISTORY_META;
+                    yield* setThread(httpResult.snapshot.projection, { history });
+                    yield* remember;
+                  }),
+                );
+                break;
+              }
+              case "missing": {
+                if (recheckDeletion) return yield* Effect.never;
+                if (current.status !== "deleted") yield* setDeleted();
+                httpMisses += 1;
+                if (httpMisses >= maxHttpMisses) return yield* Effect.never;
+                yield* Effect.sleep(
+                  subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses - 1),
+                );
+                yield* Queue.offer(resubscribes, undefined);
+                return yield* Effect.never;
+              }
+              case "unavailable": {
+                if (recheckDeletion) return yield* Effect.never;
+                break;
+              }
             }
           }
-        }
 
-        return yield* applyLock.withPermits(1)(
-          Effect.gen(function* () {
-            const latest = yield* SubscriptionRef.get(state);
-            const sequence = yield* SubscriptionRef.get(lastSequence);
-            const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
-            yield* Ref.set(resuming, canResume);
-            const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
-            const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
-            const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
+          return yield* applyLock.withPermits(1)(
+            Effect.gen(function* () {
+              const latest = yield* SubscriptionRef.get(state);
+              const sequence = yield* SubscriptionRef.get(lastSequence);
+              const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
+              yield* Ref.set(resuming, canResume);
+              const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
+              const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
+              const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
 
-            const input = {
-              threadId,
-              ...(canResume ? { afterSequence: sequence } : {}),
-              requestCompletionMarker: true as const,
-              ...(acceptBoundedSnapshot
-                ? {
-                    acceptBoundedSnapshot: true as const,
-                    acceptDeferredWork: true as const,
-                    ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
-                    acceptCompactTurnItems: true as const,
-                    acceptCompactIds: true as const,
-                    acceptPrunedOffWindowMessages: true as const,
-                  }
-                : {}),
-              acceptDedupedBodies: true as const,
-              ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
-              acceptCompactItemBodies: true as const,
-            };
-            attempt = input;
-            return input;
-          }),
-        );
-      }),
+              const input = {
+                threadId,
+                ...(canResume ? { afterSequence: sequence } : {}),
+                requestCompletionMarker: true as const,
+                ...(acceptBoundedSnapshot
+                  ? {
+                      acceptBoundedSnapshot: true as const,
+                      acceptDeferredWork: true as const,
+                      ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
+                      acceptCompactTurnItems: true as const,
+                      acceptCompactIds: true as const,
+                      acceptPrunedOffWindowMessages: true as const,
+                    }
+                  : {}),
+                acceptDedupedBodies: true as const,
+                ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
+                acceptCompactItemBodies: true as const,
+              };
+              attempt = input;
+              return input;
+            }),
+          );
+        },
+      ),
       {
         // A socket-only open that fails retries over HTTP, which tells a
         // missing thread apart from a failure, before showing an error.

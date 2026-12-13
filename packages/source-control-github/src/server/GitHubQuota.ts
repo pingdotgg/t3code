@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
@@ -58,41 +59,41 @@ const make = Effect.gen(function* () {
   const keyOf = (host: string, resource: string, scope: string) =>
     `${host.trim().toLowerCase()}\0${resource}\0${scope}`;
 
-  const admit: GitHubQuota["Service"]["admit"] = Effect.fn("GitHubQuota.admit")(
-    function* (host, resource, options) {
-      const now = yield* Clock.currentTimeMillis;
-      const key = keyOf(host, resource, yield* SourceControlRateLimit.CredentialScope);
-      const snapshot = (yield* Ref.get(snapshots)).get(key);
-      if (snapshot === undefined || snapshot.resetAtMs <= now) return;
-      const floor = options?.allowReserve === true ? 1 : snapshot.limit * RESERVE_RATIO;
-      if (snapshot.remaining >= floor) return;
-      return yield* new SourceControlRateLimit.SourceControlRateLimitPausedError({
-        provider: SourceControlProviderKind.make("github"),
-        host: host.trim().toLowerCase(),
-        retryAt: snapshot.resetAtMs,
-      });
-    },
-  );
+  const admit: GitHubQuota["Service"]["admit"] = Effect.fn("GitHubQuota.admit", {
+    attributes: routineSpan,
+  })(function* (host, resource, options) {
+    const now = yield* Clock.currentTimeMillis;
+    const key = keyOf(host, resource, yield* SourceControlRateLimit.CredentialScope);
+    const snapshot = (yield* Ref.get(snapshots)).get(key);
+    if (snapshot === undefined || snapshot.resetAtMs <= now) return;
+    const floor = options?.allowReserve === true ? 1 : snapshot.limit * RESERVE_RATIO;
+    if (snapshot.remaining >= floor) return;
+    return yield* new SourceControlRateLimit.SourceControlRateLimitPausedError({
+      provider: SourceControlProviderKind.make("github"),
+      host: host.trim().toLowerCase(),
+      retryAt: snapshot.resetAtMs,
+    });
+  });
 
-  const observe: GitHubQuota["Service"]["observe"] = Effect.fn("GitHubQuota.observe")(
-    function* (host, headers) {
-      const quota = quotaFromHeaders(headers);
-      if (quota === null) return;
-      const key = keyOf(host, quota.resource, yield* SourceControlRateLimit.CredentialScope);
-      yield* Ref.update(snapshots, (current) => {
-        const previous = current.get(key);
-        // Regional responses can increase the balance within a window.
-        if (previous !== undefined && quota.resetAtMs < previous.resetAtMs) return current;
-        const next = new Map(current);
-        next.set(key, {
-          limit: quota.limit,
-          remaining: quota.remaining,
-          resetAtMs: quota.resetAtMs,
-        });
-        return next;
+  const observe: GitHubQuota["Service"]["observe"] = Effect.fn("GitHubQuota.observe", {
+    attributes: routineSpan,
+  })(function* (host, headers) {
+    const quota = quotaFromHeaders(headers);
+    if (quota === null) return;
+    const key = keyOf(host, quota.resource, yield* SourceControlRateLimit.CredentialScope);
+    yield* Ref.update(snapshots, (current) => {
+      const previous = current.get(key);
+      // Regional responses can increase the balance within a window.
+      if (previous !== undefined && quota.resetAtMs < previous.resetAtMs) return current;
+      const next = new Map(current);
+      next.set(key, {
+        limit: quota.limit,
+        remaining: quota.remaining,
+        resetAtMs: quota.resetAtMs,
       });
-    },
-  );
+      return next;
+    });
+  });
 
   return GitHubQuota.of({ admit, observe });
 });

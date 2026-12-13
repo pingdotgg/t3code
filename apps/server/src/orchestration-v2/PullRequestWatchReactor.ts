@@ -13,6 +13,7 @@ import {
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { commandIndicatesFailure } from "@t3tools/shared/toolOutput";
+import { routineSpan } from "@t3tools/shared/observability";
 import {
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
@@ -886,7 +887,7 @@ export const make = Effect.gen(function* () {
 
   const sweep = pass(undefined).pipe(
     Effect.catchCause(logFailure("pull request watch sweep failed", {})),
-    Effect.withSpan("PullRequestWatchReactor.sweep"),
+    Effect.withSpan("PullRequestWatchReactor.sweep", { attributes: routineSpan }),
   );
 
   const pullRequestOf = (group: WatchGroup) => threadPullRequestKeyOf(group.targets[0]!.link);

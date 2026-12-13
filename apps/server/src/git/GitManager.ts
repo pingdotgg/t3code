@@ -2353,7 +2353,7 @@ export const make = Effect.gen(function* () {
 
   // Whether the remote's host creates change requests in this remote's repository. A host's tools
   // can let configuration, such as gh's default repository, name another one.
-  const targetsRemote = Effect.fn("targetsRemote")(function* (
+  const targetsRemote = Effect.fn("targetsRemote", { attributes: routineSpan })(function* (
     cwd: string,
     remoteName: string,
     remote: { readonly remoteUrl: string | null; readonly repositoryNameWithOwner: string | null },
@@ -2374,28 +2374,27 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const resolveHostingProvider = Effect.fn("resolveHostingProvider")(function* (
-    cwd: string,
-    branch: string | null,
-  ) {
-    const preferredRemoteName =
-      branch === null
-        ? "origin"
-        : ((yield* readConfigValueNullable(cwd, `branch.${branch}.remote`)) ?? "origin");
-    const remoteUrl =
-      (yield* readRemoteUrlNullable(cwd, preferredRemoteName)) ??
-      (yield* readRemoteUrlNullable(cwd, "origin"));
+  const resolveHostingProvider = Effect.fn("resolveHostingProvider", { attributes: routineSpan })(
+    function* (cwd: string, branch: string | null) {
+      const preferredRemoteName =
+        branch === null
+          ? "origin"
+          : ((yield* readConfigValueNullable(cwd, `branch.${branch}.remote`)) ?? "origin");
+      const remoteUrl =
+        (yield* readRemoteUrlNullable(cwd, preferredRemoteName)) ??
+        (yield* readRemoteUrlNullable(cwd, "origin"));
 
-    const provider = remoteUrl ? sourceControlDefinitions.recognizeRemote(remoteUrl) : null;
-    if (!remoteUrl || provider?.kind !== "unknown") return provider;
-    const handle = yield* sourceControlProviders
-      .resolveHandle({
-        cwd,
-        context: { provider, remoteName: preferredRemoteName, remoteUrl },
-      })
-      .pipe(Effect.orElseSucceed(() => null));
-    return handle?.context?.provider ?? provider;
-  });
+      const provider = remoteUrl ? sourceControlDefinitions.recognizeRemote(remoteUrl) : null;
+      if (!remoteUrl || provider?.kind !== "unknown") return provider;
+      const handle = yield* sourceControlProviders
+        .resolveHandle({
+          cwd,
+          context: { provider, remoteName: preferredRemoteName, remoteUrl },
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      return handle?.context?.provider ?? provider;
+    },
+  );
   const resolveHostingProviderForLocalStatus = (cwd: string, branch: string | null) =>
     Effect.suspend(() => {
       const reads: SharedPrLookupGitReads = {
@@ -4499,11 +4498,13 @@ export const make = Effect.gen(function* () {
 
   const invalidateLocalStatus: GitManager["Service"]["invalidateLocalStatus"] = Effect.fn(
     "invalidateLocalStatus",
+    { attributes: routineSpan },
   )(function* (cwd) {
     yield* invalidateLocalStatusResultCache(cwd);
   });
   const invalidateRemoteStatus: GitManager["Service"]["invalidateRemoteStatus"] = Effect.fn(
     "invalidateRemoteStatus",
+    { attributes: routineSpan },
   )(function* (cwd) {
     yield* invalidateRemoteStatusResultCache(cwd);
   });

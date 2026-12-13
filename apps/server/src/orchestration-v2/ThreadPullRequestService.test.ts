@@ -1,6 +1,7 @@
 import {
   ProjectId,
   ProviderInstanceId,
+  RunId,
   SourceControlProviderKind,
   ThreadId,
   type OrchestrationProjectShell,
@@ -21,6 +22,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
@@ -384,6 +386,16 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           const lookedUp = yield* Queue.unbounded<void>();
           const lookups: Array<{ readonly cwd: string; readonly branch: string }> = [];
           const dispatched: Array<OrchestrationV2ServerCommand> = [];
+          const linkSpans: Array<Tracer.NativeSpan> = [];
+          const linkTracer = Tracer.make({
+            span(options) {
+              const span = new Tracer.NativeSpan(options);
+              if (span.name === "ThreadPullRequestServiceV2.linkRepositoryPullRequests") {
+                linkSpans.push(span);
+              }
+              return span;
+            },
+          });
           const dependencies = Layer.mergeAll(
             Layer.mock(Orchestrator.OrchestratorV2)({
               streamDomainEvents: Stream.fromQueue(domainEvents),
@@ -506,7 +518,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* Queue.take(lookedUp);
             yield* service.drain;
             expect(dispatched).toHaveLength(1);
-          }).pipe(Effect.provide(dependencies));
+          }).pipe(Effect.provide(dependencies), Effect.withTracer(linkTracer));
+          expect(linkSpans.length).toBeGreaterThan(0);
+          expect(linkSpans.every((span) => span.attributes.get("t3.trace.routine") === true)).toBe(
+            true,
+          );
         }),
       ),
   );
@@ -666,6 +682,16 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
+        const snapshotSpans: Array<Tracer.NativeSpan> = [];
+        const snapshotTracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            if (span.name === "ProjectionStore.getPullRequestSnapshot") {
+              snapshotSpans.push(span);
+            }
+            return span;
+          },
+        });
         let snapshotThread: unknown;
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
@@ -693,7 +719,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                   "orchestration_v2_projection_runs",
                 ])
                   yield* sql.unsafe(`DROP TABLE ${table}`);
-                const snapshot = yield* store.getPullRequestSnapshot(options);
+                const snapshot = yield* store
+                  .getPullRequestSnapshot(options)
+                  .pipe(Effect.withTracer(snapshotTracer));
                 snapshotThread = snapshot.threads[0];
                 yield* Deferred.succeed(sweepStarted, undefined);
                 return snapshot;
@@ -762,6 +790,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           yield* service.drain;
         }).pipe(Effect.provide(dependencies));
 
+        expect(snapshotSpans[0]?.attributes.get("t3.trace.routine")).toBe(true);
         expect(snapshotThread).toHaveProperty("createdAt", NOW);
         if (sameBranch) {
           expect(commands).toEqual([]);
@@ -907,5 +936,210 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           : [],
       );
     }),
+  );
+
+  it.effect(
+    "waits for run finalization before snapshotting branch pull requests on terminal run updates",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("finalizing-branch-thread");
+        const runId = RunId.make("run:finalizing-branch");
+        let currentBranch: string | null = "feature/before-detach";
+        const project: OrchestrationProjectShell = {
+          id: ProjectId.make("project-1"),
+          title: "Project",
+          workspaceRoot: "/workspace/project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const activation = yield* Deferred.make<void>();
+        const finalizationWaitStarted = yield* Deferred.make<void>();
+        const finalizationDone = yield* Deferred.make<void>();
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const awaitedRuns: Array<RunId> = [];
+        const branchLookups: Array<string> = [];
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.fromQueue(domainEvents),
+            awaitRunFinalization: (id) =>
+              Effect.gen(function* () {
+                awaitedRuns.push(id);
+                yield* Deferred.succeed(finalizationWaitStarted, undefined);
+                yield* Deferred.await(finalizationDone);
+              }),
+            getPullRequestSnapshot: () =>
+              Effect.succeed({
+                schemaVersion: 2,
+                snapshotSequence: 2,
+                threads: [{ ...threadShell(threadId), branch: currentBranch }],
+                archivedThreads: [],
+              }),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 3, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () => Effect.succeed([project]),
+            getShell: () => Effect.succeedSome(project),
+          }),
+          Layer.mock(GitManager.GitManager)({
+            branchPullRequest: ({ branch }) =>
+              Effect.sync(() => {
+                branchLookups.push(branch);
+                return mergedPullRequest43;
+              }),
+          }),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: () =>
+              Effect.succeed({
+                canonicalKey: "github.com/acme/project",
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: "git@github.com:acme/project.git",
+                },
+                provider: SourceControlProviderKind.make("github"),
+                owner: "acme",
+                name: "project",
+              }),
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+            shouldRunOpportunisticWork: Effect.succeed(false),
+          }),
+          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+          ),
+          FileSystem.layerNoop({}),
+          Path.layer,
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* service.drain;
+
+          yield* Queue.offer(domainEvents, {
+            type: "run.updated",
+            threadId,
+            payload: { id: runId, status: "completed" },
+          } as OrchestrationV2DomainEvent);
+          yield* Deferred.await(finalizationWaitStarted);
+          expect(branchLookups).toEqual([]);
+
+          // Simulate RunCheckoutReconciler detaching HEAD before finalization completes.
+          currentBranch = null;
+          yield* Deferred.succeed(finalizationDone, undefined);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(awaitedRuns).toEqual([runId]);
+        expect(branchLookups).toEqual([]);
+        expect(commands).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "skips stale thread.pull-request.sync dispatch when the thread changes during pull request discovery",
+    () =>
+      Effect.gen(function* () {
+        const thread = {
+          ...threadShell("stale-during-discovery"),
+          createdAt: DateTime.makeUnsafe("2026-09-01T00:00:00.000Z"),
+          branch: mergedPullRequest43.headRef,
+        };
+        let persistedThread: OrchestrationV2ThreadShell = thread;
+        const project: OrchestrationProjectShell = {
+          id: thread.projectId,
+          title: "Project",
+          workspaceRoot: "/workspace/project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+            getPullRequestSnapshot: () =>
+              Deferred.succeed(sweepStarted, undefined).pipe(
+                Effect.as({
+                  schemaVersion: 2,
+                  snapshotSequence: 1,
+                  threads: [thread],
+                  archivedThreads: [],
+                }),
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 2, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadShell: () => Effect.sync(() => persistedThread),
+          }),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () => Effect.succeed([project]),
+            getShell: () => Effect.succeedSome(project),
+          }),
+          Layer.mock(GitManager.GitManager)({
+            branchPullRequest: () =>
+              Effect.sync(() => {
+                // Simulate the thread detaching HEAD while GitHub discovery is in flight.
+                persistedThread = { ...persistedThread, branch: null };
+                return mergedPullRequest43;
+              }),
+          }),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: () =>
+              Effect.succeed({
+                canonicalKey: "github.com/acme/project",
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: "git@github.com:acme/project.git",
+                },
+                provider: SourceControlProviderKind.make("github"),
+                owner: "acme",
+                name: "project",
+              }),
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+            shouldRunOpportunisticWork: Effect.succeed(true),
+          }),
+          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+          ),
+          FileSystem.layerNoop({}),
+          Path.layer,
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(commands).toEqual([]);
+      }),
   );
 });

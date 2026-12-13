@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -27,6 +28,7 @@ import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.t
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
+import { makeCheckpointIndexCache } from "./checkpointIndexCache.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
 
@@ -3918,4 +3920,136 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
+);
+
+it.effect(
+  "marks read-only probes and statIndexFingerprint as routine spans without marking plain execute",
+  () =>
+    Effect.gen(function* () {
+      const spans: Tracer.NativeSpan[] = [];
+      const processInputs: Array<VcsProcess.VcsProcessInput> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            Effect.sync(() => {
+              processInputs.push(input);
+              if (input.args.includes("--is-inside-work-tree")) {
+                return {
+                  exitCode: ChildProcessSpawner.ExitCode(0),
+                  stdout: "true\n/repo\n/repo/.git\n",
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }
+              if (input.args.includes("--path-format=absolute")) {
+                return {
+                  exitCode: ChildProcessSpawner.ExitCode(0),
+                  stdout: "/repo/.git\n/repo/.git/index\n/repo\nsub/\nabc123\n",
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }
+              if (input.args.includes("--quiet")) {
+                return {
+                  exitCode: ChildProcessSpawner.ExitCode(1),
+                  stdout: "",
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }
+              return {
+                exitCode: ChildProcessSpawner.ExitCode(0),
+                stdout: "",
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+      );
+
+      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/routine/0");
+      const indexCache = makeCheckpointIndexCache();
+
+      yield* Effect.gen(function* () {
+        assert.isNotNull(yield* driver.detectRepository("/repo"));
+        assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd: "/repo", checkpointRef }));
+        yield* driver.checkpoints.resolveCleanHead("/repo");
+        assert.isNull(
+          yield* driver.checkpoints.listAuthoredPaths({
+            cwd: "/repo",
+            fromCheckpointRef: checkpointRef,
+            toCheckpointRef: checkpointRef,
+          }),
+        );
+        yield* indexCache.statIndexFingerprint("/nonexistent/.git/index");
+        yield* driver.execute({
+          operation: "GitVcsDriver.testNonRoutine",
+          cwd: "/repo",
+          args: ["status"],
+        });
+      }).pipe(Effect.withTracer(tracer));
+
+      const detectSpan = spans.find((span) => span.name === "detectRepository");
+      const probeWorkTreeSpan = spans.find((span) => span.name === "GitVcsDriver.probeWorkTree");
+      const resolveCaptureSpan = spans.find(
+        (span) => span.name === "GitVcsDriver.resolveCaptureRepository",
+      );
+      const listAuthoredSpan = spans.find(
+        (span) => span.name === "GitVcsDriver.checkpoints.listAuthoredPaths",
+      );
+      const statIndexSpan = spans.find(
+        (span) => span.name === "CheckpointIndexCache.statIndexFingerprint",
+      );
+      const gitCommandSpans = spans.filter((span) => span.name === "GitVcsDriver.gitCommand");
+
+      assert.strictEqual(detectSpan?.attributes.get("t3.trace.routine"), true);
+      assert.strictEqual(probeWorkTreeSpan?.attributes.get("t3.trace.routine"), true);
+      assert.strictEqual(resolveCaptureSpan?.attributes.get("t3.trace.routine"), true);
+      assert.strictEqual(listAuthoredSpan?.attributes.get("t3.trace.routine"), true);
+      assert.strictEqual(statIndexSpan?.attributes.get("t3.trace.routine"), true);
+
+      assert.strictEqual(gitCommandSpans.length, 6);
+      assert.strictEqual(
+        gitCommandSpans
+          .slice(0, 5)
+          .every((span) => span.attributes.get("t3.trace.routine") === true),
+        true,
+      );
+      assert.strictEqual(gitCommandSpans[5]?.attributes.get("t3.trace.routine"), undefined);
+
+      assert.strictEqual(processInputs[0]?.operation, "GitVcsDriver.detectRepository");
+      assert.strictEqual(processInputs[0]?.routine, true);
+      assert.strictEqual(
+        processInputs[1]?.operation,
+        "GitVcsDriver.checkpoints.resolveCheckpointCommit",
+      );
+      assert.strictEqual(processInputs[1]?.routine, true);
+      assert.strictEqual(processInputs[2]?.operation, "GitVcsDriver.checkpoints.resolveCleanHead");
+      assert.strictEqual(processInputs[2]?.routine, true);
+      assert.strictEqual(processInputs[3]?.operation, "GitVcsDriver.checkpoints.resolveTurnStart");
+      assert.strictEqual(processInputs[3]?.routine, true);
+      assert.strictEqual(processInputs[4]?.operation, "GitVcsDriver.checkpoints.listAuthoredPaths");
+      assert.strictEqual(processInputs[4]?.routine, true);
+      assert.strictEqual(processInputs[5]?.operation, "GitVcsDriver.testNonRoutine");
+      assert.strictEqual(processInputs[5]?.routine, undefined);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

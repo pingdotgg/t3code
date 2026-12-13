@@ -83,6 +83,7 @@ import * as SshDeviceHost from "./SshDeviceHost.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 import { makeExpoApi } from "./ExpoApi.ts";
 import * as Exit from "effect/Exit";
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
@@ -1372,9 +1373,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       ),
   );
 
-  const cleanupIdleLocalDevices = Effect.fn("DeviceService.cleanupIdleLocalDevices")(function* (
-    isThreadRunning: (threadId: ThreadId) => Effect.Effect<boolean>,
-  ) {
+  const cleanupIdleLocalDevices = Effect.fn("DeviceService.cleanupIdleLocalDevices", {
+    attributes: routineSpan,
+  })(function* (isThreadRunning: (threadId: ThreadId) => Effect.Effect<boolean>) {
     const candidates = [...managedLocalDevices.keys()];
     if (candidates.length === 0) return;
     const ready = yield* currentReadiness(LOCAL_DEVICE_HOST_ID);

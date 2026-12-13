@@ -20,6 +20,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
+  WorkspaceRevisionId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -45,6 +46,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { workspaceFixture } from "./testkit/workspaceFixtures.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -3396,4 +3398,111 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
     });
     assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "allows shared delegation for a single-repository workspace and still requires worktree isolation for multi-repository workspaces",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const multiWorkspace = workspaceFixture({
+        id: WorkspaceRevisionId.make("workspace:multi"),
+      });
+      const singleWorkspace = workspaceFixture({
+        id: WorkspaceRevisionId.make("workspace:single"),
+        resources: [multiWorkspace.resources[0]!],
+        bindings: [multiWorkspace.bindings[0]!],
+      });
+
+      const createRunningWorkspaceParent = (id: string, workspace: typeof multiWorkspace) =>
+        Effect.gen(function* () {
+          const parentThreadId = ThreadId.make(`thread:${id}`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${id}`),
+            threadId: parentThreadId,
+            projectId: workspace.projectId,
+            title: id,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "feature/frontend",
+            worktreePath: "/tasks/frontend",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* projections.apply({
+            id: EventId.make(`event:${id}:bind-workspace`),
+            type: "thread.metadata-updated",
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: {
+              ...(yield* projections.getThread(parentThreadId)),
+              workspace,
+            },
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`msg:${id}`),
+            threadId: parentThreadId,
+            messageId: MessageId.make(`message:${id}`),
+            text: "Parent turn",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parent = yield* projections.getThreadRecords(parentThreadId, ["runs"]);
+          const parentRun = parent.runs[0]!;
+          return { parentThreadId, parentRun };
+        });
+
+      const single = yield* createRunningWorkspaceParent("single-repo-workspace", singleWorkspace);
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate:single-repo-shared"),
+        parentThreadId: single.parentThreadId,
+        parentRunId: single.parentRun.id,
+        parentNodeId: single.parentRun.rootNodeId!,
+        task: "Inspect uncommitted diff",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const singleSubagents = (yield* projections.getThreadRecords(single.parentThreadId, [
+        "subagents",
+      ])).subagents;
+      const childThread = yield* projections.getThread(singleSubagents[0]!.childThreadId!);
+      assert.equal(childThread.workspace?.id, singleWorkspace.id);
+      assert.equal(childThread.worktreePath, "/tasks/frontend");
+      assert.equal(childThread.branch, "feature/frontend");
+      assert.equal(childThread.lineage.rootThreadId, single.parentThreadId);
+
+      const multi = yield* createRunningWorkspaceParent("multi-repo-workspace", multiWorkspace);
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make("delegate:multi-repo-shared"),
+          parentThreadId: multi.parentThreadId,
+          parentRunId: multi.parentRun.id,
+          parentNodeId: multi.parentRun.rootNodeId!,
+          task: "Inspect multi-repo diff",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(refused, Orchestrator.OrchestratorDispatchError);
+      assert.include(
+        String(refused.cause),
+        "Delegate multi-repository work with worktree isolation",
+      );
+    }).pipe(Effect.provide(layerTest)),
 );

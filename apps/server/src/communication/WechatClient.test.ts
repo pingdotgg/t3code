@@ -124,6 +124,12 @@ describe("WechatClient", () => {
       const responses: Array<unknown> = [
         { ret: 0, errcode: -1 },
         { ret: "secret-payload" },
+        {
+          ret: -2,
+          errmsg:
+            "prepare failed for o9cq80abc123@im.wechat context_token=CK3EsecretToken987654321 https://ilinkai.weixin.qq.com/ilink/bot/sendmessage?token=supersecret",
+          secret: "ignored",
+        },
         { status: 123 },
         { qrcode: 123 },
       ];
@@ -147,6 +153,13 @@ describe("WechatClient", () => {
           )
           .pipe(Effect.flip);
         assert.equal(malformedError.reason, "protocol");
+        const errmsgError = yield* client
+          .send(
+            { baseUrl: "https://ilinkai.weixin.qq.com", token: "secret" },
+            { userId: "user", contextToken: "ctx", clientId: "id-3", text: "hello" },
+          )
+          .pipe(Effect.flip);
+        assert.equal(errmsgError.reason, "context_expired");
         const decodeError = yield* client
           .login({
             baseUrl: "https://ilinkai.weixin.qq.com",
@@ -163,12 +176,24 @@ describe("WechatClient", () => {
         Effect.provideService(HttpClient.HttpClient, http),
       );
       const requestSpans = ended.filter((span) => span.name === "WechatClient.request");
+      const sendSpans = ended.filter((span) => span.name === "WechatClient.send");
       assert.equal(requestSpans[0]?.attributes.get("wechat.endpoint"), "/sendmessage");
       assert.equal(requestSpans[0]?.attributes.get("wechat.ret"), 0);
       assert.equal(requestSpans[0]?.attributes.get("wechat.errcode"), -1);
       assert.equal(requestSpans[1]?.attributes.get("wechat.endpoint"), "/sendmessage");
       assert.equal(requestSpans[1]?.attributes.get("wechat.ret"), "string");
-      assert.equal(requestSpans[2]?.attributes.get("wechat.endpoint"), "/get_qrcode_status");
+      assert.equal(requestSpans[2]?.attributes.get("wechat.endpoint"), "/sendmessage");
+      assert.equal(requestSpans[2]?.attributes.get("wechat.ret"), -2);
+      assert.equal(
+        requestSpans[2]?.attributes.get("wechat.errmsg"),
+        "prepare failed for [redacted] context_token=[redacted] https://ilinkai.weixin.qq.com",
+      );
+      assert.equal(requestSpans[2]?.attributes.get("wechat.response_keys"), "errmsg,ret,secret");
+      assert.equal(sendSpans[0]?.attributes.get("wechat.has_context_token"), false);
+      assert.equal(sendSpans[0]?.attributes.get("wechat.text_length"), 2);
+      assert.equal(sendSpans[2]?.attributes.get("wechat.has_context_token"), true);
+      assert.equal(sendSpans[2]?.attributes.get("wechat.text_length"), 5);
+      assert.equal(requestSpans[3]?.attributes.get("wechat.endpoint"), "/get_qrcode_status");
       const loginSpan = ended.find((span) => span.name === "WechatClient.login");
       assert.equal(loginSpan?.attributes.get("wechat.decode_failed"), true);
       assert.equal(loginSpan?.attributes.get("wechat.endpoint"), "/get_qrcode_status");
@@ -180,6 +205,9 @@ describe("WechatClient", () => {
           assert.notInclude(String(value), "secret-payload");
           assert.notInclude(String(value), "secret-qr");
           assert.notInclude(String(value), "secret-code");
+          assert.notInclude(String(value), "o9cq80abc123@im.wechat");
+          assert.notInclude(String(value), "CK3EsecretToken987654321");
+          assert.notInclude(String(value), "supersecret");
         }
       }
     }),

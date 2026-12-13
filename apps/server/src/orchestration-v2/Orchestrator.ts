@@ -17,7 +17,11 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { standaloneIssueWorkspace, threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  standaloneIssueWorkspace,
+  threadIssueKeysEqual,
+  threadRequiresMultipleRoots,
+} from "@t3tools/contracts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -506,6 +510,7 @@ export interface OrchestratorV2Shape {
   readonly restartContinuationPending: (run: OrchestrationV2Run) => Effect.Effect<boolean>;
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
+  readonly awaitRunFinalization: (runId: RunId) => Effect.Effect<void>;
   readonly dispatch: (
     command: DispatchCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
@@ -11061,6 +11066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         !isCrossProject &&
         parentProjection.thread.workspace !== undefined &&
+        threadRequiresMultipleRoots(parentProjection.thread) &&
         command.workspaceStrategy?.type !== "worktree"
       )
         return yield* new OrchestratorDispatchError({
@@ -19148,7 +19154,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           stored.event.payload.status === "running",
       ),
       Stream.runForEach(
-        Effect.fn("Orchestrator.deliverDeferredSteers")(
+        Effect.fn("Orchestrator.deliverDeferredSteers", { attributes: routineSpan })(
           function* (stored) {
             if (stored.event.type !== "provider-turn.updated") return;
             const threadId = stored.event.threadId;
@@ -19622,6 +19628,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
+    awaitRunFinalization: Effect.fn("OrchestratorV2.awaitRunFinalization", {
+      attributes: routineSpan,
+    })(function (runId) {
+      return effectOutbox.awaitSettled(`effect:checkpoint.capture:${runId}`).pipe(Effect.ignore);
+    }),
     dispatch: dispatchWithReceipt,
     commitProjectWorkspaceRepair,
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
@@ -19761,7 +19772,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
-    getPullRequestSnapshot: Effect.fn("OrchestratorV2.getPullRequestSnapshot")(function (options) {
+    getPullRequestSnapshot: Effect.fn("OrchestratorV2.getPullRequestSnapshot", {
+      attributes: routineSpan,
+    })(function (options) {
       return projectionStore
         .getPullRequestSnapshot(options)
         .pipe(Effect.mapError(shellProjectionError));

@@ -1,6 +1,7 @@
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as Ref from "effect/Ref";
 import { type TerminalSummary } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -80,6 +81,7 @@ export const layer = Layer.effect(
     const resolver = yield* WorkspaceRepositoryResolver.WorkspaceRepositoryResolver;
     const assertReady: WorkspaceRestore["Service"]["assertReady"] = Effect.fn(
       "WorkspaceRestore.assertReady",
+      { attributes: routineSpan },
     )(
       function* (threadId: ThreadId, workspace?: ThreadWorkspaceRevision) {
         const rows = yield* sql<{

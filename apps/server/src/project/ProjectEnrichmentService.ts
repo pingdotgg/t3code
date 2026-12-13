@@ -1,4 +1,5 @@
 import { RepositoryIdentity } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -216,30 +217,33 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         })
       : Effect.void;
 
-  const resolveRepositoryIdentity = Effect.fn("ProjectEnrichmentService.resolveRepositoryIdentity")(
-    function* (workspaceRoot: string) {
-      const repositoryIdentity = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
-      yield* logFailure(workspaceRoot, "repositoryIdentity", repositoryIdentity);
-      const faviconPath = yield* Cache.getSuccess(faviconCache, workspaceRoot);
-      const identity = displayIdentity(repositoryIdentity);
-      const repositoryIdentityResolved = identity !== undefined;
-      yield* PubSub.publish(changes, {
-        workspaceRoot,
-        repositoryIdentityResolved,
-        enrichment: {
-          repositoryIdentity: repositoryIdentityResolved
-            ? identity
-            : (lastRepositoryIdentities.get(workspaceRoot) ?? null),
-          faviconPath: availableValue(faviconPath),
-          repositoryIdentityResolved,
-        },
-      });
+  const resolveRepositoryIdentity = Effect.fn(
+    "ProjectEnrichmentService.resolveRepositoryIdentity",
+    {
+      attributes: routineSpan,
     },
-  );
+  )(function* (workspaceRoot: string) {
+    const repositoryIdentity = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
+    yield* logFailure(workspaceRoot, "repositoryIdentity", repositoryIdentity);
+    const faviconPath = yield* Cache.getSuccess(faviconCache, workspaceRoot);
+    const identity = displayIdentity(repositoryIdentity);
+    const repositoryIdentityResolved = identity !== undefined;
+    yield* PubSub.publish(changes, {
+      workspaceRoot,
+      repositoryIdentityResolved,
+      enrichment: {
+        repositoryIdentity: repositoryIdentityResolved
+          ? identity
+          : (lastRepositoryIdentities.get(workspaceRoot) ?? null),
+        faviconPath: availableValue(faviconPath),
+        repositoryIdentityResolved,
+      },
+    });
+  });
 
-  const resolveFavicon = Effect.fn("ProjectEnrichmentService.resolveFavicon")(function* (
-    workspaceRoot: string,
-  ) {
+  const resolveFavicon = Effect.fn("ProjectEnrichmentService.resolveFavicon", {
+    attributes: routineSpan,
+  })(function* (workspaceRoot: string) {
     const faviconPath = yield* Cache.get(faviconCache, workspaceRoot);
     const isMissingWorkspaceRoot = Option.exists(
       Exit.findErrorOption(faviconPath),
@@ -289,7 +293,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
           field,
         });
       }
-    }).pipe(Effect.withSpan("ProjectEnrichmentService.requestLane"));
+    }).pipe(Effect.withSpan("ProjectEnrichmentService.requestLane", { attributes: routineSpan }));
   });
 
   // peek/request/getAvailable run per project on every shell read, inside the caller's span; own spans were ~0ms noise.
@@ -343,12 +347,14 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   );
 
   const readRepositoryIdentity: ProjectEnrichmentService["Service"]["readRepositoryIdentity"] =
-    Effect.fn("ProjectEnrichmentService.readRepositoryIdentity")(function* (workspaceRoot, mode) {
-      if (mode === "remoteOnly")
-        return yield* repositoryIdentityResolver.resolve(workspaceRoot, { remoteOnly: true });
-      const resolved = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
-      return yield* resolved;
-    });
+    Effect.fn("ProjectEnrichmentService.readRepositoryIdentity", { attributes: routineSpan })(
+      function* (workspaceRoot, mode) {
+        if (mode === "remoteOnly")
+          return yield* repositoryIdentityResolver.resolve(workspaceRoot, { remoteOnly: true });
+        const resolved = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
+        return yield* resolved;
+      },
+    );
 
   const invalidate: ProjectEnrichmentService["Service"]["invalidate"] = Effect.fn(
     "ProjectEnrichmentService.invalidate",

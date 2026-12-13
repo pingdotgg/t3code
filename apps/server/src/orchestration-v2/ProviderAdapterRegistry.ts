@@ -15,6 +15,7 @@ import { brokenRuntimeError } from "../provider/providerCompatibility.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { routineSpan } from "@t3tools/shared/observability";
 
 const isProviderSetupError = Schema.is(ProviderSetupError);
 
@@ -83,87 +84,90 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const manifest = yield* ModelManifest.ModelManifest;
     return ProviderAdapterRegistryV2.of({
-      get: Effect.fn("ProviderAdapterRegistryV2.get")(function (instanceId) {
-        return instances.getInstance(instanceId).pipe(
-          Effect.flatMap((instance) => {
-            if (instance === undefined)
-              return new ProviderAdapterRegistryLookupError({ instanceId });
-            const adapter = instance.orchestrationAdapter;
-            const auth = instance.auth;
-            const refuseBroken = Effect.fnUntraced(function* (snapshot: ServerProvider) {
-              return snapshot.version
-                ? brokenRuntimeError({
-                    instanceId,
-                    name: snapshot.displayName ?? instance.displayName ?? adapter.driver,
-                    version: snapshot.version,
-                    advisory: ModelManifest.providerCompatibility(
-                      yield* manifest.current,
-                      adapter.driver,
-                      snapshot.version,
-                    ),
-                  })
-                : undefined;
-            });
-            return Effect.succeed({
-              ...adapter,
-              isCurrent: instances
-                .getInstance(instanceId)
-                .pipe(Effect.map((current) => current?.orchestrationAdapter === adapter)),
-              openSession: (input) => {
-                const open = Effect.gen(function* () {
-                  if (!adapter.checksVersionAtHandshake) {
-                    let refused = yield* refuseBroken(yield* instance.snapshot.getSnapshot);
-                    // The last probe may predate an update, so look again before refusing.
-                    if (refused) refused = yield* refuseBroken(yield* instance.snapshot.refresh);
-                    if (refused) return yield* refused;
-                  }
-                  if (!auth) return yield* adapter.openSession(input);
-                  const binding = auth.credentialBinding;
-                  const related = binding
-                    ? (yield* instances.listInstances).filter(
-                        (instance) =>
-                          instance.auth?.credentialBinding?.key === binding.key &&
-                          instance.auth.credentialBinding.owner === binding.owner,
+      get: Effect.fn("ProviderAdapterRegistryV2.get", { attributes: routineSpan })(
+        function (instanceId) {
+          return instances.getInstance(instanceId).pipe(
+            Effect.flatMap((instance) => {
+              if (instance === undefined)
+                return new ProviderAdapterRegistryLookupError({ instanceId });
+              const adapter = instance.orchestrationAdapter;
+              const auth = instance.auth;
+              const refuseBroken = Effect.fnUntraced(function* (snapshot: ServerProvider) {
+                return snapshot.version
+                  ? brokenRuntimeError({
+                      instanceId,
+                      name: snapshot.displayName ?? instance.displayName ?? adapter.driver,
+                      version: snapshot.version,
+                      advisory: ModelManifest.providerCompatibility(
+                        yield* manifest.current,
+                        adapter.driver,
+                        snapshot.version,
+                      ),
+                    })
+                  : undefined;
+              });
+              return Effect.succeed({
+                ...adapter,
+                isCurrent: instances
+                  .getInstance(instanceId)
+                  .pipe(Effect.map((current) => current?.orchestrationAdapter === adapter)),
+                openSession: (input) => {
+                  const open = Effect.gen(function* () {
+                    if (!adapter.checksVersionAtHandshake) {
+                      let refused = yield* refuseBroken(yield* instance.snapshot.getSnapshot);
+                      // The last probe may predate an update, so look again before refusing.
+                      if (refused) refused = yield* refuseBroken(yield* instance.snapshot.refresh);
+                      if (refused) return yield* refused;
+                    }
+                    if (!auth) return yield* adapter.openSession(input);
+                    const binding = auth.credentialBinding;
+                    const related = binding
+                      ? (yield* instances.listInstances).filter(
+                          (instance) =>
+                            instance.auth?.credentialBinding?.key === binding.key &&
+                            instance.auth.credentialBinding.owner === binding.owner,
+                        )
+                      : [instance];
+                    for (const instance of related) {
+                      if (
+                        instance.auth?.isChangingCredentials &&
+                        (yield* instance.auth.isChangingCredentials)
                       )
-                    : [instance];
-                  for (const instance of related) {
-                    if (
-                      instance.auth?.isChangingCredentials &&
-                      (yield* instance.auth.isChangingCredentials)
-                    )
-                      return yield* new ProviderSetupError({
-                        instanceId,
-                        operation: "session",
-                        detail: "This provider's sign-in is changing. Try again after it finishes.",
-                      });
-                  }
-                  let admitted: Effect.Effect<
-                    ProviderAdapter.ProviderAdapterV2SessionRuntime,
-                    ProviderAdapter.ProviderAdapterV2Error | ProviderSetupError,
-                    Scope.Scope
-                  > = adapter.openSession(input);
-                  // Shared credential changes must interrupt a peer's startup too.
-                  for (const peer of related) {
-                    if (peer.auth?.withAccess) admitted = peer.auth.withAccess(admitted);
-                  }
-                  return yield* admitted;
-                });
-                return open.pipe(
-                  Effect.mapError((cause) =>
-                    isProviderSetupError(cause)
-                      ? new ProviderAdapter.ProviderAdapterOpenSessionError({
-                          driver: adapter.driver,
-                          providerSessionId: input.providerSessionId,
-                          cause,
-                        })
-                      : cause,
-                  ),
-                );
-              },
-            } satisfies RegisteredProviderAdapter);
-          }),
-        );
-      }),
+                        return yield* new ProviderSetupError({
+                          instanceId,
+                          operation: "session",
+                          detail:
+                            "This provider's sign-in is changing. Try again after it finishes.",
+                        });
+                    }
+                    let admitted: Effect.Effect<
+                      ProviderAdapter.ProviderAdapterV2SessionRuntime,
+                      ProviderAdapter.ProviderAdapterV2Error | ProviderSetupError,
+                      Scope.Scope
+                    > = adapter.openSession(input);
+                    // Shared credential changes must interrupt a peer's startup too.
+                    for (const peer of related) {
+                      if (peer.auth?.withAccess) admitted = peer.auth.withAccess(admitted);
+                    }
+                    return yield* admitted;
+                  });
+                  return open.pipe(
+                    Effect.mapError((cause) =>
+                      isProviderSetupError(cause)
+                        ? new ProviderAdapter.ProviderAdapterOpenSessionError({
+                            driver: adapter.driver,
+                            providerSessionId: input.providerSessionId,
+                            cause,
+                          })
+                        : cause,
+                    ),
+                  );
+                },
+              } satisfies RegisteredProviderAdapter);
+            }),
+          );
+        },
+      ),
       list: Effect.fn("ProviderAdapterRegistryV2.list")(function () {
         return instances.listInstances.pipe(
           Effect.map((available) => available.map((instance) => instance.instanceId)),

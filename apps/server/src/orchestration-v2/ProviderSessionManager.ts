@@ -1,5 +1,6 @@
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { routineSpan } from "@t3tools/shared/observability";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -2378,34 +2379,34 @@ export const layerWithOptions = (
        * cannot land between a resume that found the thread loaded and the turn
        * that relies on it.
        */
-      const holdThreadLoaded = Effect.fn("ProviderSessionManager.holdThreadLoaded")(
-        function* (input: {
-          readonly providerSessionId: ProviderSessionId;
-          readonly threadId: ThreadId;
-          readonly providerThread: OrchestrationV2ProviderThread;
-        }) {
-          const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
-          if (
-            entry === undefined ||
-            !entry.supportsMultipleProviderThreads ||
-            entry.exposedRuntime.unloadThread === undefined ||
-            input.providerThread.nativeThreadRef === null
-          ) {
-            return;
-          }
-          const previous = yield* updateIdleThreadUnload(
-            input.providerSessionId,
-            input.providerThread.id,
-            (current) => ({
-              threadId: input.threadId,
-              providerThread: input.providerThread,
-              generation: (current?.generation ?? 0) + 1,
-              fiber: null,
-            }),
-          );
-          yield* cancelIdleFiber(previous?.fiber ?? null);
-        },
-      );
+      const holdThreadLoaded = Effect.fn("ProviderSessionManager.holdThreadLoaded", {
+        attributes: routineSpan,
+      })(function* (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly threadId: ThreadId;
+        readonly providerThread: OrchestrationV2ProviderThread;
+      }) {
+        const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+        if (
+          entry === undefined ||
+          !entry.supportsMultipleProviderThreads ||
+          entry.exposedRuntime.unloadThread === undefined ||
+          input.providerThread.nativeThreadRef === null
+        ) {
+          return;
+        }
+        const previous = yield* updateIdleThreadUnload(
+          input.providerSessionId,
+          input.providerThread.id,
+          (current) => ({
+            threadId: input.threadId,
+            providerThread: input.providerThread,
+            generation: (current?.generation ?? 0) + 1,
+            fiber: null,
+          }),
+        );
+        yield* cancelIdleFiber(previous?.fiber ?? null);
+      });
 
       const scheduleThreadUnload = Effect.fn("ProviderSessionManager.scheduleThreadUnload")(
         function* (providerSessionId: ProviderSessionId, providerThreadId: ProviderThreadId) {

@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Tracer from "effect/Tracer";
 import * as ServerConfig from "../config.ts";
 import * as Devices from "../device/DeviceService.ts";
 import * as Ports from "../preview/PortScanner.ts";
@@ -202,5 +203,107 @@ it.effect("preserves services reactivated while archive cleanup waits for discov
     );
     expect(retry._tag).toBe("Failure");
     expect(released).toEqual(["local"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("marks only idle-device runtime cleanups as routine spans", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("settled-thread");
+    const ended: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          ended.push(span);
+        };
+        return span;
+      },
+    });
+    const cleanup = yield* Cleanup.ResourceCleanupService.pipe(
+      Effect.provide(
+        Cleanup.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              FileSystem.layerNoop({}),
+              ServerConfig.layerTest("/test", { prefix: "t3-routine-cleanup-" }).pipe(
+                Layer.provide(NodeServices.layer),
+              ),
+              Layer.mock(Devices.DeviceService)({
+                cleanupIdleLocalDevices: () => Effect.void,
+                releaseIdleClaim: (_claim, idle) => idle,
+                sessionsForThread: () => Effect.succeed([]),
+              }),
+              Layer.mock(Previews.PreviewManager)({}),
+              Layer.mock(Tasks.ScheduledTaskService)({}),
+              Layer.mock(Terminals.TerminalManager)({
+                closeOnSettle: () => Effect.void,
+              }),
+              Layer.mock(Ports.PortDiscovery)({
+                trackAgent: () => () => undefined,
+                stopThreadServers: () => Effect.void,
+              }),
+              Layer.mock(Projections.ProjectionStoreV2)({
+                getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+                getThread: () =>
+                  Effect.succeed({
+                    id: threadId,
+                    projectId: ProjectId.make("project"),
+                    title: "Thread",
+                    providerInstanceId: ProviderInstanceId.make("codex"),
+                    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    branch: null,
+                    worktreePath: null,
+                    activeProviderThreadId: null,
+                    lineage: {
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                      rootThreadId: threadId,
+                    },
+                    forkedFrom: null,
+                    createdBy: "user",
+                    creationSource: "web",
+                    createdAt: DateTime.makeUnsafe(0),
+                    updatedAt: DateTime.makeUnsafe(0),
+                    archivedAt: DateTime.makeUnsafe("2026-11-14T00:00:00Z"),
+                    deletedAt: null,
+                    settledAt: DateTime.makeUnsafe("2026-11-14T00:00:00Z"),
+                    settledOverride: "settled",
+                    lastVisitedAt: null,
+                  }),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    yield* cleanup.cleanupRuntime({ mode: "idle-devices" }).pipe(Effect.withTracer(tracer));
+    yield* cleanup
+      .cleanupRuntime({
+        mode: "idle-device-claim",
+        claim: {
+          threadId,
+          hostId: "local",
+          deviceId: "phone",
+          platform: "android",
+          openedAt: "2026-11-14T00:00:00Z",
+        },
+      })
+      .pipe(Effect.withTracer(tracer));
+    yield* cleanup.cleanupRuntime({ mode: "settled", threadId }).pipe(Effect.withTracer(tracer));
+    yield* cleanup.cleanupRuntime({ mode: "removed", threadId }).pipe(Effect.withTracer(tracer));
+
+    const spans = ended.filter((span) => span.name === "ResourceCleanupService.cleanupRuntime");
+    expect(spans).toHaveLength(4);
+    expect(spans.map((span) => span.attributes.get("t3.trace.routine"))).toEqual([
+      true,
+      true,
+      undefined,
+      undefined,
+    ]);
   }).pipe(Effect.scoped),
 );

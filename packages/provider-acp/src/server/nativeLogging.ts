@@ -1,5 +1,5 @@
 import type { ProviderDriverKind, ThreadId } from "@t3tools/contracts";
-import { causeErrorTag } from "@t3tools/shared/observability";
+import { causeErrorTag, routineSpan } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -34,7 +34,9 @@ export const makeAcpNativeLoggerFactory = Effect.fn("makeAcpNativeLoggerFactory"
     readonly provider: ProviderDriverKind;
     readonly threadId: ThreadId;
   }): Pick<AcpSessionRuntime.AcpSessionRuntimeOptions, "requestLogger" | "protocolLogging"> => {
-    const writeNativeAcpLog = Effect.fn("AcpNativeLogging.writeNativeAcpLog")(
+    const writeNativeAcpLog = Effect.fn("AcpNativeLogging.writeNativeAcpLog", {
+      attributes: routineSpan,
+    })(
       function* (logInput: { readonly kind: "request"; readonly payload: unknown }) {
         if (!input.nativeEventLogger) return;
         const observedAt = DateTime.formatIso(yield* DateTime.now);

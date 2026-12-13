@@ -624,7 +624,11 @@ export const make = Effect.gen(function* () {
   const git = sourceControlHost.git;
   const fileSystem = yield* FileSystem.FileSystem;
 
-  const gitRead = (cwd: string, args: ReadonlyArray<string>) =>
+  const gitRead = (
+    cwd: string,
+    args: ReadonlyArray<string>,
+    options?: { readonly routine?: boolean },
+  ) =>
     process.run({
       operation: "GitHubSourceControlProvider.resolveRepository",
       command: "git",
@@ -632,12 +636,13 @@ export const make = Effect.gen(function* () {
       cwd,
       allowNonZeroExit: true,
       timeoutMs: 5_000,
+      ...(options?.routine === true ? { routine: true } : {}),
     });
 
-  const readRemotes = (cwd: string) =>
+  const readRemotes = (cwd: string, options?: { readonly routine?: boolean }) =>
     Effect.all([
-      gitRead(cwd, ["remote", "-v"]),
-      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
+      gitRead(cwd, ["remote", "-v"], options),
+      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"], options),
     ]).pipe(
       Effect.orElseSucceed(() => [null, null] as const),
       Effect.map(([remotes, resolved]) => ({
@@ -1195,37 +1200,34 @@ export const make = Effect.gen(function* () {
     // gh's pick among the checkout's remotes, led by the one `gh repo set-default` marked
     // (`gh-resolved`). An HTTPS remote keeps a non-default port in the context's host, and the
     // mark is then ignored.
-    createsChangeRequestsIn: Effect.fn("GitHubSourceControlProvider.createsChangeRequestsIn")(
-      function* ({ cwd, context, repository }) {
-        const host = URL.canParse(context.provider.baseUrl)
-          ? new URL(context.provider.baseUrl).host
-          : null;
-        const target = repository?.toLowerCase();
-        const fromEnvironment = parseGitHubRepositorySelector(
-          environment.GH_REPO ?? "",
-          host ?? "",
-        );
-        if (fromEnvironment !== null) {
-          const { host: targetHost, owner, name } = fromEnvironment;
-          if (
-            host === null ||
-            target === undefined ||
-            !URL.canParse(`https://${targetHost}`) ||
-            new URL(`https://${targetHost}`).host !== host
-          ) {
-            return false;
-          }
-          const selected = `${owner}/${name}`.toLowerCase();
-          return selected === target || (yield* sameRepository(host, selected, target));
+    createsChangeRequestsIn: Effect.fn("GitHubSourceControlProvider.createsChangeRequestsIn", {
+      attributes: routineSpan,
+    })(function* ({ cwd, context, repository }) {
+      const host = URL.canParse(context.provider.baseUrl)
+        ? new URL(context.provider.baseUrl).host
+        : null;
+      const target = repository?.toLowerCase();
+      const fromEnvironment = parseGitHubRepositorySelector(environment.GH_REPO ?? "", host ?? "");
+      if (fromEnvironment !== null) {
+        const { host: targetHost, owner, name } = fromEnvironment;
+        if (
+          host === null ||
+          target === undefined ||
+          !URL.canParse(`https://${targetHost}`) ||
+          new URL(`https://${targetHost}`).host !== host
+        ) {
+          return false;
         }
-        const { locator } = resolveGitHubRepository({
-          ...(yield* readRemotes(cwd)),
-          hostHint: host ?? undefined,
-          defaultHost: host ?? "github.com",
-        });
-        return locator === null || `${locator.owner}/${locator.name}`.toLowerCase() === target;
-      },
-    ),
+        const selected = `${owner}/${name}`.toLowerCase();
+        return selected === target || (yield* sameRepository(host, selected, target));
+      }
+      const { locator } = resolveGitHubRepository({
+        ...(yield* readRemotes(cwd, { routine: true })),
+        hostHint: host ?? undefined,
+        defaultHost: host ?? "github.com",
+      });
+      return locator === null || `${locator.owner}/${locator.name}`.toLowerCase() === target;
+    }),
     // `gh pr create` run in the checkout, as an agent in a T3 worktree often does, takes its base
     // from this key.
     recordBranchBase: Effect.fn("GitHubSourceControlProvider.recordBranchBase")(function ({

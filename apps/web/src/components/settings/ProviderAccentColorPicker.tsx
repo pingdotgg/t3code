@@ -8,6 +8,7 @@ import { ColorHueSlider, ColorSaturationValuePlane } from "../ui/color-picker";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 
 const FALLBACK_ACCENT_COLOR = "#2563eb";
@@ -118,32 +119,37 @@ function ProviderCustomColorPicker(props: {
   const t = useUiTranslation();
   const gt = useGT();
   const normalized = normalizeProviderAccentColor(props.value);
+  const triggerLabel = normalized
+    ? gt`Change accent color for ${{ provider: props.displayName }}`
+    : gt`Add accent color for ${{ provider: props.displayName }}`;
   return (
     <Popover
       onOpenChange={(open) => {
         if (!open) props.onClose();
       }}
     >
-      <PopoverTrigger
+      <SharedTooltipTrigger
         render={
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost-muted"
-            style={normalized ? { backgroundColor: normalized } : undefined}
-            aria-label={
-              normalized
-                ? gt`Change accent color for ${{ provider: props.displayName }}`
-                : gt`Add accent color for ${{ provider: props.displayName }}`
+          <PopoverTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost-muted"
+                style={normalized ? { backgroundColor: normalized } : undefined}
+                aria-label={triggerLabel}
+              >
+                {normalized ? (
+                  <span className="sr-only">{t("Change accent color")}</span>
+                ) : (
+                  <PlusIcon aria-hidden />
+                )}
+              </Button>
             }
-          >
-            {normalized ? (
-              <span className="sr-only">{t("Change accent color")}</span>
-            ) : (
-              <PlusIcon aria-hidden />
-            )}
-          </Button>
+          />
         }
+        label={triggerLabel}
+        side="top"
       />
       <PopoverPopup side="bottom" align="start" sideOffset={6} padding="none">
         <ProviderCustomColorPanel

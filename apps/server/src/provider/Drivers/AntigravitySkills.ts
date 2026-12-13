@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -173,37 +174,36 @@ function makeFrontmatterEndFinder() {
 }
 
 /** Reads through the frontmatter only, so skill bodies do not spend the scan budget. */
-const readSkillFrontmatter = Effect.fn("readAntigravitySkill")(function* (
-  skillPath: string,
-  budget: ScanBudget,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const info = yield* readIfPresent(fileSystem.stat(skillPath), skillPath);
-  if (info?.type !== "File") return undefined;
+const readSkillFrontmatter = Effect.fn("readAntigravitySkill", { attributes: routineSpan })(
+  function* (skillPath: string, budget: ScanBudget) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const info = yield* readIfPresent(fileSystem.stat(skillPath), skillPath);
+    if (info?.type !== "File") return undefined;
 
-  const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
-  const findFrontmatterEnd = makeFrontmatterEndFinder();
-  let frontmatterEnd: number | undefined;
-  const chunks = yield* readIfPresent(
-    fileSystem
-      .stream(skillPath, { bytesToRead: byteLimit + 1, chunkSize: SKILL_READ_CHUNK_BYTES })
-      .pipe(
-        Stream.takeUntil((chunk) => (frontmatterEnd = findFrontmatterEnd(chunk)) !== undefined),
-        Stream.runCollect,
-      ),
-    skillPath,
-  );
-  if (chunks === undefined) return undefined;
-  const bytes = Buffer.concat(chunks);
-  budget.remainingBytes -= bytes.byteLength;
-  if ((frontmatterEnd ?? bytes.byteLength) > byteLimit) {
-    return yield* new AntigravitySkillsProbeError({
-      reason: "scan-budget-exhausted",
-      path: skillPath,
-    });
-  }
-  return bytes.toString("utf8", 0, frontmatterEnd);
-});
+    const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
+    const findFrontmatterEnd = makeFrontmatterEndFinder();
+    let frontmatterEnd: number | undefined;
+    const chunks = yield* readIfPresent(
+      fileSystem
+        .stream(skillPath, { bytesToRead: byteLimit + 1, chunkSize: SKILL_READ_CHUNK_BYTES })
+        .pipe(
+          Stream.takeUntil((chunk) => (frontmatterEnd = findFrontmatterEnd(chunk)) !== undefined),
+          Stream.runCollect,
+        ),
+      skillPath,
+    );
+    if (chunks === undefined) return undefined;
+    const bytes = Buffer.concat(chunks);
+    budget.remainingBytes -= bytes.byteLength;
+    if ((frontmatterEnd ?? bytes.byteLength) > byteLimit) {
+      return yield* new AntigravitySkillsProbeError({
+        reason: "scan-budget-exhausted",
+        path: skillPath,
+      });
+    }
+    return bytes.toString("utf8", 0, frontmatterEnd);
+  },
+);
 
 interface SkillEntryFilter {
   readonly includeGroups: ReadonlyArray<ReadonlyArray<string>>;
@@ -272,7 +272,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   };
   const skillsByName = new Map<string, ServerProviderSkill>();
 
-  const addSkillFile = Effect.fn("addAntigravitySkillFile")(function* (
+  const addSkillFile = Effect.fn("addAntigravitySkillFile", { attributes: routineSpan })(function* (
     skillPath: string,
     scope: string,
     pluginName?: string,
@@ -292,116 +292,120 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     });
   });
 
-  const scanDirectory = Effect.fn("scanAntigravitySkillDirectory")(function* (
-    directory: string,
-    scope: string,
-    mode: "directory" | "agent-root" | "child" | "manifest",
-    filter: SkillEntryFilter = EMPTY_SKILL_FILTER,
-    pluginName?: string,
-  ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
-    const info = yield* readIfPresent(fileSystem.stat(directory), directory);
-    if (info?.type === "File" && mode === "manifest") {
-      if (budget.remainingEntries === 0) {
+  const scanDirectory = Effect.fn("scanAntigravitySkillDirectory", { attributes: routineSpan })(
+    function* (
+      directory: string,
+      scope: string,
+      mode: "directory" | "agent-root" | "child" | "manifest",
+      filter: SkillEntryFilter = EMPTY_SKILL_FILTER,
+      pluginName?: string,
+    ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
+      const info = yield* readIfPresent(fileSystem.stat(directory), directory);
+      if (info?.type === "File" && mode === "manifest") {
+        if (budget.remainingEntries === 0) {
+          return yield* new AntigravitySkillsProbeError({
+            reason: "scan-budget-exhausted",
+            path: directory,
+          });
+        }
+        budget.remainingEntries -= 1;
+        if (matchesSkillFilter(path.basename(path.dirname(directory)), filter)) {
+          yield* addSkillFile(directory, scope, pluginName);
+        }
+        return;
+      }
+      if (info?.type !== "Directory") return;
+      const entries = yield* readIfPresent(fileSystem.readDirectory(directory), directory);
+      if (entries === undefined) return;
+      if (entries.length > budget.remainingEntries) {
         return yield* new AntigravitySkillsProbeError({
           reason: "scan-budget-exhausted",
           path: directory,
         });
       }
-      budget.remainingEntries -= 1;
-      if (matchesSkillFilter(path.basename(path.dirname(directory)), filter)) {
-        yield* addSkillFile(directory, scope, pluginName);
-      }
-      return;
-    }
-    if (info?.type !== "Directory") return;
-    const entries = yield* readIfPresent(fileSystem.readDirectory(directory), directory);
-    if (entries === undefined) return;
-    if (entries.length > budget.remainingEntries) {
-      return yield* new AntigravitySkillsProbeError({
-        reason: "scan-budget-exhausted",
-        path: directory,
-      });
-    }
-    budget.remainingEntries -= entries.length;
+      budget.remainingEntries -= entries.length;
 
-    const sortedEntries = entries.toSorted();
-    const skillFileName = sortedEntries.find((entry) => entry.toLowerCase() === "skill.md");
-    // agy treats the automatic .agent(s)/skills roots as collections.
-    if (skillFileName !== undefined && mode !== "agent-root") {
-      if (matchesSkillFilter(path.basename(directory), filter)) {
-        yield* addSkillFile(path.join(directory, skillFileName), scope, pluginName);
+      const sortedEntries = entries.toSorted();
+      const skillFileName = sortedEntries.find((entry) => entry.toLowerCase() === "skill.md");
+      // agy treats the automatic .agent(s)/skills roots as collections.
+      if (skillFileName !== undefined && mode !== "agent-root") {
+        if (matchesSkillFilter(path.basename(directory), filter)) {
+          yield* addSkillFile(path.join(directory, skillFileName), scope, pluginName);
+        }
+        return;
       }
-      return;
-    }
-    if (mode !== "child") {
-      const children = sortedEntries
-        .filter((entry) => matchesSkillFilter(entry, filter))
-        .map((entry) => ({ entry, sortKey: skillPathSortKey(entry) }))
-        .sort((left, right) =>
-          left.sortKey < right.sortKey ? -1 : left.sortKey > right.sortKey ? 1 : 0,
-        );
-      for (const { entry } of children) {
-        yield* scanDirectory(
-          path.join(directory, entry),
-          scope,
-          "child",
-          EMPTY_SKILL_FILTER,
-          pluginName,
-        );
+      if (mode !== "child") {
+        const children = sortedEntries
+          .filter((entry) => matchesSkillFilter(entry, filter))
+          .map((entry) => ({ entry, sortKey: skillPathSortKey(entry) }))
+          .sort((left, right) =>
+            left.sortKey < right.sortKey ? -1 : left.sortKey > right.sortKey ? 1 : 0,
+          );
+        for (const { entry } of children) {
+          yield* scanDirectory(
+            path.join(directory, entry),
+            scope,
+            "child",
+            EMPTY_SKILL_FILTER,
+            pluginName,
+          );
+        }
       }
-    }
-  });
+    },
+  );
 
-  const scanSkillsConfig = Effect.fn("scanAntigravitySkillsConfig")(function* (
-    configPath: string,
-    baseDir: string,
-    scope: string,
-    filter: SkillEntryFilter,
-    visitedConfigs: ReadonlySet<string>,
-    depth: number,
-  ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
-    if (depth > MAX_INHERIT_DEPTH) return;
-    const resolvedConfigPath = path.resolve(configPath);
-    if (visitedConfigs.has(resolvedConfigPath)) return;
-    const configInfo = yield* readIfPresent(
-      fileSystem.stat(resolvedConfigPath),
-      resolvedConfigPath,
-    );
-    if (configInfo?.type !== "File") return;
-    const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
-    if (configInfo.size > BigInt(byteLimit)) {
-      return yield* new AntigravitySkillsProbeError({
-        reason: "scan-budget-exhausted",
-        path: resolvedConfigPath,
-      });
-    }
-    const raw = yield* readIfPresent(
-      fileSystem.readFileString(resolvedConfigPath),
-      resolvedConfigPath,
-    );
-    if (raw === undefined) return;
-    budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
-    const parsed = decodeSkillsConfig(raw);
-    if (parsed._tag === "None") return;
-
-    const nextVisited = new Set(visitedConfigs);
-    nextVisited.add(resolvedConfigPath);
-    for (const inherited of parsed.value.inherits ?? []) {
-      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir);
-      yield* scanSkillsConfig(
-        inheritedPath,
-        path.dirname(inheritedPath),
-        scope,
-        narrowSkillFilter(filter, inherited),
-        nextVisited,
-        depth + 1,
+  const scanSkillsConfig = Effect.fn("scanAntigravitySkillsConfig", { attributes: routineSpan })(
+    function* (
+      configPath: string,
+      baseDir: string,
+      scope: string,
+      filter: SkillEntryFilter,
+      visitedConfigs: ReadonlySet<string>,
+      depth: number,
+    ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
+      if (depth > MAX_INHERIT_DEPTH) return;
+      const resolvedConfigPath = path.resolve(configPath);
+      if (visitedConfigs.has(resolvedConfigPath)) return;
+      const configInfo = yield* readIfPresent(
+        fileSystem.stat(resolvedConfigPath),
+        resolvedConfigPath,
       );
-    }
-    for (const entry of parsed.value.entries ?? []) {
-      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir);
-      yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
-    }
-  });
+      if (configInfo?.type !== "File") return;
+      const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
+      if (configInfo.size > BigInt(byteLimit)) {
+        return yield* new AntigravitySkillsProbeError({
+          reason: "scan-budget-exhausted",
+          path: resolvedConfigPath,
+        });
+      }
+      const raw = yield* readIfPresent(
+        fileSystem.readFileString(resolvedConfigPath),
+        resolvedConfigPath,
+      );
+      if (raw === undefined) return;
+      budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
+      const parsed = decodeSkillsConfig(raw);
+      if (parsed._tag === "None") return;
+
+      const nextVisited = new Set(visitedConfigs);
+      nextVisited.add(resolvedConfigPath);
+      for (const inherited of parsed.value.inherits ?? []) {
+        const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir);
+        yield* scanSkillsConfig(
+          inheritedPath,
+          path.dirname(inheritedPath),
+          scope,
+          narrowSkillFilter(filter, inherited),
+          nextVisited,
+          depth + 1,
+        );
+      }
+      for (const entry of parsed.value.entries ?? []) {
+        const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir);
+        yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
+      }
+    },
+  );
 
   for (const root of roots) {
     yield* scanDirectory(root.directory, root.scope, root.agentRoot ? "agent-root" : "directory");
@@ -441,7 +445,9 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   }
 
   /** The skill paths a plugin's manifest adds to its skills/ folder, or undefined when agy skips the plugin. */
-  const readPluginSkillPaths = Effect.fn("readAntigravityPluginSkillPaths")(function* (
+  const readPluginSkillPaths = Effect.fn("readAntigravityPluginSkillPaths", {
+    attributes: routineSpan,
+  })(function* (
     pluginDirectory: string,
     enabled: boolean | undefined,
   ): Effect.fn.Return<

@@ -85,6 +85,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import {
   isProviderNativeImageAttachment,
@@ -5960,15 +5961,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId,
     driver,
-    getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities")(function () {
-      return Effect.succeed({
-        ...OpenCode2ProviderCapabilities,
-        turns: {
-          ...OpenCode2ProviderCapabilities.turns,
-          ...(nativeGoalSupport === undefined ? {} : { supportsNativeGoals: nativeGoalSupport }),
-        },
-      });
-    }),
+    getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities", { attributes: routineSpan })(
+      function () {
+        return Effect.succeed({
+          ...OpenCode2ProviderCapabilities,
+          turns: {
+            ...OpenCode2ProviderCapabilities.turns,
+            ...(nativeGoalSupport === undefined ? {} : { supportsNativeGoals: nativeGoalSupport }),
+          },
+        });
+      },
+    ),
     planSelectionTransition: Effect.fn("OpencodeAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
