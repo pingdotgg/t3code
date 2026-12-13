@@ -4484,6 +4484,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     if (!upstreamRefExists && !isUnbornHead) upstreamRef = null;
 
+    // Reads without totals still forget a failure whose untracked roots changed, so the next
+    // totals read scans at once; unchanged roots inside the backoff skip the merge-base work.
+    const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
+    const failure = untrackedTotalsFailures.get(totalsCwd);
+    let includeBranchChanges = options?.includeBranchChanges;
+    if (failure) {
+      if (failure.roots !== untrackedRoots.join("\0")) untrackedTotalsFailures.delete(totalsCwd);
+      else if ((yield* Clock.currentTimeMillis) < failure.retryAt) includeBranchChanges = false;
+    }
+
     // A checkout or commit between rev-parse and status invalidates the pinned diff.
     const numstatEntries =
       pinnedHead !== undefined && pinnedHead !== headOid
@@ -4511,15 +4521,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (defaultBranch === null && (refName === "main" || refName === "master")));
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
-    // Reads without totals still forget a failure whose untracked roots changed, so the next
-    // totals read scans at once; unchanged roots inside the backoff skip the merge-base work.
-    const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
-    const failure = untrackedTotalsFailures.get(totalsCwd);
-    let includeBranchChanges = options?.includeBranchChanges;
-    if (failure) {
-      if (failure.roots !== untrackedRoots.join("\0")) untrackedTotalsFailures.delete(totalsCwd);
-      else if ((yield* Clock.currentTimeMillis) < failure.retryAt) includeBranchChanges = false;
-    }
     const [baseAheadCount, branchChanges] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
