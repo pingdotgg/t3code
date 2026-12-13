@@ -80,9 +80,15 @@ function ActivityRow(props: {
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
+        // Without a long-press handler, releasing the selection gesture also fires onPress.
+        onLongPress={() => setOpen(true)}
         className="flex-row items-center gap-1.5 py-1.5 active:opacity-70"
       >
-        <Text numberOfLines={open ? undefined : 1} className="flex-1 text-sm text-foreground">
+        <Text
+          selectable={open}
+          numberOfLines={open ? undefined : 1}
+          className="flex-1 text-sm text-foreground"
+        >
           {open ? activity.getFullDetail() : workEntryRowLabel(activity.workEntry)}
         </Text>
         <SymbolView

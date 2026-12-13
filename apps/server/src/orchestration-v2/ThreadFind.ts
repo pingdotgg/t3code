@@ -522,6 +522,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const segments =
               question?.questionAnswer &&
               decoded.item.type === "user_message" &&
+              !(decoded.item.inputIntent === "queued_turn" && decoded.item.status === "pending") &&
               decoded.item.creationSource === "server" &&
               decoded.item.runId !== null
                 ? getQuestionAnswerHistory(

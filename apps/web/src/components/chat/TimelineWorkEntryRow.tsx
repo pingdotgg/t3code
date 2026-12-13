@@ -934,7 +934,7 @@ function QuestionAnswerHistory({
           {text ? (
             <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{text}</p>
           ) : null}
-          <div className="flex flex-wrap gap-2">
+          <div data-thread-find-ignore className="flex flex-wrap gap-2">
             {files.map((attachment) => {
               const url = urls[attachments.indexOf(attachment)];
               return (
