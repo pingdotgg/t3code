@@ -19133,6 +19133,14 @@
   "b885cead8901c361": "Fenstertitel für Screenreader",
   "6e01051c277edcf0": "Antwort-Streaming",
   "bcc780e6b128c078": "Update-Prüfungen für Anbieter",
+  "43ce31475247915b": "Provider-CLIs automatisch aktualisieren",
+  "690ffa21900823bf": [
+    "Neuere Provider-CLIs auf ",
+    ["environment"],
+    " installieren, wenn kein Agent arbeitet. Fixierte oder manuell installierte CLIs bleiben unverändert."
+  ],
+  "02b4f04e2b76ee6f": "Aktiviere die Provider-Updateprüfung in den Wartungseinstellungen, um Provider-CLIs automatisch zu aktualisieren.",
+  "224b6c2cb3b9864f": "automatisch aktualisieren update upgrade installieren neuere cli versionen codex claude cursor opencode hintergrund",
   "57f49234792f5ab8": "Threads nach Neustarts fortsetzen",
   "786cf46a0c226dc5": "Hintergrundaktivität",
   "ed2b58aa84b4ca1c": "Wach halten, während Agenten arbeiten",

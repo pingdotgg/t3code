@@ -96,6 +96,7 @@ import {
   EmptyTitle,
 } from "../ui/empty";
 import { ScrollArea } from "../ui/scroll-area";
+import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
@@ -385,6 +386,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
     if (
       !target.scoped &&
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
+        searchTargetId === searchableSetting("provider-auto-update").id ||
         searchTargetId === searchableSetting("usage-providers").id) &&
       !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
@@ -1110,6 +1112,26 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
+        <SettingsGroup divided={false} className="overflow-hidden">
+          <SettingsRow
+            {...searchableSetting("provider-auto-update")}
+            description={
+              settings.enableProviderUpdateChecks
+                ? gt`Install newer provider CLIs on ${{ environment: environmentLabel }} when no agent is working. Pinned or manually installed CLIs are left alone.`
+                : gt`Turn on provider update checks in Maintenance settings to update provider CLIs automatically.`
+            }
+            control={
+              <Switch
+                checked={settings.autoUpdateProviders}
+                disabled={readOnly || !canWriteSettings || !settings.enableProviderUpdateChecks}
+                onCheckedChange={(checked) =>
+                  updateSettings({ autoUpdateProviders: Boolean(checked) })
+                }
+                aria-label={gt`Automatically update provider CLIs`}
+              />
+            }
+          />
+        </SettingsGroup>
         <SettingsGroup
           divided={false}
           className={cn(
