@@ -901,6 +901,16 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       ),
     );
 
+  const reloadSkills = Effect.fnUntraced(function* (active: CopilotSdkSession) {
+    const { errors, warnings } = yield* sdk("skills/reload", () => active.reloadSkills());
+    yield* refreshCommands;
+    const diagnostics = [
+      ...errors.map((error) => `Error: ${error}`),
+      ...warnings.map((warning) => `Warning: ${warning}`),
+    ];
+    return { kind: "text" as const, text: diagnostics.join("\n") || "Reloaded skills." };
+  });
+
   const prompt = Effect.fn("CopilotSdkRuntime.prompt")(function* (
     payload: Omit<AcpSchema.PromptRequest, "sessionId">,
     promptOptions?: { readonly dispatched?: Deferred.Deferred<void> },
@@ -910,10 +920,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     const slash = copilotSlashCommand(message.prompt);
     let outgoing = message;
     // `send` drops a slash command silently, so a known command goes through `invoke`.
-    if (slash !== undefined && commands.some((command) => command.name === slash.name)) {
-      const result = yield* sdk("session/prompt", () =>
-        active.invokeCommand(slash.name, slash.input),
-      );
+    const command = slash && commands.find((entry) => entry.name === slash.name);
+    const reload =
+      command?.kind !== "skill" &&
+      ((slash?.name === "skills" && slash.input?.toLowerCase() === "reload") ||
+        (slash?.name === "reload-skills" && slash.input === undefined));
+    if (slash !== undefined && (reload || command !== undefined)) {
+      const result = yield* reload
+        ? reloadSkills(active)
+        : sdk("session/prompt", () => active.invokeCommand(slash.name, slash.input));
       if (result.kind !== "agent-prompt") {
         if (result.kind === "set-model") yield* setConfigOption("model", result.model);
         const text = copilotCommandResultText(result);

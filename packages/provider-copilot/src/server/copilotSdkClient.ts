@@ -144,6 +144,7 @@ export interface CopilotSdkSession {
   readonly compact: () => Promise<{ readonly success: boolean }>;
   /** Removes this event and everything after it. */
   readonly truncate: (eventId: string) => Promise<void>;
+  readonly reloadSkills: CopilotSession["rpc"]["skills"]["reload"];
   readonly commands: () => Promise<ReadonlyArray<CopilotSdkCommand>>;
   readonly invokeCommand: (
     name: string,
@@ -269,6 +270,7 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
     truncate: async (eventId) => {
       await session.rpc.history.truncate({ eventId });
     },
+    reloadSkills: () => session.rpc.skills.reload(),
     commands: async () => (await session.rpc.commands.list()).commands,
     invokeCommand: (name, input) =>
       session.rpc.commands.invoke({ name, ...(input === undefined ? {} : { input }) }),

@@ -125,6 +125,10 @@ function makeFakes() {
       calls.push("compact");
       return { success: compactSucceeds };
     },
+    reloadSkills: async () => {
+      calls.push("reload");
+      return { errors: ["Invalid skill"], warnings: ["Duplicate name"] };
+    },
     commands: async () => [{ name: "usage", description: "Show usage" }],
     invokeCommand: async (name, input) => {
       calls.push(`invoke:${name}:${input ?? ""}`);
@@ -1067,6 +1071,15 @@ it.effect("runs a known slash command through invoke and shows its output", () =
       seen.map((update) => update.sessionUpdate),
       ["available_commands_update", "agent_message_chunk"],
     );
+
+    const reload = yield* runtime.prompt({ prompt: [{ type: "text", text: "/skills reload" }] });
+    assert.strictEqual(reload.stopReason, "end_turn");
+    assert.deepEqual(fakes.calls, ["invoke:usage:", "reload"]);
+    assert.equal(seen.at(-2)?.sessionUpdate, "available_commands_update");
+    assert.deepEqual(seen.at(-1), {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Error: Invalid skill\nWarning: Duplicate name" },
+    });
   }).pipe(Effect.scoped),
 );
 

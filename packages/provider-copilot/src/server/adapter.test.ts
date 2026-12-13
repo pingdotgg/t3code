@@ -146,6 +146,7 @@ function makeFakeSdkClient() {
       calls.push("compact");
       return { success: true };
     },
+    reloadSkills: async () => ({ errors: [], warnings: [] }),
     commands: async () => [{ name: "grilling", kind: "skill", description: "" }],
     invokeCommand: async (name, input) => {
       calls.push(`invoke:${name}:${input ?? ""}`);
