@@ -525,13 +525,82 @@ function codexTimestamp(seconds: number | null | undefined): DateTime.Utc {
 }
 
 function codexUserMessageText(
-  content: ReadonlyArray<CodexSchema.V2ItemCompletedNotification__UserInput>,
+  content: ReadonlyArray<{ readonly type: string; readonly text?: string }>,
 ): string {
   return content
-    .flatMap((item) => (item.type === "text" ? [item.text] : []))
+    .flatMap((item) => (item.type === "text" && item.text !== undefined ? [item.text] : []))
     .join("\n")
     .trim();
 }
+
+export function codexSnapshotMessages(input: {
+  readonly threadId: ThreadId;
+  readonly nativeThreadId: string;
+  readonly turns: ReadonlyArray<{
+    readonly startedAt?: number | null;
+    readonly completedAt?: number | null;
+    readonly items: ReadonlyArray<
+      | CodexSchema.V2ThreadReadResponse__ThreadItem
+      | CodexSchema.V2ThreadTurnsListResponse__ThreadItem
+    >;
+  }>;
+}): ReadonlyArray<OrchestrationV2ConversationMessage> {
+  return input.turns.flatMap((turn) =>
+    turn.items.flatMap((item) => {
+      if (item.type !== "userMessage" && item.type !== "agentMessage") return [];
+      const text =
+        item.type === "userMessage" ? codexUserMessageText(item.content) : item.text.trim();
+      if (text.length === 0) return [];
+      const at = codexTimestamp(
+        item.type === "userMessage" ? turn.startedAt : (turn.completedAt ?? turn.startedAt),
+      );
+      return [
+        {
+          createdBy: item.type === "userMessage" ? ("user" as const) : ("agent" as const),
+          creationSource: "provider" as const,
+          id: IdAllocator.derive.messageFromProviderItem({
+            driver: CODEX_PROVIDER,
+            nativeItemId: `${input.nativeThreadId}:${item.id}`,
+          }),
+          threadId: input.threadId,
+          runId: null,
+          nodeId: null,
+          role: item.type === "userMessage" ? ("user" as const) : ("assistant" as const),
+          text,
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        },
+      ];
+    }),
+  );
+}
+
+const readCodexThreadTurns = Effect.fn("CodexAdapterV2.readCodexThreadTurns")(function* (
+  client: Pick<CodexClient.CodexAppServerClient["Service"], "request">,
+  threadId: string,
+) {
+  const turns: Array<CodexSchema.V2ThreadTurnsListResponse__Turn> = [];
+  let cursor: string | null = null;
+  const visited = new Set<string | null>();
+  while (true) {
+    if (visited.has(cursor)) {
+      return yield* toProtocolError("Codex thread history pagination repeated a cursor.");
+    }
+    visited.add(cursor);
+    const page = yield* client.request("thread/turns/list", {
+      cursor,
+      itemsView: "full",
+      limit: 100,
+      sortDirection: "asc",
+      threadId,
+    });
+    turns.push(...page.data);
+    cursor = page.nextCursor ?? null;
+    if (cursor === null) return turns;
+  }
+});
 
 function mapCodexTurnStatus(
   status: CodexSchema.V2TurnCompletedNotification__TurnStatus,
@@ -10594,6 +10663,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(client.request("thread/read", { threadId, includeTurns: true })),
               );
+              const turns =
+                response.thread.turns.length > 0 || response.thread.historyMode !== "paginated"
+                  ? response.thread.turns
+                  : yield* readCodexThreadTurns(client.raw, threadId);
               return {
                 providerThread: {
                   ...threadInput.providerThread,
@@ -10605,7 +10678,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   nativeConversationHeadRef: threadInput.providerThread.nativeConversationHeadRef,
                   updatedAt: codexTimestamp(response.thread.updatedAt),
                 },
-                messages: [],
+                messages: codexSnapshotMessages({
+                  threadId: threadInput.providerThread.appThreadId ?? input.threadId,
+                  nativeThreadId: response.thread.id,
+                  turns,
+                }),
                 runtimeRequests: [],
                 providerPayload: response.thread,
               };

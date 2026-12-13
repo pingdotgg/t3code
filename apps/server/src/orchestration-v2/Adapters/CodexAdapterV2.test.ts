@@ -126,6 +126,91 @@ describe("CodexAdapterV2 context usage", () => {
   });
 });
 
+describe("CodexAdapterV2 native history projection", () => {
+  it("projects user and agent items while skipping provider-only items", () => {
+    const messages = CodexAdapterV2.codexSnapshotMessages({
+      threadId: ThreadId.make("thread-native-history"),
+      nativeThreadId: "native-thread",
+      turns: [
+        {
+          id: "turn-1",
+          items: [
+            { id: "user-1", type: "userMessage", content: [{ type: "text", text: "Hello" }] },
+            { id: "reasoning-1", type: "reasoning", content: ["thinking"] },
+            { id: "agent-1", type: "agentMessage", text: "Hi there" },
+            { id: "empty-agent", type: "agentMessage", text: "   " },
+          ],
+          itemsView: "full",
+          status: "completed",
+          startedAt: 1782622440,
+          completedAt: 1782622450,
+        },
+      ],
+    });
+
+    assert.deepEqual(
+      messages.map(({ role, text, threadId, runId, nodeId, streaming, creationSource }) => ({
+        role,
+        text,
+        threadId,
+        runId,
+        nodeId,
+        streaming,
+        creationSource,
+      })),
+      [
+        {
+          role: "user",
+          text: "Hello",
+          threadId: ThreadId.make("thread-native-history"),
+          runId: null,
+          nodeId: null,
+          streaming: false,
+          creationSource: "provider",
+        },
+        {
+          role: "assistant",
+          text: "Hi there",
+          threadId: ThreadId.make("thread-native-history"),
+          runId: null,
+          nodeId: null,
+          streaming: false,
+          creationSource: "provider",
+        },
+      ],
+    );
+  });
+
+  it("accepts turns returned by the paginated history endpoint", () => {
+    const messages = CodexAdapterV2.codexSnapshotMessages({
+      threadId: ThreadId.make("thread-paginated-history"),
+      nativeThreadId: "native-paginated-thread",
+      turns: [
+        {
+          items: [
+            {
+              id: "user-page-1",
+              type: "userMessage",
+              content: [{ type: "text", text: "Continue from Desktop" }],
+            },
+            { id: "agent-page-1", type: "agentMessage", text: "History restored" },
+          ],
+          startedAt: 1782622440,
+          completedAt: 1782622442,
+        },
+      ],
+    });
+
+    assert.deepEqual(
+      messages.map(({ role, text }) => ({ role, text })),
+      [
+        { role: "user", text: "Continue from Desktop" },
+        { role: "assistant", text: "History restored" },
+      ],
+    );
+  });
+});
+
 describe("CodexAdapterV2 restart steer receipts", () => {
   it("only the replacement prompt's own receipt consumes its pending steers, once", () => {
     const messageId = MessageId.make("replacement");
