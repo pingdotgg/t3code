@@ -370,7 +370,12 @@ function SidebarThreadTooltip({
                 className="size-3 shrink-0"
               />
             ) : null}
-            <div className="min-w-0 truncate text-foreground/75">{projectDisplayName}</div>
+            <div
+              className="min-w-0 truncate text-foreground/75"
+              dir={textDirection(projectDisplayName)}
+            >
+              {projectDisplayName}
+            </div>
           </div>
         ) : null}
         {environmentLabel ? (
@@ -379,7 +384,12 @@ function SidebarThreadTooltip({
               kind={environmentMachine}
               className="size-3 shrink-0 stroke-muted-foreground"
             />
-            <div className="min-w-0 truncate text-foreground/75">{environmentLabel}</div>
+            <div
+              className="min-w-0 truncate text-foreground/75"
+              dir={textDirection(environmentLabel)}
+            >
+              {environmentLabel}
+            </div>
           </div>
         ) : null}
         {thread.branch ? (
@@ -673,10 +683,8 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
-  // "outline" is a row under a thread group. Its layout holds only what differs in the group.
+  // "outline" is a row under a thread group.
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
-  /** Outline rows: the group names its model when members use different ones. */
-  showsModelName?: boolean | undefined;
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
@@ -1131,16 +1139,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onSnooze(threadRef, preset);
   };
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
-  // The React Compiler caches render results on their inputs, so a clock read
-  // here would stay frozen until `thread` changes and a queued-turn gate would
-  // never reopen. The gate's clock is state, reset with the thread.
+  // If the turn isn't queued even at zero message age, no clock reading
+  // could make it queued. Skip the clock reset and its extra render as the
+  // thread streams. Otherwise keep the clock in state so the compiler can't freeze it.
+  const snoozeGateKey = hasQueuedTurnStart(thread, { now: thread.latestUserMessageAt ?? "" })
+    ? thread
+    : null;
   const [snoozeGateClock, setSnoozeGateClock] = useState(() => ({
-    thread,
+    key: snoozeGateKey,
     now: new Date().toISOString(),
   }));
-  if (snoozeGateClock.thread !== thread) {
+  if (snoozeGateClock.key !== snoozeGateKey) {
     // oxlint-disable-next-line react/purity -- Reseeds the snooze gate clock only in the render-phase adjustment that runs when the thread changes.
-    setSnoozeGateClock({ thread, now: new Date().toISOString() });
+    setSnoozeGateClock({ key: snoozeGateKey, now: new Date().toISOString() });
   }
   const snoozeGateNow = snoozeGateClock.now;
   const snoozeGateExpiryMs = hasQueuedTurnStart(thread, { now: snoozeGateNow })
@@ -1154,7 +1165,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       : null;
   const snoozeGateOpened = useDeadlinePassed(snoozeGateOpensAt);
   if (snoozeGateOpened && snoozeGateOpensAt !== null) {
-    setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
+    setSnoozeGateClock({ key: snoozeGateKey, now: new Date(snoozeGateOpensAt).toISOString() });
   }
   const showSnoozeButton =
     canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
@@ -1179,7 +1190,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
       : isSelected || props.sweepAction !== null
         ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
         : hasUnsentDraft
@@ -1569,6 +1580,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               "truncate font-normal text-secondary-label text-xs",
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
+            dir={textDirection(props.projectDisplayName)}
           >
             {props.projectDisplayName}
           </span>
@@ -1585,7 +1597,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
           >
             {environmentIcon}
-            <span className="min-w-0 truncate">{props.environmentLabel}</span>
+            <span className="min-w-0 truncate" dir={textDirection(props.environmentLabel)}>
+              {props.environmentLabel}
+            </span>
           </span>
         );
       case "branch":
@@ -1613,17 +1627,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return issueBadge;
       case "agents":
         return (
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none inline-flex items-center gap-1",
-              props.showsModelName ? "min-w-0" : "shrink-0",
-            )}
-          >
+          <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
             {providerIcon}
-            {props.showsModelName ? (
-              <span className="truncate text-secondary-label text-xs">{modelLabel}</span>
-            ) : null}
           </span>
         );
       case "spacer":
@@ -1681,6 +1686,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const inFolderVariant = variant !== "card" && variant !== "slim";
   // Folder and outline rows sit under a heading and draw the title themselves: the title's line
   // keeps its other items, and every other line joins one line under it.
+  // An outline row ends the line under its title with its pull request and provider icon.
+  const endsOutline = (token: SidebarRowToken) =>
+    variant === "outline" && (token.id === "pullRequest" || token.id === "agents");
   const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
     tokens.filter(
       // Folder rows show the time in their own slot.
@@ -1688,7 +1696,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         token.id !== "projectIcon" &&
         token.id !== "projectName" &&
         token.id !== "title" &&
-        token.id !== "time",
+        token.id !== "time" &&
+        !endsOutline(token),
     );
   const resolvedLines = resolveSidebarRowLines(
     inFolderVariant
@@ -1699,12 +1708,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             bottom: withoutStraySpacers(
               (["top", "middle", "bottom"] as const)
                 .filter((line) => line !== titleLine)
-                .flatMap((line) => withoutFolderItems(props.layout[line])),
+                .flatMap((line) => withoutFolderItems(props.layout[line]))
+                .concat(
+                  (["pullRequest", "agents"] as const).flatMap((id) =>
+                    [...props.layout.top, ...props.layout.middle, ...props.layout.bottom].filter(
+                      (token) => endsOutline(token) && token.id === id,
+                    ),
+                  ),
+                ),
             ),
           },
           titleLine: "middle",
-          // The merged line keeps whenever any of the card's lines is kept.
-          keepLines: props.layout.keepLines.length > 0 ? ["bottom"] : [],
+          // The merged line keeps whenever any of the card's lines is kept. Outline rows always keep
+          // it, so the provider icon stays under the title.
+          keepLines: props.layout.keepLines.length > 0 || variant === "outline" ? ["bottom"] : [],
           hasContent: (token) => nodeFor(token) !== null,
         }
       : {
@@ -1866,11 +1883,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline && shows("projectIcon") ? projectFavicon : null}
+            {outline ? projectFavicon : null}
             {draftIndicator}
             {title}
             {outline ? (
-              // The title keeps most of the line: a long machine or model name truncates first.
+              // The title keeps most of the line: a long machine name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
                 {titleLineItems}
               </span>

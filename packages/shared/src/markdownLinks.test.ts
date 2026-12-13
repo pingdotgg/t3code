@@ -41,6 +41,11 @@ describe("inlineCodeFilePathCandidate", () => {
     ["odd/C%23.md", null],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
+    // regression: #47935 a bare root is not a folder chip
+    ["~/", null],
+    ["./", null],
+    ["../", null],
+    ["/", null],
     // regression: #37740 absolute paths with spaces are files, commands are not
     ["/Users/me/Path Test/notes with spaces.md", "/Users/me/Path Test/notes with spaces.md"],
     ["cd /tmp && ls", null],
@@ -128,6 +133,13 @@ describe("parseMarkdownFileLink", () => {
     expect(parseMarkdownFileLink("Résumé%20final.pdf")?.path).toBe("Résumé final.pdf");
     expect(parseMarkdownFileLink("資料.備份")?.path).toBe("資料.備份");
   });
+
+  it.each(["\u200C/home/user/reports/cases.zip", "%E2%80%8C/home/user/reports/cases.zip"])(
+    "ignores a stray zero-width prefix before an absolute path in %s",
+    (href) => {
+      expect(resolveMarkdownFileLinkTarget(href, "/repo")).toBe("/home/user/reports/cases.zip");
+    },
+  );
 
   it("reads line ranges and opens them at their first line", () => {
     expect(parseMarkdownFileLink("/repo/src/http.ts:42-64")).toEqual({

@@ -150,6 +150,10 @@ export function text(node: XmlNode): string {
   // An XHTML line break, as in an EPUB heading or contents label, also separates words.
   if (node.name === "br") return "\n";
   if (node.name === "ruby") return rubyText(node, text);
+  if (node.name === "text:ruby-text") {
+    const reading = node.children.map(text).join("");
+    return reading.trim() ? `(${reading})` : "";
+  }
   return node.name === "#text" ? node.text : node.children.map(text).join("");
 }
 // A plain-text title cannot place an XHTML ruby reading above its base, so keep it in

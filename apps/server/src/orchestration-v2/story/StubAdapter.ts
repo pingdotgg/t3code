@@ -1,4 +1,5 @@
 import {
+  type MessageId,
   type NodeId,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderThread,
@@ -32,6 +33,8 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly continuationKey?: string;
+  readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
 }
 
@@ -56,6 +59,7 @@ export interface StubTurn {
   >;
   /** The turn this one replaced on the thread, so a story can replay its late events. */
   readonly previous: StubTurn | undefined;
+  readonly carriedSteerMessageIds: ReadonlyArray<MessageId>;
 }
 
 const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
@@ -84,7 +88,9 @@ export const make = (input: {
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
-    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    planSelectionTransition:
+      input.config.planSelectionTransition ??
+      (() => Effect.succeed({ type: "apply_on_next_turn" })),
     ...(input.config.needsOwnTurn === undefined ? {} : { needsOwnTurn: input.config.needsOwnTurn }),
     openSession: Effect.fn("Story.StubAdapter.openSession")(function* (session) {
       const base = { instanceId, driver };
@@ -93,6 +99,8 @@ export const make = (input: {
           ...base,
           threadId: session.threadId,
           providerSessionId: session.providerSessionId,
+          model: session.modelSelection.model,
+          cwd: session.runtimePolicy.cwd,
         });
       }
       const now = yield* DateTime.now;
@@ -152,6 +160,8 @@ export const make = (input: {
           runOrdinal: turn.runOrdinal,
           startedAt,
           session: events,
+          carriedSteerMessageIds:
+            "message" in turn ? (turn.message.carriedSteerMessageIds ?? []) : [],
           previous: replaced === undefined ? undefined : { ...replaced, previous: undefined },
         });
       };
@@ -172,6 +182,7 @@ export const make = (input: {
           updatedAt: now,
           lastError: null,
         },
+        supportsRestartSteerReceipts: () => driver === "codex",
         events: Stream.fromQueue(events),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
@@ -203,6 +214,7 @@ export const make = (input: {
             messageId: turn.message.messageId,
             text: turn.message.text,
             model: turn.modelSelection.model,
+            cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- walks /proc synchronously to collect a process tree
 import * as NodeFS from "node:fs";
 
 import * as Schema from "effect/Schema";
