@@ -22,6 +22,7 @@ const workBrowser: ExternalBrowserHostSummary = {
     {
       tabId: "ext:work:1",
       threadId,
+      handedOver: false,
       url: "https://staging.example.com/",
       title: "Staging",
       active: true,

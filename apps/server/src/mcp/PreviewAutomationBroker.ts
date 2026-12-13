@@ -24,6 +24,7 @@ import {
   PreviewAutomationUnsupportedClientError,
   PreviewTabId,
   type ExternalBrowserHostSummary,
+  type ExternalBrowserTabSummary,
   type PreviewAutomationError,
   type PreviewAutomationOperation,
   type PreviewAutomationHost,
@@ -96,12 +97,19 @@ export class PreviewAutomationBroker extends Context.Service<
       options?: PreviewAutomationConnectOptions,
     ) => Effect.Effect<Stream.Stream<PreviewAutomationStreamEvent>>;
     readonly focusHost: (host: PreviewAutomationHostFocus) => Effect.Effect<void>;
+    /** What a browser of the user's says of the tabs they handed over; each call replaces the last. */
+    readonly setHandedTabs: (
+      host: Pick<PreviewAutomationHostFocus, "clientId" | "connectionId">,
+      tabs: ReadonlyArray<ExternalBrowserTabSummary>,
+    ) => Effect.Effect<void>;
     readonly listExternalHosts: (
       environmentId: PreviewAutomationHost["environmentId"],
     ) => Effect.Effect<
       ReadonlyArray<
         ExternalBrowserHost & {
           readonly clientId: string;
+          /** The user's own tabs there that they handed to an agent. */
+          readonly handedTabs: ReadonlyArray<ExternalBrowserTabSummary>;
           /** False for a browser that takes no agent work, such as one that cannot open a tab. */
           readonly canOpen: boolean;
         }
@@ -141,6 +149,7 @@ interface ClientConnection {
   readonly focused: boolean;
   readonly preferred: boolean;
   readonly external?: ExternalBrowserHost;
+  readonly handedTabs: ReadonlyArray<ExternalBrowserTabSummary>;
   readonly liveTabs: NonNullable<PreviewAutomationHostFocus["liveTabs"]>;
   readonly focusOrder: number;
   readonly queue: Queue.Queue<PreviewAutomationStreamEvent, Cause.Done>;
@@ -564,6 +573,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       preferred: options?.preferred ?? false,
       ...(options?.external === undefined ? {} : { external: options.external }),
       liveTabs: [],
+      handedTabs: [],
       focusOrder: 0,
       queue,
     };
@@ -627,6 +637,22 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     });
   });
 
+  const setHandedTabs: PreviewAutomationBroker["Service"]["setHandedTabs"] = Effect.fn(
+    "PreviewAutomationBroker.setHandedTabs",
+  )(function* (host, tabs) {
+    yield* SynchronizedRef.update(state, (current) => {
+      const known = current.clients.get(host.clientId);
+      if (known?.connectionId !== host.connectionId) return current;
+      return {
+        ...current,
+        clients: new Map(current.clients).set(host.clientId, {
+          ...known,
+          handedTabs: tabs.filter((tab) => tab.handedOver),
+        }),
+      };
+    });
+  });
+
   const listExternalHosts: PreviewAutomationBroker["Service"]["listExternalHosts"] = Effect.fn(
     "PreviewAutomationBroker.listExternalHosts",
   )(function* (environmentId) {
@@ -637,6 +663,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             {
               clientId: host.clientId,
               canOpen: supportsOperation(host, "open"),
+              handedTabs: host.handedTabs,
               ...host.external,
             },
           ]
@@ -909,6 +936,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   return PreviewAutomationBroker.of({
     connect,
     focusHost,
+    setHandedTabs,
     listExternalHosts,
     bindThread,
     unbindHosts,

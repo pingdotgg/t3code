@@ -50,13 +50,21 @@ import {
   canServe,
   isPrivateAddress,
   judgePage,
+  type PageVerdict,
   networkResourceTypes,
   PRIVATE_NETWORK_RULE_IDS,
   privateNetworkRules,
   protectedTabIds,
 } from "./PagePolicy.ts";
 import { HUD_TAKE_BACK, type HudCommand, pageHud } from "./pageHud.ts";
-import { call, listen, PageMessages, type ResponseDetails, WebExtension } from "./WebExtension.ts";
+import {
+  type BrowserTab,
+  call,
+  listen,
+  PageMessages,
+  type ResponseDetails,
+  WebExtension,
+} from "./WebExtension.ts";
 import {
   type AgentTab,
   type PairedEnvironment,
@@ -135,7 +143,29 @@ const elementTarget = (input: ElementTarget): { readonly target?: ElementTarget 
 const isNotFound = (failure: AutomationFailure) =>
   typeof failure.detail === "object" && failure.detail !== null && "notFound" in failure.detail;
 
-const tabsOf = (state: State, environmentId: EnvironmentId, threadId: ThreadId) =>
+/**
+ * Whether the user may hand `tab`, one of their own, to the environment's agents: a page an
+ * agent of that environment could have opened itself, and not an agent's tab already.
+ */
+export const judgeHandOver = (
+  state: State,
+  environment: PairedEnvironment,
+  tab: BrowserTab | undefined,
+): PageVerdict => {
+  const refused: PageVerdict = {
+    allowed: false,
+    reason: "Only a web page of your own can be handed over.",
+  };
+  if (tab?.id === undefined || !tab.url) return refused;
+  if (state.tabs.some((known) => known.browserTabId === tab.id)) return refused;
+  const verdict = judgePage(tab.url, {
+    controlBaseUrls: state.environments.map((paired) => paired.httpBaseUrl),
+    localNetwork: environment.localNetwork,
+  });
+  return verdict.allowed && verdict.origin === null ? refused : verdict;
+};
+
+const tabsOf = (state: State, environmentId: EnvironmentId, threadId: ThreadId | null) =>
   state.tabs.filter((tab) => tab.environmentId === environmentId && tab.threadId === threadId);
 
 const withoutTab = (state: State, tabId: string): State => {
@@ -144,7 +174,8 @@ const withoutTab = (state: State, tabId: string): State => {
   const tabs = state.tabs.filter((tab) => tab !== closed);
   const { environmentId, threadId } = closed;
   // A thread that has no tab left starts over: its answers do not outlive its tabs.
-  const threadEnded = tabsOf({ ...state, tabs }, environmentId, threadId).length === 0;
+  const threadEnded =
+    threadId !== null && tabsOf({ ...state, tabs }, environmentId, threadId).length === 0;
   const ofThread = (entry: { readonly environmentId: string; readonly threadId: string }) =>
     entry.environmentId === environmentId && entry.threadId === threadId;
   return {
@@ -182,6 +213,8 @@ export class Automation extends Context.Service<
     readonly closeTab: (tabId: string) => Effect.Effect<void>;
     /** Ends the agent's control of a tab, which stays open as the user's own. */
     readonly takeBack: (tabId: string) => Effect.Effect<void>;
+    /** Offers the window's active tab, one of the user's own, to the environment's agents. */
+    readonly handOver: (environmentId: EnvironmentId) => Effect.Effect<void, AutomationFailure>;
     /** Closes every tab an environment's agents opened. */
     readonly closeEnvironment: (environmentId: EnvironmentId) => Effect.Effect<void>;
   }
@@ -284,7 +317,7 @@ export const layer = Layer.effect(
       yield* hud(tab.browserTabId, {
         kind: "show",
         state: {
-          owner: "agent",
+          owner: tab.threadId === null ? "unclaimed" : "agent",
           environmentLabel: environment.label,
           ...(activity === undefined ? {} : { activity }),
         },
@@ -659,7 +692,30 @@ export const layer = Layer.effect(
       if (tab === undefined || tab.environmentId !== environment.environmentId) {
         return yield* tabNotFound(`This browser has no tab ${request.tabId}.`);
       }
-      if (tab.threadId !== request.threadId) {
+      // The first thread to name a tab the user handed over takes it, with the site it showed.
+      const owner =
+        tab.threadId ??
+        (yield* state.modify((now) => {
+          const offered = now.tabs.find((candidate) => candidate.tabId === tab.tabId);
+          if (offered === undefined || offered.threadId !== null) {
+            return [offered?.threadId ?? null, now] as const;
+          }
+          const { environmentId, handedOrigin: origin } = offered;
+          const { threadId } = request;
+          return [
+            threadId,
+            {
+              ...now,
+              tabs: now.tabs.map((known) => (known === offered ? { ...known, threadId } : known)),
+              allowances:
+                origin === undefined
+                  ? now.allowances
+                  : [...now.allowances, { environmentId, threadId, origin }],
+            },
+          ] as const;
+        }));
+      if (tab.threadId === null && owner === request.threadId) yield* drawHud(tab.tabId);
+      if (owner !== request.threadId) {
         return yield* new AutomationFailure({
           tag: "PreviewAutomationControlInterruptedError",
           message: "That tab belongs to another thread.",
@@ -764,6 +820,7 @@ export const layer = Layer.effect(
             windowId: created.windowId,
             environmentId: environment.environmentId,
             threadId: request.threadId,
+            handedOver: false,
             url: null,
             title: null,
             active: created.active,
@@ -789,9 +846,19 @@ export const layer = Layer.effect(
       return tab;
     });
 
+    // Untraced: the last step of letting a tab go, under its caller's span.
+    const release = Effect.fnUntraced(function* (tab: AgentTab) {
+      const left = leavingOf(tab.tabId);
+      yield* forget(tab.tabId);
+      yield* Deferred.fail(left, executionFailure(TAKEN_BACK));
+      yield* hud(tab.browserTabId, { kind: "remove" });
+    });
+
     const closeTab = Effect.fn("Automation.closeTab")(function* (tabId: string) {
       const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
       if (tab === undefined) return;
+      // A tab the user handed over is theirs to close: it is let go of and stays open.
+      if (tab.handedOver) return yield* release(tab);
       yield* call("tabs.remove", () => api.tabs.remove(tab.browserTabId)).pipe(Effect.ignore);
       yield* forget(tabId);
     });
@@ -799,11 +866,47 @@ export const layer = Layer.effect(
     const takeBack = Effect.fn("Automation.takeBack")(function* (tabId: string) {
       const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
       if (tab === undefined) return;
-      const left = leavingOf(tabId);
       takenBack.add(tabId);
-      yield* forget(tabId);
-      yield* Deferred.fail(left, executionFailure(TAKEN_BACK));
-      yield* hud(tab.browserTabId, { kind: "remove" });
+      yield* release(tab);
+    });
+
+    const handOver = Effect.fn("Automation.handOver")(function* (environmentId: EnvironmentId) {
+      const current = yield* state.get;
+      const environment = current.environments.find(
+        (paired) => paired.environmentId === environmentId,
+      );
+      if (environment === undefined) return yield* executionFailure("Not paired.");
+      if (!canServe(environment, api)) return yield* executionFailure(CANNOT_SERVE);
+      const [active] = yield* call("tabs.query", () =>
+        api.tabs.query({ active: true, lastFocusedWindow: true }),
+      ).pipe(Effect.mapError(fromApiError));
+      const verdict = judgeHandOver(current, environment, active);
+      const browserTabId = active?.id;
+      if (!verdict.allowed) return yield* executionFailure(verdict.reason);
+      if (active === undefined || browserTabId === undefined || verdict.origin === null) return;
+      if (!environment.localNetwork) yield* protect(browserTabId);
+      const tabId = PreviewTabId.make(`ext:${(yield* random.uuidV4()).slice(0, 8)}`);
+      const handed: AgentTab = {
+        tabId,
+        browserTabId,
+        windowId: active.windowId,
+        environmentId,
+        threadId: null,
+        handedOver: true,
+        handedOrigin: verdict.origin,
+        url: active.url ?? null,
+        title: active.title ?? null,
+        ...(active.favIconUrl === undefined ? {} : { favicon: active.favIconUrl }),
+        active: active.active,
+        usedAtMs: yield* Clock.currentTimeMillis,
+        hudNonce: yield* random.uuidV4(),
+      };
+      yield* state.update((now) =>
+        now.tabs.some((known) => known.browserTabId === browserTabId)
+          ? now
+          : { ...now, tabs: [...now.tabs, handed] },
+      );
+      yield* drawHud(tabId);
     });
 
     // Only the badge this worker drew in that very tab knows the tab's nonce, and the browser
@@ -1117,6 +1220,7 @@ export const layer = Layer.effect(
       focusTab,
       closeTab,
       takeBack,
+      handOver,
       closeEnvironment: Effect.fn("Automation.closeEnvironment")(function* (environmentId) {
         const { tabs } = yield* state.get;
         yield* Effect.forEach(

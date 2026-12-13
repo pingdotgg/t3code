@@ -2,7 +2,7 @@
 
 Agents can open pages in a browser you already use, instead of the [built-in browser](./browser.md). The page loads with that browser's sign-ins and extensions in a tab you can see. Chrome and other Chromium browsers (Edge, Brave, Arc), Firefox (and Zen), and Safari are supported through the T3 Code extension.
 
-Agent tabs are tabs the agent opened. It cannot see or touch your other tabs.
+Agent tabs are tabs the agent opened, and tabs you [hand over](#hand-one-of-your-tabs-to-an-agent). It cannot see or touch your other tabs.
 
 ## Install the extension
 
@@ -32,7 +32,16 @@ Turn on **Prefer your own browser** to have agents use a connected browser whene
 
 Every agent tab shows a small **T3 Code agent** badge in the bottom corner of the page, with the environment's name and what the agent is doing there, and a coloured frame round the page while an agent drives it. The agent never sees either: it is left out of its screenshots and of what it reads of the page.
 
-**Take back** on the badge, or next to the tab in the extension's popup, ends the agent's control of that tab. The tab stays open as your own, and the agent is told you took it and has to open a new one if it still needs a page. Taking a tab back cannot be undone.
+**Take back** on the badge, or next to the tab in the extension's popup, ends the agent's control of that tab. The tab stays open as your own, and the agent is told you took it and has to open a new one if it still needs a page. To give it to an agent again, hand it over.
+
+## Hand one of your tabs to an agent
+
+To let an agent work in a page you already have open, with what you have typed and where you are signed in, open the extension's popup on that tab and choose **Hand this tab to an agent** under the environment. The badge appears and reads **Waiting for an agent**. Then ask an agent in that environment to use the tab: the first thread that does keeps it, and no other thread can reach it.
+
+- The agent may use the site the tab was showing without asking you. Any other site follows [Approve sites](#approve-sites).
+- The button is offered only for an ordinary web page that the environment's agents could have opened themselves: not T3 Code, not a browser page, and not a page on your local network while that switch is off.
+- The tab stays yours. **Take back** returns it at any time, and an agent that closes it only lets go of it. Closing the tab yourself ends it for the agent too.
+- While the local network switch is off for the environment, a handed tab is kept off your local network like any agent tab, so a page in it that loads from that network is stopped.
 
 ## Approve sites
 

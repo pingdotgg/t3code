@@ -99,6 +99,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(tabId === undefined ? {} : { tabId }),
   });
+  // A thread that took a handed tab goes on in that browser, unless it had chosen another.
+  if (host.kind === "external" && host.handed === true) {
+    yield* broker.bindThread(scope.thread.threadId, host.clientId, { ifStill: null });
+  }
   if (["status", "open", "navigate", "snapshot"].includes(operation)) return { result };
   // The user's browser reports the page with each result, which saves a round trip to it.
   if (

@@ -350,7 +350,7 @@ const request = (
   socket: FakeWebSocket,
   fields: {
     readonly threadId: string;
-    readonly operation: "open" | "navigate";
+    readonly operation: "open" | "navigate" | "close";
     readonly input: unknown;
     readonly tabId?: string;
     readonly autoAllowOrigins?: boolean;
@@ -492,6 +492,54 @@ it.effect("only the tab's own badge takes it back, and the agent is told why it 
       ["https://example.com/pricing"],
     );
     assert.strictEqual(worker.browser.hud.at(-1)?.command.kind, "remove");
+  }),
+);
+
+it.effect("a tab the user hands over goes to the first thread that names it, and stays open", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    const environmentId = EnvironmentId.make("env-work");
+    yield* Effect.promise(() =>
+      worker.browser.api.tabs.create({ url: "https://shop.example/cart" }),
+    );
+    yield* snapshotWhere(worker, (snapshot) => snapshot.environments[0]?.canHandOver === true);
+
+    yield* worker.popup.HandOverActiveTab({ environmentId });
+    const offered = yield* nextMessage(socket, "state", (message) =>
+      message.tabs.some((tab) => tab.handedOver),
+    );
+    const tabId = offered.tabs[0]?.tabId ?? "";
+    assert.isNull(offered.tabs[0]?.threadId);
+    // An agent's tab is not the user's to hand over again.
+    yield* Effect.flip(worker.popup.HandOverActiveTab({ environmentId }));
+
+    const navigate = (threadId: string) =>
+      responseTo(
+        socket,
+        request(socket, {
+          threadId,
+          tabId,
+          operation: "navigate",
+          input: { url: "https://shop.example/checkout" },
+          autoAllowOrigins: false,
+        }),
+      );
+    // The site the user shared needs no answer from them; the tab is then that thread's alone.
+    const taken = yield* navigate("thread-a");
+    assert.isTrue(taken.ok, JSON.stringify(taken.error));
+    assert.isFalse((yield* navigate("thread-b")).ok);
+
+    const closed = yield* responseTo(
+      socket,
+      request(socket, { threadId: "thread-a", tabId, operation: "close", input: {} }),
+    );
+    assert.isTrue(closed.ok, JSON.stringify(closed.error));
+    yield* snapshotWhere(worker, (snapshot) => snapshot.environments[0]?.tabs.length === 0);
+    assert.deepStrictEqual(
+      worker.browser.tabs().map((tab) => tab.url),
+      ["https://shop.example/checkout"],
+    );
   }),
 );
 

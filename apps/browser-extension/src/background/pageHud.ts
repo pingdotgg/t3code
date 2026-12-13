@@ -3,7 +3,8 @@
 
 /** Who drives the tab, and what they are doing. The worker owns it and pushes each change. */
 export interface HudState {
-  readonly owner: "agent";
+  /** `unclaimed`: the user handed the tab over and no agent has taken it yet. */
+  readonly owner: "agent" | "unclaimed";
   readonly environmentLabel: string;
   /** The operation running now, or nothing while the agent is idle. */
   readonly activity?: string;
@@ -42,6 +43,7 @@ export function pageHud(command: HudCommand, takeBackMessage: string): void {
         box-shadow: inset 0 0 0 2px var(--tint),
           inset 0 0 18px -6px color-mix(in srgb, var(--tint) 70%, transparent); }
       .hud { --tint: #6574ff; }
+      .hud.unclaimed .frame { display: none; }
       .badge { position: fixed; right: 14px; bottom: 14px; display: flex; align-items: center;
         gap: 12px; max-width: 340px; padding: 8px 8px 8px 12px; border-radius: 12px;
         background: #111113; color: #f4f4f5; pointer-events: auto;
@@ -52,6 +54,7 @@ export function pageHud(command: HudCommand, takeBackMessage: string): void {
       .dot { display: inline-block; width: 7px; height: 7px; margin: 0 8px 1px 1px;
         vertical-align: middle; border-radius: 50%; background: var(--tint);
         box-shadow: 0 0 0 3px color-mix(in srgb, var(--tint) 30%, transparent); }
+      .hud.unclaimed .dot { background: #a1a1aa; box-shadow: none; }
       .text { display: flex; flex-direction: column; min-width: 0; }
       .text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .title { font-weight: 600; letter-spacing: -0.005em; }
@@ -115,7 +118,11 @@ export function pageHud(command: HudCommand, takeBackMessage: string): void {
   const mounted = (store.__t3AgentHud ??= mount());
   mounted.nonce = command.nonce;
   mounted.environment.textContent = ` · ${command.state.environmentLabel}`;
-  mounted.activity.textContent = command.state.activity ?? "Idle";
+  mounted.hud.classList.toggle("unclaimed", command.state.owner === "unclaimed");
+  mounted.activity.textContent =
+    command.state.owner === "unclaimed"
+      ? "Waiting for an agent"
+      : (command.state.activity ?? "Idle");
   // A page that rewrites its document takes the badge out with the rest.
   if (!mounted.host.isConnected) document.documentElement.appendChild(mounted.host);
 }

@@ -22,6 +22,7 @@ const host = (clientId: string): ExternalBrowserHostSummary => ({
     {
       tabId: `ext:${clientId}:1`,
       threadId,
+      handedOver: false,
       url: "https://a.test/",
       title: "A",
       active: true,
@@ -30,6 +31,7 @@ const host = (clientId: string): ExternalBrowserHostSummary => ({
     {
       tabId: `ext:${clientId}:2`,
       threadId: otherThreadId,
+      handedOver: false,
       url: "https://b.test/",
       title: "B",
       active: false,

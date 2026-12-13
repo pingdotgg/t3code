@@ -16,7 +16,7 @@ import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { canServe, HOSTED_APP_ORIGIN } from "./PagePolicy.ts";
 import * as Pairing from "./Pairing.ts";
-import { call, WebExtension } from "./WebExtension.ts";
+import { type BrowserTab, call, WebExtension } from "./WebExtension.ts";
 import * as WorkerState from "./WorkerState.ts";
 
 /** Wakes the worker to redial while an environment is paired and the browser has stopped it. */
@@ -121,8 +121,20 @@ const layerPopup = PopupRpcs.toLayer(
     return {
       Snapshot: () =>
         state.changes.pipe(
-          Stream.map((current) =>
-            WorkerState.toPopupSnapshot(current, (paired) => canServe(paired, api)),
+          // The popup is open over one tab, so each change asks again what that tab is.
+          Stream.mapEffect((current) =>
+            call("tabs.query", () =>
+              api.tabs.query({ active: true, lastFocusedWindow: true }),
+            ).pipe(
+              Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []),
+              Effect.map(([active]) =>
+                WorkerState.toPopupSnapshot(
+                  current,
+                  (paired) => canServe(paired, api),
+                  (paired) => Automation.judgeHandOver(current, paired, active).allowed,
+                ),
+              ),
+            ),
           ),
         ),
       PairFromLink: ({ link }) => pair(link),
@@ -173,6 +185,10 @@ const layerPopup = PopupRpcs.toLayer(
       DecideOrigin: ({ approvalId, decision }) => automation.decide(approvalId, decision),
       FocusAgentTab: ({ tabId }) => automation.focusTab(tabId),
       CloseAgentTab: ({ tabId }) => automation.closeTab(tabId),
+      HandOverActiveTab: ({ environmentId }) =>
+        automation
+          .handOver(environmentId)
+          .pipe(Effect.mapError((failure) => refuse(failure.message))),
       TakeBackAgentTab: ({ tabId }) => automation.takeBack(tabId),
     };
   }),
