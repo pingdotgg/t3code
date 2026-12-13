@@ -322,7 +322,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       });
       assert.deepEqual(yield* watchOf, started);
 
-      const recorded = { ...started, headSha: "abc123", failedChecks: ["lint"], wakes: 1 };
+      const recorded = {
+        ...started,
+        headSha: "abc123",
+        failedChecks: ["lint"],
+        failedJobIds: ["7"],
+        wakes: 1,
+      };
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
         commandId: CommandId.make("pr-watch-record"),
@@ -388,6 +394,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         watching: true,
       });
       assert.isTrue((yield* watchOf)?.checksPending);
+      assert.deepEqual((yield* watchOf)?.failedJobIds, ["7"]);
     }),
   );
 

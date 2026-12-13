@@ -5,6 +5,7 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { gitHubActionsJobId } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -75,6 +76,7 @@ export function evaluatePullRequestWatch(
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
+  let failedJobIds = headMoved ? undefined : watch.failedJobIds;
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
@@ -90,7 +92,18 @@ export function evaluatePullRequestWatch(
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
-  const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
+  const jobs = failed.map((check) => gitHubActionsJobId(check.url));
+  // A retry can finish between sweeps. Older watches and some hosts know only the name.
+  const newlyFailed = failed.filter(
+    (check, index) =>
+      !failedBefore.some((name, previous) => {
+        const priorJob = failedJobIds?.[previous];
+        return (
+          name === check.name &&
+          (priorJob == null || jobs[index] === null || priorJob === jobs[index])
+        );
+      }),
+  );
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
@@ -109,6 +122,7 @@ export function evaluatePullRequestWatch(
       approvalAnnounced = true;
     }
     failedChecks = failed.map((check) => check.name);
+    failedJobIds = jobs.some((id) => id !== null) ? jobs : undefined;
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
     const awaitingNow = [...new Set(awaiting.map(approvalKey))];
@@ -292,6 +306,7 @@ export function evaluatePullRequestWatch(
       startedAt: watch.startedAt,
       headSha,
       failedChecks,
+      ...(failedJobIds && { failedJobIds }),
       passed,
       passedChecks,
       owedChecks,

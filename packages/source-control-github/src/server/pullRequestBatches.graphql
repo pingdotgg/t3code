@@ -146,7 +146,15 @@ query PullRequestWatchFingerprint(
         nodes {
           commit {
             statusCheckRollup {
-              contexts {
+              contexts(first: 100) {
+                nodes {
+                  ... on CheckRun {
+                    id
+                  }
+                }
+                pageInfo {
+                  hasNextPage
+                }
                 checkRunCountsByState {
                   state
                   count
