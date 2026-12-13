@@ -19344,15 +19344,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : queued.length === 0 &&
                 !projection.runs.some(isActiveRun) &&
                 delegatedTaskAwaitsWork(owned.runs, owned);
-            if (canStop) {
-              const dispatch = yield* dispatchWithReceiptEffect({
-                type: "thread.stop",
-                ownerRunIds,
-                commandId: command.commandId,
-                threadId: command.threadId,
-                stopDelegatedTasks: false,
-                ...(command.reason === undefined ? {} : { reason: command.reason }),
-              });
+            // An unrelated queued wake rules out holding the queue. The interrupt
+            // still owns the nested tasks started by this run.
+            if (canStop || isActiveRun(run)) {
+              const dispatch = yield* dispatchWithReceiptEffect(
+                canStop
+                  ? {
+                      type: "thread.stop",
+                      ownerRunIds,
+                      commandId: command.commandId,
+                      threadId: command.threadId,
+                      stopDelegatedTasks: false,
+                      ...(command.reason === undefined ? {} : { reason: command.reason }),
+                    }
+                  : target,
+              );
               return { run, dispatch, stoppedRunIds: ownerRunIds };
             }
           }
