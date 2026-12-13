@@ -234,22 +234,29 @@ export function composerMathRanges(
       .filter((match) => /[*~]$/.test(match[1] ?? ""))
       .map((match) => match.index + (match[1] ?? "").length),
   );
-  // An amount cannot open a formula, so `$20 ($x$)` read as `$20 ($` means the markers before
-  // that `$` open the next formula; hide them and read once more.
+  // No formula closes on `($` or `（$`, and an amount cannot open one, so `$review ($x$)` or
+  // `$20 *$x$*` read as one formula means the markers open the next. Hide them and read once
+  // more, keeping that reading only if each such `$` then opens a formula (`$2 + *$是` closes).
   let ranges = findMath(masked);
   const markers = new Map<number, number>();
   for (const match of masked.matchAll(FORMULA_OPEN_MARKERS_REGEX)) {
     markers.set(match.index + match[0].length, match.index);
   }
-  const amountFormulas = ranges.filter(({ start, end }) => {
+  const openers: number[] = [];
+  let remasked = masked;
+  for (const { start, end } of ranges) {
+    const from = markers.get(end - 1);
+    if (from === undefined) continue;
     AMOUNT_OPENER_REGEX.lastIndex = start;
-    return markers.has(end - 1) && AMOUNT_OPENER_REGEX.test(masked);
-  });
-  for (const { end } of amountFormulas) {
-    const from = markers.get(end - 1) ?? end - 1;
-    masked = masked.slice(0, from) + " ".repeat(end - 1 - from) + masked.slice(end - 1);
+    if (!/[(（]/.test(masked.slice(from, end - 1)) && !AMOUNT_OPENER_REGEX.test(masked)) continue;
+    openers.push(end - 1);
+    remasked = remasked.slice(0, from) + " ".repeat(end - 1 - from) + remasked.slice(end - 1);
   }
-  if (amountFormulas.length > 0) ranges = findMath(masked);
+  if (openers.length > 0) {
+    const reread = findMath(remasked);
+    const starts = new Set(reread.map(({ start }) => start));
+    if (openers.every((opener) => starts.has(opener))) ranges = reread;
+  }
   ranges = ranges.filter(({ end }) => !markedSkills.has(end - 1));
   return ranges.map(({ start, end }) => ({
     start,
