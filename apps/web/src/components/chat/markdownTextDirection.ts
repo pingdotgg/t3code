@@ -1,4 +1,4 @@
-import { LETTER, RTL_LETTER, textDirection } from "~/textDirection";
+import { textDirection } from "~/textDirection";
 
 type HastNode = {
   type?: string;
@@ -33,17 +33,13 @@ const BLOCK_TAGS = new Set([
   "ul",
 ]);
 
-// Inline math, like inline code, sits in its own left-to-right island; display math does not.
-const isLtrIsland = (node: HastNode) =>
-  node.tagName === "code" || node.properties?.dataMarkdownMath === "inline";
-
-const hasMarkdownMath = (node: HastNode): boolean =>
-  node.properties?.dataMarkdownMath !== undefined || (node.children ?? []).some(hasMarkdownMath);
-
-function proseText(node: HastNode): string {
+// Inline math, like inline code, is its own left-to-right island, so its letters skip the
+// prose vote; a block with no prose letters falls back to them. Display math stays in.
+function proseText(node: HastNode, withInlineMath = false): string {
   if (node.type === "text") return node.value ?? "";
-  if (isLtrIsland(node)) return " ";
-  const text = (node.children ?? []).map(proseText).join("");
+  if (node.tagName === "code") return " ";
+  if (!withInlineMath && node.properties?.dataMarkdownMath === "inline") return " ";
+  const text = (node.children ?? []).map((child) => proseText(child, withInlineMath)).join("");
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
@@ -75,27 +71,7 @@ function blockTextDirections(tree: HastNode) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
-    const script = scriptOf(block);
-    const dir =
-      script === "rtl"
-        ? (textDirection(proseText(block)) ?? (hasMarkdownMath(block) ? script : undefined))
-        : script;
+    const dir = textDirection(proseText(block)) ?? textDirection(proseText(block, true));
     if (dir) block.properties = { ...block.properties, dir };
   }
-}
-
-/** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */
-function scriptOf(node: HastNode): "rtl" | "ltr" | undefined {
-  let found: "ltr" | undefined;
-  const visit = (current: HastNode): boolean => {
-    if (current.type === "text") {
-      const value = current.value ?? "";
-      if (RTL_LETTER.test(value)) return true;
-      if (!found && LETTER.test(value)) found = "ltr";
-      return false;
-    }
-    if (current.tagName === "code") return false;
-    return (current.children ?? []).some(visit);
-  };
-  return visit(node) ? "rtl" : found;
 }

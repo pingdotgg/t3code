@@ -394,6 +394,8 @@ describe("wordsHast", () => {
     );
     expect(html).toContain("Costs $34.58 and $15.00, and ");
     expect(html.match(/<svg /g)).toHaveLength(2);
+    expect(html).toContain('class="chat-markdown-math-display block');
+    expect(html).toContain("overflow-x-auto");
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
     for (const [source, expected] of [
@@ -421,6 +423,9 @@ describe("wordsHast", () => {
     expect(dir("١٠ - ٣ = ٧؟")).toBeUndefined();
     expect(dir("، ؛ ؟")).toBeUndefined();
     expect(dir("10 - 3 = 7؟")).toBeUndefined();
+    expect(dir("١٠ - $x$ = ٧؟")).toBe("ltr");
+    expect(dir("، $x$ ؟")).toBe("ltr");
+    expect(dir("10 - $x$ = 7؟")).toBe("ltr");
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {
