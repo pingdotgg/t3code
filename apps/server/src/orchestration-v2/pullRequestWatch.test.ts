@@ -605,11 +605,12 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(failed.next, both, noRemarks).changes, []);
 
     // A retry can fail on the same head before the next read ever sees it pending.
-    const legacy = watch({ headSha: failed.next.headSha, failedChecks: ["labels", "test"] });
-    const seeded = evaluatePullRequestWatch(legacy, both, noRemarks);
+    const legacy = watch({ headSha: failed.next.headSha, failedChecks: ["test", "test"] });
+    const status = { ...test, url: "https://ci.example/o/r/runs/1" };
+    const seeded = evaluatePullRequestWatch(legacy, detail({ checks: [status, test] }), noRemarks);
     assert.deepEqual(seeded.changes, []);
     const retry = { ...test, url: `${run(1)}/job/8` };
-    const red = detail({ checks: [labels, retry] });
+    const red = detail({ checks: [retry, { ...status, url: "https://ci.example/o/r/runs/2" }] });
     const retried = evaluatePullRequestWatch(seeded.next, red, noRemarks);
     assert.deepEqual(retried.changes, [{ kind: "checks-failed", failed: [retry] }]);
     assert.deepEqual(evaluatePullRequestWatch(retried.next, red, noRemarks).changes, []);

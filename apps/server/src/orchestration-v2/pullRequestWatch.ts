@@ -5,7 +5,6 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
-import { gitHubActionsJobId } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -41,6 +40,11 @@ const isFailedCheck = (check: PullRequestCheck) =>
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
+// A generic status link or a Forgejo /jobs/<index> URL does not identify an attempt.
+const actionsJobId = (check: PullRequestCheck) =>
+  check.url?.match(
+    /^https:\/\/[^/]+\/[^/]+\/[^/]+\/actions\/runs\/\d+\/job\/(\d{1,20})(?:[/?#]|$)/,
+  )?.[1] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
@@ -92,18 +96,14 @@ export function evaluatePullRequestWatch(
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
-  const jobs = failed.map((check) => gitHubActionsJobId(check.url));
+  const jobs = failed.map(actionsJobId);
   // A retry can finish between sweeps. Older watches and some hosts know only the name.
-  const newlyFailed = failed.filter(
-    (check, index) =>
-      !failedBefore.some((name, previous) => {
-        const priorJob = failedJobIds?.[previous];
-        return (
-          name === check.name &&
-          (priorJob == null || jobs[index] === null || priorJob === jobs[index])
-        );
-      }),
-  );
+  const newlyFailed = failed.filter((check, index) => {
+    if (!failedBefore.includes(check.name)) return true;
+    const job = jobs[index];
+    if (job == null || !failedJobIds || failedJobIds.includes(job)) return false;
+    return failedBefore.some((name, i) => name === check.name && failedJobIds?.[i] != null);
+  });
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.

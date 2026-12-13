@@ -119,6 +119,7 @@ interface WatchGroup {
 
 interface LastRead {
   readonly at: number;
+  readonly detailAt: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
   readonly remarksComplete: boolean;
@@ -227,6 +228,7 @@ function planRead(
       checksDue ||
       last.status !== fingerprint.status ||
       (fingerprint.checksTruncated === true &&
+        now - last.detailAt >= QUIET_REREAD_MS &&
         group.targets.some(({ watch }) => watch.failedJobIds !== undefined)) ||
       (last.inFlight && fingerprint.coversDetail !== true),
     activity,
@@ -771,6 +773,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         )
       : null;
     lastReads.set(group.key, {
+      detailAt: now,
       at:
         plan.activity || last === undefined
           ? (threadTails.get(group.key)?.fetchedAt ?? now)

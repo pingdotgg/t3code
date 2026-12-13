@@ -1190,6 +1190,7 @@ describe("pull request watch fingerprints", () => {
       readonly running: number;
       readonly failed: number;
       readonly ids?: ReadonlyArray<string>;
+      readonly hasNextPage?: boolean;
       readonly commentEditedAt: string | null;
       readonly reviews: number;
       readonly removals: number;
@@ -1209,7 +1210,7 @@ describe("pull request watch fingerprints", () => {
               statusCheckRollup: {
                 contexts: {
                   nodes: (input.ids ?? []).map((id) => ({ __typename: "CheckRun", id })),
-                  pageInfo: { hasNextPage: false },
+                  pageInfo: { hasNextPage: input.hasNextPage ?? false },
                   checkRunCountsByState: [
                     { state: "IN_PROGRESS", count: input.running },
                     { state: "FAILURE", count: input.failed },
@@ -1246,6 +1247,7 @@ describe("pull request watch fingerprints", () => {
     expect(retried.status).not.toBe(first.status);
     expect(retried.remarks).toBe(first.remarks);
     expect(fingerprint({ ...failed, ids: ["c", "a"] })).toEqual(retried);
+    expect(fingerprint({ ...failed, hasNextPage: true }).checksTruncated).toBe(true);
     expect(summaryEdited.remarks).not.toBe(before.remarks);
     expect(summaryEdited.status).toBe(before.status);
     expect(replied.remarks).not.toBe(before.remarks);
