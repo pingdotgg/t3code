@@ -8,6 +8,10 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  threadSearchPullRequests,
+  visibleThreadPullRequests,
+} from "@t3tools/shared/threadPullRequests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   resolveEnvironmentMachineKind,
@@ -257,6 +261,8 @@ export interface ThreadPullRequestBadgePresentation {
   readonly toneClassName: string;
   readonly label: string;
   readonly text: string | number;
+  /** Links folded into the badge beyond the one it names: stack layers or unrelated links. */
+  readonly more: number;
 }
 
 type PullRequestBadgeState = ThreadPullRequestBadge["state"];
@@ -490,6 +496,7 @@ function resolveThreadPullRequestBadgePresentation(
         resolve,
       ),
       text: badge.layers,
+      more: badge.layers - 1,
     };
   }
   if (number === undefined || url === undefined) return null;
@@ -513,6 +520,7 @@ function resolveThreadPullRequestBadgePresentation(
       toneClassName: aggregate.toneClassName,
       label: moreLinkedBadgeLabel(badge.state, tooltip, badge.others, resolve),
       text: `+${badge.others + 1}`,
+      more: badge.others,
     };
   }
   return {
@@ -520,6 +528,7 @@ function resolveThreadPullRequestBadgePresentation(
     toneClassName: status?.colorClass ?? "text-muted-foreground",
     label: tooltip,
     text: number,
+    more: 0,
   };
 }
 
@@ -1455,37 +1464,64 @@ export function ThreadSearchPullRequestNumber({
       (reference) =>
         reference != null && pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query),
     );
+  const currentNumber = pr?.number ?? stored?.number;
+  const digits = /^#?(\d+)$/.exec(query.trim())?.[1];
+  const match = digits
+    ? threadSearchPullRequests(thread).find((link) => String(link.number) === digits)
+    : undefined;
+  const number = match?.number ?? currentNumber;
+  // A branch PR can match search without belonging to the linked group.
+  const inGroup =
+    number === currentNumber ||
+    visibleThreadPullRequests(thread.pullRequests ?? []).some((link) => link.number === number);
   const presentation = resolveThreadPullRequestBadgePresentation(
     {
-      badge,
-      number: pr?.number ?? stored?.number,
+      badge: inGroup ? badge : null,
+      number: currentNumber,
       url: pr?.url ?? stored?.url,
       status: prStatusIndicator(pr, linked?.sourceControlProvider, m),
     },
     m,
   );
   if (presentation === null) return null;
-  const aggregate = badge !== null && (badge.kind === "stack" || badge.others > 0);
-  const state = aggregate
-    ? badge.state
-    : pr === null
-      ? null
-      : pr.state === "open" && pr.isDraft
-        ? "draft"
-        : pr.state;
+  // Only stacks omit the current number. A branch match can differ even with one linked PR.
+  let label = presentation.label;
+  if (number !== undefined && (badge?.kind === "stack" || number !== currentNumber)) {
+    label = presentation.more > 0 ? `#${number}, ${presentation.label}` : `#${number}`;
+  }
+  const state =
+    badge && presentation.more > 0
+      ? badge.state
+      : pr === null || number !== pr.number
+        ? null
+        : pr.state === "open" && pr.isDraft
+          ? "draft"
+          : pr.state;
   return (
     <span
-      aria-label={presentation.label}
+      role="img"
+      aria-label={label}
       className={cn(
         "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
         settled
           ? cn("text-secondary-label transition-colors", state && settledPrHoverColorClass(state))
-          : presentation.toneClassName,
+          : state === null
+            ? "text-muted-foreground"
+            : presentation.toneClassName,
       )}
     >
-      {/* text-current opts out of the command palette's muted icon color. */}
-      <presentation.Icon aria-hidden className="size-3 shrink-0 text-current" />
-      <span>{presentation.text}</span>
+      {number !== undefined ? (
+        <>
+          <span className="font-mono">#{number}</span>
+          {presentation.more > 0 ? <span className="opacity-60">+{presentation.more}</span> : null}
+        </>
+      ) : (
+        <>
+          {/* text-current opts out of the command palette's muted icon color. */}
+          <presentation.Icon aria-hidden className="size-3 shrink-0 text-current" />
+          <span>{presentation.text}</span>
+        </>
+      )}
     </span>
   );
 }

@@ -140,6 +140,7 @@ import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
+import { threadLinkStep } from "./messageLinks.ts";
 import { QueuedPill } from "./QueueSheet.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
@@ -1668,13 +1669,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 onOpenParent={
                   shell.lineage.parentThreadId === null
                     ? null
-                    : () =>
-                        navigation.push("Thread", {
-                          environmentId,
-                          threadId: shell.lineage.parentThreadId!,
-                          title: "",
-                          subtitle: "",
-                        })
+                    : () => {
+                        const parent = { environmentId, threadId: shell.lineage.parentThreadId! };
+                        const state = navigation.getState();
+                        if (
+                          inspectorPreview === undefined &&
+                          threadLinkStep(state.routes, state.index, parent) === "pop"
+                        ) {
+                          navigation.goBack();
+                          return;
+                        }
+                        navigation.push("Thread", { ...parent, title: "", subtitle: "" });
+                      }
                 }
               />
             </View>
