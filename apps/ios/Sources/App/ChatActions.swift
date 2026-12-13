@@ -12,9 +12,8 @@ extension ChatController {
                 self?.changes(workingTree: true)
             })
         }
-        var more: [UIMenuElement] = workspace.menuActions([.changes, .browser, .devices, .agents, .pulls, .issues], from: self)
-        if !showsFilesButton, workspace.hiddenTool == nil, threadTools?.activeTool == nil,
-           let files = replyFilesMenu() { more.append(files) }
+        if let files = replyFilesMenu(inline: false) { main.append(files) }
+        let more = workspace.menuActions([.changes, .browser, .devices, .agents, .pulls, .issues], from: self)
         var items: [UIMenuElement] = main.isEmpty ? [] : [UIMenu(options: .displayInline, children: main)]
         if !more.isEmpty {
             let menu = UIMenu(title: String(localized: "Tools"), image: UIImage(named: "t3-workflow"), children: more)
@@ -211,7 +210,7 @@ extension ChatController {
         }
     }
 
-    func replyFilesMenu() -> UIMenu? {
+    func replyFilesMenu(inline: Bool = true) -> UIMenu? {
         guard let threadID, workspace?.availableActions(for: self).contains(.files) == true else { return nil }
         let directory = cwd
         let branch = thread?.branch
@@ -234,7 +233,7 @@ extension ChatController {
         }
         guard !actions.isEmpty else { return nil }
         return UIMenu(title: String(localized: "Files in view"), image: UIImage(named: "t3-files"),
-                      options: actions.count <= 3 ? .displayInline : [], children: actions)
+                      options: inline && actions.count <= 3 ? .displayInline : [], children: actions)
     }
 
     func fileMenu(_ url: URL) -> UIMenu? {
@@ -335,7 +334,15 @@ extension ChatController {
                 return open(location.path, title: file, subtitle: folder.isEmpty ? position : "\(position) · \(folder)")
             }
 
-            return UIAction(title: String(localized: "Open \(label)"), subtitle: folder.isEmpty ? nil : folder,
+            // A relative diagnostic belongs to the command that printed it. Name the proposed
+            // location before the tap, even if the prompt now reports the checkout root.
+            let root = CheckoutPath.folderName(files.cwd)
+            let target: String
+            switch folderHint {
+            case .nested(let directory): target = visibleApprovalText(root + "/" + directory + "/" + location.path)
+            case .checkout, .unknown: target = visibleApprovalText(root + "/" + location.path)
+            }
+            return UIAction(title: String(localized: "Open \(label)"), subtitle: target,
                             image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak page] _ in
                 guard let page, page.presentedViewController == nil, current() != nil else { return }
                 page.viewIfLoaded?.endEditing(true)

@@ -162,10 +162,14 @@ struct TerminalLocation {
         case checkout, nested(String), unknown
 
         init(_ value: String?, in checkout: String) {
-            guard let value else { self = .checkout; return }
+            guard let value else { self = .unknown; return }
             let path: String
-            if value.hasPrefix("file://"), let url = URLComponents(string: value) {
-                path = url.path
+            if value.hasPrefix("file://") {
+                // Some shells mix literal spaces and escapes in an OSC 7 URL.
+                guard let start = value.dropFirst("file://".count).firstIndex(of: "/"),
+                      !value.contains("?"), !value.contains("#"),
+                      let decoded = value[start...].removingPercentEncoding else { self = .unknown; return }
+                path = decoded
             } else { path = value }
             guard TerminalInput.canInsert(path), let root = CheckoutPath.root(checkout),
                   let current = CheckoutPath.root(path) else { self = .unknown; return }
