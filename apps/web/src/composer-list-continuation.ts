@@ -275,12 +275,154 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
   return { start: cursor, end: cursor, replacement: insertion, cursorAfter };
 }
 
+function isValidRange(value: string, start: number, end: number): boolean {
+  return (
+    Number.isInteger(start) &&
+    Number.isInteger(end) &&
+    0 <= start &&
+    start <= end &&
+    end <= value.length
+  );
+}
+
+function lineStartAt(value: string, index: number): number {
+  let start = 0;
+  for (let line = 0; line < index; line += 1) start = value.indexOf("\n", start) + 1;
+  return start;
+}
+
+// Applies a one-line edit to every list line the selection touches, as a single edit. A line
+// whose parent is also selected moves by its parent's shift, keeping nesting inside the
+// selection. The other lines are edited shallowest first: a deeper one can only sit above a
+// shallower one, so each still finds its original siblings and parent above it.
+function editSelectedLines(
+  value: string,
+  start: number,
+  end: number,
+  editLine: (value: string, cursor: number) => ComposerListEdit | null,
+): ComposerListEdit | null {
+  const tokens = inlineTokenRanges(value);
+  const roots: Array<{ index: number; width: number }> = [];
+  const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
+  const open: Array<{ index: number; width: number; root: number }> = [];
+  let endLine = 0;
+  let endFromLineEnd = 0;
+  let endAtLineStart = false;
+  for (let lineStart = 0, index = 0; lineStart <= value.length; index += 1) {
+    const nextBreak = value.indexOf("\n", lineStart);
+    const lineEnd = nextBreak === -1 ? value.length : nextBreak;
+    if (lineStart <= end && end <= lineEnd) {
+      endLine = index;
+      endFromLineEnd = lineEnd - end;
+      endAtLineStart = end === lineStart;
+    }
+    // A selection ending at the start of a line does not select that line.
+    if (lineEnd >= start && lineStart < end) {
+      const parsed = parseListMarker(value.slice(lineStart, lineEnd));
+      if (!parsed || isInsideInlineToken(tokens, lineStart)) {
+        open.length = 0;
+      } else {
+        const width = indentWidth(parsed.marker.indent);
+        while (open.length > 0 && open[open.length - 1]!.width >= width) open.pop();
+        const parent = open[open.length - 1];
+        if (parent) children.push({ index, width, parent: parent.index, root: parent.root });
+        else roots.push({ index, width });
+        open.push({ index, width, root: parent?.root ?? index });
+      }
+    }
+    if (nextBreak === -1 || lineStart > end) break;
+    lineStart = nextBreak + 1;
+  }
+  let next = value;
+  const shifts = new Map<number, number>();
+  // Children follow their parent's content column, which moves further than its indent when
+  // renumbering widens or narrows the marker (9. -> 10.).
+  const contentColumnAt = (lineStart: number) =>
+    parseListMarker(currentLine(next, lineStart).text)?.contentColumn ?? 0;
+  const editAt = (index: number) => {
+    const lineStart = lineStartAt(next, index);
+    const before = contentColumnAt(lineStart);
+    const edit = editLine(next, lineStart);
+    if (!edit) return;
+    next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+    shifts.set(index, contentColumnAt(lineStart) - before);
+  };
+  const moveChild = (child: (typeof children)[number]) => {
+    const shift = shifts.get(child.parent);
+    if (shift === undefined) {
+      editAt(child.index);
+      return;
+    }
+    if (shift === 0) {
+      shifts.set(child.index, 0);
+      return;
+    }
+    const lineStart = lineStartAt(next, child.index);
+    const before = contentColumnAt(lineStart);
+    const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
+    next =
+      next.slice(0, lineStart) +
+      " ".repeat(Math.max(0, child.width + shift)) +
+      next.slice(indentEnd);
+    // Tab padding after the marker can widen or narrow as the line moves, so descendants
+    // follow this line's own content column rather than its parent's shift.
+    shifts.set(child.index, contentColumnAt(lineStart) - before);
+  };
+  // Children follow a root moved deeper at once, so a later sibling does not take one for
+  // its previous sibling; after a root moves shallower they wait, so none looks like a parent.
+  const movedDeeper = (root: number) => (shifts.get(root) ?? 0) > 0;
+  roots.sort((left, right) => left.width - right.width || left.index - right.index);
+  for (const root of roots) {
+    editAt(root.index);
+    if (!movedDeeper(root.index)) continue;
+    for (const child of children) if (child.root === root.index) moveChild(child);
+  }
+  for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
+  if (next === value) return null;
+  let prefix = 0;
+  while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < value.length - prefix &&
+    suffix < next.length - prefix &&
+    value[value.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const endLineStart = lineStartAt(next, endLine);
+  const endLineBreak = next.indexOf("\n", endLineStart);
+  const endLineEnd = endLineBreak === -1 ? next.length : endLineBreak;
+  return {
+    start: prefix,
+    end: value.length - suffix,
+    replacement: next.slice(prefix, next.length - suffix),
+    cursorAfter: endAtLineStart
+      ? endLineStart
+      : Math.max(endLineStart, endLineEnd - endFromLineEnd),
+  };
+}
+
 export function listIndentForTab(
   value: string,
   start: number,
   end: number,
 ): ComposerListEdit | null {
-  if (!Number.isInteger(start) || start !== end || start < 0 || start > value.length) return null;
+  if (!isValidRange(value, start, end)) return null;
+  if (start !== end) return editSelectedLines(value, start, end, indentListLine);
+  return indentListLine(value, start);
+}
+
+export function listOutdentForTab(
+  value: string,
+  start: number,
+  end: number,
+): ComposerListEdit | null {
+  if (!isValidRange(value, start, end)) return null;
+  if (start !== end) return editSelectedLines(value, start, end, outdentListLine);
+  return outdentListLine(value, start);
+}
+
+function indentListLine(value: string, start: number): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed) return null;
@@ -330,12 +472,7 @@ export function listIndentForTab(
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
 
-export function listOutdentForTab(
-  value: string,
-  start: number,
-  end: number,
-): ComposerListEdit | null {
-  if (!Number.isInteger(start) || start !== end || start < 0 || start > value.length) return null;
+function outdentListLine(value: string, start: number): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed?.marker.indent) return null;

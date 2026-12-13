@@ -157,7 +157,8 @@ export function AppBar(props: AppBarProps) {
       <NativeStackScreenOptions
         optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale]}
         options={{
-          headerShown: true,
+          // The Duo needs its bar to dismiss the keyboard, and iPad may place search there.
+          headerShown: !(props.hideBarWithBottomSearch && compactSearch && deviceType === "phone"),
           headerBackVisible:
             props.onClose === undefined &&
             splitBack === null &&
