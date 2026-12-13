@@ -275,7 +275,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         fileWatch = nil
         connection?.cancel()
         connection = nil
-        fileReady = false
+        fileWatchStopped = false
         needsRefresh = false
         if liveSource != nil, task != nil {
             task?.cancel()
