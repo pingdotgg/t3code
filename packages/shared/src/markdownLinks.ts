@@ -147,7 +147,7 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
  */
 export const INLINE_CODE_FILE_LINK_REGEX = new RegExp(
-  String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/|[A-Za-z]:[\\/])[^\s\x60]+|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
+  String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/|[A-Za-z]:[\\/])[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
   "u",
 );
 
@@ -240,8 +240,8 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
   const hasPosition = position !== undefined;
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");
-  // Resolvers split at the first `#`, so a `#L` anchor only works on a path without another `#`.
-  if (position?.startsWith("#") && withoutPosition.includes("#")) return null;
+  // Resolvers cut a path at its first `#` or `?`, so a name holding one would open a cut-off file.
+  if (/[#?]/.test(withoutPosition)) return null;
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
   if (ELIDED_PATH_SEGMENT_PATTERN.test(withoutPosition)) return null;
   if (ROOT_ONLY_PATH_PATTERN.test(withoutPosition)) return null;
@@ -1173,7 +1173,7 @@ function bareFilePath(source: string): string | null {
     !EXTENSIONLESS_FILE_NAMES.has(basename)
   )
     return null;
-  if (hashPosition && /[?#]/.test(filePath)) return null;
+  if (/[?#]/.test(filePath)) return null;
   const parsed = parseMarkdownFileLink(path);
   if (!parsed || (hashPosition && parsed.line === undefined)) return null;
   return path;

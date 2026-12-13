@@ -1,3 +1,4 @@
+import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
@@ -159,7 +160,7 @@ import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
-import { sideChatRequest, ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -707,7 +708,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.handoff?.state !== "departing";
 
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
-  const pendingSideChats = sideChats.filter(sideChatRequest);
+  const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
   const backgroundNeedsAction = backgroundWorkNeedsUserAction(backgroundTasks);

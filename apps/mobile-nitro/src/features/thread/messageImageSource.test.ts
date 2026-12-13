@@ -143,6 +143,19 @@ describe("resolveMessageMedia", () => {
       href: "./report.pdf",
       label: "Report",
     });
+
+    expect(
+      resolveMessageMedia("https://example.com/clip.MP3?token=1#t=2", "", baseContext),
+    ).toEqual({
+      kind: "file-link",
+      href: "https://example.com/clip.MP3?token=1#t=2",
+      label: "clip.MP3",
+    });
+    expect(resolveMessageMedia("//example.com/clip.wav", "Clip", baseContext)).toEqual({
+      kind: "file-link",
+      href: "https://example.com/clip.wav",
+      label: "Clip",
+    });
   });
 });
 
