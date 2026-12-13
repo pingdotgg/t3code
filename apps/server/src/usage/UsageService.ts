@@ -195,6 +195,7 @@ interface FileMeta {
   readonly hasDedupeKey: boolean;
   readonly allHaveDedupeKey: boolean;
   readonly hasInternalDuplicateKey: boolean;
+  readonly hasSupersedesDedupeKey: boolean;
   readonly hasUnresolvedTier: boolean;
   readonly models: readonly { readonly model: string; readonly rateModel?: string }[];
   readonly sessionIds: readonly string[];
@@ -212,6 +213,7 @@ function getFileMeta(entry: CachedFile): FileMeta {
   let hasUnresolvedTier = false;
   let allHaveDedupeKey = true;
   let hasInternalDuplicateKey = false;
+  let hasSupersedesDedupeKey = false;
   const dedupeKeys = new Set<string>();
   const sessionIds = new Set<string>();
   const modelSeen = new Set<string>();
@@ -223,8 +225,13 @@ function getFileMeta(entry: CachedFile): FileMeta {
       if (record.dedupeKey !== null) {
         if (dedupeKeys.has(record.dedupeKey)) hasInternalDuplicateKey = true;
         else dedupeKeys.add(record.dedupeKey);
-      } else {
+      } else if (record.supersedesDedupeKey === undefined) {
         allHaveDedupeKey = false;
+      }
+      if (record.supersedesDedupeKey !== undefined) {
+        hasSupersedesDedupeKey = true;
+        if (dedupeKeys.has(record.supersedesDedupeKey)) hasInternalDuplicateKey = true;
+        else dedupeKeys.add(record.supersedesDedupeKey);
       }
       if (record.unresolvedServiceTierTurnId !== undefined) hasUnresolvedTier = true;
       if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
@@ -250,6 +257,7 @@ function getFileMeta(entry: CachedFile): FileMeta {
     hasDedupeKey: uniqueDedupeKeys.length > 0,
     allHaveDedupeKey,
     hasInternalDuplicateKey,
+    hasSupersedesDedupeKey,
     hasUnresolvedTier,
     models,
     sessionIds: [...sessionIds],
@@ -395,7 +403,9 @@ export const make = Effect.gen(function* () {
   const isIsolatedCachedFile = (entry: CachedFile): boolean => {
     if (entry.tailRecords.length > 0) return false;
     const meta = getFileMeta(entry);
-    if (meta.hasUnresolvedTier || meta.hasInternalDuplicateKey) return false;
+    if (meta.hasUnresolvedTier || meta.hasInternalDuplicateKey || meta.hasSupersedesDedupeKey) {
+      return false;
+    }
     if (meta.isolatedAtCollisionVersion === dedupeCollisionVersion) return meta.isolated;
     let isolated = true;
     for (const key of meta.uniqueDedupeKeys) {
@@ -1779,7 +1789,7 @@ export const make = Effect.gen(function* () {
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
-    const sources: UsageSource[] = [];
+    const sources: Array<Omit<UsageSource, "distinctSessions">> = [];
     const isDaily = input.resolution !== "hour";
 
     // Deleted transcripts' saved usage still aggregates and deduplicates normally.
@@ -1853,7 +1863,10 @@ export const make = Effect.gen(function* () {
         }
         // A keyed copy outside the window still claims its key, so a later copy is not counted.
         const records = file.records.filter(
-          (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
+          (record) =>
+            record.dedupeKey !== null ||
+            record.supersedesDedupeKey !== undefined ||
+            inWindow(record.timestampMs),
         );
         const malformedRecords =
           file.malformedRecords.length === 0 ? [] : file.malformedRecords.filter(inWindow);
@@ -1915,7 +1928,11 @@ export const make = Effect.gen(function* () {
             continue;
           }
           for (const record of file.records) {
-            if (record.dedupeKey !== null || inWindow(record.timestampMs)) {
+            if (
+              record.dedupeKey !== null ||
+              record.supersedesDedupeKey !== undefined ||
+              inWindow(record.timestampMs)
+            ) {
               addRateModel(record.model, record.rateModel);
             }
           }
@@ -2035,6 +2052,12 @@ export const make = Effect.gen(function* () {
             if (record.dedupeKey !== null && dedupeKeyCounts.has(record.dedupeKey)) {
               externalCollisions.add(record.dedupeKey);
             }
+            if (
+              record.supersedesDedupeKey !== undefined &&
+              dedupeKeyCounts.has(record.supersedesDedupeKey)
+            ) {
+              externalCollisions.add(record.supersedesDedupeKey);
+            }
           }
         }
       }
@@ -2095,9 +2118,6 @@ export const make = Effect.gen(function* () {
       let scannedFiles = 0;
       let skippedFiles = 0;
       let malformedRecords = 0;
-      // Distinct per directory. Buckets carry per-cell session counts, but a
-      // session spans days and models, so clients total this figure instead.
-      const sessionIds = new Set<string>();
       let counted = false;
 
       for (const file of filesByDir[index] ?? []) {
@@ -2132,10 +2152,7 @@ export const make = Effect.gen(function* () {
           }
           scannedFiles += 1;
           for (const bucket of rollup.buckets) {
-            if (aggregator.addPreAggregated(bucket, dir)) {
-              counted = true;
-              for (const sessionId of bucket.sessionIds) sessionIds.add(sessionId);
-            }
+            if (aggregator.addPreAggregated(bucket, dir)) counted = true;
           }
           continue;
         }
@@ -2143,7 +2160,10 @@ export const make = Effect.gen(function* () {
         const records = file.preFiltered
           ? file.records
           : file.records.filter(
-              (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
+              (record) =>
+                record.dedupeKey !== null ||
+                record.supersedesDedupeKey !== undefined ||
+                inWindow(record.timestampMs),
             );
         const fileMalformed = file.preFiltered
           ? file.malformedRecords
@@ -2178,10 +2198,7 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          if (aggregator.add(usageRecord, dir)) {
-            counted = true;
-            if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
-          }
+          if (aggregator.add(usageRecord, dir)) counted = true;
         }
       }
 
@@ -2206,7 +2223,6 @@ export const make = Effect.gen(function* () {
         scannedFiles,
         skippedFiles,
         malformedRecords,
-        distinctSessions: sessionIds.size,
         message:
           malformedRecords > 0
             ? [sourceMessage, formatMalformedUsageWarning(malformedRecords)]
@@ -2277,7 +2293,13 @@ export const make = Effect.gen(function* () {
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
       buckets: aggregated.buckets,
-      sources,
+      sources: sources.map((source) => ({
+        ...source,
+        distinctSessions:
+          aggregated.sourceSessionCounts
+            .get(source.fingerprint.provider)
+            ?.get(source.fingerprint.resolvedHomePath) ?? 0,
+      })),
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
