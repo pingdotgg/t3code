@@ -4,6 +4,7 @@ import {
   CommandId,
   type EnvironmentId,
   isMovedThreadId,
+  isThreadMoveMessage,
   linkOriginIsFenced,
   MessageId,
   type OrchestratorMcpFailure,
@@ -13,7 +14,6 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadHandoff,
   type OrchestrationV2ThreadHandoffScratchFolder,
-  type OrchestrationV2TurnItem,
   type OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
   type ProjectId,
@@ -672,120 +672,6 @@ const make = Effect.gen(function* () {
     return ids;
   });
 
-  const MAX_INTERRUPTED_REPORT_CHARS = 24_000;
-
-  const compactSnippet = (text: string, maxChars: number) => {
-    const trimmed = text.trim();
-    if (trimmed.length <= maxChars) return trimmed;
-    return `${trimmed.slice(0, maxChars).trimEnd()}…`;
-  };
-
-  const formatInterruptedTurnItem = (item: OrchestrationV2TurnItem): string | null => {
-    switch (item.type) {
-      case "reasoning": {
-        const text = compactSnippet(item.text, 600);
-        return text === "" ? null : `- Reasoning: ${text}`;
-      }
-      case "command_execution": {
-        const command = compactSnippet(item.input, 300);
-        if (command === "" || command === "Preparing workspace") return null;
-        const exit = item.exitCode === undefined ? "" : ` (exit ${item.exitCode})`;
-        const output = item.output ? compactSnippet(item.output, 400) : "";
-        return output === ""
-          ? `- Command${exit}: \`${command}\``
-          : `- Command${exit}: \`${command}\`\n  ${output.replace(/\n/g, "\n  ")}`;
-      }
-      case "file_change": {
-        const paths = item.changes?.length
-          ? item.changes.map((change) => change.path).join(", ")
-          : item.fileName;
-        const stats =
-          item.additions !== undefined || item.deletions !== undefined
-            ? ` (+${item.additions ?? 0}/-${item.deletions ?? 0})`
-            : "";
-        return `- File change: ${paths}${stats}`;
-      }
-      case "dynamic_tool": {
-        const label = item.title?.trim() || item.toolName || "Tool";
-        return `- Tool: ${compactSnippet(label, 200)}`;
-      }
-      case "file_search":
-        return item.pattern ? `- File search: \`${compactSnippet(item.pattern, 200)}\`` : null;
-      case "web_search":
-        return item.patterns?.length
-          ? `- Web search: ${compactSnippet(item.patterns.join(", "), 200)}`
-          : null;
-      case "proposed_plan": {
-        const plan = compactSnippet(item.markdown, 800);
-        return plan === "" ? null : `- Proposed plan:\n  ${plan.replace(/\n/g, "\n  ")}`;
-      }
-      case "subagent": {
-        const label = item.title?.trim() || "Subagent";
-        const result = item.result ? `: ${compactSnippet(item.result, 400)}` : "";
-        return `- Subagent (${label}, ${item.status})${result}`;
-      }
-      case "error":
-        return `- Error: ${compactSnippet(item.failure.message, 400)}`;
-      case "system_notice":
-        return `- Notice: ${compactSnippet(item.message, 400)}`;
-      default:
-        return null;
-    }
-  };
-
-  /**
-   * When the latest non-queued run was interrupted before finishing, summarize its work items so
-   * the moved thread displays what happened up to the interruption and passes it to the next run.
-   */
-  const interruptedRunSummary = Effect.fn("ThreadHandoff.interruptedRunSummary")(function* (
-    threadId: ThreadId,
-    runs: ReadonlyArray<OrchestrationV2Run>,
-    now: DateTime.Utc,
-  ) {
-    const latestRun = runs
-      .filter((run) => run.status !== "queued")
-      .toSorted((left, right) => left.ordinal - right.ordinal)
-      .at(-1);
-    if (latestRun?.status !== "interrupted") return null;
-    const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
-      turnItemRunIds: [latestRun.id],
-    });
-    const ordered = turnItems.toSorted((left, right) => left.ordinal - right.ordinal);
-    const interruptReason = ordered
-      .findLast((item) => item.type === "run_interrupt_result")
-      ?.message?.trim();
-    const lines = ordered
-      .map(formatInterruptedTurnItem)
-      .filter((line): line is string => line !== null);
-    const header = interruptReason
-      ? `Turn interrupted (${interruptReason}).`
-      : "Turn interrupted before completion.";
-    let body = header;
-    if (lines.length > 0) {
-      const kept: Array<string> = [];
-      let chars = header.length + "\n\nActivity before interruption:\n".length;
-      for (const line of lines.toReversed()) {
-        if (chars + line.length + 1 > MAX_INTERRUPTED_REPORT_CHARS) break;
-        kept.push(line);
-        chars += line.length + 1;
-      }
-      if (kept.length > 0) {
-        const omitted = lines.length - kept.length;
-        const prefix =
-          omitted > 0
-            ? `${header}\n\nActivity before interruption (${omitted} earlier items omitted):\n`
-            : `${header}\n\nActivity before interruption:\n`;
-        body = prefix + kept.reverse().join("\n");
-      }
-    }
-    return {
-      role: "assistant" as const,
-      text: body,
-      createdAt: DateTime.formatIso(latestRun.completedAt ?? now),
-      phase: "final_answer" as const,
-    } satisfies OrchestratorMcpImportedMessage;
-  });
-
   /** The conversation as the thread there will see it, without the messages still queued. */
   const conversation = (
     threadId: ThreadId,
@@ -793,55 +679,47 @@ const make = Effect.gen(function* () {
     reports: ReadonlyArray<string>,
   ) =>
     threads
-      .getThreadRecords(threadId, ["runs", "messages"], {
+      .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
         recentMessageLimit: 2_000,
       })
       .pipe(
         Effect.flatMap((records) =>
-          DateTime.now.pipe(
-            Effect.flatMap((now) =>
-              Effect.all([
-                finalAnswers(threadId, records.messages),
-                interruptedRunSummary(threadId, records.runs, now),
-              ]).pipe(
-                Effect.map(([finals, interruptedSummary]) => {
-                  const messages: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-                    role: "assistant",
-                    text,
-                    createdAt: DateTime.formatIso(now),
-                  }));
-                  if (interruptedSummary !== null) {
-                    messages.push(interruptedSummary);
-                  }
-                  let bytes = messages.reduce(
-                    (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-                    0,
-                  );
-                  for (const message of records.messages.toReversed()) {
-                    if (messages.length === 2_000) break;
-                    if (
-                      message.streaming ||
-                      queued.has(message.id) ||
-                      message.notification !== undefined ||
-                      message.delegatedCompletion !== undefined ||
-                      message.text.trim() === ""
-                    )
-                      continue;
-                    const imported = {
-                      role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                      text: message.text.slice(0, 200_000),
-                      createdAt: DateTime.formatIso(message.createdAt),
-                      ...(finals.has(message.id) ? { phase: "final_answer" as const } : {}),
-                    };
-                    bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-                    if (bytes > 4 * 1024 * 1024) break;
-                    messages.push(imported);
-                  }
-                  return messages.reverse();
-                }),
-              ),
-            ),
+          Effect.all([DateTime.now, finalAnswers(threadId, records.messages)]).pipe(
+            Effect.map(([now, finals]) => {
+              const messages: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+                role: "assistant",
+                text,
+                createdAt: DateTime.formatIso(now),
+              }));
+              let bytes = messages.reduce(
+                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+                0,
+              );
+              for (const message of records.messages.toReversed()) {
+                if (messages.length === 2_000) break;
+                if (
+                  message.streaming ||
+                  queued.has(message.id) ||
+                  message.notification !== undefined ||
+                  message.delegatedCompletion !== undefined ||
+                  // An idle move's entry instructs nothing, and would arrive as a plain message.
+                  (message.runId === null && isThreadMoveMessage(message)) ||
+                  message.text.trim() === ""
+                )
+                  continue;
+                const imported = {
+                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+                  text: message.text.slice(0, 200_000),
+                  createdAt: DateTime.formatIso(message.createdAt),
+                  ...(finals.has(message.id) ? { phase: "final_answer" as const } : {}),
+                };
+                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+                if (bytes > 4 * 1024 * 1024) break;
+                messages.push(imported);
+              }
+              return messages.reverse();
+            }),
           ),
         ),
         Effect.mapError(

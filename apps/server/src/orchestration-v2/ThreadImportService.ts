@@ -139,6 +139,32 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  /**
+   * A move that lands idle starts no continuation, whose message clients draw as the move. This
+   * run-less entry takes its place, so the move still shows where the history from there ends.
+   */
+  const moveEntryEvents = (
+    threadId: ThreadId,
+    input: OrchestratorMcpThreadImportInput,
+    createdAt: string,
+  ) =>
+    ImportedHistory.importedMessageEvents({
+      prefix: IMPORT_EVENT_PREFIX,
+      threadId,
+      index: input.messages.length,
+      messageId: threadMoveMessageId(threadId),
+      message: {
+        role: "user",
+        text: "This thread was moved here from another machine.",
+        createdAt,
+        linkedSender: {
+          environmentId: input.source.environmentId,
+          threadId: input.source.threadId,
+          title: input.title,
+        },
+      },
+    });
+
   const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
     "ThreadImportService.importThread",
   )(function* (input) {
@@ -204,6 +230,9 @@ const make = Effect.gen(function* () {
                   payload: thread,
                 },
                 ...historyEvents(threadId, input.messages),
+                ...(input.continuationPrompt === undefined
+                  ? moveEntryEvents(threadId, input, DateTime.formatIso(now))
+                  : []),
               ],
             })
             .pipe(
