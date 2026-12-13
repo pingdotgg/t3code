@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Base64 from "effect/encoding/Base64";
 
 import type { PageCommand, PageResult } from "./pageAgent.ts";
@@ -154,6 +155,45 @@ export interface Screenshot {
   readonly height: number;
 }
 
+/** One picture of a tab for whoever watches it, no wider than `LIVE_MAX_WIDTH`. */
+export interface LivePicture {
+  readonly width: number;
+  readonly height: number;
+  readonly jpeg: Uint8Array;
+}
+
+export const LIVE_MAX_WIDTH = 1280;
+export const LIVE_JPEG_QUALITY = 60;
+
+/** A tab being watched. Nothing is captured between two `next`s. */
+export interface LiveCapture {
+  /** The shortest wait between two pictures. */
+  readonly intervalMs: number;
+  /**
+   * The tab as it looks now, or `hidden` when its window shows another tab. Where the browser
+   * says when a page changes, this waits for the change.
+   */
+  readonly next: Effect.Effect<LivePicture | "hidden", AutomationFailure>;
+}
+
+/** A JPEG states its size in its frame header, the first `SOF` segment. */
+export const jpegSize = (bytes: Uint8Array) => {
+  for (let at = 2; at + 9 < bytes.length;) {
+    if (bytes[at] !== 0xff) return undefined;
+    const marker = bytes[at + 1] ?? 0;
+    const isFrameHeader =
+      marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isFrameHeader) {
+      return {
+        height: ((bytes[at + 5] ?? 0) << 8) | (bytes[at + 6] ?? 0),
+        width: ((bytes[at + 7] ?? 0) << 8) | (bytes[at + 8] ?? 0),
+      };
+    }
+    at += 2 + (((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0));
+  }
+  return undefined;
+};
+
 /**
  * What differs between browsers when driving a page. Chromium sends real input over the
  * debugger protocol; Firefox and Safari have no such protocol, so the page is scripted.
@@ -198,6 +238,8 @@ export class PageEngine extends Context.Service<
       accept: boolean,
       promptText: string | undefined,
     ) => Effect.Effect<void, AutomationFailure>;
+    /** Starts watching a tab for a viewer, until the scope closes. */
+    readonly watch: (tabId: number) => Effect.Effect<LiveCapture, AutomationFailure, Scope.Scope>;
     /** Lets go of a tab that closed. */
     readonly release: (tabId: number) => Effect.Effect<void>;
   }

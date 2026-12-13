@@ -44,6 +44,10 @@ Every agent tab shows a small **T3 Code agent** badge in the bottom corner of th
 
 An agent that reaches a sign-in, a CAPTCHA, a two-factor prompt or a payment can hand the tab to you. The badge changes to **The agent needs you** with what it asks for, the thread shows **Waiting for you**, and the agent does nothing in that tab, and reads nothing of it, until you choose **Hand back** on the badge. **Take back** is still there if you would rather keep the tab.
 
+## Watch from T3 Code
+
+While a thread uses your browser, its Browser panel in T3 Code shows the agent's tab as it is now. It is for watching only: nothing you click or type there reaches the tab. Your browser captures the tab only while that panel is open and visible, and sends nothing while the agent has handed the tab to you. The picture stops while another tab of that window is in front. In Chrome and other Chromium browsers, watching keeps the browser's "started debugging" bar on the tab.
+
 ## Hand one of your tabs to an agent
 
 To let an agent work in a page you already have open, with what you have typed and where you are signed in, open the extension's popup on that tab and choose **Hand this tab to an agent** under the environment. The badge appears and reads **Waiting for an agent**. Then ask an agent in that environment to use the tab: the first thread that does keeps it, and no other thread can reach it.

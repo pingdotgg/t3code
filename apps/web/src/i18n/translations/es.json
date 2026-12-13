@@ -23537,6 +23537,17 @@
   "9bf24d5402b462ce": "Permitir",
   "3fb87663d8f8e876": "Denegar",
   "5cd45b9450dc3f03": "El navegador que usa este hilo está desconectado.",
+  "25a3cec8b811ce5b": ["Esperándote en ", ["browser"], "."],
+  "cde4856b9f77a778": [
+    "La pestaña del agente está detrás de otra pestaña en ",
+    ["browser"],
+    ". Tráela al frente para verla aquí."
+  ],
+  "ed341077192137d4": [["browser"], " no puede mostrar la pestaña del agente en este momento."],
+  "0104c02f7e922a53": ["Esperando a que ", ["browser"], " muestre la pestaña del agente…"],
+  "8ef3005652ec1eb1": ["Vista en directo de la pestaña del agente en ", ["browser"]],
+  "d8b9001b2402797f": "Abre el navegador que usa este hilo para ver aquí la pestaña del agente.",
+  "8f23056814805a65": ["El agente no tiene ninguna pestaña abierta en ", ["browser"], "."],
   "c288db0326a57bfd": [
     "El agente quiere abrir",
     " ",

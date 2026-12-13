@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthPreviewOperateScope,
   ComputerInputEvent,
   SURFACE_MEDIA_ENVELOPE_HEADER_BYTES,
   SURFACE_MEDIA_ENVELOPE_META_BYTES,
@@ -8,6 +9,7 @@ import {
   SurfaceMediaConfig,
   type SurfaceMediaRecordType,
   SurfaceMediaStatus,
+  isExternalBrowserStreamId,
 } from "@t3tools/contracts";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as Context from "effect/Context";
@@ -20,7 +22,7 @@ import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 
-import { authenticateMediaRequest } from "../auth/http.ts";
+import { authenticateMediaRequest, failEnvironmentScopeRequired } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -356,6 +358,13 @@ export const surfaceMediaRoutesLayer = HttpRouter.use((router) =>
           : undefined;
         if (!streamId) {
           return HttpServerResponse.text("Missing streamId query parameter.", { status: 400 });
+        }
+        // Watching the user's own browser takes what reading its tabs and driving it take.
+        if (
+          isExternalBrowserStreamId(streamId) &&
+          !session.scopes.includes(AuthPreviewOperateScope)
+        ) {
+          return yield* failEnvironmentScopeRequired(AuthPreviewOperateScope);
         }
         const revoked = sessions.awaitInvalidation(session.sessionId).pipe(Effect.ignore);
         return HttpServerResponse.stream(

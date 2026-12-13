@@ -1,4 +1,5 @@
 import {
+  encodeExternalBrowserFrame,
   type EnvironmentId,
   EXTERNAL_BROWSER_MIN_PROTOCOL_VERSION,
   EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE,
@@ -6,10 +7,12 @@ import {
   ExternalBrowserWsClientMessage,
   ExternalBrowserWsServerMessage,
   type PreviewAutomationRequest,
+  type PreviewTabId,
 } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
@@ -23,6 +26,7 @@ import * as Socket from "effect/socket/Socket";
 
 import { Automation } from "./Automation.ts";
 import { Dpop } from "./Dpop.ts";
+import { type LiveMessage, LiveView } from "./LiveView.ts";
 import { PageEngine } from "./PageEngine.ts";
 import { canServe } from "./PagePolicy.ts";
 import * as Pairing from "./Pairing.ts";
@@ -40,6 +44,8 @@ import type { PopupConnection } from "../shared/PopupRpc.ts";
 const REVOKED_CLOSE_CODE = 4401;
 // The environment pings every ten seconds; this long without a frame means the line is dead.
 const SILENCE_LIMIT = "25 seconds";
+// A picture the environment never says it has is given up on, and the next one is sent.
+const PICTURE_ACK_LIMIT = "5 seconds";
 // The environment drops a socket that sends a frame over 6 MiB; only a screenshot comes close.
 const MAX_FRAME_BYTES = 5_500_000;
 // The environment drops a state frame over 64 KiB and keeps showing the last one that fit,
@@ -139,6 +145,7 @@ export const layer = Layer.effect(
     const api = yield* WebExtension;
     const state = yield* WorkerState;
     const automation = yield* Automation;
+    const liveView = yield* LiveView;
     const engine = yield* PageEngine;
     const dpop = yield* Dpop;
     const httpClient = yield* HttpClient.HttpClient;
@@ -222,6 +229,25 @@ export const layer = Layer.effect(
         writer.write(encodeMessage(message));
       let welcomed = false;
       const chosenName = (yield* state.get).browserName;
+      // Tabs someone is watching from T3 Code. They stop being captured with the socket.
+      const watching = yield* FiberMap.make<PreviewTabId>();
+      const pictureAcks = new Map<PreviewTabId, Deferred.Deferred<void>>();
+      // One picture is on its way at a time: the next waits for the environment to have it.
+      const sendLive = (tabId: PreviewTabId) => (message: LiveMessage) => {
+        if (message.kind === "status") {
+          const { state: status, detail } = message;
+          return Effect.ignore(send({ type: "streamStatus", tabId, state: status, detail }));
+        }
+        const acked = Deferred.makeUnsafe<void>();
+        pictureAcks.set(tabId, acked);
+        return writer
+          .write(encodeExternalBrowserFrame({ tabId, ...message.picture }))
+          .pipe(
+            Effect.andThen(Deferred.await(acked)),
+            Effect.timeoutOrElse({ duration: PICTURE_ACK_LIMIT, orElse: () => Effect.void }),
+            Effect.ignore,
+          );
+      };
 
       yield* send({
         type: "hello",
@@ -297,6 +323,21 @@ export const layer = Layer.effect(
             return;
           case "originDecision":
             return yield* automation.decide(message.approvalId, message.decision, environmentId);
+          case "stream":
+            return yield* message.enabled
+              ? FiberMap.run(
+                  watching,
+                  message.tabId,
+                  liveView.watch(environmentId, message.tabId, sendLive(message.tabId)),
+                  { onlyIfMissing: true },
+                )
+              : FiberMap.remove(watching, message.tabId);
+          case "frameAck": {
+            const acked = pictureAcks.get(message.tabId);
+            pictureAcks.delete(message.tabId);
+            if (acked !== undefined) yield* Deferred.succeed(acked, undefined);
+            return;
+          }
         }
       });
 

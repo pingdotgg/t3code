@@ -23,6 +23,60 @@ const EXTERNAL_BROWSER_TAB_ID_PREFIX = "ext:";
 export const isExternalBrowserTabId = (tabId: string): boolean =>
   tabId.startsWith(EXTERNAL_BROWSER_TAB_ID_PREFIX);
 
+const EXTERNAL_BROWSER_STREAM_PREFIX = "external-browser:";
+
+/** The surface media stream that carries the live view of one tab of one of the user's browsers. */
+export const externalBrowserStreamId = (clientId: string, tabId: string) =>
+  `${EXTERNAL_BROWSER_STREAM_PREFIX}${clientId}:${tabId}`;
+
+/** Whether a surface media stream shows the user's own browser, which takes preview access to watch. */
+export const isExternalBrowserStreamId = (streamId: string): boolean =>
+  streamId.startsWith(EXTERNAL_BROWSER_STREAM_PREFIX);
+
+const FRAME_MARK = 1;
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+export interface ExternalBrowserFrame {
+  readonly tabId: string;
+  readonly width: number;
+  readonly height: number;
+  readonly jpeg: Uint8Array;
+}
+
+/**
+ * One picture of a tab, as the browser sends it on its socket: a binary message, so no picture
+ * is ever text. `u8 mark | u8 tabIdLength | tabId | u16be width | u16be height | JPEG`.
+ */
+export const encodeExternalBrowserFrame = (frame: ExternalBrowserFrame): Uint8Array => {
+  const tabId = textEncoder.encode(frame.tabId);
+  const message = new Uint8Array(6 + tabId.byteLength + frame.jpeg.byteLength);
+  const view = new DataView(message.buffer);
+  message[0] = FRAME_MARK;
+  message[1] = tabId.byteLength;
+  message.set(tabId, 2);
+  view.setUint16(2 + tabId.byteLength, frame.width);
+  view.setUint16(4 + tabId.byteLength, frame.height);
+  message.set(frame.jpeg, 6 + tabId.byteLength);
+  return message;
+};
+
+export const decodeExternalBrowserFrame = (
+  message: Uint8Array,
+): ExternalBrowserFrame | undefined => {
+  const tabIdLength = message[1];
+  if (message[0] !== FRAME_MARK || tabIdLength === undefined) return undefined;
+  const header = 6 + tabIdLength;
+  if (message.byteLength <= header) return undefined;
+  const view = new DataView(message.buffer, message.byteOffset, message.byteLength);
+  return {
+    tabId: textDecoder.decode(message.subarray(2, 2 + tabIdLength)),
+    width: view.getUint16(2 + tabIdLength),
+    height: view.getUint16(4 + tabIdLength),
+    jpeg: message.subarray(header),
+  };
+};
+
 export const ExternalBrowserOriginDecision = Schema.Literals([
   "allow-thread",
   "allow-always",
@@ -222,12 +276,22 @@ export const ExternalBrowserWsResponseMessage = Schema.Struct({
   ),
 });
 
+/** Why a tab that is being watched has no picture to send. */
+export const ExternalBrowserWsStreamStatusMessage = Schema.Struct({
+  type: Schema.Literal("streamStatus"),
+  tabId: PreviewTabId,
+  /** `occluded`: the tab is not the one its window shows. `paused`: the user has the tab. */
+  state: Schema.Literals(["occluded", "paused", "unavailable"]),
+  detail: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+
 export const ExternalBrowserWsClientMessage = Schema.Union([
   ExternalBrowserWsHelloMessage,
   Schema.Struct({ type: Schema.Literal("ping") }),
   Schema.Struct({ type: Schema.Literal("pong") }),
   ExternalBrowserWsStateMessage,
   ExternalBrowserWsResponseMessage,
+  ExternalBrowserWsStreamStatusMessage,
 ]);
 export type ExternalBrowserWsClientMessage = typeof ExternalBrowserWsClientMessage.Type;
 
@@ -250,5 +314,13 @@ export const ExternalBrowserWsServerMessage = Schema.Union([
     approvalId: TrimmedNonEmptyString,
     decision: ExternalBrowserOriginDecision,
   }),
+  /** Sent when the first viewer of a tab arrives and when the last one leaves. */
+  Schema.Struct({
+    type: Schema.Literal("stream"),
+    tabId: PreviewTabId,
+    enabled: Schema.Boolean,
+  }),
+  /** The picture arrived. The browser sends the next only then, so a slow link holds one. */
+  Schema.Struct({ type: Schema.Literal("frameAck"), tabId: PreviewTabId }),
 ]);
 export type ExternalBrowserWsServerMessage = typeof ExternalBrowserWsServerMessage.Type;

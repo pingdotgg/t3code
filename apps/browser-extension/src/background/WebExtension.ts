@@ -59,6 +59,11 @@ export interface WebExtensionApi {
     remove(tabId: number): Promise<void>;
     /** Firefox's capture of one tab, whatever its window shows. */
     captureTab?(tabId: number, options: { format: "png" }): Promise<string>;
+    /** What a window shows, whichever tab that is by the time it is taken. */
+    captureVisibleTab?(
+      windowId: number,
+      options: { format: "jpeg"; quality: number },
+    ): Promise<string>;
     readonly onUpdated: BrowserEvent<
       [
         tabId: number,

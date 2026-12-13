@@ -619,7 +619,10 @@ const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(PreviewManager.layer),
   Layer.provideMerge(layerPortScanner),
   Layer.provideMerge(
-    ExternalBrowserGateway.layer.pipe(Layer.provideMerge(PreviewAutomationBroker.layer)),
+    ExternalBrowserGateway.layer.pipe(
+      Layer.provideMerge(PreviewAutomationBroker.layer),
+      Layer.provide(SurfaceMediaHub.layer),
+    ),
   ),
   Layer.provideMerge(ExternalBrowserInstaller.layer),
 );

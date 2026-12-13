@@ -158,6 +158,17 @@ model.
   thread's later calls go. The check runs on every call in
   [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes
   to an external browser only when a call names it.
+- **A view of the user's browser is preview access, and exists only while watched.** What an
+  agent's tab there shows travels as binary pictures on the extension's own socket into
+  [`SurfaceMediaHub`](../../apps/server/src/surface/SurfaceMediaHub.ts), never over `/ws`. A stream
+  named for an external browser takes `preview:operate`, the scope that reads its tabs and drives
+  it, on top of the read scope every surface stream takes. The gateway asks a browser for
+  pictures only of a tab that browser reports a thread has, and only while the hub has a
+  subscriber for it, so a stream id that names no such tab carries nothing, and a tab the user
+  handed over that no thread took is never shown. A thread gets a tab there only through `externalBrowserAccess`,
+  so no linked, workflow or scheduled thread has one to watch. The extension captures nothing
+  otherwise, sends nothing while the agent has handed the tab to the user, and drops a request
+  for a tab that is not that environment's.
 - **The browser extension is its own judge of what an agent may load.** The environment asks; the
   extension ([`apps/browser-extension`](../../apps/browser-extension)) decides, because a paired
   browser may belong to a different machine and holds the user's signed-in sessions. It acts only

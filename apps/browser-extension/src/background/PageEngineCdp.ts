@@ -3,10 +3,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Base64 from "effect/encoding/Base64";
 
 import { pageAgent, type PageResult } from "./pageAgent.ts";
 import {
@@ -14,6 +17,9 @@ import {
   executionFailure,
   fromApiError,
   fromPageResult,
+  jpegSize,
+  LIVE_JPEG_QUALITY,
+  LIVE_MAX_WIDTH,
   movedFailure,
   type PageDialog,
   PageEngine,
@@ -90,6 +96,14 @@ const MOVED_MARK = "__t3_agent_tab_moved__";
 const originGuard = (origin: string) =>
   `if (location.origin !== ${encodeCommand(origin)}) throw new Error(${encodeCommand(MOVED_MARK)});`;
 
+// The browser sends a picture when the page changes; this caps how often one is taken.
+const SCREENCAST_INTERVAL_MS = 200;
+
+interface ScreencastFrame {
+  readonly sessionId: number;
+  readonly data: string;
+}
+
 const MOUSE_BUTTONS = { left: 1, right: 2, middle: 4 } as const;
 
 interface EvaluateResult {
@@ -116,6 +130,8 @@ export const layer = (
         number,
         { readonly dialog: PageDialog; readonly hold: Scope.Closeable }
       >();
+      /** Tabs being watched, with the pictures the browser sent and nobody has taken yet. */
+      const screencasts = new Map<number, Queue.Queue<ScreencastFrame, AutomationFailure>>();
       /** Tabs whose emulated colour scheme lasts only while the debugger stays attached. */
       const pinned = new Map<number, Scope.Closeable>();
 
@@ -171,6 +187,13 @@ export const layer = (
         const pin = pinned.get(tabId);
         pinned.delete(tabId);
         if (pin !== undefined) yield* Scope.close(pin, Exit.void);
+        const screencast = screencasts.get(tabId);
+        if (screencast !== undefined) {
+          yield* Queue.fail(
+            screencast,
+            executionFailure("The browser's debugger let go of the tab."),
+          );
+        }
         yield* RcMap.invalidate(attached, tabId);
       });
 
@@ -179,6 +202,20 @@ export const layer = (
           Effect.fnUntraced(function* ([source, method, params]) {
             const tabId = (source as DebuggerTarget).tabId;
             if (tabId === undefined) return;
+            if (method === "Page.screencastFrame") {
+              const frame = params as Partial<ScreencastFrame>;
+              const screencast = screencasts.get(tabId);
+              if (frame.sessionId === undefined) return;
+              if (screencast === undefined || frame.data === undefined) {
+                return yield* command(tabId, "Page.screencastFrameAck", {
+                  sessionId: frame.sessionId,
+                }).pipe(Effect.ignore);
+              }
+              return yield* Queue.offer(screencast, {
+                sessionId: frame.sessionId,
+                data: frame.data,
+              });
+            }
             if (method === "Page.javascriptDialogClosed") return yield* closeDialog(tabId);
             if (method !== "Page.javascriptDialogOpening") return;
             const opened = params as {
@@ -330,6 +367,48 @@ export const layer = (
             accept,
             ...(promptText === undefined ? {} : { promptText }),
           }).pipe(Effect.ensuring(closeDialog(tabId)));
+        }),
+        watch: Effect.fnUntraced(function* (tabId) {
+          yield* RcMap.get(attached, tabId);
+          const frames = yield* Queue.unbounded<ScreencastFrame, AutomationFailure>();
+          const acknowledge = (frame: ScreencastFrame) =>
+            command(tabId, "Page.screencastFrameAck", { sessionId: frame.sessionId }).pipe(
+              Effect.ignore,
+            );
+          yield* Effect.acquireRelease(
+            Effect.sync(() => screencasts.set(tabId, frames)),
+            () =>
+              Effect.sync(() => screencasts.delete(tabId)).pipe(
+                Effect.andThen(command(tabId, "Page.stopScreencast")),
+                Effect.ignore,
+              ),
+          );
+          yield* command(tabId, "Page.startScreencast", {
+            format: "jpeg",
+            quality: LIVE_JPEG_QUALITY,
+            maxWidth: LIVE_MAX_WIDTH,
+            maxHeight: LIVE_MAX_WIDTH,
+          }).pipe(Effect.mapError(fromApiError));
+          // The browser sends its next picture once this one is acknowledged, so it captures
+          // no faster than pictures are taken from here.
+          let taken: ScreencastFrame | undefined;
+          return {
+            intervalMs: SCREENCAST_INTERVAL_MS,
+            next: Effect.gen(function* () {
+              if (taken !== undefined) yield* acknowledge(taken);
+              taken = undefined;
+              const waiting = [yield* Queue.take(frames), ...(yield* Queue.clear(frames))];
+              const latest = waiting.pop();
+              yield* Effect.forEach(waiting, acknowledge, { discard: true });
+              taken = latest;
+              const jpeg = Result.getOrUndefined(Base64.decode(latest?.data ?? ""));
+              const size = jpeg === undefined ? undefined : jpegSize(jpeg);
+              if (jpeg === undefined || size === undefined) {
+                return yield* executionFailure("The browser sent no picture of the tab.");
+              }
+              return { ...size, jpeg };
+            }),
+          };
         }),
         release: forget,
       });
