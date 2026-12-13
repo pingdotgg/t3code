@@ -16,10 +16,29 @@ function bindAttributes(platform: NodeJS.Platform) {
   const libc = koffi.load(null);
   if (platform === "darwin") {
     const check = libc.func("int copyfile(str, str, void *, uint)");
+    const list = libc.func("long flistxattr(int, void *, size_t, int)");
+    const get = libc.func("long fgetxattr(int, str, void *, size_t, uint, int)");
+    const set = libc.func("int fsetxattr(int, str, void *, size_t, uint, int)");
+    const name = "com.apple.provenance";
+    const onlyProvenance = Buffer.from(name + "\0");
     // COPYFILE_CHECK | COPYFILE_NOFOLLOW_SRC | COPYFILE_ACL | COPYFILE_XATTR
     const flags = (1 << 16) | (1 << 18) | 1 | 4;
-    return async (path: string) => {
-      return (await call(check, path, null, null, flags)) === 0 ? "" : null;
+    return async (path: string, fd: number, buffer: Buffer) => {
+      const kind = await call(check, path, null, null, flags);
+      if (kind === 0) return "";
+      if (kind !== 4 /* COPYFILE_XATTR */) return null;
+      const count = await call(list, fd, buffer, buffer.length, 0);
+      if (count !== onlyProvenance.length || !buffer.subarray(0, count).equals(onlyProvenance))
+        return null;
+      const size = await call(get, fd, name, buffer, buffer.length, 0, 0);
+      if (size <= 0) return null;
+      const bytes = buffer.subarray(0, size);
+      return {
+        value: bytes.toString("hex"),
+        // macOS may have stamped the new file already. Never replace that value.
+        // The caller checks the staged bytes even if XATTR_CREATE fails.
+        stage: (target: number) => call(set, target, name, bytes, size, 0, 2 /* XATTR_CREATE */),
+      };
     };
   }
 

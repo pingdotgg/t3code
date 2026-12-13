@@ -180,13 +180,16 @@ const fileRevision = (bytes: Uint8Array) => NodeCrypto.hash("sha256", bytes, "ba
 const editorFileFlags = (NodeFS.constants.O_NOFOLLOW ?? 0) | (NodeFS.constants.O_NONBLOCK ?? 0);
 
 async function readVersion(
+  platform: NodeJS.Platform,
   attributes: ReturnType<typeof makeEditorFileAttributes>,
   filePath: string,
   forWrite = false,
 ) {
+  // On macOS, even opening with O_RDWR can replace provenance on a stale save.
+  const readWrite = forWrite && platform !== "darwin";
   const handle = await NodeFSP.open(
     filePath,
-    (forWrite ? NodeFS.constants.O_RDWR : NodeFS.constants.O_RDONLY) | editorFileFlags,
+    (readWrite ? NodeFS.constants.O_RDWR : NodeFS.constants.O_RDONLY) | editorFileFlags,
   ).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT" || error.code === "EISDIR" || error.code === "ELOOP") return null;
     throw error;
@@ -195,6 +198,7 @@ async function readVersion(
   try {
     const stat = await handle.stat({ bigint: true });
     if (!stat.isFile()) return null;
+    if (forWrite && platform === "darwin") await NodeFSP.access(filePath, NodeFS.constants.W_OK);
     const hash = NodeCrypto.createHash("sha256");
     const buffer = Buffer.alloc(64 * 1024);
     let bom = false;
@@ -234,7 +238,8 @@ async function readVersion(
       mode: Number(stat.mode & 0o777n),
       uid: stat.uid,
       gid: stat.gid,
-      metadata,
+      metadata: typeof metadata === "string" ? metadata : (metadata?.value ?? null),
+      stageProvenance: typeof metadata === "object" ? metadata?.stage : undefined,
     };
   } finally {
     await handle.close();
@@ -726,7 +731,7 @@ export const make = Effect.gen(function* () {
   });
 
   const platform = yield* HostProcess.Platform;
-  const readEditorVersion = readVersion.bind(null, makeEditorFileAttributes(platform));
+  const readEditorVersion = readVersion.bind(null, platform, makeEditorFileAttributes(platform));
   const replace = makeEditorFileExchange(platform);
   const moveIfAbsent = makeEditorFileMove(platform);
   async function exchange(target: string, staged: string) {
@@ -798,12 +803,13 @@ export const make = Effect.gen(function* () {
     if (current.revision === revision) return revision;
     if (current.revision !== expectedRevision) return null;
     if (current.metadata === null) return { unsafeReplacement: true };
-    const matches = (file: Awaited<ReturnType<typeof readEditorVersion>>, hash: string) =>
-      file?.revision === hash &&
-      file.mode === current.mode &&
-      file.uid === current.uid &&
-      file.gid === current.gid &&
-      file.metadata === current.metadata;
+    type Version = NonNullable<Awaited<ReturnType<typeof readEditorVersion>>>;
+    const matches = (file: Version | null, expected: Version) =>
+      file?.revision === expected.revision &&
+      file.mode === expected.mode &&
+      file.uid === expected.uid &&
+      file.gid === expected.gid &&
+      file.metadata === expected.metadata;
 
     const directory = await NodeFSP.mkdtemp(path.join(parent, prefix));
     const temporary = path.join(directory, "draft");
@@ -817,6 +823,7 @@ export const make = Effect.gen(function* () {
       try {
         await staged.writeFile(bytes);
         await staged.chmod(current.mode);
+        if (current.stageProvenance) await current.stageProvenance(staged.fd);
         await staged.sync();
       } finally {
         await staged.close();
@@ -824,16 +831,23 @@ export const make = Effect.gen(function* () {
 
       const candidate = await readEditorVersion(temporary);
       if (candidate?.revision !== revision) throw new Error("Incomplete editor save.");
-      if (!matches(candidate, revision)) return { unsafeReplacement: true };
-      if (!matches(await readEditorVersion(filePath, true), expectedRevision)) return null;
+      // As on an in-place write, macOS can add provenance to a previously plain file.
+      // Verify the old and new files against their own metadata after the exchange.
+      const metadata =
+        current.metadata === "" && candidate.stageProvenance
+          ? candidate.metadata
+          : current.metadata;
+      if (!matches(candidate, { ...current, revision, metadata }))
+        return { unsafeReplacement: true };
+      if (!matches(await readEditorVersion(filePath, true), current)) return null;
 
       let previous = await exchange(filePath, temporary);
       // A brief Windows sharing violation leaves both files in place. Retry
       // once only after verifying the staged copy and the current revision.
       if (previous === null && platform === "win32") {
-        if (!matches(await readEditorVersion(temporary), revision))
+        if (!matches(await readEditorVersion(temporary), candidate))
           return { unsafeReplacement: true };
-        if (!matches(await readEditorVersion(filePath, true), expectedRevision)) return null;
+        if (!matches(await readEditorVersion(filePath, true), current)) return null;
         previous = await exchange(filePath, temporary);
         if (previous === null) throw new Error("Could not replace the workspace file.");
       }
@@ -849,11 +863,11 @@ export const make = Effect.gen(function* () {
       // A writer can still hold the original open during the installed-file read.
       const draftInstalled =
         installed &&
-        matches(installed, revision) &&
+        matches(installed, candidate) &&
         (await installed.unchanged().catch(() => false));
       if (
         displaced &&
-        matches(displaced, expectedRevision) &&
+        matches(displaced, current) &&
         (await displaced.unchanged().catch(() => false))
       ) {
         disposable = previous;
@@ -865,7 +879,7 @@ export const make = Effect.gen(function* () {
       const removed = await exchange(filePath, previous).catch(() => null);
       // A partially failed rollback can leave two displaced files. Report their common folder.
       if (typeof removed !== "string") return { backupPath: removed ? directory : previous };
-      if (!matches(await readEditorVersion(removed).catch(() => null), revision)) {
+      if (!matches(await readEditorVersion(removed).catch(() => null), candidate)) {
         return { backupPath: removed };
       }
       disposable = removed;
