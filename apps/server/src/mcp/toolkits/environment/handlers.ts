@@ -83,6 +83,49 @@ const jsonValue = (
   encoded: Record<string, Schema.Json | undefined>,
   key: AgentSettingKey,
 ) => encoded[key] ?? (settings[key] === null ? null : undefined);
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const MARK = /^\p{M}/u;
+
+// Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
+function cutInstructions(text: string, limit: number) {
+  const starts: number[] = [];
+  let count = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    count += Array.from(segment).length;
+    if (count > limit) {
+      // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+      let end = index;
+      while (end > 0 && MARK.test(text.slice(end, end + 2))) end = starts.pop() ?? 0;
+      return { text: text.slice(0, end), truncated: true };
+    }
+    starts.push(index);
+  }
+  return { text, truncated: false };
+}
+
+/** What `t3_environment_read` returned before `t3_settings_read`; linked older versions require it. */
+export function preferences(settings: ServerSettings) {
+  const {
+    defaultThreadEnvMode,
+    newWorktreesStartFromOrigin,
+    enableProviderUpdateChecks,
+    backgroundActivity,
+    sourceControlWritingStyle,
+  } = settings;
+  const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
+  return {
+    defaultThreadEnvMode,
+    newWorktreesStartFromOrigin,
+    enableProviderUpdateChecks,
+    backgroundActivity: { profile: backgroundActivity.profile },
+    sourceControlWritingStyle: {
+      ...sourceControlWritingStyle,
+      customInstructions: instructions.text,
+      truncated: instructions.truncated,
+    },
+  };
+}
+
 const GB = 1e9;
 const gigabytes = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
 
@@ -398,13 +441,20 @@ const isOversized = (changes: Readonly<Record<string, Schema.Json>>) =>
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   t3_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
-      const { descriptor } = yield* access;
+      const { descriptor, scope, settings } = yield* access;
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         machine: yield* machine,
+        ...(scope.client?.linked === true
+          ? {
+              preferences: preferences(
+                yield* settings.getSettings.pipe(Effect.mapError(unavailable)),
+              ),
+            }
+          : {}),
       };
     }),
   ),

@@ -1,4 +1,5 @@
 import {
+  BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
@@ -6,6 +7,7 @@ import {
   OrchestratorMcpFailure,
   ProjectId,
   SecretRef,
+  ServerSettings,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -20,6 +22,18 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+const PreferenceFields = {
+  defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
+  newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
+  enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
+  backgroundActivity: Schema.Struct({ profile: BackgroundActivityProfileSelection }),
+  sourceControlWritingStyle: Schema.Struct({
+    mode: Schema.String,
+    followChangeRequestTemplates: Schema.Boolean,
+    customInstructions: Schema.String,
+    truncated: Schema.Boolean,
+  }),
+};
 const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -68,6 +82,8 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
     platform: ExecutionEnvironmentDescriptor.fields.platform,
     /** Absent from older servers. */
     machine: Schema.optionalKey(Machine),
+    /** Only for a linked environment, whose older versions require it. */
+    preferences: Schema.optionalKey(Schema.Struct(PreferenceFields)),
   }),
 })
   .annotate(Tool.Readonly, true)

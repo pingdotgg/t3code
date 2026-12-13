@@ -44,6 +44,7 @@ const layerEnvironment = (overrides: {
   readonly updateProjectMcpServer?: Settings.ServerSettingsService["Service"]["updateProjectMcpServer"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
+  readonly client?: McpInvocationContext.McpClientCaller;
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
@@ -62,7 +63,7 @@ const layerEnvironment = (overrides: {
         providerSessionId: "provider:preferences",
         providerInstanceId: ProviderInstanceId.make("codex"),
       },
-      client: undefined,
+      client: overrides.client,
       capabilities: new Set(["orchestration" as const]),
       issuedAt: 0,
     }),
@@ -281,13 +282,18 @@ it.effect("keeps agent feedback out of the settings agents read and write", () =
   ),
 );
 
-it.effect("t3_environment_read tells agents how loaded the machine is", () =>
+it.effect.each([
+  { caller: "a local agent", linked: false },
+  { caller: "a linked environment, whose older versions require preferences", linked: true },
+])("t3_environment_read tells $caller how loaded the machine is", ({ linked }) =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
       .handle("t3_environment_read", {})
       .pipe(Stream.unwrap, Stream.runCollect);
-    expect(result.at(-1)?.result).toMatchObject({
+    const output = result.at(-1)?.result;
+    expect(output !== null && typeof output === "object" && "preferences" in output).toBe(linked);
+    expect(output).toMatchObject({
       machine: {
         pressure: { memory: "severe", cpu: "elevated", io: "none", disk: "none" },
         cpuCount: 16,
@@ -301,7 +307,12 @@ it.effect("t3_environment_read tells agents how loaded the machine is", () =>
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
         Layer.provideMerge(
-          layerEnvironment({ getThreadShell: () => Effect.succeed(liveThreadShell(threadId)) }),
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            ...(linked
+              ? { client: { sessionId: "peer", label: "Laptop", access: "full-access", linked } }
+              : {}),
+          }),
         ),
       ),
     ),

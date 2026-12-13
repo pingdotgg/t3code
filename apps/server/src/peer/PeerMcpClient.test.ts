@@ -369,7 +369,7 @@ it.effect("bounds the session handshake, not a tool call that waits longer", () 
 );
 
 /** Answers each request in order with a status, or drops the connection for "drop". */
-const answering = (answers: ReadonlyArray<number | "drop">) => {
+const answering = (answers: ReadonlyArray<number | "drop" | { readonly body: string }>) => {
   let requests = 0;
   return HttpClient.make((request) => {
     const answer = answers[requests++];
@@ -383,11 +383,28 @@ const answering = (answers: ReadonlyArray<number | "drop">) => {
       : Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
-            new Response("", { status: answer, headers: { "mcp-session-id": "session" } }),
+            typeof answer === "number"
+              ? new Response("", { status: answer, headers: { "mcp-session-id": "session" } })
+              : new Response(answer.body, { headers: { "mcp-session-id": "session" } }),
           ),
         );
   });
 };
+
+it.effect("tells the agent a linked environment too old for the tool needs an update", () =>
+  Effect.gen(function* () {
+    const probe = yield* probeThrough(
+      answering([
+        200,
+        202,
+        { body: JSON.stringify({ error: { code: -32602, message: "Tool 'probe' not found" } }) },
+      ]),
+    );
+    const failed = yield* Effect.flip(probe);
+    expect(failed.code).toBe("invalid_request");
+    expect(failed.message).toMatch(/older T3 Code without `probe`.*update it/);
+  }),
+);
 
 it.effect.each([
   {

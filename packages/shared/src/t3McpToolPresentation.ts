@@ -441,6 +441,11 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
   ),
+  // Renamed t3_settings_update; older servers and saved threads still show it.
+  t3_environment_preferences_update: tool(
+    ["Update", "Updating", "Updated", "environment preferences"],
+    "environment-update",
+  ),
   t3_settings_update: tool(
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",

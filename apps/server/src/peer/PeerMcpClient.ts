@@ -74,6 +74,9 @@ const decodeFailure = Schema.decodeUnknownOption(
   ),
 );
 
+// Effect's MCP server answers a tool it does not have this way.
+const TOOL_NOT_FOUND = /^Tool '.+' not found$/;
+
 const NOTHING_SENT =
   "The call did not run there. Retry once in a moment; if it fails again, tell the user instead of retrying.";
 const OUTCOME_UNKNOWN =
@@ -337,7 +340,12 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: TOOL_NOT_FOUND.test(body.error.message)
+              ? `The linked environment runs an older T3 Code without \`${input.tool}\`. Ask the user to update it there.`
+              : body.error.message,
+          }),
         );
       }
       if (body.result === undefined) {
