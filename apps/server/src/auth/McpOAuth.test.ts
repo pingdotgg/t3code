@@ -512,9 +512,20 @@ it.effect(
           [refresh(raced.refresh_token), refresh(raced.refresh_token)],
           { concurrency: 2 },
         );
-        expect(results.map((response) => response.status).sort()).toEqual([200, 400]);
-        const winner = yield* json<{ refresh_token: string }>(results.find((r) => r.ok)!);
-        expect((yield* refresh(winner.refresh_token)).status).toBe(400);
+        // Reuse can revoke the session before the first caller reloads it. Either way
+        // at most one exchange succeeds, and no credential from the grant survives.
+        expect(results.filter((response) => response.ok).length).toBeLessThanOrEqual(1);
+        yield* authenticate(raced.access_token).pipe(Effect.flip);
+        for (const response of results) {
+          if (response.status === 200) {
+            const issued = yield* json<{ access_token: string; refresh_token: string }>(response);
+            yield* authenticate(issued.access_token).pipe(Effect.flip);
+            expect((yield* refresh(issued.refresh_token)).status).toBe(400);
+          } else {
+            expect(response.status).toBe(400);
+            expect(yield* json<unknown>(response)).toMatchObject({ error: "invalid_grant" });
+          }
+        }
         const idle = yield* start;
         yield* TestClock.adjust("30 days");
         expect((yield* refresh(idle.refresh_token)).status).toBe(400);

@@ -61,6 +61,13 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
+- **Refresh keeps the same MCP grant.** Outside clients that register for `refresh_token`
+  receive one-hour access tokens. Each refresh token is bound to the client registration and MCP
+  resource. A successful refresh preserves the approved access level and moves the session expiry
+  to 30 days from that refresh. An active client can therefore stay signed in indefinitely.
+  The session update consumes the refresh generation atomically. Reusing a consumed token revokes
+  the whole grant, including any replacement issued to a concurrent caller. Peer links renew on
+  use separately.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.
