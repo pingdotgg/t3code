@@ -9,7 +9,6 @@ import {
   type EnvironmentSpeechModels,
   EnvironmentVoiceBodyLimit,
   requiredScopesForServerSettingsPatch,
-  SPEECH_MAX_OPTIONS_BYTES,
   TextGenerationError,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
@@ -31,9 +30,12 @@ import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as SpeechService from "./SpeechService.ts";
 
-const MAX_TRANSCRIBE_BODY_BYTES = SpeechService.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 4;
 const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
 const isTextGenerationError = Schema.is(TextGenerationError);
+
+// The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
+// far past any dictation, rather than the default API limit.
+const MAX_TRANSCRIBE_BODY_BYTES = 1024 * 1024 * 1024;
 
 const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
   Effect.gen(function* () {
