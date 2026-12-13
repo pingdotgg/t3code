@@ -98,7 +98,12 @@ function CaptainRow({ threadKey, profile }: { threadKey: string; profile: Captai
     : gt`Waiting for its first assignment`;
 
   const open = () => {
-    if (!shell) return;
+    if (!shell) {
+      if (profile.draftId) {
+        void navigate({ to: "/draft/$draftId", params: { draftId: profile.draftId } });
+      }
+      return;
+    }
     void navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: profile.environmentId, threadId: profile.threadId },
@@ -117,7 +122,7 @@ function CaptainRow({ threadKey, profile }: { threadKey: string; profile: Captai
         className={cn(
           "flex h-13 cursor-pointer items-start gap-2.5 rounded-md px-2 py-1.5 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
           active ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
-          !shell && "cursor-default opacity-70",
+          !shell && "opacity-70",
         )}
       >
         <CaptainAvatar name={profile.name} avatar={profile.avatar} unread={working} />
@@ -219,6 +224,7 @@ function NewCaptainDialog({
         promote(scopedThreadKey(ref), {
           environmentId: ref.environmentId,
           threadId: ref.threadId,
+          draftId: started.draftId,
           name: trimmed,
           avatar,
           createdAt: new Date().toISOString(),

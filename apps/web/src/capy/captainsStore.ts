@@ -12,6 +12,8 @@ import { resolveStorage } from "../lib/storage";
 export interface CaptainProfile {
   readonly environmentId: string;
   readonly threadId: string;
+  /** The draft the Captain starts from, opened until its first message creates the thread. */
+  readonly draftId?: string;
   readonly name: string;
   readonly avatar: number;
   readonly createdAt: string;
