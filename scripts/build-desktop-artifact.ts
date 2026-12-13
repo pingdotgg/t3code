@@ -2852,7 +2852,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
 ) {
   const buildConfig: Record<string, unknown> = {
-    afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
+    // Official Windows releases build on Linux where prepare-server-compile-cache is skipped;
+    // generating ~75 loose bytecode files on native Windows hosts bloats NSIS and exceeds WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT.
+    ...(platform !== "win"
+      ? {
+          afterPack: (yield* Path.Path).join(
+            yield* RepoRoot,
+            "scripts/prepare-server-compile-cache.cjs",
+          ),
+        }
+      : {}),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
