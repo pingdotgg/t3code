@@ -1,14 +1,12 @@
 import type { ServerProviderModel } from "@t3tools/contracts";
 import { parseSemver } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { mapCodexModelCapabilities } from "./CodexProvider.ts";
 
 const CHATGPT_MODELS_URL = "https://api.openai.com/v1/models";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const wholeClientVersion = (version: string | undefined): string | undefined => {
   if (!version) return undefined;
@@ -64,13 +62,22 @@ export const fetchChatGptCatalog = Effect.fn("fetchChatGptCatalog")(function* (
  * Returns `null` if the payload is not a non-empty catalog (Codex rejects empty catalogs).
  */
 export function stripAudioFromModelCatalog(raw: unknown): Record<string, unknown> | null {
-  if (!isRecord(raw) || !Array.isArray(raw.models) || raw.models.length === 0) {
+  if (
+    !Predicate.isObject(raw) ||
+    !Predicate.hasProperty(raw, "models") ||
+    !Array.isArray(raw.models) ||
+    raw.models.length === 0
+  ) {
     return null;
   }
   return {
     ...raw,
     models: raw.models.map((entry) => {
-      if (!isRecord(entry) || !Array.isArray(entry.input_modalities)) {
+      if (
+        !Predicate.isObject(entry) ||
+        !Predicate.hasProperty(entry, "input_modalities") ||
+        !Array.isArray(entry.input_modalities)
+      ) {
         return entry;
       }
       return {
