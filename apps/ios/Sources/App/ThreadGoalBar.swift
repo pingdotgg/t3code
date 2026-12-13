@@ -114,7 +114,7 @@ final class ThreadGoalBar: UIStackView {
             do {
                 try chat.composer.validateSelection(selection)
                 try await commands.send(thread: thread, text: command.rawValue, selection: selection,
-                                        delivery: nil, checkout: .guarded(chat.queueCheckout()))
+                                        delivery: .start, checkout: .guarded(chat.queueCheckout()))
             }
             catch { chat.reportFailure(error) }
         }

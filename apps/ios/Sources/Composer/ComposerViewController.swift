@@ -1923,8 +1923,18 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let sideCheckout: JSON?
         do { sideCheckout = side ? try (parent as? ChatController)?.queueCheckout() : nil }
         catch { self.error(error.localizedDescription); return }
-        let delivery = preferences.action(running: running && !side, supportsSteer: supportsSteer,
-                                          redirectingApproval: redirectingApproval, override: intent)?.delivery ?? .auto
+        let delivery: MessageDelivery
+        switch preferences.action(running: running && !side, supportsSteer: supportsSteer,
+                                  redirectingApproval: redirectingApproval, override: intent) {
+        case .steer:
+            guard let id = (parent as? ChatController)?.thread?.activeRunId else {
+                error(String(localized: "The turn changed. Check your follow-up before sending."))
+                return
+            }
+            delivery = .steer(runID: id)
+        case .queue: delivery = .queue
+        case nil: delivery = .start
+        }
         guard validateReferences(in: (text, submitted.message.context)) else { return }
         sending.insert(target.id)
         error(nil)

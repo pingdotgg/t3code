@@ -91,9 +91,13 @@ final class ChatController: UIViewController {
     }
 
     private func replyCheckout(for submission: DraftSubmission) throws -> MessageCheckout? {
+        if case .steer(let run) = submission.delivery,
+           thread?.activeRunId != run || workspace?.catalog?.supportsTargetedSteer != true {
+            throw ComposerProblem("The turn changed. Check your follow-up before sending.")
+        }
         guard let thread else { return nil }
         if let workspace, workspace.catalogReady, let catalog = workspace.catalog, !catalog.supportsDirectCheckout,
-           submission.delivery == .auto, !submission.message.freshContext, !thread.isRunning,
+           submission.delivery == .start, !submission.message.freshContext, !thread.isRunning,
            thread.matchesModes(submission.selection), detail?.offlineRepliesPaused == false,
            detail?.queuedRuns.isEmpty == true, composer.pendingSend == nil {
             return .legacy(catalog.supportsQueueCheckout ? thread.queueCheckout(in: cwd) : nil)
@@ -802,7 +806,7 @@ final class ChatController: UIViewController {
         let commands = ChatCommands(rpc: rpc, subscription: activeSubscription)
         let original = thread
         let destination = original?.queueCheckout(in: cwd)
-        let startsTurn = submission.delivery == .auto && original?.isRunning == false
+        let startsTurn = submission.delivery == .start && original?.isRunning == false
             && detail?.queuedRuns.isEmpty == true && composer.pendingSend == nil
         let readingAtSend = startsTurn ? timeline.bookmark : nil
         let attempt: PendingSend
@@ -1352,7 +1356,9 @@ final class ChatController: UIViewController {
                         canSend: canDirectTurn && canOperate && thread?.archivedAt == nil && workspace?.catalogReady == true,
                         catalogReady: workspace?.catalogReady == true,
                         lockedProviderID: detail?.lockedProviderID,
-                        supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)
+                        supportsSteer: thread?.activeRunId != nil && detail?.supportsSteer == true &&
+                            workspace?.catalog?.supportsTargetedSteer == true,
+                        redirectingApproval: prompts.redirectingApproval)
         updateWorkspaceTitle()
     }
 

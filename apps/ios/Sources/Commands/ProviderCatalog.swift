@@ -228,6 +228,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsQueueCheckout: Bool
     let supportsDirectCheckout: Bool
     let supportsGuardedSteer: Bool
+    let supportsTargetedSteer: Bool
     let supportsThreadWorkspaceMoves: Bool
     let supportsProjectFromScratch: Bool
     let supportsWorktreeSetupCancel: Bool
@@ -276,6 +277,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsQueueCheckout = capabilities["queueCheckoutPreconditions"].bool == true
         supportsDirectCheckout = capabilities["directCheckoutPreconditions"].bool == true
         supportsGuardedSteer = capabilities["queuedSteerCheckout"].bool == true
+        supportsTargetedSteer = capabilities["targetedSteer"] == true
         supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true &&
             capabilities["threadWorkspaceMovePreconditions"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true

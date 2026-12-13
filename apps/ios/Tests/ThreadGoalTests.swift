@@ -70,7 +70,7 @@ final class ThreadGoalTests: XCTestCase {
     func testStandaloneGoalCommandDoesNotRequestSteeringOrRestart() {
         let turn = ChatTurn(messageID: "m", text: ThreadGoal.Command.resume.rawValue,
                             selection: ChatSelection(instanceId: "work", model: "model"))
-        let command = turn.dispatch(threadID: "t", delivery: nil)
+        let command = turn.dispatch(threadID: "t", delivery: .start)
         XCTAssertEqual(command["text"], "/goal resume")
         XCTAssertEqual(command["dispatchMode"]["type"], "start_immediately")
         XCTAssertNil(command.object?["deliveryIntent"])

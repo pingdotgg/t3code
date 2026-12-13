@@ -6,7 +6,6 @@ enum ComposerFollowUp: String, CaseIterable {
     var alternate: Self { self == .steer ? .queue : .steer }
     var title: String { self == .steer ? String(localized: "Steer now") : String(localized: "Queue next") }
     var symbol: String { self == .steer ? "arrow.turn.left.up" : "list.number" }
-    var delivery: MessageDelivery { self == .steer ? .steer : .queue }
 }
 
 enum ComposerReturnKey: String, CaseIterable {

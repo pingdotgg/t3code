@@ -156,6 +156,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   directCheckoutPreconditions: Schema.optionalKey(Schema.Boolean),
   /** Checks the queued message's original checkout before it can join a running turn. */
   queuedSteerCheckout: Schema.optionalKey(Schema.Boolean),
+  /** Rejects a steer with onlyIfActive when its target turn has already ended. */
+  targetedSteer: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Sends `hostPressureUpdated` to config subscribers that ask for it. */

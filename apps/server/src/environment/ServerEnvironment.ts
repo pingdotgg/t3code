@@ -274,6 +274,7 @@ export const make = Effect.gen(function* () {
       queueCheckoutPreconditions: true,
       directCheckoutPreconditions: true,
       queuedSteerCheckout: true,
+      targetedSteer: true,
       threadForceStop: true,
       hostPressure: true,
       environmentThemes: true,

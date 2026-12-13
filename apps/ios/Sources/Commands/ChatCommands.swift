@@ -1,7 +1,7 @@
 import Foundation
 
-enum MessageDelivery: String, Codable, CaseIterable, Sendable {
-    case auto, queue, steer, restart
+enum MessageDelivery: Equatable, Sendable {
+    case start, queue, steer(runID: String)
 }
 
 enum MessageCheckout: Equatable, Sendable {
@@ -65,7 +65,7 @@ struct ChatTurn: Sendable {
         ]
     }
 
-    func dispatch(threadID: String, delivery: MessageDelivery?, planID: String? = nil, freshContext: Bool = false) -> JSON {
+    func dispatch(threadID: String, delivery: MessageDelivery, planID: String? = nil, freshContext: Bool = false) -> JSON {
         var result = message
         result["type"] = "message.dispatch"
         result["commandId"] = .string(messageID)
@@ -75,12 +75,15 @@ struct ChatTurn: Sendable {
         result["modelSelection"] = selection.modelSelection
         result["titleSeed"] = .string(title)
         if freshContext { result["freshContext"] = true }
-        // The server resolves delivery against the run that is active when the command commits.
-        if delivery == .queue {
+        switch delivery {
+        case .queue:
             result["dispatchMode"] = ["type": "queue_after_active"]
-        } else {
+        case .steer(let run):
+            // A delivery intent would retarget the message to whichever run is active on arrival.
+            result["dispatchMode"] = ["type": "steer_active", "targetRunId": .string(run), "onlyIfActive": true]
+        case .start:
+            // A new turn from another phone can start before this message arrives.
             result["dispatchMode"] = ["type": "start_immediately"]
-            if let delivery { result["deliveryIntent"] = .string(delivery.rawValue) }
         }
         if let planID {
             result["sourcePlanRef"] = ["threadId": .string(threadID), "planId": .string(planID)]
@@ -88,7 +91,7 @@ struct ChatTurn: Sendable {
         return result
     }
 
-    func reply(to thread: ThreadSummary, checkout: MessageCheckout, delivery: MessageDelivery?,
+    func reply(to thread: ThreadSummary, checkout: MessageCheckout, delivery: MessageDelivery,
                planID: String? = nil, freshContext: Bool = false) throws -> JSON {
         var payload: JSON
         switch checkout {
@@ -100,7 +103,7 @@ struct ChatTurn: Sendable {
                 "selected": ["runtimeMode": .string(selection.runtimeMode), "interactionMode": .string(selection.interactionMode)]
             ]
         case .legacy(let target):
-            guard delivery == .auto, planID == nil, !freshContext, !thread.isRunning, thread.matchesModes(selection) else {
+            guard delivery == .start, planID == nil, !freshContext, !thread.isRunning, thread.matchesModes(selection) else {
                 throw WorkspaceError.unavailable
             }
             // A turn can start while the warning is open. Never steer it on an older host.
@@ -117,7 +120,7 @@ struct ChatTurn: Sendable {
                              runID: String, messageID: String, selection: ChatSelection) throws -> JSON {
         guard let model = thread.modelSelection else { throw WorkspaceError.noModel }
         let turn = Self(messageID: messageID, text: "Continue where you left off.", selection: selection)
-        var command = turn.dispatch(threadID: thread.id, delivery: nil)
+        var command = turn.dispatch(threadID: thread.id, delivery: .start)
         command["manualContinuationOfRunId"] = .string(runID)
         command["ifUnchangedSinceSequence"] = .number(Double(sequence))
         if !thread.matchesModes(selection) {
@@ -221,7 +224,7 @@ struct ChatCommands: Sendable {
     }
 
     func send(thread: ThreadSummary, text: String, selection: ChatSelection,
-              attachments: [JSON] = [], context: JSON? = nil, delivery: MessageDelivery? = .auto,
+              attachments: [JSON] = [], context: JSON? = nil, delivery: MessageDelivery = .start,
               freshContext: Bool = false, messageID: String = UUID().uuidString, planID: String? = nil,
               checkout: MessageCheckout) async throws {
         let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments, context: context)

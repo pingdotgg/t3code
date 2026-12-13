@@ -1294,6 +1294,47 @@ it.effect("keeps a message queued when send now races with a running turn", () =
   }),
 );
 
+it.effect("rejects a targeted steer after the provider finishes but before the run settles", () =>
+  Effect.gen(function* () {
+    const { layer, startFirstTurn } = yield* nextTurnSelectionHarness("late-targeted-steer");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startFirstTurn;
+      const { runs, providerTurns } = yield* orchestrator.getThreadProjection(threadId);
+      const turn = providerTurns[0]!;
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("provider-finished"),
+            type: "provider-turn.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...turn, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      const error = yield* orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("late-correction"),
+          threadId,
+          messageId: MessageId.make("late-correction"),
+          text: "Skip the last step",
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: runs[0]!.id, onlyIfActive: true },
+          createdBy: "user",
+          creationSource: "mobile",
+        })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "OrchestratorCommandRejectedError");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(after.runs, runs);
+      assert.isFalse(after.messages.some((message) => message.id === "late-correction"));
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 // regression: #19210 a provider that can restart the turn must still steer, since restarting ends its native subagents
 it.effect(
   "steers a changed turn-scoped selection into a running turn the provider could restart",

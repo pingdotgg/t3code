@@ -8017,6 +8017,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // The thread lock serializes these checks with changes from other clients. New
     // output alone must not prevent a second queued message from reaching a busy run.
+    const mode = command.dispatchMode;
+    if (mode.type === "steer_active" && mode.onlyIfActive) {
+      const active = projection.runs.findLast(isLiveRun);
+      const turn = latestProviderTurnForAttempt(
+        projection.providerTurns.filter((candidate) => candidate.nodeId === active?.rootNodeId),
+        active?.activeAttemptId,
+      );
+      if (
+        command.deliveryIntent !== undefined ||
+        active?.id !== mode.targetRunId ||
+        (turn !== undefined && turn.status !== "pending" && turn.status !== "running")
+      ) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The turn changed. Check your follow-up before sending.",
+        });
+      }
+    }
     const expected = command.expectedThread;
     const checkout = command[verifiedCheckout];
     // A declined steer is already accepted. It must stay queued at its original destination.
