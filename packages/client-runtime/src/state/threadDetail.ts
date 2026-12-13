@@ -397,10 +397,13 @@ export function createEnvironmentThreadDetailAtoms<E>(
   // Holds while only streamed assistant text moves, so the timeline re-renders on structure;
   // each streaming message reads its text through assistantMessageTextAtom.
   const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
+    // Compared with the last rows seen, not the held ones, so each delta's one-index hint applies.
+    let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
     let previous = EMPTY_VISIBLE_TURN_ITEMS;
     return Atom.make((get) => {
       const next = get(visibleTurnItemsAtomFamily(key));
-      if (!sameApartFromStreamedAssistantText(previous, next)) previous = next;
+      if (!sameApartFromStreamedAssistantText(lastSeen, next)) previous = next;
+      lastSeen = next;
       return previous;
     }).pipe(
       Atom.setIdleTTL(0),
@@ -412,10 +415,19 @@ export function createEnvironmentThreadDetailAtoms<E>(
     const separator = key.lastIndexOf("\u0000");
     const thread = key.slice(0, separator);
     const itemId = key.slice(separator + 1);
+    let previous = EMPTY_VISIBLE_TURN_ITEMS;
+    let index = -1;
     return Atom.make((get) => {
-      const item = get(visibleTurnItemsAtomFamily(thread)).find(
-        (visibleItem) => visibleItem.item.id === itemId,
-      )?.item;
+      const rows = get(visibleTurnItemsAtomFamily(thread));
+      // A delta that replaced only this row keeps it, and every earlier row, where it was.
+      if (
+        getProjectionArrayReplacementIndex(previous, rows) !== index ||
+        rows[index]?.item.id !== itemId
+      ) {
+        index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
+      }
+      previous = rows;
+      const item = rows[index]?.item;
       return item?.type === "assistant_message" ? item.text : null;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
   });
