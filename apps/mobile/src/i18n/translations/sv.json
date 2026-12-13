@@ -14285,5 +14285,11 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "c4a614427d045f96": "Avbryt",
+  "bf587ec07350b1ba": "Tillåt alltid under den här sessionen",
+  "b4707ca271ed6492": "Avböj",
+  "53ba69bbc26f9ad6": "Tillåt i den här tråden",
+  "a33947f17a81a235": "Godkänn",
+  "bb83060b761c8f25": "Tillåt alltid"
 }

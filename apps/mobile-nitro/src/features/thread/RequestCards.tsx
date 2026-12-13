@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  approvalOptionLabel,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
@@ -186,7 +187,10 @@ export function PendingApprovalCard(props: {
   );
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
-  const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
+  const options: ReadonlyArray<ProviderApprovalOption> = approval.options?.map((option) => ({
+    ...option,
+    label: approvalOptionLabel(option.label, m),
+  })) ?? [
     { decision: "accept", label: m(msg("Allow once")) },
     { decision: "acceptForSession", label: m(msg("Allow session")) },
     {

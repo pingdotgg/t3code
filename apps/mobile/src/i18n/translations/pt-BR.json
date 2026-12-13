@@ -14416,5 +14416,11 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "c4a614427d045f96": "Cancelar",
+  "bf587ec07350b1ba": "Sempre permitir nesta sessão",
+  "b4707ca271ed6492": "Recusar",
+  "53ba69bbc26f9ad6": "Permitir nesta thread",
+  "a33947f17a81a235": "Aprovar",
+  "bb83060b761c8f25": "Sempre permitir"
 }
