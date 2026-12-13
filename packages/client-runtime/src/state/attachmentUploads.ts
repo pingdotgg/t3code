@@ -18,8 +18,12 @@ export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadEr
 
 export class AttachmentUploadRejectedError extends Schema.TaggedError<AttachmentUploadRejectedError>()(
   "AttachmentUploadRejectedError",
-  { message: Schema.String, httpStatus: Schema.Number },
-) {}
+  { fileName: Schema.String, httpStatus: Schema.Number },
+) {
+  override get message(): string {
+    return `Upload failed for '${this.fileName}' (${this.httpStatus}).`;
+  }
+}
 
 const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 

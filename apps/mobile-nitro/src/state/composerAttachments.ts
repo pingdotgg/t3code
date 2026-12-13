@@ -187,14 +187,17 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
-    const detail = `Upload failed for '${attachment.name}' (${status}).`;
+    const rejected = new AttachmentUploadRejectedError({
+      fileName: attachment.name,
+      httpStatus: status,
+    });
     throw RETRYABLE_UPLOAD_STATUSES.has(status)
       ? new ConnectionTransientError({
           reason: "remote-unavailable",
           httpStatus: status,
-          detail,
+          detail: rejected.message,
         })
-      : new AttachmentUploadRejectedError({ message: detail, httpStatus: status });
+      : rejected;
   }
 }
 
