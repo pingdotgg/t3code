@@ -146,7 +146,7 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
     }
     for (const budget of budgets) {
       const scope = budget.shared || budget.scope === "combined" ? "Shared" : "Individual";
-      const prefix = `${scope} Console budget for`;
+      const suffix = `on the ${scope.toLowerCase()} Console budget`;
       if (
         budget.per === "model" &&
         budget.coverage === "models" &&
@@ -157,7 +157,7 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
           windows.push({
             id: `budget_${budget.id}_${model.providerID}_${model.modelID}`,
             kind: "other",
-            label: `${prefix} ${model.name}`,
+            label: `${model.name} ${suffix}`,
             modelIds: [`${model.providerID}/${model.modelID}`],
             usedPercent: budgetPercent(model.spent ?? budget.spent, budget.limit),
             resetsAt: resetTime(budget.resetsAt),
@@ -173,8 +173,10 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
           kind: "other",
           label:
             budget.per === "model"
-              ? `${prefix} the most used model across ${covered}`
-              : `${prefix} ${covered}`,
+              ? `Most used model across ${covered} ${suffix}`
+              : budget.coverage === "all"
+                ? `${scope} Console budget for all spend`
+                : `${covered} ${suffix}`,
           // Aggregate per-model spend cannot identify the exhausted model.
           ...(budget.per === "model"
             ? { modelIds: [] }

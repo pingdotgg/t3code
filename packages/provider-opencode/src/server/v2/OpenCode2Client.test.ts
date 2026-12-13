@@ -274,10 +274,10 @@ describe("OpenCode2Client usage limits", () => {
           "Go weekly",
           "Go monthly",
           "Shared Console budget for all spend",
-          "Individual Console budget for Model A",
-          "Individual Console budget for Model B",
+          "Model A on the individual Console budget",
+          "Model B on the individual Console budget",
           "Individual Console budget for all spend",
-          "Individual Console budget for the most used model across Unknown spend",
+          "Most used model across Unknown spend on the individual Console budget",
         ],
       );
       assert.deepStrictEqual(first?.windows[4]?.modelIds, ["opencode/a"]);
