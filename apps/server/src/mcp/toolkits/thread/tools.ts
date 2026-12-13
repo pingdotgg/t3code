@@ -273,7 +273,9 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   // It writes only the caller's own run, so a read-only or plan-mode agent can still answer.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+  // The turn's prompt names it, so Claude Code must not hide it behind ToolSearch.
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,

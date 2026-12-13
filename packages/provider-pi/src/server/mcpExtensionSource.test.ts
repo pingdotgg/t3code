@@ -233,6 +233,22 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
+  it("declares t3_submit_output directly, before any turn asks for a result", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+      extraTools: [{ name: "t3_submit_output", description: "Return this turn's result." }],
+    });
+    await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
+    await bridge.handlers.get("before_agent_start")!({ systemPrompt: "" }, discoveryContext);
+    assert.equal(
+      bridge.tools.find((tool) => tool.name === "mcp__t3-code__t3_submit_output")?.exposure,
+      "direct",
+    );
+    assert.include(bridge.declaredTools(), "mcp__t3-code__t3_submit_output");
+  });
+
   it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
