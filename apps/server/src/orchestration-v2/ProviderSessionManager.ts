@@ -713,45 +713,47 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
-        resumeTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
-      ) =>
-        Math.max(
-          1,
-          options.idleTimeoutMs ??
-            runtime.idleTimeoutMs ??
-            ((runtime.canResumeAfterRestart ??
-            runtime.providerSession.capabilities.turns.supportsNativeResume === true)
-              ? resumeTimeoutMs
-              : NO_RESUME_IDLE_TIMEOUT_MS),
-        );
-      // Both the shared process and the native thread must stay warm. Check by app thread
-      // because a fresh scheduled run can load a different native thread than the next reply uses.
+      const isViewed = (entry: LiveSessionEntry, providerThreadId?: ProviderThreadId) => {
+        if (providerThreadId === undefined) {
+          return [...entry.loadedProviderThreadKeyByThread.keys()].some(threadViewers.isViewed);
+        }
+        const pending = entry.idleThreadUnloads.get(providerThreadId);
+        if (pending === undefined || !threadViewers.isViewed(pending.threadId)) return false;
+        // A fresh start can leave several native threads attached to the same app thread.
+        const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
+        return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
+      };
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         check: Effect.Effect<void | "retry">,
-        threadId?: ThreadId,
+        providerThreadId?: ProviderThreadId,
       ) {
-        const timeout = idleTimeoutFor(runtime);
+        const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
+        const canResume =
+          runtime.canResumeAfterRestart ??
+          runtime.providerSession.capabilities.turns.supportsNativeResume === true;
+        const timeout = Math.max(
+          1,
+          override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
+        );
         const deadline =
-          (yield* Clock.currentTimeMillis) + idleTimeoutFor(runtime, VIEWED_IDLE_TIMEOUT_MS);
+          override === undefined &&
+          canResume &&
+          runtime.driver === "codex" &&
+          runtime.providerSession.capabilities.sessions.supportsMultipleProviderThreadsPerSession
+            ? (yield* Clock.currentTimeMillis) + VIEWED_IDLE_TIMEOUT_MS
+            : undefined;
         let delay = timeout;
         while (true) {
           yield* Effect.sleep(Duration.millis(delay));
           const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
           if (entry?.runtime !== runtime) return;
-          const remaining = deadline - (yield* Clock.currentTimeMillis);
-          if (
-            remaining > 0 &&
-            entry.supportsMultipleProviderThreads &&
-            runtime.driver === "codex" &&
-            (threadId === undefined
-              ? [...entry.attachedThreadIds].some(threadViewers.isViewed)
-              : threadViewers.isViewed(threadId))
-          ) {
-            delay = Math.min(timeout, remaining);
-            continue;
+          if (deadline !== undefined && isViewed(entry, providerThreadId)) {
+            const remaining = deadline - (yield* Clock.currentTimeMillis);
+            if (remaining > 0) {
+              delay = Math.min(timeout, remaining);
+              continue;
+            }
           }
           if ((yield* check) !== "retry") return;
           delay = timeout;
@@ -2447,8 +2449,8 @@ export const layerWithOptions = (
               providerThreadId,
               generation,
             }),
-            pending.threadId,
-          ).pipe(Effect.forkIn(layerScope));
+            providerThreadId,
+          ).pipe(Effect.forkIn(entry.scope));
           const previous = yield* updateIdleThreadUnload(
             providerSessionId,
             providerThreadId,
