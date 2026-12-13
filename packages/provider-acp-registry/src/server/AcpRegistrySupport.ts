@@ -1713,6 +1713,58 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     };
   };
 
+  const removeBinaryVersion = Effect.fn("AcpRegistryCatalog.removeBinaryVersion")(function* (
+    versionRoot: string,
+  ) {
+    let removed = false;
+    for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
+      if (!/^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u.test(entry)) continue;
+      yield* fileSystem.remove(path.join(versionRoot, entry), { recursive: true, force: true });
+      removed = true;
+    }
+    if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
+      yield* fileSystem.remove(versionRoot, { recursive: true });
+    return removed;
+  });
+
+  // Version roots that a live resolve scope (and so a running agent process) still uses.
+  const binaryVersionLeases = new Map<string, number>();
+  const leaseBinaryVersion = (versionRoot: string) =>
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        binaryVersionLeases.set(versionRoot, (binaryVersionLeases.get(versionRoot) ?? 0) + 1),
+      ),
+      () =>
+        Effect.sync(() => {
+          const count = (binaryVersionLeases.get(versionRoot) ?? 1) - 1;
+          if (count > 0) binaryVersionLeases.set(versionRoot, count);
+          else binaryVersionLeases.delete(versionRoot);
+        }),
+    );
+
+  // Older versions only: a stale cached index must not delete a newer install.
+  const pruneSupersededBinaryVersions = Effect.fn(
+    "AcpRegistryCatalog.pruneSupersededBinaryVersions",
+  )(function* (agent: AcpRegistryAgent) {
+    const agentRoot = path.join(installsDirectory, agent.id);
+    const current = encodeURIComponent(agent.version);
+    const versions = yield* fileSystem
+      .readDirectory(agentRoot)
+      .pipe(Effect.orElseSucceed((): Array<string> => []));
+    for (const version of versions) {
+      const versionRoot = path.join(agentRoot, version);
+      if (version.localeCompare(current, undefined, { numeric: true }) >= 0) continue;
+      if (binaryVersionLeases.has(versionRoot)) continue;
+      yield* removeBinaryVersion(versionRoot).pipe(
+        Effect.catch(() =>
+          Effect.logWarning(
+            `Could not remove superseded ACP Registry agent ${agent.id} ${version}.`,
+          ),
+        ),
+      );
+    }
+  });
+
   const hasInstalledBinaryVersion = Effect.fn("AcpRegistryCatalog.hasInstalledBinaryVersion")(
     function* (agentId: string) {
       const agentRoot = path.join(installsDirectory, agentId);
@@ -2233,6 +2285,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       command = yield* withInstallPermit(agent.id)(
         installBinary(agent, target).pipe(
           Effect.tap(() => consumePreparedBinaryReservation(agent.id)),
+          Effect.tap(() => leaseBinaryVersion(agentInstallRoot(agent))),
+          Effect.tap(() => pruneSupersededBinaryVersions(agent)),
         ),
       );
       args = distribution.args;
@@ -2379,17 +2433,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             let removed = false;
             yield* Effect.gen(function* () {
               for (const version of yield* fileSystem.readDirectory(agentRoot)) {
-                const versionRoot = path.join(agentRoot, version);
-                for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
-                  if (!/^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u.test(entry)) continue;
-                  yield* fileSystem.remove(path.join(versionRoot, entry), {
-                    recursive: true,
-                    force: true,
-                  });
-                  removed = true;
-                }
-                if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
-                  yield* fileSystem.remove(versionRoot, { recursive: true });
+                if (yield* removeBinaryVersion(path.join(agentRoot, version))) removed = true;
               }
               if ((yield* fileSystem.readDirectory(agentRoot)).length === 0)
                 yield* fileSystem.remove(agentRoot, { recursive: true });
