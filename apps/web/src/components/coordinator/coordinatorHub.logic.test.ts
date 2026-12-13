@@ -17,6 +17,7 @@ import {
   isCoordinatorProviderEntry,
   isHardReadOnlyCoordinatorProvider,
   resolveProjectCoordinatorThread,
+  stripCoordinatorTitlePrefix,
 } from "./coordinatorHub.logic";
 
 const ENV = EnvironmentId.make("env-local");
@@ -116,6 +117,8 @@ describe("coordinatorHub.logic", () => {
     expect(isHardReadOnlyCoordinatorProvider(regularClaude)).toBe(false);
     expect(isHardReadOnlyCoordinatorProvider(codexCoordinator)).toBe(false);
     expect(buildCoordinatorThreadTitle("Project FOC")).toBe("[Coordinator] Project FOC");
+    expect(stripCoordinatorTitlePrefix("[Coordinator] Project FOC")).toBe("Project FOC");
+    expect(stripCoordinatorTitlePrefix("Custom topic")).toBe("Custom topic");
   });
 
   it("prefers explicit binding over auto-detected coordinator threads", () => {

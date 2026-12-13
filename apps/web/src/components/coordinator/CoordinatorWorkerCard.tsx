@@ -2,27 +2,30 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { T, useGT, Var } from "gt-react";
 import {
   AlertCircleIcon,
+  ArrowRightIcon,
   ArrowUpRightIcon,
-  CheckCircle2Icon,
+  BotIcon,
   FileDiffIcon,
   GitBranchIcon,
-  MessageSquareIcon,
   SquareIcon,
-  XCircleIcon,
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import type { ProviderInstanceEntry } from "~/providerInstances";
+import { textDirection } from "~/textDirection";
+import { AgentElapsed } from "../chat/AgentElapsed";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { RelativeTime } from "../RelativeTime";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import type { CoordinatorWorkerCardModel } from "./coordinatorHub.logic";
 
 export interface CoordinatorWorkerCardProps {
   readonly card: CoordinatorWorkerCardModel;
-  readonly providerLabel: string | null;
+  readonly providerEntry: ProviderInstanceEntry | undefined;
   readonly selected: boolean;
   readonly stopping: boolean;
   readonly canOperate: boolean;
@@ -33,143 +36,217 @@ export interface CoordinatorWorkerCardProps {
 }
 
 export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
-  const { card, providerLabel, selected, stopping, canOperate } = props;
+  const { card, providerEntry, selected, stopping, canOperate } = props;
   const gt = useGT();
   const modelLabel = card.modelSlug ? formatModelSlugName(card.modelSlug) : null;
   const canInspect = card.threadRef !== null;
+  const liveElapsedAgent =
+    card.active && card.startedAt !== null
+      ? {
+          status: "running" as const,
+          startedAt: card.startedAt,
+          completedAt: null,
+        }
+      : null;
+
+  const statusDotClass =
+    card.column === "needs_attention"
+      ? "bg-warning"
+      : card.column === "running"
+        ? "bg-info animate-status-pulse"
+        : card.column === "failed"
+          ? "bg-destructive"
+          : "bg-success";
 
   return (
     <article
       data-testid="coordinator-worker-card"
       data-worker-column={card.column}
       className={cn(
-        "group/worker-card flex flex-col gap-2 rounded-lg border bg-card/80 p-2.5 transition-colors",
+        "group/worker-card relative flex flex-col gap-2 rounded-lg border bg-card/95 p-3 transition-[border-color,background-color]",
         selected
-          ? "border-primary/60 bg-accent/40"
+          ? "border-foreground/25 bg-card ring-1 ring-inset ring-foreground/10"
           : card.column === "needs_attention"
-            ? "border-warning/50 bg-warning/5 hover:border-warning/80"
+            ? "border-warning/45 bg-warning/4 hover:border-warning/70 hover:bg-warning/7"
             : card.column === "failed"
-              ? "border-destructive/40 bg-destructive/5 hover:border-destructive/70"
-              : "border-border/70 hover:border-border hover:bg-accent/30",
+              ? "border-destructive/35 bg-destructive/4 hover:border-destructive/60"
+              : "border-border/65 hover:border-border hover:bg-card",
       )}
     >
-      <div className="flex items-start gap-2">
-        <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
-          {card.column === "needs_attention" ? (
-            <AlertCircleIcon aria-hidden className="size-3.5 text-warning-foreground" />
-          ) : card.column === "running" ? (
-            <Spinner size="xs" />
-          ) : card.column === "failed" ? (
-            <XCircleIcon aria-hidden className="size-3.5 text-destructive" />
+      <div className="flex items-start gap-2.5">
+        <span className="relative mt-0.5 inline-flex size-4 shrink-0 items-center justify-center">
+          {providerEntry ? (
+            <ProviderInstanceIcon
+              driverKind={providerEntry.driverKind}
+              displayName={providerEntry.displayName}
+              accentColor={providerEntry.accentColor}
+              acpRegistryAgentId={providerEntry.acpRegistryAgentId}
+              acpRegistryIconUrl={providerEntry.acpRegistryIconUrl}
+              size="compact"
+              iconClassName="size-4 shrink-0 text-muted-foreground"
+              className="z-auto"
+            />
           ) : (
-            <CheckCircle2Icon aria-hidden className="size-3.5 text-success-foreground" />
+            <BotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           )}
+          <span
+            aria-hidden
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 size-2 rounded-full border-2 border-card",
+              statusDotClass,
+            )}
+          />
         </span>
+
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={!canInspect}
               onClick={() => props.onInspectThread(card)}
               className={cn(
-                "min-w-0 flex-1 truncate text-left text-xs font-medium text-foreground outline-none focus-visible:underline",
-                canInspect ? "cursor-pointer hover:underline" : "cursor-default",
+                "min-w-0 flex-1 truncate text-left text-xs font-medium leading-snug text-foreground outline-none focus-visible:underline",
+                canInspect
+                  ? "cursor-pointer after:absolute after:inset-0 after:rounded-lg"
+                  : "cursor-default",
               )}
+              dir={textDirection(card.title)}
             >
               {card.title}
             </button>
-            {card.updatedAt ? (
+            {liveElapsedAgent !== null ? (
+              <span className="shrink-0 text-2xs font-medium tabular-nums text-info">
+                <AgentElapsed agent={liveElapsedAgent} compact />
+              </span>
+            ) : card.updatedAt ? (
               <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
                 <RelativeTime timestamp={card.updatedAt} />
               </span>
             ) : null}
           </div>
 
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-            {card.attentionKind === "approval" ? (
-              <Badge size="sm" variant="warning">
-                <T>Needs approval</T>
-              </Badge>
-            ) : card.attentionKind === "user_input" ? (
-              <Badge size="sm" variant="warning">
-                <T>Needs input</T>
-              </Badge>
-            ) : null}
-            {providerLabel || modelLabel ? (
-              <Badge size="sm" variant="secondary">
-                {providerLabel && modelLabel
-                  ? `${providerLabel} · ${modelLabel}`
-                  : (modelLabel ?? providerLabel)}
-              </Badge>
-            ) : null}
-            {card.branch ? (
-              <span className="inline-flex min-w-0 max-w-36 items-center gap-1 rounded-sm bg-muted/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-                <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
-                <MiddleTruncate value={card.branch} showTitle={false} />
+          {card.attentionKind !== null ? (
+            <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md bg-warning/12 px-2 py-1 text-2xs font-medium text-warning-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <AlertCircleIcon aria-hidden className="size-3 shrink-0" />
+                {card.attentionKind === "approval" ? <T>Needs approval</T> : <T>Needs input</T>}
               </span>
-            ) : null}
-            {card.pullRequestCount > 0 ? (
-              <Badge size="sm" variant="outline">
-                <PullRequestGlyph.pullRequest aria-hidden />
-                <T>
-                  PR <Var>{card.pullRequestCount}</Var>
-                </T>
-              </Badge>
-            ) : null}
-          </div>
+              <span className="inline-flex items-center gap-0.5 text-3xs opacity-90">
+                <T>Respond</T>
+                <ArrowRightIcon aria-hidden className="size-2.5" />
+              </span>
+            </div>
+          ) : null}
+
+          {card.summary ? (
+            <p
+              className={cn(
+                "mt-1.5 line-clamp-2 text-xs leading-relaxed",
+                card.column === "failed"
+                  ? "text-destructive-foreground/90"
+                  : "text-muted-foreground",
+              )}
+            >
+              {card.summary}
+            </p>
+          ) : null}
         </div>
       </div>
 
-      {card.summary ? (
-        <p
-          className={cn(
-            "line-clamp-2 text-xs leading-relaxed",
-            card.column === "failed" ? "text-destructive-foreground/90" : "text-muted-foreground",
-          )}
-        >
-          {card.summary}
-        </p>
-      ) : null}
-
-      {canInspect ? (
-        <div className="flex flex-wrap items-center gap-1 pt-0.5">
-          {card.hasDiffTarget ? (
-            <Button
-              size="micro"
-              variant={selected ? "default" : "outline"}
-              onClick={() => props.onInspectDiff(card)}
-            >
-              <FileDiffIcon aria-hidden />
-              <T>Diff</T>
-            </Button>
+      <div className="flex items-center justify-between gap-2 pt-0.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs text-muted-foreground">
+          {modelLabel || providerEntry?.displayName ? (
+            <span className="truncate">{modelLabel ?? providerEntry?.displayName}</span>
           ) : null}
-          <Button size="micro" variant="ghost" onClick={() => props.onInspectThread(card)}>
-            <MessageSquareIcon aria-hidden />
-            <T>Inspect</T>
-          </Button>
-          <div className="ml-auto flex items-center gap-1">
-            {card.active && canOperate ? (
+          {card.branch ? (
+            <>
+              {modelLabel || providerEntry?.displayName ? (
+                <span aria-hidden className="text-muted-foreground/45">
+                  ·
+                </span>
+              ) : null}
+              <span className="inline-flex min-w-0 max-w-32 items-center gap-1 font-mono text-3xs text-muted-foreground/90">
+                <GitBranchIcon aria-hidden className="size-2.5 shrink-0 opacity-75" />
+                <MiddleTruncate value={card.branch} showTitle={false} />
+              </span>
+            </>
+          ) : null}
+          {card.pullRequestCount > 0 ? (
+            <>
+              <span aria-hidden className="text-muted-foreground/45">
+                ·
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-foreground/80">
+                <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
+                <T>
+                  PR <Var>{card.pullRequestCount}</Var>
+                </T>
+              </span>
+            </>
+          ) : null}
+        </div>
+
+        {canInspect ? (
+          <div className="relative z-10 flex shrink-0 items-center gap-1">
+            {card.hasDiffTarget ? (
               <Button
-                size="icon-micro"
-                variant="ghost-destructive"
-                aria-label={gt`Stop worker ${{ title: card.title }}`}
-                disabled={stopping}
-                onClick={() => props.onStop(card)}
+                size="micro"
+                variant={selected ? "default" : "outline"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onInspectDiff(card);
+                }}
               >
-                {stopping ? <Spinner size="xs" /> : <SquareIcon aria-hidden />}
+                <FileDiffIcon aria-hidden />
+                <T>Diff</T>
               </Button>
             ) : null}
-            <Button
-              size="icon-micro"
-              variant="ghost-muted"
-              aria-label={gt`Open ${{ title: card.title }} in main view`}
-              onClick={() => props.onOpenMainView(card)}
-            >
-              <ArrowUpRightIcon aria-hidden />
-            </Button>
+            {card.active && canOperate ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-micro"
+                    variant="ghost-destructive"
+                    aria-label={gt`Stop worker ${{ title: card.title }}`}
+                    disabled={stopping}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onStop(card);
+                    }}
+                  >
+                    {stopping ? (
+                      <Spinner size="xs" />
+                    ) : (
+                      <SquareIcon aria-hidden className="fill-current" />
+                    )}
+                  </Button>
+                }
+                label={gt`Stop worker`}
+                side="top"
+              />
+            ) : null}
+            <span className="inline-flex opacity-65 transition-opacity group-hover/worker-card:opacity-100 focus-within:opacity-100">
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    aria-label={gt`Open ${{ title: card.title }} in main view`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onOpenMainView(card);
+                    }}
+                  >
+                    <ArrowUpRightIcon aria-hidden />
+                  </Button>
+                }
+                label={gt`Open in main view`}
+                side="top"
+              />
+            </span>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </article>
   );
 }

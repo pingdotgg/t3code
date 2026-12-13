@@ -21861,20 +21861,9 @@
   "4b4347a583a51a97": "待处理",
   "9f6c523d5c8281ea": "执行中",
   "20e2b4683282a856": "失败 / 已停止",
-  "e7c7ac22e46f735b": "返回看板",
   "4a615c9a5b7cc1df": "选择 Worker",
   "30e92cc0cc8fc480": "在主视图打开 Worker 线程",
-  "bad1a3ceba8f76d1": "Worker 线程",
-  "cc66e9383863c1b4": [
-    "看板 (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "fcbce7a967704a9e": "Diff",
-  "0d21598ffa2f8223": "Worker",
   "60d0b30642b6a0bc": [
     {
       "i": 1,
@@ -21888,22 +21877,6 @@
       "v": "v"
     },
     " 运行中"
-  ],
-  "f61e95ab0cf3b0f2": [
-    "已派发 (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "ec6a01d925cb40d5": [
-    "本项目全部 (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
   ],
   "05577a4c32ba0980": [
     {
@@ -21936,36 +21909,22 @@
       "v": "v"
     }
   ],
-  "5f6f945bcbdb9943": "详情",
   "3cc3183723babc67": "没有可用的已启用 Provider",
   "d45f0c1d923f75da": "无法创建 Coordinator 线程",
   "51fbcea8ef449310": "无法停止 Worker",
   "6fe83ac412759d8b": [["project"], " Coordinator"],
   "22e18a62399d020f": "Coordinator",
-  "5cba25782c2c4fca": "选择 Coordinator 线程",
   "353048dd33294ee6": ["为 ", ["project"], " 新建 Coordinator 线程"],
-  "dc1e9d403a24c6b7": "在完整线程视图打开 Coordinator",
   "b2d9fd30399b42c6": "隐藏任务看板",
   "5a56211e3a6c47a0": "显示任务看板",
   "d068ef22752d7f3d": "选择 Provider",
-  "517aa5417b6a46e3": "或绑定已有线程…",
   "9fc26f138eb42c73": "调整看板宽度",
   "bd26d6f854905e6b": "未找到项目",
   "d44739032ec29e99": "该项目在已连接环境中不可用或已归档。",
   "1344340a21ec0cb5": "返回首页",
-  "6e72b92e66f4b7a5": "Coordinator",
   "fe45a7c51bfdc202": "硬只读锁",
   "7bb22ec389c80920": "软约束模式",
   "c474bb6edb1497a1": "新建 Coordinator",
-  "c266269883cd6507": [
-    "为 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 启动 Coordinator"
-  ],
-  "ff08b8f2ec9f6d0b": "项目 Coordinator 只负责与你沟通、规划拆单、在独立 worktree 派发并行 Worker 并汇总验收，不直接修改代码。",
   "4393ea8dfb27d0b0": "Coordinator Provider 实例",
   "ec0351b28b3e703a": "硬只读已就绪",
   "8b640ac90d904c0e": "需配置专属只读实例",
@@ -21978,20 +21937,34 @@
   "fc6f7efdc346bd38": "请先在 设置 → Providers 中启用 Antigravity 或其他 Provider。",
   "e16d92b0de6985fb": "正运行在专属只读 Coordinator 实例上，底层已硬禁用文件写入与 Shell 工具。",
   "ac2db4fc1ce30d84": "在 设置 → Providers 中切换到专属 Antigravity Coordinator 或 Claude Coordinator 实例，即可开启硬只读隔离。",
-  "df2c9b8ffa85449f": "当前 Coordinator 尚未绑定专属只读实例。请在 Providers 中新增 Antigravity Coordinator 实例并运行只读 Hook 安装脚本以开启硬隔离。",
-  "3e4e973d7a74702b": [
-    "新增第二个名为 ",
+  "0eaf3a32dce503ee": "右侧面板视图",
+  "1b670c8b4444f7dd": "工位",
+  "a4627e6cc314408d": "已派发",
+  "50fa2be337a42e35": "全项目",
+  "e8c891a4b24dc2ab": "停止 Worker",
+  "df20d45c44c1d604": "去处理",
+  "625bfb810069d482": "已复制 Hook 安装命令",
+  "6eb5713247cc96b7": "项目主控",
+  "a1621f868ffa92dc": "新建主控",
+  "ff15b4c079256629": ["查看全部 (", ["count"], ")"],
+  "c44003860365cfb6": "主控会话",
+  "b6637127be641d03": "在主视图打开主控对话",
+  "832b38179cd1b65e": "当前为软模式：在 Providers 中添加 Antigravity Coordinator 实例并运行只读 Hook 脚本即可开启硬隔离。",
+  "a2a965b1bed0a4b7": "项目主控",
+  "17d323f17295e056": "一位只读主控，多张并行工位。在这里聊目标与拆解，由独立 Worktree Worker 执行，结果实时汇总到右侧审阅。",
+  "f352d34e16bc94b4": "只读规划",
+  "a353ef390c2f6924": "Worktree 并行",
+  "d9354c917449200a": "同屏 Diff 审阅",
+  "1ceb9a0b4d188564": [
+    "1. 新增名为 ",
     {
-      "t": "code",
+      "t": "strong",
       "i": 1,
       "c": "Antigravity Coordinator"
     },
-    " 的 Antigravity 实例，然后运行 ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "scripts/coordinator/install-antigravity-coordinator-hook.ps1"
-    },
-    " 为其独立配置目录挂载硬只读 Hook。"
-  ]
+    " 的 Antigravity 实例"
+  ],
+  "95b3fdbe842f2f92": "2. 在 PowerShell 运行只读 Hook 安装脚本：",
+  "64892f205a93d014": "最近项目会话",
+  "7aa2645d72fb454b": "接入主控"
 }

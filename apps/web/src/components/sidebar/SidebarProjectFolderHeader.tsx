@@ -103,7 +103,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         className={cn(
           "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
           onOpenCoordinatorHub && "pr-7",
-          isCoordinatorHubActive && "bg-sidebar-row-hover text-sidebar-foreground",
+          isCoordinatorHubActive &&
+            "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
         )}
       >
         <ProjectFavicon

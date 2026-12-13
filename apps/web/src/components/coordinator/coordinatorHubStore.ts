@@ -26,12 +26,12 @@ interface CoordinatorHubStoreState {
 }
 
 const COORDINATOR_HUB_STORAGE_KEY = "t3code:coordinator-hub:v1";
-const DEFAULT_BOARD_WIDTH_PX = 440;
+export const DEFAULT_COORDINATOR_BOARD_WIDTH_PX = 420;
 const MIN_BOARD_WIDTH_PX = 320;
 const MAX_BOARD_WIDTH_PX = 820;
 
 export function clampCoordinatorBoardWidth(widthPx: number): number {
-  if (!Number.isFinite(widthPx)) return DEFAULT_BOARD_WIDTH_PX;
+  if (!Number.isFinite(widthPx)) return DEFAULT_COORDINATOR_BOARD_WIDTH_PX;
   return Math.max(MIN_BOARD_WIDTH_PX, Math.min(MAX_BOARD_WIDTH_PX, Math.round(widthPx)));
 }
 
@@ -42,7 +42,7 @@ export const useCoordinatorHubStore = create<CoordinatorHubStoreState>()(
       preferredProviderInstanceId: null,
       boardOpenByProjectKey: {},
       boardScopeByProjectKey: {},
-      boardWidthPx: DEFAULT_BOARD_WIDTH_PX,
+      boardWidthPx: DEFAULT_COORDINATOR_BOARD_WIDTH_PX,
       setProjectCoordinator: (projectKey, threadRef) =>
         set((state) => ({
           coordinatorByProjectKey: {

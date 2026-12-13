@@ -90,6 +90,12 @@ export function buildCoordinatorThreadTitle(projectName: string): string {
   return trimmed.length > 0 ? `${COORDINATOR_TITLE_PREFIX} ${trimmed}` : COORDINATOR_TITLE_PREFIX;
 }
 
+export function stripCoordinatorTitlePrefix(title: string): string {
+  const trimmed = title.trim();
+  if (!isCoordinatorThreadTitle(trimmed)) return trimmed;
+  return trimmed.slice(COORDINATOR_TITLE_PREFIX.length).trim() || trimmed;
+}
+
 export function resolveCoordinatorProviderCandidate(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;

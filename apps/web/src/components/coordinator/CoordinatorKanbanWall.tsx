@@ -1,13 +1,15 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
+  BotIcon,
   ChevronDownIcon,
   FileDiffIcon,
-  KanbanIcon,
   MessageSquareIcon,
+  PanelRightCloseIcon,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
@@ -16,12 +18,13 @@ import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import type { ProviderInstanceEntry } from "~/providerInstances";
 import { useQuietThreadProjection, useThreadCheckpointSummaries } from "~/state/entities";
-import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import SideThreadPane from "../chat/SideThreadPane";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   groupWorkerCardsByColumn,
   type CoordinatorWorkerCardModel,
@@ -41,7 +44,6 @@ const COLUMN_META: ReadonlyArray<{
   readonly key: WorkerKanbanColumn;
   readonly label: string;
   readonly dotClassName: string;
-  readonly defaultCollapsed?: boolean;
 }> = [
   {
     key: "needs_attention",
@@ -51,7 +53,7 @@ const COLUMN_META: ReadonlyArray<{
   {
     key: "running",
     label: msg("In progress"),
-    dotClassName: "bg-info",
+    dotClassName: "bg-info animate-status-pulse",
   },
   {
     key: "completed",
@@ -94,7 +96,26 @@ function EmbeddedWorkerDiffView(props: { readonly threadRef: ScopedThreadRef }) 
   );
 }
 
+function WorkerProviderGlyph(props: { readonly entry: ProviderInstanceEntry | undefined }) {
+  if (!props.entry) {
+    return <BotIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
+  }
+  return (
+    <ProviderInstanceIcon
+      driverKind={props.entry.driverKind}
+      displayName={props.entry.displayName}
+      accentColor={props.entry.accentColor}
+      acpRegistryAgentId={props.entry.acpRegistryAgentId}
+      acpRegistryIconUrl={props.entry.acpRegistryIconUrl}
+      size="compact"
+      iconClassName="size-3.5 shrink-0"
+      className="z-auto"
+    />
+  );
+}
+
 export interface CoordinatorKanbanWallProps {
+  readonly electron: boolean;
   readonly mode: CoordinatorRightPaneMode;
   readonly scope: CoordinatorBoardScope;
   readonly coordinatorRef: ScopedThreadRef | null;
@@ -110,19 +131,23 @@ export interface CoordinatorKanbanWallProps {
   readonly parentPanel: SideChatParentPanel | null;
   readonly onScopeChange: (scope: CoordinatorBoardScope) => void;
   readonly onModeChange: (mode: CoordinatorRightPaneMode) => void;
+  readonly onCollapse: () => void;
   readonly onOpenMainView: (threadRef: ScopedThreadRef) => void;
   readonly onStopWorker: (card: CoordinatorWorkerCardModel) => void;
 }
 
 export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
-  const { mode, scope, cards, coordinatorRef } = props;
+  const { electron, mode, scope, cards, coordinatorRef } = props;
   const gt = useGT();
   const m = useMessages();
   const [collapsedColumns, setCollapsedColumns] = useState<ReadonlySet<WorkerKanbanColumn>>(
     () => new Set(),
   );
+  const [focusedColumn, setFocusedColumn] = useState<WorkerKanbanColumn | null>(null);
 
   const grouped = groupWorkerCardsByColumn(cards);
+  const effectiveFocusedColumn =
+    focusedColumn !== null && grouped[focusedColumn].length > 0 ? focusedColumn : null;
   const diffableCards = cards.filter(
     (card): card is CoordinatorWorkerCardModel & { readonly threadRef: ScopedThreadRef } =>
       card.threadRef !== null,
@@ -141,12 +166,17 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
     });
   };
 
-  const resolveProviderLabel = (card: CoordinatorWorkerCardModel): string | null => {
-    if (!card.providerInstanceId || !card.threadRef) return card.providerInstanceId;
-    const entry = props.providerEntriesByEnvironment
+  const toggleFocusedColumn = (column: WorkerKanbanColumn) => {
+    setFocusedColumn((current) => (current === column ? null : column));
+  };
+
+  const resolveProviderEntry = (
+    card: CoordinatorWorkerCardModel,
+  ): ProviderInstanceEntry | undefined => {
+    if (!card.providerInstanceId || !card.threadRef) return undefined;
+    return props.providerEntriesByEnvironment
       .get(card.threadRef.environmentId)
       ?.get(card.providerInstanceId);
-    return entry?.displayName ?? card.providerInstanceId;
   };
 
   const handleOpenDiffForCard = (card: CoordinatorWorkerCardModel) => {
@@ -166,100 +196,189 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
   };
 
   const firstDiffable = diffableCards[0] ?? null;
+  const visibleColumns =
+    effectiveFocusedColumn !== null
+      ? COLUMN_META.filter((column) => column.key === effectiveFocusedColumn)
+      : COLUMN_META;
 
   return (
     <aside
       data-testid="coordinator-kanban-wall"
-      className="flex h-full min-h-0 flex-col border-l border-border/70 bg-background"
+      className="flex h-full min-h-0 flex-col border-l border-border/60 bg-sidebar/35 dark:bg-card/20"
     >
-      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border/70 px-2.5">
-        <div className="flex items-center gap-1">
-          <Button
-            size="xs"
-            variant={mode.kind === "board" ? "secondary" : "ghost-muted"}
-            onClick={() => props.onModeChange({ kind: "board" })}
-          >
-            <KanbanIcon aria-hidden />
-            <T>
-              Board (<Var>{cards.length}</Var>)
-            </T>
-          </Button>
-          <Button
-            size="xs"
-            variant={mode.kind === "diff" ? "secondary" : "ghost-muted"}
-            disabled={mode.kind !== "diff" && firstDiffable === null}
-            onClick={() => {
-              if (mode.kind === "thread") {
-                props.onModeChange({ kind: "diff", workerRef: mode.workerRef });
-              } else if (mode.kind === "board" && firstDiffable !== null) {
-                props.onModeChange({ kind: "diff", workerRef: firstDiffable.threadRef });
-              }
-            }}
-          >
-            <FileDiffIcon aria-hidden />
-            <T>Diff</T>
-          </Button>
+      <header
+        className={cn(
+          "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-2 border-b border-border/60 px-3",
+          electron && "drag-region",
+          electron && "wco:pr-(--workspace-native-controls-inset)",
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 [-webkit-app-region:no-drag]">
           {mode.kind === "thread" ? (
-            <Button size="xs" variant="secondary">
-              <MessageSquareIcon aria-hidden />
-              <T>Worker</T>
-            </Button>
-          ) : null}
+            <>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => props.onModeChange({ kind: "board" })}
+              >
+                <ArrowLeftIcon aria-hidden />
+                <T>Desks</T>
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => props.onModeChange({ kind: "diff", workerRef: mode.workerRef })}
+              >
+                <FileDiffIcon aria-hidden />
+                <T>Diff</T>
+              </Button>
+            </>
+          ) : (
+            <ToggleGroup
+              aria-label={gt`Right panel view`}
+              variant="segmented"
+              value={[mode.kind]}
+              onValueChange={(value) => {
+                const next = value[0];
+                if (next === "board") {
+                  props.onModeChange({ kind: "board" });
+                } else if (next === "diff" && firstDiffable !== null) {
+                  props.onModeChange({ kind: "diff", workerRef: firstDiffable.threadRef });
+                }
+              }}
+            >
+              <Toggle value="board">
+                <T>Desks</T>
+                <span className="text-2xs tabular-nums text-muted-foreground">{cards.length}</span>
+              </Toggle>
+              <Toggle value="diff" disabled={mode.kind !== "diff" && firstDiffable === null}>
+                <FileDiffIcon aria-hidden className="size-3.5" />
+                <T>Diff</T>
+              </Toggle>
+            </ToggleGroup>
+          )}
         </div>
 
-        <div className="ml-auto flex items-center gap-1">
-          {grouped.needs_attention.length > 0 ? (
-            <Badge size="sm" variant="warning">
-              <T>
-                <Var>{grouped.needs_attention.length}</Var> waiting
-              </T>
-            </Badge>
-          ) : null}
-          {grouped.running.length > 0 ? (
-            <Badge size="sm" variant="info">
-              <T>
-                <Var>{grouped.running.length}</Var> running
-              </T>
-            </Badge>
-          ) : null}
+        <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`Hide worker board`}
+                onClick={props.onCollapse}
+              >
+                <PanelRightCloseIcon aria-hidden />
+              </Button>
+            }
+            label={gt`Hide worker board`}
+            side="bottom"
+          />
         </div>
-      </div>
+      </header>
 
       {mode.kind === "board" ? (
         <>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-2.5 py-1.5">
-            <div className="flex items-center gap-1">
-              <Button
-                size="micro"
-                variant={scope === "coordinator" ? "secondary" : "ghost-muted"}
-                onClick={() => props.onScopeChange("coordinator")}
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/45 px-3 py-2">
+            <div className="inline-flex items-center gap-0.5 rounded-md bg-input/35 p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusedColumn(null);
+                  props.onScopeChange("coordinator");
+                }}
+                className={cn(
+                  "inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-sm px-2 text-2xs font-medium transition-colors",
+                  scope === "coordinator"
+                    ? "bg-background text-foreground shadow-xs/10 dark:bg-input/70"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
               >
-                <T>
-                  Dispatched (<Var>{props.dispatchedCount}</Var>)
-                </T>
-              </Button>
-              <Button
-                size="micro"
-                variant={scope === "project" ? "secondary" : "ghost-muted"}
-                onClick={() => props.onScopeChange("project")}
+                <T>Dispatched</T>
+                <span className="tabular-nums opacity-70">{props.dispatchedCount}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusedColumn(null);
+                  props.onScopeChange("project");
+                }}
+                className={cn(
+                  "inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-sm px-2 text-2xs font-medium transition-colors",
+                  scope === "project"
+                    ? "bg-background text-foreground shadow-xs/10 dark:bg-input/70"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
               >
-                <T>
-                  All project (<Var>{props.projectTotalCount}</Var>)
-                </T>
-              </Button>
+                <T>All project</T>
+                <span className="tabular-nums opacity-70">{props.projectTotalCount}</span>
+              </button>
             </div>
-            <span className="text-2xs tabular-nums text-muted-foreground">
-              <T>
-                <Var>{grouped.completed.length}</Var> done
-              </T>
-            </span>
+
+            <div className="flex items-center gap-1">
+              {grouped.needs_attention.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => toggleFocusedColumn("needs_attention")}
+                  className={cn(
+                    "inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-full px-2 text-2xs font-medium tabular-nums transition-colors",
+                    effectiveFocusedColumn === "needs_attention"
+                      ? "bg-warning/25 text-warning-foreground ring-1 ring-inset ring-warning/40"
+                      : "bg-warning/10 text-warning-foreground hover:bg-warning/18",
+                  )}
+                >
+                  <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                  <T>
+                    <Var>{grouped.needs_attention.length}</Var> waiting
+                  </T>
+                </button>
+              ) : null}
+              {grouped.running.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => toggleFocusedColumn("running")}
+                  className={cn(
+                    "inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-full px-2 text-2xs font-medium tabular-nums transition-colors",
+                    effectiveFocusedColumn === "running"
+                      ? "bg-info/25 text-info-foreground ring-1 ring-inset ring-info/40"
+                      : "bg-info/10 text-info-foreground hover:bg-info/18",
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className="size-1.5 rounded-full bg-info animate-status-pulse"
+                  />
+                  <T>
+                    <Var>{grouped.running.length}</Var> running
+                  </T>
+                </button>
+              ) : null}
+              {grouped.needs_attention.length === 0 && grouped.running.length === 0 ? (
+                <span className="text-2xs tabular-nums text-muted-foreground">
+                  <T>
+                    <Var>{grouped.completed.length}</Var> done
+                  </T>
+                </span>
+              ) : null}
+            </div>
           </div>
 
           <ScrollArea className="min-h-0 flex-1">
-            <div className="flex flex-col gap-3 p-2.5">
+            <div className="flex flex-col gap-4 p-3">
               {cards.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border/80 bg-muted/20 px-4 py-8 text-center">
-                  <KanbanIcon aria-hidden className="mb-2 size-6 text-muted-foreground/70" />
+                <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
+                  <div aria-hidden className="mb-4 flex w-44 flex-col gap-1.5 opacity-80">
+                    <div className="flex items-center gap-2 rounded-md border border-border/60 bg-card/80 px-2.5 py-2">
+                      <span className="size-2 rounded-full bg-info/60" />
+                      <span className="h-1.5 w-20 rounded-full bg-muted-foreground/20" />
+                      <span className="ml-auto h-1.5 w-6 rounded-full bg-muted-foreground/15" />
+                    </div>
+                    <div className="flex items-center gap-2 rounded-md border border-border/50 bg-card/55 px-2.5 py-2">
+                      <span className="size-2 rounded-full bg-success/55" />
+                      <span className="h-1.5 w-24 rounded-full bg-muted-foreground/15" />
+                      <span className="ml-auto h-1.5 w-5 rounded-full bg-muted-foreground/12" />
+                    </div>
+                  </div>
                   <p className="text-xs font-medium text-foreground">
                     {scope === "coordinator" ? (
                       <T>No dispatched workers yet</T>
@@ -267,14 +386,14 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                       <T>No worker tasks in this project</T>
                     )}
                   </p>
-                  <p className="mt-1 max-w-xs text-2xs leading-relaxed text-muted-foreground">
+                  <p className="mt-1.5 max-w-xs text-2xs leading-relaxed text-muted-foreground">
                     <T>
                       Describe your goal to the Coordinator on the left. Parallel workers it
                       dispatches appear here with live status and one-click Diff review.
                     </T>
                   </p>
                   {scope === "coordinator" && props.projectTotalCount > 0 ? (
-                    <div className="mt-3">
+                    <div className="mt-4">
                       <Button
                         size="xs"
                         variant="outline"
@@ -288,22 +407,22 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                   ) : null}
                 </div>
               ) : (
-                COLUMN_META.map((column) => {
+                visibleColumns.map((column) => {
                   const columnCards = grouped[column.key];
                   if (columnCards.length === 0) return null;
                   const collapsed = collapsedColumns.has(column.key);
                   return (
-                    <section key={column.key} className="flex flex-col gap-1.5">
+                    <section key={column.key} className="flex flex-col gap-2">
                       <button
                         type="button"
                         aria-expanded={!collapsed}
                         onClick={() => toggleColumn(column.key)}
-                        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left text-2xs font-semibold tracking-wide text-muted-foreground uppercase hover:bg-accent/50 hover:text-foreground"
+                        className="group/col-header flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-2xs font-medium tracking-wider text-muted-foreground uppercase transition-colors hover:text-foreground"
                       >
                         <ChevronDownIcon
                           aria-hidden
                           className={cn(
-                            "size-3 shrink-0 transition-transform",
+                            "size-3 shrink-0 opacity-65 transition-transform group-hover/col-header:opacity-100",
                             collapsed && "-rotate-90",
                           )}
                         />
@@ -311,8 +430,11 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                           aria-hidden
                           className={cn("size-1.5 shrink-0 rounded-full", column.dotClassName)}
                         />
-                        <span className="min-w-0 flex-1 truncate">{m(column.label)}</span>
-                        <span className="shrink-0 tabular-nums">{columnCards.length}</span>
+                        <span className="shrink-0 truncate">{m(column.label)}</span>
+                        <span aria-hidden className="mx-1 h-px min-w-3 flex-1 bg-border/45" />
+                        <span className="shrink-0 tabular-nums opacity-75">
+                          {columnCards.length}
+                        </span>
                       </button>
                       {collapsed ? null : (
                         <div className="flex flex-col gap-2">
@@ -320,7 +442,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                             <CoordinatorWorkerCard
                               key={card.id}
                               card={card}
-                              providerLabel={resolveProviderLabel(card)}
+                              providerEntry={resolveProviderEntry(card)}
                               selected={
                                 card.threadRef !== null &&
                                 activeWorkerKey === scopedThreadKey(card.threadRef)
@@ -345,16 +467,8 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
           </ScrollArea>
         </>
       ) : mode.kind === "diff" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 bg-muted/20 px-2 py-1.5">
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Back to board`}
-              onClick={() => props.onModeChange({ kind: "board" })}
-            >
-              <ArrowLeftIcon aria-hidden />
-            </Button>
+        <div className="flex min-h-0 flex-1 flex-col bg-background">
+          <div className="flex shrink-0 items-center gap-1.5 border-b border-border/50 bg-sidebar/25 px-2.5 py-1.5">
             <div className="min-w-0 flex-1">
               <Select
                 value={activeWorkerKey}
@@ -362,14 +476,24 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 disabled={diffableCards.length === 0}
               >
                 <SelectTrigger size="xs">
-                  <SelectValue>{activeCard?.title ?? gt`Select worker`}</SelectValue>
+                  <SelectValue>
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      {activeCard ? (
+                        <WorkerProviderGlyph entry={resolveProviderEntry(activeCard)} />
+                      ) : null}
+                      <span className="truncate">{activeCard?.title ?? gt`Select worker`}</span>
+                    </span>
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {diffableCards.map((card) => {
                     const key = scopedThreadKey(card.threadRef);
                     return (
                       <SelectItem key={key} value={key}>
-                        {card.title}
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <WorkerProviderGlyph entry={resolveProviderEntry(card)} />
+                          <span className="truncate">{card.title}</span>
+                        </span>
                       </SelectItem>
                     );
                   })}
@@ -384,83 +508,58 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
               <MessageSquareIcon aria-hidden />
               <T>Chat</T>
             </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Open worker thread in main view`}
-              onClick={() => props.onOpenMainView(mode.workerRef)}
-            >
-              <ArrowUpRightIcon aria-hidden />
-            </Button>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`Open worker thread in main view`}
+                  onClick={() => props.onOpenMainView(mode.workerRef)}
+                >
+                  <ArrowUpRightIcon aria-hidden />
+                </Button>
+              }
+              label={gt`Open in main view`}
+              side="bottom"
+            />
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             <EmbeddedWorkerDiffView threadRef={mode.workerRef} />
           </div>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 bg-muted/20 px-2 py-1.5">
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Back to board`}
-              onClick={() => props.onModeChange({ kind: "board" })}
-            >
-              <ArrowLeftIcon aria-hidden />
-            </Button>
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-              {activeCard?.title ?? gt`Worker thread`}
-            </span>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => props.onModeChange({ kind: "diff", workerRef: mode.workerRef })}
-            >
-              <FileDiffIcon aria-hidden />
-              <T>Diff</T>
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Open worker thread in main view`}
-              onClick={() => props.onOpenMainView(mode.workerRef)}
-            >
-              <ArrowUpRightIcon aria-hidden />
-            </Button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {coordinatorRef !== null &&
-            coordinatorRef.environmentId === mode.workerRef.environmentId &&
-            props.parentPanel !== null ? (
-              <SideThreadPane
-                key={scopedThreadKey(mode.workerRef)}
-                parentRef={coordinatorRef}
-                surface={{
-                  id: `thread:${mode.workerRef.threadId}`,
-                  kind: "thread",
-                  threadId: mode.workerRef.threadId as ThreadId,
-                }}
-                parentPanel={props.parentPanel}
-                onClose={() => props.onModeChange({ kind: "board" })}
-                onBackToSubagents={() => props.onModeChange({ kind: "board" })}
-                onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
-              />
-            ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center">
-                <p className="text-xs text-muted-foreground">
-                  <T>Start or select a Coordinator thread first, or open this worker directly.</T>
-                </p>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => props.onOpenMainView(mode.workerRef)}
-                >
-                  <ArrowUpRightIcon aria-hidden />
-                  <T>Open in main view</T>
-                </Button>
-              </div>
-            )}
-          </div>
+        <div className="flex min-h-0 flex-1 flex-col bg-background">
+          {coordinatorRef !== null &&
+          coordinatorRef.environmentId === mode.workerRef.environmentId &&
+          props.parentPanel !== null ? (
+            <SideThreadPane
+              key={scopedThreadKey(mode.workerRef)}
+              parentRef={coordinatorRef}
+              surface={{
+                id: `thread:${mode.workerRef.threadId}`,
+                kind: "thread",
+                threadId: mode.workerRef.threadId as ThreadId,
+              }}
+              parentPanel={props.parentPanel}
+              onClose={() => props.onModeChange({ kind: "board" })}
+              onBackToSubagents={() => props.onModeChange({ kind: "board" })}
+              onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+              <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+                <T>Start or select a Coordinator thread first, or open this worker directly.</T>
+              </p>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => props.onOpenMainView(mode.workerRef)}
+              >
+                <ArrowUpRightIcon aria-hidden />
+                <T>Open in main view</T>
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </aside>

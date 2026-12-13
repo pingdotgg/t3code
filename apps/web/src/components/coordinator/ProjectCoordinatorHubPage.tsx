@@ -10,26 +10,35 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
+  ArrowRightIcon,
   ArrowUpRightIcon,
   BotIcon,
-  Columns3Icon,
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  FileDiffIcon,
+  GitBranchIcon,
+  PanelRightOpenIcon,
   PlusIcon,
   SettingsIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  XIcon,
 } from "lucide-react";
 import { useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { isElectron } from "~/env";
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
-import { newThreadId } from "~/lib/utils";
+import { cn, newThreadId } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import {
   deriveProviderEntriesByEnvironment,
   getDefaultProviderInstanceModel,
+  type ProviderInstanceEntry,
 } from "~/providerInstances";
 import {
   useDescendantSubagentShells,
@@ -46,10 +55,27 @@ import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatView from "../ChatView";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { RelativeTime } from "../RelativeTime";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+  WorkspaceBreadcrumbText,
+} from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
@@ -59,17 +85,51 @@ import {
   buildCoordinatorThreadTitle,
   decodeProjectKeyParam,
   deriveProjectWorkerCards,
+  groupWorkerCardsByColumn,
   isCoordinatorThreadTitle,
   isHardReadOnlyCoordinatorProvider,
   isThreadInProjectMembers,
   resolveCoordinatorProviderCandidate,
   resolveProjectCoordinatorThread,
+  stripCoordinatorTitlePrefix,
   type CoordinatorWorkerCardModel,
 } from "./coordinatorHub.logic";
-import { clampCoordinatorBoardWidth, useCoordinatorHubStore } from "./coordinatorHubStore";
+import {
+  clampCoordinatorBoardWidth,
+  DEFAULT_COORDINATOR_BOARD_WIDTH_PX,
+  useCoordinatorHubStore,
+} from "./coordinatorHubStore";
 import { CoordinatorKanbanWall, type CoordinatorRightPaneMode } from "./CoordinatorKanbanWall";
 
 const NO_OP_RUN_SHELL = () => {};
+const HOOK_INSTALL_COMMAND =
+  "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/coordinator/install-antigravity-coordinator-hook.ps1";
+
+function ProviderBadgeIcon(props: {
+  readonly entry: ProviderInstanceEntry | undefined;
+  readonly className?: string;
+}) {
+  if (!props.entry) {
+    return (
+      <BotIcon
+        aria-hidden
+        className={cn("size-3.5 shrink-0 text-muted-foreground", props.className)}
+      />
+    );
+  }
+  return (
+    <ProviderInstanceIcon
+      driverKind={props.entry.driverKind}
+      displayName={props.entry.displayName}
+      accentColor={props.entry.accentColor}
+      acpRegistryAgentId={props.entry.acpRegistryAgentId}
+      acpRegistryIconUrl={props.entry.acpRegistryIconUrl}
+      size="compact"
+      iconClassName={cn("size-3.5 shrink-0", props.className)}
+      className="z-auto"
+    />
+  );
+}
 
 export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }) {
   const gt = useGT();
@@ -104,6 +164,16 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const [creatingCoordinator, setCreatingCoordinator] = useState(false);
   const [stoppingCardId, setStoppingCardId] = useState<string | null>(null);
   const [selectedSetupInstanceId, setSelectedSetupInstanceId] = useState<string | null>(null);
+  const [softBannerDismissedKey, setSoftBannerDismissedKey] = useState<string | null>(null);
+
+  const { copyToClipboard, isCopied: isHookCommandCopied } = useCopyToClipboard({
+    onCopy: () => {
+      toastManager.add({
+        type: "success",
+        title: gt`Copied hook install command`,
+      });
+    },
+  });
 
   const providerEntriesByEnvironment = deriveProviderEntriesByEnvironment(
     [...providersByEnvironment.entries()].map(([environmentId, providers]) => {
@@ -135,6 +205,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const coordinatorRef = coordinatorThread
     ? scopeThreadRef(coordinatorThread.environmentId, coordinatorThread.id)
     : null;
+  const coordinatorKey = coordinatorRef ? scopedThreadKey(coordinatorRef) : null;
   const coordinatorProjection = useQuietThreadProjection(coordinatorRef)?.projection ?? null;
   const descendantSubagents = useDescendantSubagentShells(coordinatorRef);
 
@@ -186,6 +257,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const effectiveBoardScope =
     storedBoardScope ?? (dispatchedCards.length > 0 ? "coordinator" : "project");
   const visibleCards = effectiveBoardScope === "coordinator" ? dispatchedCards : allProjectCards;
+  const visibleGroups = groupWorkerCardsByColumn(visibleCards);
 
   const createThreadCommand = useAtomCommand(threadEnvironment.create, { reportFailure: false });
   const interruptTurnCommand = useAtomCommand(threadEnvironment.interruptTurn, {
@@ -335,6 +407,9 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       ? {
           hostRef: coordinatorRef,
           openToolDiff: () => {
+            if (projectGroup) {
+              useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
+            }
             setRightPaneMode({ kind: "diff", workerRef: coordinatorRef });
           },
           runShellCommand: NO_OP_RUN_SHELL,
@@ -352,7 +427,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       <SidebarInset
         {...contentArea}
         role="main"
-        className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+        className="flex h-svh min-h-0 flex-col overflow-hidden overscroll-y-none md:h-dvh"
       >
         <WorkspacePageHeader electron={isElectron} />
         <Empty className="flex-1">
@@ -377,156 +452,259 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const selectableProviders = providerCandidate.entries.filter(
     (entry) => entry.enabled && entry.isAvailable,
   );
+  const displayNameCounts = new Map<string, number>();
+  for (const entry of selectableProviders) {
+    displayNameCounts.set(entry.displayName, (displayNameCounts.get(entry.displayName) ?? 0) + 1);
+  }
+  const formatProviderOptionLabel = (entry: ProviderInstanceEntry): string =>
+    (displayNameCounts.get(entry.displayName) ?? 0) > 1
+      ? `${entry.displayName} (${entry.instanceId})`
+      : entry.displayName;
+
   const setupInstanceId =
     selectedSetupInstanceId ?? providerCandidate.selectedEntry?.instanceId ?? "";
+  const selectedSetupEntry = selectableProviders.find(
+    (entry) => entry.instanceId === setupInstanceId,
+  );
+  const setupIsHardReadOnly = isHardReadOnlyCoordinatorProvider(selectedSetupEntry);
+
+  const activeThreadLabel = coordinatorThread
+    ? (() => {
+        const stripped = stripCoordinatorTitlePrefix(coordinatorThread.title);
+        return stripped.toLowerCase() === projectGroup.displayName.trim().toLowerCase()
+          ? gt`Coordinator`
+          : stripped;
+      })()
+    : gt`Coordinator`;
+
+  const showSoftModeStrip =
+    coordinatorThread !== null &&
+    !activeCoordinatorIsHardReadOnly &&
+    softBannerDismissedKey !== coordinatorKey;
+
+  const recentAttachThreads = selectableProjectRootThreads.slice(0, 4);
 
   return (
     <SidebarInset
       {...contentArea}
       role="main"
       data-testid="project-coordinator-hub"
-      className="flex h-svh min-h-0 flex-col overflow-hidden overscroll-y-none md:h-dvh"
+      className="flex h-svh min-h-0 flex-row overflow-hidden overscroll-y-none md:h-dvh"
     >
-      <WorkspacePageHeader
-        electron={isElectron}
-        className="border-b border-border/70 bg-background/95"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
-          <ProjectFavicon
-            project={projectGroup}
-            fallbackProjects={groupIconFallbacks(projectGroup.memberProjects, projectGroup)}
-            className="size-4 shrink-0"
-          />
-          <h1
-            className="min-w-0 truncate text-sm font-semibold text-foreground"
-            dir={textDirection(projectGroup.displayName)}
-          >
-            {projectGroup.displayName}
-          </h1>
-          <Badge size="sm" variant="secondary">
-            <T>Coordinator</T>
-          </Badge>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <WorkspacePageHeader
+          electron={isElectron}
+          reserveNativeControls={isElectron && !boardOpen}
+          className="gap-2 bg-background"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
+            <WorkspaceBreadcrumb ariaLabel={gt`Project Coordinator`}>
+              <WorkspaceBreadcrumbItem current={coordinatorThread === null}>
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <ProjectFavicon
+                    project={projectGroup}
+                    fallbackProjects={groupIconFallbacks(projectGroup.memberProjects, projectGroup)}
+                    className="size-4 shrink-0"
+                  />
+                  <WorkspaceBreadcrumbText
+                    className="max-w-44 sm:max-w-60"
+                    dir={textDirection(projectGroup.displayName)}
+                  >
+                    {projectGroup.displayName}
+                  </WorkspaceBreadcrumbText>
+                </span>
+              </WorkspaceBreadcrumbItem>
 
-          {coordinatorThread !== null ? (
-            <SharedTooltipTrigger
-              render={
-                <Badge size="sm" variant={activeCoordinatorIsHardReadOnly ? "success" : "warning"}>
-                  {activeCoordinatorIsHardReadOnly ? (
-                    <>
-                      <ShieldCheckIcon aria-hidden />
-                      <T>Read-only lock</T>
-                    </>
-                  ) : (
-                    <>
-                      <ShieldAlertIcon aria-hidden />
+              {coordinatorThread !== null || selectableProjectRootThreads.length > 0 ? (
+                <>
+                  <WorkspaceBreadcrumbSeparator />
+                  <WorkspaceBreadcrumbItem current>
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <button
+                            type="button"
+                            className="inline-flex h-7 max-w-52 cursor-pointer items-center gap-1 rounded-md px-1.5 text-sm font-medium text-foreground outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:max-w-72"
+                          />
+                        }
+                      >
+                        <span className="min-w-0 truncate" dir={textDirection(activeThreadLabel)}>
+                          {activeThreadLabel}
+                        </span>
+                        <ChevronDownIcon
+                          aria-hidden
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                      </MenuTrigger>
+                      <MenuPopup align="start" className="w-76">
+                        {selectableProjectRootThreads.length > 0 ? (
+                          <MenuGroup>
+                            <MenuGroupLabel>
+                              <T>Coordinator threads</T>
+                            </MenuGroupLabel>
+                            {selectableProjectRootThreads.slice(0, 10).map((thread) => {
+                              const key = scopedThreadKey(
+                                scopeThreadRef(thread.environmentId, thread.id),
+                              );
+                              const isCurrent = key === coordinatorKey;
+                              const entry = providerEntriesByEnvironment
+                                .get(thread.environmentId)
+                                ?.get(thread.modelSelection.instanceId);
+                              return (
+                                <MenuItem key={key} onClick={() => handleBindExistingThread(key)}>
+                                  <ProviderBadgeIcon entry={entry} />
+                                  <span
+                                    className="min-w-0 flex-1 truncate"
+                                    dir={textDirection(thread.title)}
+                                  >
+                                    {stripCoordinatorTitlePrefix(thread.title)}
+                                  </span>
+                                  <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                                    <RelativeTime timestamp={thread.updatedAt} />
+                                  </span>
+                                  {isCurrent ? (
+                                    <CheckIcon
+                                      aria-hidden
+                                      className="size-3.5 shrink-0 text-foreground"
+                                    />
+                                  ) : null}
+                                </MenuItem>
+                              );
+                            })}
+                          </MenuGroup>
+                        ) : null}
+                        {selectableProjectRootThreads.length > 0 ? <MenuSeparator /> : null}
+                        <MenuItem
+                          disabled={creatingCoordinator || !canOperate}
+                          onClick={() => void handleCreateCoordinatorThread()}
+                        >
+                          <PlusIcon aria-hidden />
+                          <T>New Coordinator</T>
+                        </MenuItem>
+                        {coordinatorRef !== null ? (
+                          <MenuItem onClick={() => openThreadInMainView(coordinatorRef)}>
+                            <ArrowUpRightIcon aria-hidden />
+                            <T>Open Coordinator in full thread view</T>
+                          </MenuItem>
+                        ) : null}
+                        <MenuItem onClick={() => void navigate({ to: "/settings/providers" })}>
+                          <SettingsIcon aria-hidden />
+                          <T>Provider settings</T>
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  </WorkspaceBreadcrumbItem>
+                </>
+              ) : null}
+            </WorkspaceBreadcrumb>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+            {coordinatorThread !== null ? (
+              activeCoordinatorIsHardReadOnly ? (
+                <SharedTooltipTrigger
+                  render={
+                    <span className="inline-flex h-6 items-center gap-1 rounded-full bg-success/10 px-2 text-2xs font-medium text-success-foreground dark:bg-success/16">
+                      <ShieldCheckIcon aria-hidden className="size-3 shrink-0" />
+                      <span className="hidden sm:inline">
+                        <T>Read-only lock</T>
+                      </span>
+                    </span>
+                  }
+                  label={gt`Running on a dedicated Coordinator provider instance with read-only tool lock.`}
+                  side="bottom"
+                />
+              ) : (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      render={<Link to="/settings/providers" />}
+                      size="xs-pill"
+                      variant="warning-outline"
+                    >
+                      <ShieldAlertIcon aria-hidden className="size-3" />
                       <T>Soft mode</T>
-                    </>
-                  )}
-                </Badge>
-              }
-              label={
-                activeCoordinatorIsHardReadOnly
-                  ? gt`Running on a dedicated Coordinator provider instance with read-only tool lock.`
-                  : gt`Switch this Coordinator to a dedicated Antigravity Coordinator or Claude Coordinator instance in Settings → Providers for hard read-only isolation.`
-              }
-              side="bottom"
-            />
-          ) : null}
-        </div>
+                    </Button>
+                  }
+                  label={gt`Switch this Coordinator to a dedicated Antigravity Coordinator or Claude Coordinator instance in Settings → Providers for hard read-only isolation.`}
+                  side="bottom"
+                />
+              )
+            ) : null}
 
-        <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-          {selectableProjectRootThreads.length > 0 ? (
-            <div className="hidden w-52 sm:block">
-              <Select
-                value={coordinatorRef ? scopedThreadKey(coordinatorRef) : null}
-                onValueChange={handleBindExistingThread}
-              >
-                <SelectTrigger size="xs">
-                  <SelectValue>
-                    {coordinatorThread?.title ?? gt`Pick Coordinator thread`}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {selectableProjectRootThreads.map((thread) => {
-                    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-                    return (
-                      <SelectItem key={key} value={key}>
-                        {thread.title}
-                      </SelectItem>
-                    );
-                  })}
-                </SelectPopup>
-              </Select>
-            </div>
-          ) : null}
-
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={creatingCoordinator || !canOperate}
-                onClick={() => void handleCreateCoordinatorThread()}
-              >
-                {creatingCoordinator ? <Spinner size="xs" /> : <PlusIcon aria-hidden />}
-                <T>New Coordinator</T>
-              </Button>
-            }
-            label={gt`Create a fresh Coordinator thread for ${{ project: projectGroup.displayName }}`}
-            side="bottom"
-          />
-
-          {coordinatorRef !== null ? (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt`Open Coordinator in full thread view`}
-                  onClick={() => openThreadInMainView(coordinatorRef)}
-                >
-                  <ArrowUpRightIcon aria-hidden />
-                </Button>
-              }
-              label={gt`Open Coordinator in full thread view`}
-              side="bottom"
-            />
-          ) : null}
-
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant={boardOpen ? "secondary" : "ghost-muted"}
-                aria-label={boardOpen ? gt`Hide worker board` : gt`Show worker board`}
-                onClick={() =>
-                  useCoordinatorHubStore
-                    .getState()
-                    .setBoardOpen(projectGroup.projectKey, !boardOpen)
+            {coordinatorThread !== null ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`New Coordinator`}
+                    disabled={creatingCoordinator || !canOperate}
+                    onClick={() => void handleCreateCoordinatorThread()}
+                  >
+                    {creatingCoordinator ? <Spinner size="xs" /> : <PlusIcon aria-hidden />}
+                  </Button>
                 }
-              >
-                <Columns3Icon aria-hidden />
-              </Button>
-            }
-            label={boardOpen ? gt`Hide worker board` : gt`Show worker board`}
-            side="bottom"
-          />
-        </div>
-      </WorkspacePageHeader>
+                label={gt`Create a fresh Coordinator thread for ${{ project: projectGroup.displayName }}`}
+                side="bottom"
+              />
+            ) : null}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {coordinatorThread !== null && coordinatorRef !== null && hubParentPanel !== null ? (
-            <>
-              {!activeCoordinatorIsHardReadOnly ? (
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-warning/25 bg-warning/8 px-3 py-1.5 text-xs text-warning-foreground">
-                  <span className="min-w-0 flex-1">
-                    <T>
-                      This Coordinator is not bound to a dedicated read-only Coordinator instance
-                      yet. Add an Antigravity Coordinator instance in Providers and run the
-                      read-only hook installer for hard isolation.
-                    </T>
-                  </span>
+            {!boardOpen ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="xs-pill"
+                    variant="outline"
+                    onClick={() =>
+                      useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true)
+                    }
+                  >
+                    {visibleGroups.needs_attention.length > 0 ? (
+                      <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                    ) : visibleGroups.running.length > 0 ? (
+                      <span
+                        aria-hidden
+                        className="size-1.5 rounded-full bg-info animate-status-pulse"
+                      />
+                    ) : (
+                      <PanelRightOpenIcon aria-hidden className="size-3.5" />
+                    )}
+                    <T>Desks</T>
+                    {visibleCards.length > 0 ? (
+                      <span className="tabular-nums text-muted-foreground">
+                        {visibleCards.length}
+                      </span>
+                    ) : null}
+                  </Button>
+                }
+                label={gt`Show worker board`}
+                side="bottom"
+              />
+            ) : null}
+          </div>
+        </WorkspacePageHeader>
+
+        {coordinatorThread !== null && coordinatorRef !== null && hubParentPanel !== null ? (
+          <>
+            {showSoftModeStrip ? (
+              <div className="mx-3 mb-1.5 flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-warning/25 bg-warning/6 px-3 py-1.5 text-xs text-warning-foreground sm:mx-5">
+                <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 text-2xs leading-relaxed">
+                  <T>
+                    Soft mode: add an Antigravity Coordinator instance in Providers and run the
+                    read-only hook installer for hard isolation.
+                  </T>
+                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    size="micro"
+                    variant="ghost-warning"
+                    onClick={() => copyToClipboard(HOOK_INSTALL_COMMAND)}
+                  >
+                    {isHookCommandCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+                    <T>Copy command</T>
+                  </Button>
                   <Button
                     render={<Link to="/settings/providers" />}
                     size="micro"
@@ -535,104 +713,144 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                     <SettingsIcon aria-hidden />
                     <T>Provider settings</T>
                   </Button>
+                  <Button
+                    size="icon-micro"
+                    variant="ghost-warning"
+                    aria-label={gt`Dismiss notice`}
+                    onClick={() => setSoftBannerDismissedKey(coordinatorKey)}
+                  >
+                    <XIcon aria-hidden />
+                  </Button>
                 </div>
-              ) : null}
-              <div
-                data-side-chat-pane={coordinatorRef.threadId}
-                className="flex min-h-0 flex-1 flex-col overflow-hidden"
-              >
-                <ChatView
-                  key={scopedThreadKey(coordinatorRef)}
-                  environmentId={coordinatorRef.environmentId}
-                  threadId={coordinatorRef.threadId}
-                  routeKind="server"
-                  embedded={hubParentPanel}
-                />
               </div>
-            </>
-          ) : (
-            <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6 scrollbar-gutter-both">
-              <div className="flex w-full max-w-lg flex-col gap-5 rounded-xl border border-border/80 bg-card/60 p-6">
-                <div className="flex items-start gap-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
-                    <BotIcon aria-hidden className="size-4.5 text-foreground" />
+            ) : null}
+            <div
+              data-side-chat-pane={coordinatorRef.threadId}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              <ChatView
+                key={scopedThreadKey(coordinatorRef)}
+                environmentId={coordinatorRef.environmentId}
+                threadId={coordinatorRef.threadId}
+                routeKind="server"
+                embedded={hubParentPanel}
+              />
+            </div>
+          </>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-10 scrollbar-gutter-both">
+            <div className="my-auto flex w-full max-w-lg flex-col gap-6">
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-card shadow-xs">
+                    <ProjectFavicon
+                      project={projectGroup}
+                      fallbackProjects={groupIconFallbacks(
+                        projectGroup.memberProjects,
+                        projectGroup,
+                      )}
+                      className="size-5"
+                    />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold text-foreground">
-                      <T>
-                        Launch Coordinator for <Var>{projectGroup.displayName}</Var>
-                      </T>
-                    </h2>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      <T>
-                        Your project Coordinator only plans, talks with you, dispatches parallel
-                        workers in isolated worktrees, and reviews results, without editing code
-                        directly.
-                      </T>
+                    <p className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+                      <T>Project Coordinator</T>
                     </p>
+                    <h1
+                      className="truncate text-2xl font-medium tracking-tight text-foreground"
+                      dir={textDirection(projectGroup.displayName)}
+                    >
+                      {projectGroup.displayName}
+                    </h1>
                   </div>
                 </div>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  <T>
+                    One read-only coordinator, many parallel desks. Plan goals and review results
+                    here while isolated workers execute in worktrees.
+                  </T>
+                </p>
+                <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card/60 px-2.5 py-1">
+                    <ShieldCheckIcon aria-hidden className="size-3 text-success-foreground" />
+                    <T>Read-only planning</T>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card/60 px-2.5 py-1">
+                    <GitBranchIcon aria-hidden className="size-3 text-info-foreground" />
+                    <T>Parallel worktrees</T>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card/60 px-2.5 py-1">
+                    <FileDiffIcon aria-hidden className="size-3 text-muted-foreground" />
+                    <T>Side-by-side Diff</T>
+                  </span>
+                </div>
+              </div>
 
-                <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-background/70 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground">
-                      <T>Coordinator provider instance</T>
-                    </span>
-                    <Badge
-                      size="sm"
-                      variant={providerCandidate.isHardReadOnly ? "success" : "warning"}
-                    >
-                      {providerCandidate.isHardReadOnly ? (
-                        <>
-                          <ShieldCheckIcon aria-hidden />
-                          <T>Hard read-only ready</T>
-                        </>
-                      ) : (
-                        <>
-                          <ShieldAlertIcon aria-hidden />
-                          <T>Needs dedicated instance</T>
-                        </>
-                      )}
-                    </Badge>
-                  </div>
+              <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">
+                    <T>Coordinator provider instance</T>
+                  </span>
+                  <Badge size="sm" variant={setupIsHardReadOnly ? "success" : "warning"}>
+                    {setupIsHardReadOnly ? (
+                      <>
+                        <ShieldCheckIcon aria-hidden />
+                        <T>Hard read-only ready</T>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldAlertIcon aria-hidden />
+                        <T>Needs dedicated instance</T>
+                      </>
+                    )}
+                  </Badge>
+                </div>
 
-                  {selectableProviders.length > 0 ? (
-                    <Select
-                      value={setupInstanceId || null}
-                      onValueChange={(value) => {
-                        if (value) setSelectedSetupInstanceId(value);
-                      }}
-                    >
-                      <SelectTrigger size="sm">
-                        <SelectValue>
-                          {selectableProviders.find((entry) => entry.instanceId === setupInstanceId)
-                            ?.displayName ?? gt`Select provider`}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {selectableProviders.map((entry) => (
-                          <SelectItem key={entry.instanceId} value={entry.instanceId}>
-                            {`${entry.displayName} (${entry.instanceId})`}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      <T>No enabled providers found on this environment.</T>
-                    </p>
-                  )}
+                {selectableProviders.length > 0 ? (
+                  <Select
+                    value={setupInstanceId || null}
+                    onValueChange={(value) => {
+                      if (value) setSelectedSetupInstanceId(value);
+                    }}
+                  >
+                    <SelectTrigger size="sm">
+                      <SelectValue>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <ProviderBadgeIcon entry={selectedSetupEntry} />
+                          <span className="truncate">
+                            {selectedSetupEntry
+                              ? formatProviderOptionLabel(selectedSetupEntry)
+                              : gt`Select provider`}
+                          </span>
+                        </span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {selectableProviders.map((entry) => (
+                        <SelectItem key={entry.instanceId} value={entry.instanceId}>
+                          <span className="inline-flex min-w-0 items-center gap-2">
+                            <ProviderBadgeIcon entry={entry} />
+                            <span className="truncate">{formatProviderOptionLabel(entry)}</span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    <T>No enabled providers found on this environment.</T>
+                  </p>
+                )}
 
-                  {!providerCandidate.isHardReadOnly ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-2xs text-muted-foreground">
+                {!setupIsHardReadOnly ? (
+                  <div className="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/70 p-3 text-2xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span>
                         <T>
-                          Add a second Antigravity provider instance named{" "}
-                          <code className="font-mono">Antigravity Coordinator</code>, then run{" "}
-                          <code className="font-mono">
-                            scripts/coordinator/install-antigravity-coordinator-hook.ps1
-                          </code>{" "}
-                          to enforce hard read-only hooks on its isolated profile.
+                          1. Add an Antigravity provider named{" "}
+                          <strong className="font-medium text-foreground">
+                            Antigravity Coordinator
+                          </strong>
                         </T>
                       </span>
                       <Button
@@ -644,12 +862,35 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                         <T>Open Providers</T>
                       </Button>
                     </div>
-                  ) : null}
-                </div>
+                    <div className="flex flex-col gap-1.5">
+                      <span>
+                        <T>2. Run the read-only hook installer in PowerShell:</T>
+                      </span>
+                      <div className="flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1.5">
+                        <code className="min-w-0 flex-1 truncate font-mono text-3xs text-foreground">
+                          {HOOK_INSTALL_COMMAND}
+                        </code>
+                        <Button
+                          size="micro"
+                          variant="ghost"
+                          onClick={() => copyToClipboard(HOOK_INSTALL_COMMAND)}
+                        >
+                          {isHookCommandCopied ? (
+                            <CheckIcon aria-hidden className="text-success-foreground" />
+                          ) : (
+                            <CopyIcon aria-hidden />
+                          )}
+                          <T>Copy</T>
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <Button
-                    size="sm"
+                    size="default"
+                    className="flex-1"
                     disabled={
                       creatingCoordinator || !canOperate || selectableProviders.length === 0
                     }
@@ -658,11 +899,21 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                     {creatingCoordinator ? <Spinner size="xs" /> : <PlusIcon aria-hidden />}
                     <T>Start Project Coordinator</T>
                   </Button>
-                  {selectableProjectRootThreads.length > 0 ? (
-                    <div className="min-w-48 flex-1">
+                </div>
+              </div>
+
+              {recentAttachThreads.length > 0 ? (
+                <section className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <h2 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+                      <T>Recent project threads</T>
+                    </h2>
+                    {selectableProjectRootThreads.length > recentAttachThreads.length ? (
                       <Select value={null} onValueChange={handleBindExistingThread}>
-                        <SelectTrigger size="sm">
-                          <SelectValue>{gt`Or bind an existing thread…`}</SelectValue>
+                        <SelectTrigger size="xs" variant="ghost" className="w-auto">
+                          <SelectValue>
+                            {gt`Browse all (${{ count: selectableProjectRootThreads.length }})`}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectPopup>
                           {selectableProjectRootThreads.map((thread) => {
@@ -677,49 +928,92 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                           })}
                         </SelectPopup>
                       </Select>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-col divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/50">
+                    {recentAttachThreads.map((thread) => {
+                      const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+                      const entry = providerEntriesByEnvironment
+                        .get(thread.environmentId)
+                        ?.get(thread.modelSelection.instanceId);
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => handleBindExistingThread(key)}
+                          className="group flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/50"
+                        >
+                          <ProviderBadgeIcon entry={entry} />
+                          <span
+                            className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                            dir={textDirection(thread.title)}
+                          >
+                            {thread.title}
+                          </span>
+                          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground group-hover:hidden">
+                            <RelativeTime timestamp={thread.updatedAt} />
+                          </span>
+                          <span className="hidden shrink-0 items-center gap-1 text-2xs font-medium text-foreground group-hover:inline-flex">
+                            <T>Attach</T>
+                            <ArrowRightIcon aria-hidden className="size-3" />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
             </div>
-          )}
-        </div>
-
-        {boardOpen ? (
-          <>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label={gt`Resize worker board`}
-              onPointerDown={handleResizePointerDown}
-              className="hidden w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-primary/40 md:block"
-            />
-            <div
-              className="hidden h-full min-h-0 shrink-0 md:block"
-              style={{ width: `${boardWidthPx}px` }}
-            >
-              <CoordinatorKanbanWall
-                mode={rightPaneMode}
-                scope={effectiveBoardScope}
-                coordinatorRef={coordinatorRef}
-                cards={visibleCards}
-                dispatchedCount={dispatchedCards.length}
-                projectTotalCount={allProjectCards.length}
-                providerEntriesByEnvironment={providerEntriesByEnvironment}
-                stoppingCardId={stoppingCardId}
-                canOperate={canOperate}
-                parentPanel={hubParentPanel}
-                onScopeChange={(scope) =>
-                  useCoordinatorHubStore.getState().setBoardScope(projectGroup.projectKey, scope)
-                }
-                onModeChange={setRightPaneMode}
-                onOpenMainView={openThreadInMainView}
-                onStopWorker={(card) => void handleStopWorker(card)}
-              />
-            </div>
-          </>
-        ) : null}
+          </div>
+        )}
       </div>
+
+      {boardOpen ? (
+        <div
+          className="relative hidden h-full min-h-0 shrink-0 md:flex"
+          style={{ width: `${boardWidthPx}px` }}
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={gt`Resize worker board`}
+            onPointerDown={handleResizePointerDown}
+            onDoubleClick={() =>
+              useCoordinatorHubStore.getState().setBoardWidthPx(DEFAULT_COORDINATOR_BOARD_WIDTH_PX)
+            }
+            className="group absolute inset-y-0 left-0 z-40 w-1.5 -translate-x-1/2 cursor-col-resize touch-none select-none"
+          >
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors duration-150 group-hover:bg-primary/50 group-active:bg-primary/70"
+            />
+          </div>
+          <div className="flex h-full min-h-0 w-full flex-col">
+            <CoordinatorKanbanWall
+              electron={isElectron}
+              mode={rightPaneMode}
+              scope={effectiveBoardScope}
+              coordinatorRef={coordinatorRef}
+              cards={visibleCards}
+              dispatchedCount={dispatchedCards.length}
+              projectTotalCount={allProjectCards.length}
+              providerEntriesByEnvironment={providerEntriesByEnvironment}
+              stoppingCardId={stoppingCardId}
+              canOperate={canOperate}
+              parentPanel={hubParentPanel}
+              onScopeChange={(scope) =>
+                useCoordinatorHubStore.getState().setBoardScope(projectGroup.projectKey, scope)
+              }
+              onModeChange={setRightPaneMode}
+              onCollapse={() =>
+                useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
+              }
+              onOpenMainView={openThreadInMainView}
+              onStopWorker={(card) => void handleStopWorker(card)}
+            />
+          </div>
+        </div>
+      ) : null}
     </SidebarInset>
   );
 }
