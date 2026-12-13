@@ -1255,6 +1255,7 @@ export interface DesktopBridge {
    * `threadPopoutName`. Does nothing when another window has the keyboard by then.
    */
   pasteAsText: (threadPopoutName?: string) => Promise<void>;
+  onAltMenu?: (show: DesktopBridge["showContextMenu"]) => () => void;
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;

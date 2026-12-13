@@ -13,6 +13,7 @@ import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import {
+  type ContextMenuItem,
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
@@ -31,6 +32,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  ALT_MENU_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -85,6 +87,54 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   } catch {
     return Option.some(url.pathname);
   }
+}
+
+function showApplicationMenu(position: { window: Electron.BrowserWindow; x: number; y: number }) {
+  const menu = Electron.Menu.getApplicationMenu();
+  if (!menu) return;
+  const { window, x, y } = position;
+  const contents = window.webContents;
+  if (!contents.isFocused() || contents.isCrashed()) return menu.popup(position);
+
+  // Wait for the page before sending items so a stalled frontend can recover via the native menu.
+  const { port1, port2 } = new Electron.MessageChannelMain();
+  const focused = () => !window.isDestroyed() && window.isFocused();
+  // oxlint-disable-next-line effecttsgo/global-timers -- Electron input callbacks run outside Effect fibers.
+  const timeout = setTimeout(() => {
+    port1.close();
+    if (focused()) menu.popup(position);
+  }, 300);
+  port1.once("message", () => {
+    clearTimeout(timeout);
+    if (!focused()) return port1.close();
+    const commands = new Map<string, Electron.MenuItem>();
+    const items = (menu: Electron.Menu): ContextMenuItem[] =>
+      menu.items
+        .filter((item) => item.visible)
+        .flatMap((item, index, visible) => {
+          if (item.type === "separator") return [];
+          const id = String(item.commandId);
+          if (item.enabled && !item.submenu) commands.set(id, item);
+          const detail = item.accelerator?.replace(/CommandOrControl|CmdOrCtrl/, "Ctrl");
+          return {
+            id,
+            label: item.label.replaceAll("&&", "&"),
+            disabled: !item.enabled,
+            separatorBefore: visible[index - 1]?.type === "separator",
+            ...(detail && { detail }),
+            ...(item.submenu && { children: items(item.submenu) }),
+          };
+        });
+    port1.once("message", ({ data }) => {
+      port1.close();
+      if (!focused() || Electron.Menu.getApplicationMenu() !== menu) return;
+      const item = typeof data === "string" ? commands.get(data) : undefined;
+      if (item?.enabled && item.visible) item.click({}, window, contents);
+    });
+    port1.postMessage([items(menu), { x, y: y / contents.getZoomFactor() }, "keyboard"]);
+  });
+  port1.start();
+  contents.postMessage(ALT_MENU_CHANNEL, null, [port2]);
 }
 
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
@@ -957,7 +1007,7 @@ export const make = Effect.gen(function* () {
         ? undefined
         : makeAltMenuTap(() => {
             if (window.isDestroyed()) return;
-            Electron.Menu.getApplicationMenu()?.popup({
+            showApplicationMenu({
               window,
               x: 0,
               y:
