@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
@@ -445,16 +446,20 @@ export function DeviceStreamView(props: {
         ) : null}
         {props.allowPhoneView && !props.renderControls && status === "streaming" ? (
           <div className="absolute top-3 left-3 flex gap-1 rounded-lg border border-border/50 bg-background/90 p-1 shadow-sm">
-            <Button
-              variant={showPhone ? "secondary" : "ghost"}
-              size="xs"
-              aria-pressed={!!showPhone}
-              disabled={!!phoneUnavailableReason}
-              title={phoneUnavailableReason ?? gt`Show 3D phone`}
-              onClick={() => setPresentation("phone")}
+            <SharedTooltipTrigger
+              label={phoneUnavailableReason ?? gt`Show 3D phone`}
+              render={<span className="inline-flex" />}
             >
-              3D
-            </Button>
+              <Button
+                variant={showPhone ? "secondary" : "ghost"}
+                size="xs"
+                aria-pressed={!!showPhone}
+                disabled={!!phoneUnavailableReason}
+                onClick={() => setPresentation("phone")}
+              >
+                3D
+              </Button>
+            </SharedTooltipTrigger>
             <Button
               variant={!showPhone ? "secondary" : "ghost"}
               size="xs"

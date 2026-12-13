@@ -190,7 +190,7 @@ it("lets active option digits answer the question before type-to-focus types int
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(composerKeys).toEqual(["2", "a"]);
 
-  await userEvent.click(screen.getByTitle("Hide the question and its options"));
+  await userEvent.click(screen.getByRole("button", { name: "Rollout" }));
   await userEvent.click(screen.getByLabelText("Timeline"));
   await userEvent.keyboard("1");
 

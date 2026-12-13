@@ -104,16 +104,20 @@ function LicenseNoticeRow({
             </span>
           </CollapsibleTrigger>
           {entry.sourceUrl ? (
-            <Button
-              aria-label={gt`View project source for ${{ name: entry.name }}`}
-              className="me-3 shrink-0 sm:me-4"
-              render={<a href={entry.sourceUrl} rel="noreferrer noopener" target="_blank" />}
-              size="icon-micro"
-              title={gt`Project source`}
-              variant="ghost-muted"
+            <SharedTooltipTrigger
+              label={gt`Project source`}
+              render={
+                <Button
+                  aria-label={gt`View project source for ${{ name: entry.name }}`}
+                  className="me-3 shrink-0 sm:me-4"
+                  render={<a href={entry.sourceUrl} rel="noreferrer noopener" target="_blank" />}
+                  size="icon-micro"
+                  variant="ghost-muted"
+                />
+              }
             >
               <ExternalLinkIcon aria-hidden className="size-3" />
-            </Button>
+            </SharedTooltipTrigger>
           ) : null}
         </div>
         <CollapsiblePanel>

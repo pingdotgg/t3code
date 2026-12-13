@@ -4,6 +4,8 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 
 type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, "size"> & {
+  title?: never;
+  patternDescription?: string;
   size?: "sm" | "compact" | "default" | "lg" | number;
   font?: "default" | "mono";
   unstyled?: boolean;
@@ -16,6 +18,7 @@ function Input({
   font = "default",
   unstyled = false,
   nativeInput = false,
+  patternDescription,
   ...props
 }: InputProps) {
   const inputClassName = cn(
@@ -30,6 +33,7 @@ function Input({
     props.type === "file" &&
       "text-muted-foreground file:me-3 file:bg-transparent file:font-medium file:text-foreground file:text-sm",
   );
+  const patternTitle = props.pattern === undefined ? undefined : patternDescription;
   let inputElement: React.ReactElement;
 
   if (nativeInput) {
@@ -43,6 +47,8 @@ function Input({
         size={typeof size === "number" ? size : undefined}
         style={nativeStyle}
         {...(nativeInputProps as React.ComponentProps<"input">)}
+        // oxlint-disable-next-line t3code/no-native-title-tooltip -- describes the pattern in native constraint validation
+        title={patternTitle}
       />
     );
   } else {
@@ -52,6 +58,7 @@ function Input({
         data-slot="input"
         size={typeof size === "number" ? size : undefined}
         {...props}
+        title={patternTitle}
       />
     );
   }

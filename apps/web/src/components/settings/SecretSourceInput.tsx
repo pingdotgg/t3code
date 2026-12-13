@@ -91,16 +91,20 @@ export function SecretSourceSelect(props: {
       }
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
     >
-      <SelectTrigger
-        size="sm"
-        className="w-auto min-w-0 shrink-0"
-        aria-label={gt`${{ label: props.label }} source`}
-        title={title}
+      <SharedTooltipTrigger
+        label={title}
+        render={
+          <SelectTrigger
+            size="sm"
+            className="w-auto min-w-0 shrink-0"
+            aria-label={gt`${{ label: props.label }} source`}
+          />
+        }
       >
         <SelectValue>
           <SourceIcon icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon} />
         </SelectValue>
-      </SelectTrigger>
+      </SharedTooltipTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectItem value={STORED_VALUE}>
           <SourceLabel

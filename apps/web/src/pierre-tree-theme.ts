@@ -1,4 +1,5 @@
 import type { CSSProperties, PointerEvent } from "react";
+import { useDelegatedSharedTooltip } from "./components/ui/shared-tooltip";
 
 export const PIERRE_TREE_UNSAFE_CSS = `
   :host {
@@ -37,19 +38,22 @@ export function pierreTreeStyle(colorScheme: "light" | "dark"): CSSProperties {
   };
 }
 
-// Clipped labels are unreadable and the tree cannot scroll sideways, so a clipped row gets its full name as a native tooltip.
-export function titleClippedPierreTreeRow(event: PointerEvent<HTMLElement>) {
-  const row = event.nativeEvent
+function getPierreTreeRow(event: PointerEvent<HTMLElement>) {
+  return event.nativeEvent
     .composedPath()
     .find(
       (node): node is HTMLElement =>
         node instanceof HTMLElement && node.matches("button[data-type='item']"),
     );
-  if (!row) return;
-  const label = row.getAttribute("aria-label");
+}
+
+function getClippedRowLabel(row: HTMLElement) {
   const clipped = Array.from(
     row.querySelectorAll<HTMLElement>("[data-truncate-content='visible']"),
   ).some((element) => element.scrollWidth > element.clientWidth);
-  if (label && clipped) row.title = label;
-  else row.removeAttribute("title");
+  return clipped ? row.getAttribute("aria-label") : null;
+}
+
+export function useClippedPierreTreeTooltip() {
+  return useDelegatedSharedTooltip(getPierreTreeRow, getClippedRowLabel);
 }

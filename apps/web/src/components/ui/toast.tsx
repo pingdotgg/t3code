@@ -48,9 +48,9 @@ export type ThreadToastData = {
   hideCopyButton?: boolean;
   additionalActions?: ReadonlyArray<{
     id: string;
-    props: ComponentPropsWithoutRef<"button">;
+    props: ComponentPropsWithoutRef<typeof Button>;
   }>;
-  secondaryActionProps?: ComponentPropsWithoutRef<"button">;
+  secondaryActionProps?: ComponentPropsWithoutRef<typeof Button>;
   secondaryActionVariant?:
     | "default"
     | "destructive"
