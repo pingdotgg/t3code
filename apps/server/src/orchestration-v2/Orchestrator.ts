@@ -5377,9 +5377,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (effect) => effect.request.type === "provider-turn.interrupt",
           );
           const stoppingRunId = interruptRequestedRunId(written);
-          // A live turn ends when its provider confirms the interrupt and cleanup settles.
-          // Persist the accepted intent on the thread so restart and replay complete it without repeating Stop.
-          if ((stopping || awaitsProviderCleanup) && stoppingRunId !== undefined) {
+          // Stop can record a request without queuing an interrupt. In that case an active
+          // run must still hit the running-turn blocker below, since no cleanup will wake it.
+          if (awaitsProviderCleanup && stoppingRunId !== undefined) {
             const pendingSettlement: PendingSettlement = {
               commandId: command.commandId,
               stoppingRunId,
