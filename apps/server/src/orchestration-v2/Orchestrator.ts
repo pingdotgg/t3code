@@ -4028,7 +4028,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return yield* new OrchestratorCommandRejectedError({
       commandId: command.commandId,
       commandType: command.type,
-      cause: `This thread's worktree could not be created, so it will not run in the project's own checkout. Launch a new thread to try again. ${failure}`,
+      cause: `This thread's worktree could not be created. Retry the original launch without a prompt or start a new thread. ${failure}`,
     });
   });
 
@@ -18319,7 +18319,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const original = yield* dispatchThreadMutation(command, events, effects);
         if (command.expectedEmpty === true) expectedDraft = original;
         if (continuation !== undefined) {
-          cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
+          cancelUnsettledEffects = yield* dispatchMessage(
+            continuation,
+            events,
+            effects,
+            (draft) => {
+              // A continuation can intentionally change the checkout in this
+              // command. Compare the binding from before its metadata update.
+              expectedDraft ??= original ? { ...original, allowExistingMessages: true } : draft;
+            },
+          );
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
         }
         break;
