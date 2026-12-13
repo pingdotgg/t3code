@@ -11,9 +11,14 @@ import {
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
 
-import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
+import {
+  threadRuntimeCanArchive,
+  resolveThreadProviderStack,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import {
   createMemoizedSettledThreadSorter,
@@ -201,6 +206,70 @@ export function resolveThreadListV2SwipeActions(input: {
     primary,
     secondary: input.snoozeSupported && input.snoozable ? "snooze" : null,
   };
+}
+
+export const FULL_SWIPE_ACTIONS = ["settle", "pin", "copy-thread", "mark-unread"] as const;
+export const THREAD_SWIPE_ACTIONS = [...FULL_SWIPE_ACTIONS, "snooze"] as const;
+
+export const ThreadSwipePreferences = Schema.Struct({
+  full: Schema.Literals(FULL_SWIPE_ACTIONS),
+  secondary: Schema.Literals(THREAD_SWIPE_ACTIONS),
+}).check(Schema.makeFilter(({ full, secondary }) => full !== secondary));
+export type ThreadSwipePreferences = typeof ThreadSwipePreferences.Type;
+
+export const DEFAULT_THREAD_SWIPES: ThreadSwipePreferences = {
+  full: "settle",
+  secondary: "snooze",
+};
+
+export function hasDefaultThreadSwipes(preferences: ThreadSwipePreferences) {
+  return (
+    preferences.full === DEFAULT_THREAD_SWIPES.full &&
+    preferences.secondary === DEFAULT_THREAD_SWIPES.secondary
+  );
+}
+
+export function changeThreadSwipe(
+  current: ThreadSwipePreferences,
+  slot: keyof ThreadSwipePreferences,
+  id: string,
+): ThreadSwipePreferences {
+  if (slot === "full") {
+    const full = FULL_SWIPE_ACTIONS.find((action) => action === id);
+    if (full)
+      return { full, secondary: full === current.secondary ? current.full : current.secondary };
+  } else {
+    const secondary = THREAD_SWIPE_ACTIONS.find((action) => action === id);
+    if (secondary && secondary !== current.full) return { full: current.full, secondary };
+  }
+  return current;
+}
+
+export function resolveThreadSwipeButtons(
+  defaults: ReturnType<typeof resolveThreadListV2SwipeActions>,
+  preferences: ThreadSwipePreferences = DEFAULT_THREAD_SWIPES,
+  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime">,
+  canOperate: boolean,
+  pinningSupported: boolean,
+) {
+  if (defaults.primary === "unsnooze" || hasDefaultThreadSwipes(preferences)) return defaults;
+  function resolve(id: ThreadSwipePreferences["full"]) {
+    if (id === "settle") return defaults.primary;
+    if (!canOperate) return null;
+    if (id === "pin") return pinningSupported ? (thread.pinnedAt == null ? "pin" : "unpin") : null;
+    if (
+      id === "mark-unread" &&
+      !(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime))
+    )
+      return null;
+    return id;
+  }
+  // Native full swipe always commits the first button. Never promote the other action.
+  return {
+    primary: resolve(preferences.full),
+    secondary:
+      preferences.secondary === "snooze" ? defaults.secondary : resolve(preferences.secondary),
+  } as const;
 }
 
 function submenuOrSingle<A extends ThreadListMenuAction>(

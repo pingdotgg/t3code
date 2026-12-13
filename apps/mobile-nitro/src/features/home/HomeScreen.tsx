@@ -1126,6 +1126,7 @@ function ChatsContent() {
           ? searchMatches.get(matchKey)
           : undefined,
         searchQuery: rowSearchQuery,
+        threadSwipes: preferences.threadSwipes,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
@@ -1153,6 +1154,7 @@ function ChatsContent() {
       searchMatches,
       rowSearchQuery,
       threadRowLayout,
+      preferences.threadSwipes,
       selectedThreadKey,
       selectionMode,
       selectedThreadKeys,
