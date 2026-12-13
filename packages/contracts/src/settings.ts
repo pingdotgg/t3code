@@ -364,6 +364,35 @@ export const LoadBalancingWeights = Schema.Record(
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
 );
 
+/** Which runs wait for an environment slot: every run, or only delegated subagent work. */
+export const AgentSlotScope = Schema.Literals(["all", "subagents"]);
+export type AgentSlotScope = typeof AgentSlotScope.Type;
+
+/**
+ * Per-environment admission control. `slots` runs may be active at once (the arsenal) and up to
+ * `queueLength` more may wait. A waiting run is an ordinary queued run: it starts in order when a
+ * slot frees, without the client that dispatched it, so a dropped connection loses no work.
+ */
+export const AgentSlotSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  scope: AgentSlotScope.pipe(Schema.withDecodingDefault(Effect.succeed("all" as const))),
+  slots: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(4)),
+  ),
+  queueLength: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 256 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(16)),
+  ),
+}).pipe(Schema.withDecodingDefault(Effect.succeed({})));
+export type AgentSlotSettings = typeof AgentSlotSettings.Type;
+
+/** A full replacement: a partial patch must not silently reset the other fields. */
+export const AgentSlotSettingsPatch = Schema.Struct({
+  enabled: Schema.Boolean,
+  scope: AgentSlotScope,
+  slots: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
+  queueLength: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 256 })),
+});
+
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
@@ -446,6 +475,10 @@ export const ClientSettingsSchema = Schema.Struct({
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  // Which runs the load balancer's slot plan governs when it applies one to an environment.
+  loadBalancingSlotScope: AgentSlotScope.pipe(
+    Schema.withDecodingDefault(Effect.succeed("all" as const)),
+  ),
   appearanceContrast: AppearanceContrast.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPEARANCE_CONTRAST)),
   ),
@@ -1605,6 +1638,8 @@ export const ServerSettings = Schema.Struct({
   ),
   sidebarAutoSettleOnMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   backgroundActivity: BackgroundActivitySettings,
+  /** Concurrent agent runs and waiting runs this environment admits. See `AgentSlotSettings`. */
+  agentSlots: AgentSlotSettings,
 
   automaticGitFetchInterval: Schema.DurationFromMillis.pipe(
     Schema.withDecodingDefault(
@@ -2177,6 +2212,7 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  agentSlots: Schema.optionalKey(AgentSlotSettingsPatch),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
@@ -2475,6 +2511,7 @@ export const ClientSettingsPatch = Schema.Struct({
   effortDisplay: Schema.optionalKey(EffortDisplay),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
+  loadBalancingSlotScope: Schema.optionalKey(AgentSlotScope),
   appearanceContrast: Schema.optionalKey(AppearanceContrast),
   panelAnimationDurationMs: Schema.optionalKey(PanelAnimationDurationMs),
   browserDefaultViewport: Schema.optionalKey(PreviewViewportSetting),

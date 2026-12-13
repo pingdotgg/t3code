@@ -150,6 +150,7 @@ import Migration0135 from "./Migrations/135_ScheduledTaskGateScript.ts";
 import Migration0136 from "./Migrations/136_PluginInstallations.ts";
 import Migration0137 from "./Migrations/137_PluginEventCursors.ts";
 import Migration0138 from "./Migrations/138_PluginSettings.ts";
+import Migration0139 from "./Migrations/139_SlotArsenalIndexes.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -291,6 +292,7 @@ const migrationEntries = [
   [136, "PluginInstallations", Migration0136],
   [137, "PluginEventCursors", Migration0137],
   [138, "PluginSettings", Migration0138],
+  [139, "SlotArsenalIndexes", Migration0139],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

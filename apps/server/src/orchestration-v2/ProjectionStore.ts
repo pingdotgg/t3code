@@ -58,6 +58,7 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   GuestShareId,
+  AgentSlotScope,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -205,11 +206,25 @@ export class ProjectionStoreReadError extends Schema.TaggedError<ProjectionStore
   }
 }
 
+/** A read that spans threads, such as the environment's slot counts, has no single thread to name. */
+export class ProjectionStoreEnvironmentReadError extends Schema.TaggedError<ProjectionStoreEnvironmentReadError>()(
+  "ProjectionStoreEnvironmentReadError",
+  {
+    operation: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Failed to read the orchestration projection while ${this.operation}.`;
+  }
+}
+
 export const ProjectionStoreV2Error = Schema.Union([
   ProjectionStoreSetupError,
   ProjectionStoreApplyEventError,
   ProjectionStoreThreadNotFoundError,
   ProjectionStoreReadError,
+  ProjectionStoreEnvironmentReadError,
 ]);
 export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
 
@@ -994,6 +1009,22 @@ export interface ProjectionStoreV2Shape {
   readonly canStartQueuedRun: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /**
+   * Active and waiting runs across the environment, for the slot arsenal. `scope` "subagents"
+   * counts only threads that are delegated work.
+   */
+  readonly countRunSlots: (input: {
+    readonly scope: AgentSlotScope;
+  }) => Effect.Effect<{ readonly active: number; readonly queued: number }, ProjectionStoreV2Error>;
+  /** The oldest waiting runs that could start now, oldest first. */
+  readonly oldestQueuedRuns: (input: {
+    readonly scope: AgentSlotScope;
+    readonly excludeRunIds?: ReadonlyArray<RunId>;
+    readonly limit: number;
+  }) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
@@ -8057,6 +8088,70 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    // The arsenal spans threads, so these read the whole environment: one counts active and
+    // waiting runs, one finds what may start next. The delegated scope uses the same predicate
+    // as isDelegatedAppThread: subagent lineage, or a thread launched from another environment.
+    const countRunSlots: ProjectionStoreV2Shape["countRunSlots"] = ({ scope }) =>
+      sql<{ readonly active: number; readonly queued: number }>`
+        SELECT
+          COALESCE(SUM(CASE WHEN run.status IN ('preparing', 'starting', 'running', 'waiting')
+            THEN 1 ELSE 0 END), 0) AS active,
+          COALESCE(SUM(CASE WHEN run.status = 'queued'
+            AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
+            THEN 1 ELSE 0 END), 0) AS queued
+        FROM orchestration_v2_projection_runs AS run
+        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+        WHERE thread.archived_at IS NULL AND thread.deleted_at IS NULL
+          AND (${scope} = 'all'
+            OR json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            OR json_type(thread.payload_json, '$.delegatedFrom') = 'object')
+      `.pipe(
+        Effect.map((rows) => ({ active: rows[0]?.active ?? 0, queued: rows[0]?.queued ?? 0 })),
+        Effect.mapError(
+          (cause) =>
+            new ProjectionStoreEnvironmentReadError({ operation: "counting run slots", cause }),
+        ),
+      );
+
+    const oldestQueuedRuns: ProjectionStoreV2Shape["oldestQueuedRuns"] = ({
+      scope,
+      excludeRunIds = [],
+      limit,
+    }) =>
+      sql<{ readonly thread_id: string; readonly run_id: string }>`
+        SELECT run.thread_id, run.run_id
+        FROM orchestration_v2_projection_runs AS run
+        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+        WHERE thread.archived_at IS NULL AND thread.deleted_at IS NULL
+          AND run.status = 'queued'
+          AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
+          AND (json_extract(thread.payload_json, '$.handoff.state') IS NULL
+            OR json_extract(thread.payload_json, '$.handoff.state') = 'failed')
+          AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS ahead
+            WHERE ahead.thread_id = run.thread_id
+              AND ahead.status IN ('preparing', 'starting', 'running', 'waiting'))
+          AND run.run_id NOT IN (SELECT value FROM json_each(${JSON.stringify(excludeRunIds)}))
+          AND (${scope} = 'all'
+            OR json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            OR json_type(thread.payload_json, '$.delegatedFrom') = 'object')
+        ORDER BY run.requested_at ASC, run.ordinal ASC
+        LIMIT ${limit}
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            threadId: ThreadId.make(row.thread_id),
+            runId: RunId.make(row.run_id),
+          })),
+        ),
+        Effect.mapError(
+          (cause) =>
+            new ProjectionStoreEnvironmentReadError({
+              operation: "reading the queued runs",
+              cause,
+            }),
+        ),
+      );
+
     const getHeldQueuedRuns: ProjectionStoreV2Shape["getHeldQueuedRuns"] = (threadId) =>
       sql<PayloadRow>`
         SELECT payload_json FROM orchestration_v2_projection_runs
@@ -12269,6 +12364,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
+      countRunSlots: readOnReader(countRunSlots),
+      oldestQueuedRuns: readOnReader(oldestQueuedRuns),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),

@@ -228,6 +228,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import { admitAgentRun, freeAgentSlots, threadUsesAgentSlots } from "./SlotArsenal.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -1886,6 +1887,65 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           organization: managedPolicy.organization,
           maxRuntimeMode: managedPolicy.limits.maxRuntimeMode,
         };
+
+  // The arsenal is enforced from the runs projection itself, so a restart or a dropped client
+  // changes nothing. Reservations only cover the moment between admitting a start and the commit
+  // that makes its run active; they are deliberately in memory.
+  const slotReservations = yield* Ref.make(0);
+  const agentSlotSettings = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.agentSlots),
+    Effect.orDie,
+  );
+  type SlotReservation = "not-applicable" | "reserved" | "full";
+  const reserveAgentSlot = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+  ): Effect.fn.Return<SlotReservation, OrchestratorProjectionError> {
+    const settings = yield* agentSlotSettings;
+    if (!threadUsesAgentSlots(settings, thread)) return "not-applicable" as const;
+    const { active } = yield* projectionStore
+      .countRunSlots({ scope: settings.scope })
+      .pipe(
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
+      );
+    const admitted = yield* Ref.modify(slotReservations, (reserved) =>
+      active + reserved < settings.slots ? [true, reserved + 1] : [false, reserved],
+    );
+    return admitted ? ("reserved" as const) : ("full" as const);
+  });
+  const releaseAgentSlot = Ref.update(slotReservations, (reserved) => Math.max(0, reserved - 1));
+
+  /** What a new message does under the arsenal: start now, wait, or be refused when full. */
+  const admitMessageRun = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+    command: Pick<
+      Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+      "delegatedCompletion"
+    >,
+    dispatchMode: Extract<
+      OrchestrationV2Command,
+      { readonly type: "message.dispatch" }
+    >["dispatchMode"],
+  ) {
+    // Workspace preparation runs no agent turn yet, and its run is released when it is ready.
+    if (dispatchMode.type === "defer_start") return { action: "start" as const };
+    const settings = yield* agentSlotSettings;
+    const applies = threadUsesAgentSlots(settings, thread);
+    if (!applies) return { action: "start" as const };
+    const slots = yield* projectionStore
+      .countRunSlots({ scope: settings.scope })
+      .pipe(
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
+      );
+    return admitAgentRun({
+      settings,
+      applies,
+      active: slots.active,
+      reserved: yield* Ref.get(slotReservations),
+      queued: slots.queued,
+      // The parent waits on a delegated result, so its wake must never be refused.
+      mustQueue: command.delegatedCompletion !== undefined,
+    });
+  });
 
   /** The driver when this provider runs `/goal` natively, else undefined. */
   const goalDriverFor = Effect.fn("Orchestrator.goalDriverFor")(function* (
@@ -3679,11 +3739,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
+  // Every pass reserves an arsenal slot first; a full arsenal leaves the run queued for later.
+  const startNextQueuedRunPass = Effect.fn("Orchestrator.startNextQueuedRunPass")(function* (
+    ...args: Parameters<typeof startNextQueuedRunOnce>
+  ) {
+    const settings = yield* agentSlotSettings;
+    if (!settings.enabled) return (yield* startNextQueuedRunOnce(...args)) === true;
+    const [threadId] = args;
+    const thread = yield* projectionStore
+      .findThread(threadId)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    if (thread === null) return false;
+    const reservation = yield* reserveAgentSlot(thread);
+    if (reservation === "full") return false;
+    const release = reservation === "reserved" ? releaseAgentSlot : Effect.void;
+    const wakeLeftUnheld = yield* startNextQueuedRunOnce(...args).pipe(Effect.ensuring(release));
+    return wakeLeftUnheld === true;
+  });
+
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
+  // It runs without the ended run's options: those are what held the wake in the first pass.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
+    startNextQueuedRunPass(...args).pipe(
       Effect.flatMap((wakeLeftUnheld) =>
-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+        wakeLeftUnheld ? startNextQueuedRunPass(args[0]) : Effect.void,
       ),
     );
 
@@ -4068,6 +4147,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         resumed += 1;
       }
     }
+    // Threads that could not start now (a full arsenal) keep their runs queued; fill what is free.
+    yield* fillAgentSlots();
     return resumed;
   }).pipe(
     Effect.mapError(
@@ -8865,7 +8946,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    // The arsenal admits runs across threads; one that cannot take a slot waits as a queued run.
+    const slotAdmission = startsOrQueuesRun
+      ? yield* admitMessageRun(projection.thread, command, dispatchMode)
+      : ({ action: "start" } as const);
+    if (slotAdmission.action === "refuse") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "The environment's run queue is full. Wait for running work to finish, or raise agentSlots.queueLength in this environment's settings.",
+      });
+    }
+    const shouldQueue =
+      startsOrQueuesRun && (queueBehindRun !== undefined || slotAdmission.action === "queue");
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -8926,10 +9020,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const queueProviderThread =
         activeProviderThread ??
-        projection.providerThreads.find(
-          (candidate) => candidate.id === queueBehindRun.providerThreadId,
-        );
-      if (queueProviderThread === undefined) {
+        (queueBehindRun === undefined
+          ? undefined
+          : projection.providerThreads.find(
+              (candidate) => candidate.id === queueBehindRun.providerThreadId,
+            ));
+      if (queueBehindRun !== undefined && queueProviderThread === undefined) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -8941,7 +9037,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
       const targetProviderThread = freshContext
         ? undefined
-        : modelSelection.instanceId === queueProviderThread.providerInstanceId
+        : queueProviderThread !== undefined &&
+            modelSelection.instanceId === queueProviderThread.providerInstanceId
           ? queueProviderThread
           : rootProviderThreadsForProvider(projection, modelSelection.instanceId)[0];
       const queuedAdapter = yield* providerAdapters
@@ -8988,7 +9085,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
       const rootNodeId = idAllocator.derive.rootNode({ runId });
       const checkpointScope =
-        queueBehindRun.status === "preparing" || worktreeMissingRun !== undefined
+        queueBehindRun === undefined ||
+        queueBehindRun.status === "preparing" ||
+        worktreeMissingRun !== undefined
           ? null
           : yield* runtimePolicy.resolve({ thread: projection.thread, modelSelection }).pipe(
               Effect.flatMap((resolvedRuntimePolicy) =>
@@ -18797,6 +18896,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : dispatch;
   });
 
+  /**
+   * Starts waiting runs while the arsenal has free slots, oldest first across threads. Each start
+   * is a queued-run.start command, so the target thread's own admission and lock still apply. A
+   * run that cannot start (a usage limit, a missing worktree) is skipped for the rest of this pass.
+   */
+  const fillAgentSlots = Effect.fn("Orchestrator.fillAgentSlots")(function* () {
+    const settings = yield* agentSlotSettings;
+    if (!settings.enabled) return;
+    const attempted = new Set<RunId>();
+    while (true) {
+      const { active } = yield* projectionStore
+        .countRunSlots({ scope: settings.scope })
+        .pipe(Effect.orDie);
+      if (freeAgentSlots({ settings, active, reserved: yield* Ref.get(slotReservations) }) === 0) {
+        return;
+      }
+      const next = (yield* projectionStore
+        .oldestQueuedRuns({ scope: settings.scope, excludeRunIds: [...attempted], limit: 1 })
+        .pipe(Effect.orDie))[0];
+      if (next === undefined) return;
+      attempted.add(next.runId);
+      yield* dispatchWithReceipt({
+        type: "queued-run.start",
+        // A run that stays queued may be tried again later, so each attempt is its own command.
+        commandId: CommandId.make(
+          `command:slots:start-queued:${next.runId}:${DateTime.toEpochMillis(yield* DateTime.now)}`,
+        ),
+        threadId: next.threadId,
+        runId: next.runId,
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to start a queued run for a free slot", {
+            threadId: next.threadId,
+            runId: next.runId,
+            cause,
+          }),
+        ),
+      );
+    }
+  });
+
+  // A raised arsenal or a new waiting run should not wait for some run to end first.
+  yield* (yield* serverSettings.subscribeChanges).pipe(
+    Stream.filter((settings) => settings.agentSlots.enabled),
+    Stream.runForEach(() => fillAgentSlots()),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to watch settings for agent slots", { cause }),
+    ),
+    Effect.forkScoped,
+  );
+
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
     Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command) {
       return yield* threadDispatch.withLock(
@@ -18989,6 +19139,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           );
       }
+      // The thread lock is released here, so filling other threads' slots cannot deadlock.
+      if (terminal && !awaitingCapture) yield* fillAgentSlots();
       yield* updateDelegatedParentTask(threadId, run.id);
     },
     (effect, stored, _afterCaptureFailure?: boolean) =>
@@ -19060,6 +19212,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
       ),
       withoutParentSpan,
+      Effect.forkScoped,
+    );
+
+  // A run queued behind a full arsenal has no run end of its own to wake the filler later.
+  yield* eventSink
+    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "run.created" })
+    .pipe(
+      Stream.filter(
+        (stored) => stored.event.type === "run.created" && stored.event.payload.status === "queued",
+      ),
+      Stream.runForEach(() => fillAgentSlots()),
+      withoutParentSpan,
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to fill agent slots after a queued run", { cause }),
+      ),
       Effect.forkScoped,
     );
 

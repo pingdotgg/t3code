@@ -416,6 +416,9 @@ const make = Effect.gen(function* () {
           modelSelection: launched.modelSelection,
           remoteChild,
           completionWake: input.mode === "wait" ? "settled_only" : "always",
+          // The target environment's arsenal may have queued the run; the task stays pending
+          // until its follower sees the run start.
+          ...(launched.status === "queued" ? { queued: true } : {}),
         })
         .pipe(
           // The cause goes to the log; the caller learns only that recording failed.

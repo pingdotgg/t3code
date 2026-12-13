@@ -117,6 +117,7 @@ describe("V2 preview upgrade", () => {
         [136, "PluginInstallations"],
         [137, "PluginEventCursors"],
         [138, "PluginSettings"],
+        [139, "SlotArsenalIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

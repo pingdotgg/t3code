@@ -23656,5 +23656,9 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "18a62fa3bf6c59f2": "All runs",
+  "b07ea77dd9f3bddd": "Subagents only",
+  "1eb4f8a585f70d4c": "Slot scope",
+  "868b510614a18a9a": "Which runs wait for a slot on each machine. Subagents only keeps your own turns running."
 }

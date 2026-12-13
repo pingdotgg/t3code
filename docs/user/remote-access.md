@@ -58,6 +58,8 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
 
+Each machine also gets a slot arsenal and a waiting queue sized from its preference and free CPU and memory, so a preferred machine runs more agents at once. Work that finds every slot taken waits in that machine's queue and starts by itself when a slot frees, even if the client that sent it disconnects. **Slot scope** chooses whether every run waits for a slot or only subagent work; the queue never drops a subagent's result wake. Both lengths are server settings (`agentSlots` in `settings.json`) the load balancer updates, so you can also set them by hand.
+
 ### Machines that are often offline
 
 T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.

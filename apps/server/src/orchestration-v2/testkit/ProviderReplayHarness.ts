@@ -3,6 +3,7 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
+  AgentSlotSettings,
   ManagedPolicyDocument,
   ProviderDriverKind,
   ProviderReplayTranscript,
@@ -299,6 +300,7 @@ export function layerWithRegistry<Error>(
     readonly recoverOnStartup?: boolean;
     readonly continueThreadsAfterServerUpdate?: boolean;
     readonly threadGroupsEnabled?: boolean;
+    readonly agentSlots?: AgentSlotSettings;
     readonly responseStreamingMode?: ResponseStreamingMode;
     /** Lets a test hold a projection read open to order concurrent dispatches. */
     readonly wrapProjectionStore?: (
@@ -372,6 +374,7 @@ export function layerWithRegistry<Error>(
           ...(options.threadGroupsEnabled === undefined
             ? {}
             : { threadGroupsEnabled: options.threadGroupsEnabled }),
+          ...(options.agentSlots === undefined ? {} : { agentSlots: options.agentSlots }),
         },
         policy.summary,
       ),
