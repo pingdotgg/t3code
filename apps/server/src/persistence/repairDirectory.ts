@@ -10,7 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 const OWNER = "owner.sqlite";
 
 const removeRepairDirectory = Effect.fn("removeRepairDirectory")(
-  function* (folder: string) {
+  function* (folder: string, origin: "scope" | "sweep") {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.lstat(folder);
@@ -23,7 +23,7 @@ const removeRepairDirectory = Effect.fn("removeRepairDirectory")(
     }
     const files = yield* fs.readDirectory(folder);
     // The creator locks the owner before creating verify. Never race it at startup.
-    if (!files.includes(OWNER) || !files.includes("verify")) return;
+    if (origin === "sweep" && (!files.includes(OWNER) || !files.includes("verify"))) return;
     for (const name of files) {
       if (name !== OWNER && !/^verify(?:-wal)?(?:-wal|-journal|-shm)?$/.test(name)) return;
       const info = yield* fs.lstat(path.join(folder, name));
@@ -33,22 +33,24 @@ const removeRepairDirectory = Effect.fn("removeRepairDirectory")(
       }
     }
     const owner = path.join(folder, OWNER);
-    const idle = yield* Effect.flatMap(
-      SqlClient.SqlClient,
-      (sql) => sql`SELECT 1 FROM sqlite_schema`,
-    ).pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: owner, readonly: true })),
-      Effect.isSuccess,
-    );
-    if (!idle) return;
+    if (origin === "sweep") {
+      const idle = yield* Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql`SELECT 1 FROM sqlite_schema`,
+      ).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: owner, readonly: true })),
+        Effect.isSuccess,
+      );
+      if (!idle) return;
+    }
 
     // Keep the markers until last in case cleanup itself is interrupted. A published
     // WAL has its own hard link beside the database.
     for (const name of files) {
       if (name !== OWNER && name !== "verify") yield* fs.remove(path.join(folder, name));
     }
-    yield* fs.remove(path.join(folder, "verify"));
-    yield* fs.remove(owner);
+    if (files.includes("verify")) yield* fs.remove(path.join(folder, "verify"));
+    if (files.includes(OWNER)) yield* fs.remove(owner);
     yield* fs.remove(folder);
   },
   Effect.ignore({ log: true }),
@@ -59,7 +61,7 @@ export const makeRepairDirectory = Effect.fn("makeRepairDirectory")(function* (d
   const path = yield* Path.Path;
   const folder = yield* Effect.acquireRelease(
     fs.makeTempDirectory({ directory, prefix: ".v2-repair-" }),
-    removeRepairDirectory,
+    (folder) => removeRepairDirectory(folder, "scope"),
   );
   // PIDs can be reused or identical in different containers. SQLite holds this
   // lock until scope exit or process death. The empty owner needs no disk journal.
@@ -76,7 +78,7 @@ export const removeAbandonedRepairs = Effect.fn("removeAbandonedRepairs")(
     const path = yield* Path.Path;
     for (const entry of yield* fs.readDirectory(directory)) {
       if (/^\.v2-repair-[A-Za-z0-9]{6}$/.test(entry)) {
-        yield* removeRepairDirectory(path.join(directory, entry));
+        yield* removeRepairDirectory(path.join(directory, entry), "sweep");
       }
     }
   },

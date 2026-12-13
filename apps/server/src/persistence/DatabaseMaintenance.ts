@@ -21,7 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import { makeRepairDirectory, removeAbandonedRepairs } from "./repairDirectory.ts";
-import { checkRepairFiles, makeRepairWal, linkRepairWal, syncDirectory } from "./repairWal.ts";
+import { checkRepairFiles, makeRepairWal, publishRepairWal, syncDirectory } from "./repairWal.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -371,14 +371,13 @@ const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
   yield* sql`PRAGMA journal_size_limit = 0`;
   const [mode] = yield* sql<{ journal_mode: string }>`PRAGMA journal_mode = DELETE`;
   if (mode?.journal_mode !== "delete") return yield* failed("Could not close the previous WAL");
+  let committed = false;
   yield* Effect.try({
-    try: () => linkRepairWal(databasePath, resolved, source, wal, staged),
-    catch: failed,
-  });
-  // Never start checkpointing until the directory entry for the WAL is durable.
-  yield* Effect.try({
-    try: () => syncDirectory(directory),
-    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause, committed: true }),
+    try: () =>
+      publishRepairWal(databasePath, resolved, source, wal, staged, () => {
+        committed = true;
+      }),
+    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause, committed }),
   });
   yield* fs
     .remove(wal)
@@ -476,7 +475,7 @@ const make = Effect.gen(function* () {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
         const useWal = yield* checkReclaimSpace(
-          databasePath,
+          resolved,
           storage.databaseBytes - storage.reclaimableBytes,
         );
         if (!sameDatabase(target.file, yield* fs.stat(databasePath))) {

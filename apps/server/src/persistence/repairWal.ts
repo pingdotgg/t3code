@@ -124,12 +124,13 @@ export function checkRepairFiles(path: string) {
   return file;
 }
 
-export function linkRepairWal(
+export function publishRepairWal(
   path: string,
   resolved: string,
   source: NodeFS.BigIntStats,
   wal: string,
   verified: NodeFS.BigIntStats,
+  onCommit: () => void,
 ) {
   const directory = NodePath.dirname(resolved);
   syncDirectory(directory);
@@ -152,9 +153,40 @@ export function linkRepairWal(
   ) {
     throw new Error("Database changed during repair");
   }
-  // Never replace the locked inode or overwrite a WAL. After link, even a process
-  // that opened the old file before repair recovers the same committed transaction.
-  NodeFS.linkSync(wal, resolved + "-wal");
+  const target = resolved + "-wal";
+  const isStaged = (file: NodeFS.BigIntStats | undefined) =>
+    file?.dev === verified.dev && file.ino === verified.ino;
+  const fd = NodeFS.openSync(wal, NodeFS.constants.O_RDWR | NodeFS.constants.O_NOFOLLOW);
+  try {
+    // SQLite only reads complete frames. Withhold one byte from the sole commit
+    // frame so even SIGKILL just after link leaves no transaction to checkpoint.
+    const last = Number(verified.size) - 1;
+    const byte = Buffer.alloc(1);
+    if (
+      !isStaged(NodeFS.fstatSync(fd, { bigint: true })) ||
+      NodeFS.readSync(fd, byte, 0, 1, last) !== 1
+    ) {
+      throw new Error("Could not read verified repair WAL");
+    }
+    NodeFS.ftruncateSync(fd, last);
+    NodeFS.fsyncSync(fd);
+    NodeFS.linkSync(wal, target);
+    const ownsLink = () =>
+      isStaged(NodeFS.lstatSync(target, { bigint: true, throwIfNoEntry: false }));
+    try {
+      syncDirectory(directory);
+      if (!ownsLink() || NodeFS.writeSync(fd, byte, 0, 1, last) !== 1) {
+        throw new Error("Could not complete repair WAL");
+      }
+    } catch (cause) {
+      if (ownsLink()) NodeFS.unlinkSync(target);
+      throw cause;
+    }
+    onCommit();
+    NodeFS.fsyncSync(fd);
+  } finally {
+    NodeFS.closeSync(fd);
+  }
 }
 
 export function syncDirectory(path: string) {

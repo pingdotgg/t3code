@@ -75,9 +75,10 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   yield* removeAbandonedCopies(directory).pipe(Effect.ignore({ log: true }));
   yield* Effect.gen(function* () {
     if (yield* fs.exists(destinationPath)) {
-      const resolved = yield* fs.realPath(destinationPath);
-      yield* removeAbandonedRepairs(path.dirname(resolved));
-      return;
+      return yield* fs.realPath(destinationPath).pipe(
+        Effect.flatMap((resolved) => removeAbandonedRepairs(path.dirname(resolved))),
+        Effect.ignore({ log: true }),
+      );
     }
     if (!(yield* fs.exists(sourcePath))) return;
     const error = missingDatabaseError(destinationPath);
