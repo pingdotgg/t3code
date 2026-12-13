@@ -261,7 +261,8 @@ export function NewTaskFlowProvider(
   const { savedConnectionsById } = useSavedRemoteConnections();
   const groupingSettings = useMobileProjectGroupingSettings();
 
-  // The No project stand-in is no scope: automatic selection and the list see stored projects only.
+  // The No project stand-in only resolves an explicit pick or a draft's stamp; scopes, fallbacks
+  // and environment matching see stored projects only.
   const storedProjects = useProjects();
   const projectScopes = sortHomeProjectScopes({
     scopes: buildHomeProjectScopes(
@@ -353,9 +354,9 @@ export function NewTaskFlowProvider(
   const selectedEnvironmentId =
     stampedProject?.environmentId ??
     (selectedEnvironmentIdOverride !== null &&
-    projects.some((project) => project.environmentId === selectedEnvironmentIdOverride)
+    storedProjects.some((project) => project.environmentId === selectedEnvironmentIdOverride)
       ? selectedEnvironmentIdOverride
-      : (projects[0]?.environmentId ?? null));
+      : (storedProjects[0]?.environmentId ?? null));
   const projectsForEnvironment = pipe(
     projects,
     Arr.filter((project) => project.environmentId === selectedEnvironmentId),
@@ -371,7 +372,7 @@ export function NewTaskFlowProvider(
       projectsForEnvironment.find(
         (project) => scopedProjectKey(project.environmentId, project.id) === selectedProjectKey,
       ) ??
-      projectsForEnvironment[0] ??
+      projectsForEnvironment.find((project) => !isPendingScratchProject(project)) ??
       null);
 
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
@@ -628,7 +629,7 @@ export function NewTaskFlowProvider(
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
     const match = resolveEnvironmentProjectMatch(
-      projects.filter((project) => project.environmentId === environmentId),
+      storedProjects.filter((project) => project.environmentId === environmentId),
       selectedProject,
     );
     const draftKey = match
@@ -948,7 +949,7 @@ export function NewTaskFlowProvider(
         (selectedProjectTitle !== null && project.title === selectedProjectTitle)
       );
     };
-    for (const project of projects) {
+    for (const project of storedProjects) {
       if (!hostsSelectedRepository(project)) {
         continue;
       }

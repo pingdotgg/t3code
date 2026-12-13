@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   writeSettings: vi.fn(),
   writeText: vi.fn(),
   serverConfig: vi.fn(),
+  serverConfigs: vi.fn(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
   repositoryChoices: vi.fn(),
@@ -52,7 +53,7 @@ vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useThreadShells: () => [],
   useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
-  useServerConfigs: () => new Map(),
+  useServerConfigs: () => mocks.serverConfigs() ?? new Map(),
 }));
 vi.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },
@@ -307,6 +308,29 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
     environmentId: "two",
     projectId: "b",
   });
+});
+
+it("switches environments to the matching project, not a never-opened No project folder", async () => {
+  using screen = setup();
+  const notesHere = {
+    ...project("one", "notes-here"),
+    title: "Notes",
+    workspaceRoot: "/work/scratch",
+  };
+  const notesThere = {
+    ...project("two", "notes-there"),
+    title: "Notes",
+    workspaceRoot: "/work/notes",
+  };
+  mocks.projects.mockReturnValue([notesHere, notesThere]);
+  mocks.serverConfigs.mockReturnValue(
+    new Map([[EnvironmentId.make("two"), { scratchWorkspaceRoot: "/data/scratch" }]]),
+  );
+  await screen.render(true, notesHere);
+
+  await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
+
+  expect(screen.current.selectedProject).toEqual(notesThere);
 });
 
 it("does not send a saved draft to another project after its project is removed", async () => {
