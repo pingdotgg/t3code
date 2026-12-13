@@ -57,6 +57,7 @@ describe("theme files", () => {
     expect(themeIdFromName("Caf\u00e9 Noir")).toBe("caf-noir");
     expect(themeIdFromName("\u30c6\u3099\u30de")).toBe(themeIdFromName("\u30c7\u30de"));
     expect(themeIdFromName("Tokyo \u591c")).not.toBe(themeIdFromName("Tokyo \u671d"));
+    expect(themeIdFromName("Tokyo Modern High Contrast Midnight Blue \u591c (1)")).toMatch(/-1$/);
   });
 
   it("derives readable, distinctive vivid palettes from exact seeds", () => {

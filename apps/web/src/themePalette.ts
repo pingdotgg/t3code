@@ -1322,21 +1322,19 @@ export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance 
 
 export function themeIdFromName(name: string): string {
   const label = name.trim().normalize("NFC").toLowerCase();
-  const normalized = label
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+  const slug = label.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   if (!label) return "custom-theme";
-  if (normalized && !/(?![\p{Script=Latin}0-9])[\p{L}\p{N}]/u.test(label)) return normalized;
+  if (slug && !/(?![\p{Script=Latin}0-9])[\p{L}\p{N}]/u.test(label)) return slug.slice(0, 48);
 
-  // The slug drops non-Latin scripts, so those names hash to stay apart. The slug stays last for numbered copies.
+  // The slug drops non-Latin scripts, so those names hash to stay apart. The slug keeps its end for numbered copies.
   let hash = 2_166_136_261;
   for (let index = 0; index < label.length; index += 1) {
     hash ^= label.charCodeAt(index);
     hash = Math.imul(hash, 16_777_619);
   }
   const hashed = `theme-${(hash >>> 0).toString(36)}`;
-  return normalized ? `${hashed}-${normalized}`.slice(0, 48).replace(/-+$/, "") : hashed;
+  const tail = slug.slice(hashed.length + 1 - 48).replace(/^-+/, "");
+  return tail ? `${hashed}-${tail}` : hashed;
 }
 
 export class ThemeLibraryStorageError extends Schema.TaggedError<ThemeLibraryStorageError>()(
