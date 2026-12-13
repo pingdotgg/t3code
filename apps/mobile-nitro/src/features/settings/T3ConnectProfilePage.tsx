@@ -76,7 +76,7 @@ function useManagedRelayEnvironments() {
   };
 }
 
-const accountSheetOpenAtom = Atom.make(false).pipe(
+export const accountSheetOpenAtom = Atom.make(false).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:t3-connect:account-sheet-open"),
 );
