@@ -18,8 +18,9 @@ const MIN_LEVEL_INTERVAL_MS = 16;
 const MAX_LEVEL_INTERVAL_MS = 200;
 const LEVEL_INTERVAL_SMOOTHING = 0.2;
 // 60 fps already slides smoothly; high-refresh displays skip frames rather than pay to draw them.
-// Just under 1000/60 ms, so a 60 Hz display whose frame times jitter still draws every frame.
-const MIN_DRAW_INTERVAL_MS = 15;
+// Draws keep a 60 fps schedule, and a frame up to the jitter allowance early still counts as on time.
+const DRAW_INTERVAL_MS = 1000 / 60;
+const DRAW_JITTER_MS = 2;
 
 // Ordinary speech sits low on the meter's scale, so the gain and curve lift it to fill the row.
 const lift = (level: number) => Math.min(1, Math.max(0, level) * LEVEL_GAIN) ** LEVEL_CURVE;
@@ -28,18 +29,21 @@ const barCount = (width: number) =>
 
 /**
  * One row of thin bars that scrolls the microphone level across its full width, in the text color
- * it inherits. Each new `revision` slides the row one bar over the following animation frames,
- * then stops. The history lives with the recording, so a remounted row shows the same bars.
+ * it inherits. While `live`, each new `revision` slides the row one bar over the following
+ * animation frames, then stops. The history lives with the recording, so a remounted row shows the
+ * same bars.
  */
 export function VoiceLevelLine(props: {
   /** Changes whenever `history`, which is mutated in place, gains a level. */
   revision: number;
   history: Float32Array;
+  /** False once capture stops: the row settles where it is instead of sliding toward later levels. */
+  live: boolean;
   /** Bars dissolve toward both ends, the older end more slowly, so a full-width row has no hard edge. */
   fadeEdges?: boolean;
   className?: string;
 }) {
-  const { revision, history, fadeEdges = false } = props;
+  const { revision, history, live, fadeEdges = false } = props;
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scroll = useRef({
@@ -47,7 +51,7 @@ export function VoiceLevelLine(props: {
     arrivedAt: Number.NEGATIVE_INFINITY,
     slideFrom: Number.NEGATIVE_INFINITY,
     interval: DEFAULT_LEVEL_INTERVAL_MS,
-    drawnAt: Number.NEGATIVE_INFINITY,
+    nextDrawAt: Number.NEGATIVE_INFINITY,
     frame: 0,
   });
 
@@ -75,6 +79,8 @@ export function VoiceLevelLine(props: {
       const silent = visible.every((level) => lift(level) * height <= MIN_BAR_HEIGHT);
       state.slideFrom = silent ? Number.NEGATIVE_INFINITY : now;
     }
+    // Stopping capture records one last silent level; the row settles rather than sliding to it.
+    if (!live) state.slideFrom = Number.NEGATIVE_INFINITY;
     const color = view.getComputedStyle(canvas).color;
 
     const draw = (time: number) => {
@@ -123,22 +129,27 @@ export function VoiceLevelLine(props: {
 
     view.cancelAnimationFrame(state.frame);
     const tick = (time: number) => {
-      if (time - state.drawnAt < MIN_DRAW_INTERVAL_MS) {
+      if (time < state.nextDrawAt - DRAW_JITTER_MS) {
         state.frame = view.requestAnimationFrame(tick);
         return;
       }
-      state.drawnAt = time;
+      // Step from the previous deadline so early frames cannot add up to more than 60 fps, but
+      // never schedule behind the current frame, so a pause does not bunch up draws.
+      state.nextDrawAt = Math.max(
+        state.nextDrawAt + DRAW_INTERVAL_MS,
+        time + DRAW_INTERVAL_MS - DRAW_JITTER_MS,
+      );
       state.frame = draw(time) ? 0 : view.requestAnimationFrame(tick);
     };
     // Later draws wait for a frame to keep the display's rhythm; the first is immediate so a
     // remounted row never shows empty.
-    if (Number.isFinite(state.drawnAt)) state.frame = view.requestAnimationFrame(tick);
+    if (Number.isFinite(state.nextDrawAt)) state.frame = view.requestAnimationFrame(tick);
     else tick(now);
     return () => {
       view.cancelAnimationFrame(state.frame);
       state.frame = 0;
     };
-  }, [prefersReducedMotion, history, revision, fadeEdges]);
+  }, [prefersReducedMotion, history, revision, live, fadeEdges]);
 
   return <canvas ref={canvasRef} aria-hidden className={cn("block min-w-0", props.className)} />;
 }

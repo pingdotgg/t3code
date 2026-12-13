@@ -254,6 +254,7 @@ export function ComposerDictationLevel(props: {
     <VoiceLevelLine
       revision={levels}
       history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
+      live={props.live}
       fadeEdges
       className={cn(
         "text-foreground",
