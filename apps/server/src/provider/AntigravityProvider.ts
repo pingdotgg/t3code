@@ -63,7 +63,7 @@ const AUTH_UNCHECKED_MESSAGE =
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
 /** A second address means another sign-in, whose limits the cached windows do not describe. */
 const isOtherAccount = (previous: string | undefined, next: string | undefined) =>
-  previous !== undefined && next !== undefined && previous !== next;
+  previous !== undefined && next !== undefined && previous.toLowerCase() !== next.toLowerCase();
 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
@@ -517,6 +517,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
       const { email: _previousEmail, ...auth } = draft.auth;
+      const effectiveEmail = email ?? draft.auth.email;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -534,8 +535,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           auth: {
             ...auth,
             // Usage access can be revoked while this check runs; a denied instance shows no address.
-            ...(email && auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
-              ? { email }
+            ...(effectiveEmail &&
+            auth.status !== "unauthenticated" &&
+            !draft.usageLimits?.needsUsageAccess
+              ? { email: effectiveEmail }
               : {}),
           },
           installed: !missingInstallation,
@@ -652,7 +655,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
-            ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
+            ...((email ?? draft.auth.email) && !draft.usageLimits?.needsUsageAccess
+              ? { email: email ?? draft.auth.email }
+              : {}),
           },
           checkedAt: updatedAt,
           models: modelsFromSession(started.sessionSetupResult, {
