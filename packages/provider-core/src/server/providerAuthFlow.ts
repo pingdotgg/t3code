@@ -248,9 +248,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
           );
           return yield* restore(Fiber.await(fiber)).pipe(
             Effect.flatten,
-            Effect.onExit((result) =>
-              Exit.isFailure(result) ? Scope.close(child, Exit.void) : Effect.void,
-            ),
+            Effect.onError(() => Scope.close(child, Exit.void)),
           );
         }),
       ),
@@ -266,11 +264,12 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
             });
           const id = yield* random.uuidV4().pipe(
             Effect.mapError(
-              () =>
+              (cause) =>
                 new ProviderSetupError({
                   instanceId: options.instanceId,
                   operation: "start",
                   detail: "Could not start sign-in. Try again.",
+                  cause,
                 }),
             ),
           );

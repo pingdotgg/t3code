@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
@@ -13,6 +14,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import {
   knownProviderFailureMessage,
@@ -201,6 +203,13 @@ it("surfaces Codex managed requirements rejections for simple and compound polic
   );
   assert.notInclude(sandboxFailure.message, "/private/secret");
 
+  // Codex 0.177's permission-profile requirements reject Full access with this wording.
+  const profileFailure = makeProviderFailure({
+    cause: Cause.fail(codexRejection("managed requirements do not allow `:danger-full-access`")),
+  });
+  assert.include(profileFailure.message, "managed requirements");
+  assert.include(profileFailure.message, "Switch the thread to an access mode the policy allows.");
+
   assert.isUndefined(
     knownProviderFailureMessage(codexRejection("unrelated internal codex error with secret=xyz")),
   );
@@ -291,5 +300,5 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.notEqual(firstAttempt.id, retriedAttempt.id);
     assert.equal(firstAttempt.id, ingestorFallback.id);
     assert.equal(firstAttempt.ordinal, 101);
-  }).pipe(Effect.provide(IdAllocator.layer)),
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );

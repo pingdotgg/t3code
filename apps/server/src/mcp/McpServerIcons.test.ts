@@ -1,8 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the icon host is a plain node:http server the fetcher reaches over a real socket
 import * as NodeHttp from "node:http";
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { FetchHttpClient } from "effect/http";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
 import { faviconCandidates, redirectAllowed } from "./McpServerIcons.ts";
@@ -110,5 +112,8 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
       yield* icons.iconFor(url),
       `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
     );
-  }).pipe(Effect.scoped, Effect.provide(McpServerIcons.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+  ),
 );

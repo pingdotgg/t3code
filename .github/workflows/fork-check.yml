@@ -39,16 +39,10 @@ jobs:
           set -euo pipefail
           git fetch -q --no-tags --filter=blob:none https://github.com/pingdotgg/t3code.git main
           echo "UPSTREAM_BASE=$(git merge-base HEAD FETCH_HEAD)" >> "$GITHUB_ENV"
-      # A full install: the server typecheck also covers the root scripts package.
       - uses: ./.github/actions/setup-ci-deps
-      - name: Typecheck
-        run: |
-          set -euo pipefail
-          for dir in packages/contracts packages/shared packages/client-runtime apps/server apps/web; do
-            echo "::group::typecheck $dir"
-            (cd "$dir" && vp run typecheck)
-            echo "::endgroup::"
-          done
+      # Upstream's check: format, lint and types across the repo, with the Effect diagnostics.
+      - name: Check
+        run: vpr check
       - name: Test the files the fork touches
         run: |
           set -euo pipefail

@@ -7,7 +7,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR, type FollowUpBehavior } from "../../lib/followUpBehavior";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import {
+  mobilePreferencesAtom,
+  resizeImageAttachmentsFromPreferences,
+  saveMobilePreferences,
+} from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -44,6 +48,9 @@ export function SettingsFollowUpRouteScreen() {
   const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.streamingHapticsEnabled === true
     : false;
+  const resizeImageAttachments = AsyncResult.isSuccess(preferencesResult)
+    ? resizeImageAttachmentsFromPreferences(preferencesResult.value)
+    : true;
 
   const content = (
     <ScrollView
@@ -77,6 +84,17 @@ export function SettingsFollowUpRouteScreen() {
           </T>
         </Text>
       </View>
+      <SettingsSection title={gt`Attachments`}>
+        <SettingsSwitchRow
+          label={gt`Resize image attachments`}
+          subtitle={gt`Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.`}
+          value={resizeImageAttachments}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ resizeImageAttachments: value });
+          }}
+        />
+      </SettingsSection>
       <SettingsSection title={gt({ context: "settings section for haptic feedback" })`Feedback`}>
         <SettingsSwitchRow
           label={gt`Streaming haptics`}

@@ -11,8 +11,11 @@ import type { AppStateStatus } from "react-native";
 
 import { createMobileNetworkState, type MobileNetworkAdapter } from "./network-state";
 
+// oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- expo-network is a type-only import here so the test never loads the native module; the string is the enum member's runtime value
 const WIFI = "WIFI" as Network.NetworkStateType;
+// oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- expo-network is a type-only import here so the test never loads the native module; the string is the enum member's runtime value
 const CELLULAR = "CELLULAR" as Network.NetworkStateType;
+// oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- expo-network is a type-only import here so the test never loads the native module; the string is the enum member's runtime value
 const NONE = "NONE" as Network.NetworkStateType;
 
 interface DeferredRead {

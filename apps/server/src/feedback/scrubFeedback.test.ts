@@ -96,7 +96,7 @@ describe("scrubFeedback", () => {
       `${"a ".repeat(140)}[redacted]`,
     );
     expect(Array.from(scrubFeedback("😀".repeat(400), []))).toHaveLength(300);
-    expect(scrubFeedback(`${"a@".repeat(20_000)}`, [])).toBe("[redacted]");
+    expect(scrubFeedback("a@".repeat(20_000), [])).toBe("[redacted]");
   });
 
   it("redacts a token the scan window cuts, whatever it holds past the window", () => {

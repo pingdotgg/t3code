@@ -167,15 +167,40 @@ describe("fileReadExcerpt", () => {
     ).toEqual({ path, startLine: null, lines: excerpt.lines });
   });
 
-  it("keeps a Pi continuation note separate from the numbered file content", () => {
-    const note = "[Showing lines 21-23 of 100. Use offset=24 to continue.]";
-    const item = {
-      ...toolItem(body + "\n\n" + note),
-      toolName: "read",
+  const openCodeRef = {
+    driver: ProviderDriverKind.make("opencode"),
+    nativeId: "read",
+    strength: "strong",
+  } as const;
+  it.each([
+    {
+      text: body,
+      note: "[Showing lines 21-23 of 100. Use offset=24 to continue.]",
       input: { path, offset: 21 },
-    };
-    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, note });
-  });
+      nativeItemRef: null,
+      startLine: 21,
+    },
+    {
+      text: "1:   const rows = [\n2:\n3: \t];",
+      note: "(Output capped at 50 KB. Showing lines 1-3. Use offset=4 to continue.)",
+      input: { filePath: path },
+      nativeItemRef: null,
+      startLine: 1,
+    },
+    {
+      text: "21:   const rows = [\n22:\n23: \t];",
+      note: "(Showing lines 21-23 of 100. Use offset=24 to continue.)\n\n<system-reminder>\nProject instructions\n</system-reminder>",
+      input: { filePath: path, offset: 21 },
+      nativeItemRef: openCodeRef,
+      startLine: 21,
+    },
+  ])(
+    "keeps the continuation note $note separate from the file content",
+    ({ text, note, input, nativeItemRef, startLine }) => {
+      const item = { ...toolItem(text + "\n\n" + note), toolName: "read", input, nativeItemRef };
+      expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine, note });
+    },
+  );
 
   it("shows the available lines from an fx preview clipped before the closing tag", () => {
     const item = {
@@ -209,16 +234,11 @@ describe("fileReadExcerpt", () => {
       toolName: "read",
       input: { filePath: path },
     };
-    expect(
-      fileReadExcerpt({
-        ...item,
-        nativeItemRef: {
-          driver: ProviderDriverKind.make("opencode"),
-          nativeId: "read",
-          strength: "strong",
-        },
-      }),
-    ).toEqual({ path, startLine: null, lines: ["hello", "</content> literal", "world"] });
+    expect(fileReadExcerpt({ ...item, nativeItemRef: openCodeRef })).toEqual({
+      path,
+      startLine: null,
+      lines: ["hello", "</content> literal", "world"],
+    });
     expect(fileReadExcerpt(item)?.lines).toEqual(["1: hello", "2: </content> literal", "3: world"]);
   });
 

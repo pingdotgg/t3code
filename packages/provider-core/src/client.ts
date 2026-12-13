@@ -46,6 +46,8 @@ export interface ProviderClientDefinition {
   readonly featured?: boolean;
   /** ACP Registry entries for this same agent, left out of Add provider's Registry list. */
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
+  /** `true` when a command sharing a skill's name runs natively, so composers offer it over the skill. */
+  readonly nativeCommandsShadowSkills?: boolean;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(

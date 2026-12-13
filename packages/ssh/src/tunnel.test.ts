@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the generated runner in a real shell.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the generated runner in a real shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -1540,6 +1540,35 @@ describe("SSH launch during desktop update", () => {
       assert.equal(result.events.filter((event) => event.startsWith("start ")).length, 1);
       assert.equal(result.events.filter((event) => event.startsWith("marker ")).length, 1);
       assert.equal(result.events.filter((event) => event.startsWith("runtime ")).length, 1);
+    }),
+  );
+
+  it.effect.each([
+    ["dead owner", "99999999\n", 0],
+    ["empty file", "", 4_000],
+  ] as const)(
+    "fails fast without deleting an abandoned recovery lock (%s)",
+    ([, breakLock, expectedNow]) =>
+      Effect.gen(function* () {
+        const result = runLauncher(yield* captureLauncher, {
+          launchLocks: { lock: "99999999\n", breakLock },
+          allowFailure: true,
+        });
+        assert.equal(result.status, 1);
+        assert.equal(result.now, expectedNow);
+        assert.isTrue(result.breakLockExists);
+        assert.include(result.stderr, "A T3 server launch stopped while recovering");
+        assert.include(result.stderr, ".launch.lock.break");
+      }),
+  );
+
+  it.effect("waits for a live recovery lock instead of failing fast", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        launchLocks: { lock: "99999999\n", breakLock: `${process.pid}\n`, releaseAt: 2_000 },
+      });
+      assert.equal(result.now, 2_000);
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
     }),
   );
 });

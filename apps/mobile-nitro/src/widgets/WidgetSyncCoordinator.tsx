@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off - Widget sync intentionally debounces outside Effect.
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";

@@ -40,6 +40,7 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { GuestMessageAttachments } from "../chat/GuestMessageAttachments";
@@ -414,6 +415,7 @@ function NameForm({
           id="guest-name"
           autoFocus
           autoComplete="name"
+          dir="auto"
           maxLength={GUEST_NAME_MAX_LENGTH}
           value={name}
           onChange={(event) => setName(event.target.value)}
@@ -738,6 +740,7 @@ function GuestComposer({
         aria-label={gt({ context: "message input" })`Message`}
         placeholder={gt({ context: "message input" })`Message`}
         rows={2}
+        dir={markdownProseDirection(text)}
         maxLength={GUEST_MESSAGE_MAX_LENGTH}
         value={text}
         onChange={(event) => {

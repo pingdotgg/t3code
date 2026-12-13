@@ -6,6 +6,8 @@ import type {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useStore } from "zustand";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useThreadProjection } from "~/state/entities";
@@ -20,10 +22,10 @@ import {
 } from "./threadFind";
 import {
   CLOSED_THREAD_FIND,
-  closeThreadFind,
+  closeThreadFindIn,
   setThreadFindQuery,
+  threadFindStoreOf,
   useThreadFindOpen,
-  useThreadFindStore,
   type ThreadFindLocalSelection,
   type ThreadFindState,
 } from "./threadFindStore";
@@ -57,7 +59,8 @@ export function useThreadFind({
   const refreshAfterSearchRef = useRef(false);
   const threadKey = thread ? scopedThreadKey(thread) : null;
   const isOpen = useThreadFindOpen(thread, enabled);
-  const stored = useThreadFindStore();
+  const store = threadFindStoreOf(useOwnerWindow());
+  const stored = useStore(store);
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
   const theme = useRenderedAppearance();
   const requestId =
@@ -70,9 +73,7 @@ export function useThreadFind({
       ? { entryId: stepped.match.entryId, occurrence: stepped.match.occurrence }
       : null;
   const setState = (update: (previous: ThreadFindState) => Partial<ThreadFindState>) =>
-    useThreadFindStore.setState((previous) =>
-      previous.threadKey === threadKey ? update(previous) : previous,
-    );
+    store.setState((previous) => (previous.threadKey === threadKey ? update(previous) : previous));
 
   const remote = useServerResults(
     isOpen ? thread : null,
@@ -266,7 +267,9 @@ export function useThreadFind({
       },
       onNext: () => step(1),
       onPrevious: () => step(-1),
-      onClose: closeThreadFind,
+      onClose: () => {
+        if (threadKey !== null) closeThreadFindIn(threadKey);
+      },
     },
     timelineProps: timeline,
   };

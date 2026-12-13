@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - The release timer runs in web and native clients, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- The release timer runs in web and native clients, outside an Effect runtime.
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
@@ -387,6 +387,14 @@ export function stepSteadyShells(
     put(input.environmentId, next);
   }
 
+  // Nothing waits or is owed, as after a quiet resume or reconnect, so no update ends the wait.
+  if (!waitingRows && !owed) {
+    for (const environmentId of ready) {
+      const shell = shells.get(environmentId);
+      if (shell?.mode === "waiting") put(environmentId, { ...shell, mode: "following" });
+    }
+  }
+
   let releaseAt = waitingRows ? releaseBy : null;
   let trailingAt = trailingBy;
   // The trailing update, or a request, ends the wait for what missed the last update.
@@ -514,7 +522,7 @@ export function createSteadyShellAtoms<E>(input: {
     Atom.make((get) => get(input.serverConfigValueAtom(environmentId))?.environment.alwaysOn),
   );
   const now = () => {
-    // @effect-diagnostics-next-line globalDate:off - The release window is wall-clock time.
+    // oxlint-disable-next-line effecttsgo/global-date -- The release window is wall-clock time.
     return Date.now();
   };
   const latestRequestsAtom = Atom.make(0).pipe(

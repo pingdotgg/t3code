@@ -95,11 +95,12 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProviderSetupError({
             instanceId,
             operation,
             detail: "Could not read provider installation settings.",
+            cause,
           }),
       ),
     );

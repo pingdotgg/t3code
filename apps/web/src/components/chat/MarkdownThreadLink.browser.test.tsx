@@ -28,6 +28,7 @@ vi.mock(import("../../state/entities"), () => ({
       : ref?.environmentId === "saved-vm"
         ? state.cached
         : null) as never,
+  // oxlint-disable-next-line typescript/no-useless-default-assignment -- mirrors the real useThreadRefs(enabled = true), which callers may call with no argument
   useThreadRefs: (enabled = true) =>
     enabled
       ? [{ environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("older-thread") }]

@@ -259,6 +259,24 @@ function SheetSplitNavigator({
     };
   }, [split, navigation, state.key]);
 
+  // React hears of a back action only once UIKit has finished it. Reconciling against the routes it
+  // leaves as it starts closes an inspector those routes opened together with the pop.
+  useLayoutEffect(() => {
+    const subscription = split.addOnPopStartListener((count) => {
+      const remaining = navigation.getState().routes.slice(0, -count);
+      setInspectorVisibility((current) =>
+        reconcileInspectorVisibility(current, {
+          rootDetailKey: remaining[1]?.key ?? null,
+          baseRouteKeys: new Set(remaining.map((route) => route.key)),
+          inspectorColumnSupported: latestRef.current.inspectorColumnSupported,
+        }),
+      );
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [split, navigation]);
+
   useLayoutEffect(() => {
     if (onDisplayModeChange === undefined) return;
     const subscription = split.addOnDisplayModeChangedListener((mode) =>

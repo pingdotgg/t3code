@@ -1,4 +1,5 @@
 import type { ProviderOptionSelection } from "@t3tools/contracts";
+import { isStickyModelOption } from "@t3tools/shared/model";
 import { appAtomRegistry } from "./atom-registry";
 import {
   modelOptionMemoryAtom,
@@ -66,9 +67,11 @@ export function withRememberedModelOptions<
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
   },
 >(selection: T): T {
-  const remembered = rememberedModelOptions(selection.instanceId, selection.model);
+  const remembered = rememberedModelOptions(selection.instanceId, selection.model)?.filter(
+    isStickyModelOption,
+  );
   if (
-    remembered === undefined ||
+    !remembered?.length ||
     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])
   ) {
     return selection;

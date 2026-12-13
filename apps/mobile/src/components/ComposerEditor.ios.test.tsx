@@ -141,7 +141,7 @@ vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => (
 vi.mock("../features/settings/appearance/useScaledTextRole", () => ({
   useComposerTextRole: () => ({ fontSize: 16, lineHeight: 22 }),
 }));
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("../state/assets", () => ({ assetEnvironment: {} }));
 vi.mock("../state/attachments", () => ({ attachmentEnvironment: {} }));
 vi.mock("../state/session", () => ({ environmentSession: {} }));

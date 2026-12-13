@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-global-process-runtime -- This bootstrap runs before dependencies are installed. */
-// @effect-diagnostics globalDate:off globalFetch:off - bootstrap has no Effect dependencies.
-// @effect-diagnostics nodeBuiltinImport:off - standalone collector installed outside the checkout.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-fetch -- bootstrap has no Effect dependencies.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone collector installed outside the checkout.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

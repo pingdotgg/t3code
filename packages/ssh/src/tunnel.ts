@@ -707,28 +707,51 @@ discard_stale_launch_lock() {
   fi
   rm -f "$LAUNCH_BREAK_LOCK"
 }
+launch_pid_alive() {
+  case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null
+}
 # Concurrent launches share this home's owner lock and may share this record.
 # Hold the lock from comparing the runner until the server is recorded and
 # ready, so a waiting launch reuses that server instead of starting or
 # replacing one.
+LAUNCH_BREAK_UNOWNED=0
 LAUNCH_LOCK_WAITED=0
 LAUNCH_LOCK_UNOWNED=0
 while ! claim_launch_lock "$LAUNCH_LOCK"; do
   LAUNCH_LOCK_OWNER="$(cat "$LAUNCH_LOCK" 2>/dev/null || true)"
   if [ -n "$LAUNCH_LOCK_OWNER" ]; then
     LAUNCH_LOCK_UNOWNED=0
-    if ! kill -0 "$LAUNCH_LOCK_OWNER" 2>/dev/null && discard_stale_launch_lock "$LAUNCH_LOCK_OWNER"; then
-      continue
-    fi
   else
     LAUNCH_LOCK_UNOWNED=$((LAUNCH_LOCK_UNOWNED + 1))
-    if [ "$LAUNCH_LOCK_UNOWNED" -ge 5 ] && discard_stale_launch_lock ""; then
+  fi
+  LAUNCH_BREAK_ABANDONED=0
+  if { [ -n "$LAUNCH_LOCK_OWNER" ] && ! launch_pid_alive "$LAUNCH_LOCK_OWNER"; } || [ "$LAUNCH_LOCK_UNOWNED" -ge 5 ]; then
+    if discard_stale_launch_lock "$LAUNCH_LOCK_OWNER"; then
       LAUNCH_LOCK_UNOWNED=0
+      LAUNCH_BREAK_UNOWNED=0
       continue
     fi
+    if LAUNCH_BREAK_OWNER="$(cat "$LAUNCH_BREAK_LOCK" 2>/dev/null)"; then
+      if [ -n "$LAUNCH_BREAK_OWNER" ]; then
+        LAUNCH_BREAK_UNOWNED=0
+        if ! launch_pid_alive "$LAUNCH_BREAK_OWNER" && [ "$(cat "$LAUNCH_BREAK_LOCK" 2>/dev/null || true)" = "$LAUNCH_BREAK_OWNER" ]; then
+          LAUNCH_BREAK_ABANDONED=1
+        fi
+      else
+        LAUNCH_BREAK_UNOWNED=$((LAUNCH_BREAK_UNOWNED + 1))
+        if [ "$LAUNCH_BREAK_UNOWNED" -ge 5 ]; then
+          LAUNCH_BREAK_ABANDONED=1
+        fi
+      fi
+    else
+      LAUNCH_BREAK_UNOWNED=0
+    fi
+  else
+    LAUNCH_BREAK_UNOWNED=0
   fi
-  if [ "$LAUNCH_LOCK_WAITED" -ge @@T3_LAUNCH_LOCK_WAIT_SECONDS@@ ]; then
-    if [ -e "$LAUNCH_BREAK_LOCK" ]; then
+  if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ "$LAUNCH_LOCK_WAITED" -ge @@T3_LAUNCH_LOCK_WAIT_SECONDS@@ ]; then
+    if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ -e "$LAUNCH_BREAK_LOCK" ]; then
       printf 'A T3 server launch stopped while recovering %s. If no launch is running, delete %s.\\n' "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK" >&2
     else
       printf 'Another T3 server launch has held %s for too long.\\n' "$LAUNCH_LOCK" >&2
@@ -1887,15 +1910,13 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         });
       }),
     ),
-    Effect.onExit((exit) =>
-      Exit.isSuccess(exit)
-        ? Effect.void
-        : child
-            .kill({
-              killSignal: "SIGTERM",
-              forceKillAfter: TUNNEL_SHUTDOWN_TIMEOUT_MS,
-            })
-            .pipe(Effect.ignore),
+    Effect.onError(() =>
+      child
+        .kill({
+          killSignal: "SIGTERM",
+          forceKillAfter: TUNNEL_SHUTDOWN_TIMEOUT_MS,
+        })
+        .pipe(Effect.ignore),
     ),
   );
   return tunnelEntry;
@@ -2163,11 +2184,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ),
         );
       },
-    }).pipe(
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit) ? Effect.void : Scope.close(entryScope, Exit.void).pipe(Effect.ignore),
-      ),
-    );
+    }).pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
     tunnels.set(input.key, tunnelEntry);
     preferredPorts.set(input.key, localPort);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;

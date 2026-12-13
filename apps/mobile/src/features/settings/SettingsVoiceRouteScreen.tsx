@@ -44,6 +44,7 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
@@ -236,6 +237,8 @@ export function SettingsVoiceRouteScreen() {
   const m = useMessages();
   const navigation = useNavigation();
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
   // An environment whose cloud sheet is open; it may not hold the grant yet.
   const [cloudSheet, setCloudSheet] = useState<EnvironmentId | null>(null);
@@ -278,6 +281,16 @@ export function SettingsVoiceRouteScreen() {
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <SettingsSection>
+          <SettingsSwitchRow
+            label={gt`Enable dictation`}
+            value={
+              !AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled !== false
+            }
+            disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+            onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
+          />
+        </SettingsSection>
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
             label={gt`This device`}

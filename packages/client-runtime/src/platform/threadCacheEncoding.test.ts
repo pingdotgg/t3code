@@ -1,9 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   EnvironmentId,
+  NodeId,
+  ProviderDriverKind,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -26,8 +31,8 @@ const encodeOriginal = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
 
-const notice = (index: number, threadId = v2ThreadId) => ({
-  id: TurnItemId.make(`notice-${threadId}-${index}`),
+const itemBase = (index: number, threadId = v2ThreadId) => ({
+  id: TurnItemId.make(`item-${threadId}-${index}`),
   threadId,
   runId: null,
   nodeId: null,
@@ -41,14 +46,24 @@ const notice = (index: number, threadId = v2ThreadId) => ({
   startedAt: DateTime.add(v2Now, { seconds: index }),
   completedAt: index % 3 === 0 ? null : v2Now,
   updatedAt: v2Now,
+});
+
+const notice = (index: number, threadId = v2ThreadId) => ({
+  ...itemBase(index, threadId),
   type: "system_notice" as const,
   message: `Notice ${index}`,
 });
 
 // Inherited rows come first, as in a fork, then local rows whose items alias turnItems.
-function projectionWith(count: number): OrchestrationV2ThreadProjection {
+function projectionWith(
+  noticeCount: number,
+  ...previews: OrchestrationV2TurnItem[]
+): OrchestrationV2ThreadProjection {
   const inherited = Array.from({ length: 5 }, (_, index) => notice(index, otherThreadId));
-  const turnItems = Array.from({ length: count }, (_, index) => notice(index));
+  const turnItems = [
+    ...previews,
+    ...Array.from({ length: noticeCount }, (_, index) => notice(index + previews.length)),
+  ];
   return {
     ...v2Projection,
     turnItems,
@@ -112,14 +127,39 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
-  it.effect("round-trips the compact format", () =>
+  it.effect("keeps the markers for fetching full details in both cache formats", () =>
     Effect.gen(function* () {
-      const projection = projectionWith(40);
-      const encoded = yield* makeStoredThreadSnapshotEncoder({ format: "compact" })(
-        stored(projection),
+      const projection = projectionWith(
+        40,
+        { ...itemBase(0), type: "reasoning", text: "Preview", textOmitted: true, streaming: false },
+        {
+          ...itemBase(1),
+          type: "checkpoint",
+          checkpointId: CheckpointId.make("checkpoint"),
+          scopeId: CheckpointScopeId.make("scope"),
+          files: [],
+          filesTotal: { count: 3, additions: 7, deletions: 1 },
+          filesOmitted: true,
+        },
+        {
+          ...itemBase(2),
+          type: "subagent",
+          subagentId: NodeId.make("child"),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          childThreadId: null,
+          prompt: "",
+          promptOmitted: true,
+          result: "Preview",
+          resultOmitted: true,
+        },
       );
-      const decoded = yield* decodeStoredThreadSnapshot(Option.getOrThrow(encoded));
-      expect(decoded.snapshot.projection).toEqual(projection);
+      for (const format of ["full", "compact"] as const) {
+        const encoded = yield* makeStoredThreadSnapshotEncoder({ format })(stored(projection));
+        const decoded = yield* decodeStoredThreadSnapshot(Option.getOrThrow(encoded));
+        expect(decoded.snapshot.projection).toEqual(projection);
+      }
     }),
   );
 

@@ -81,3 +81,34 @@ it("starting without a project moves focus to the newly mounted No project trigg
   });
   await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
 });
+
+it("lays a right-to-left project name out right to left in the project tooltip", async () => {
+  const rtlProjectId = ProjectId.make("project-rtl");
+  const projectTitle = "مشروع لوحة التحكم الرئيسية (النسخة 2)";
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: rtlProjectId, title: projectTitle }],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const draftId = DraftId.make("draft-rtl-project-tooltip");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, rtlProjectId), draftId);
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const trigger = page.getByRole("combobox", { name: projectTitle });
+  await expect.element(trigger).toBeVisible();
+  await trigger.hover();
+
+  const tooltip = page.getByText(projectTitle, { exact: true }).last();
+  await vi.waitFor(() => {
+    expect(tooltip.element().closest("[data-slot='tooltip-popup']")).not.toBeNull();
+  });
+  expect(tooltip.element().closest("[dir]")?.getAttribute("dir")).toBe("rtl");
+});

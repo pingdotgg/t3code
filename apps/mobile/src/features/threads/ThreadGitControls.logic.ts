@@ -56,7 +56,7 @@ function truncateMiddle(value: string, maxLength: number): string {
 }
 
 export function compactMenuBranchLabel(branch: string): string {
-  return truncateMiddle(branch, 24);
+  return truncateMiddle(branch, 18);
 }
 
 export function linkedPullRequestMenuIcon(

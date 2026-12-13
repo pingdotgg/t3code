@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Names download files on the shared disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
   DesktopBrowserCommand,

@@ -319,7 +319,11 @@ export type FilterGroup = {
 
 export function filterGroup<Value extends string>(
   title: string,
-  options: ReadonlyArray<{ readonly value: Value; readonly label: string }>,
+  options: ReadonlyArray<{
+    readonly value: Value;
+    readonly label: string;
+    readonly systemImage?: string;
+  }>,
   selected: Value,
   onSelect: (value: Value) => void,
 ): FilterGroup {
@@ -328,6 +332,7 @@ export function filterGroup<Value extends string>(
     items: options.map((option) => ({
       id: id(option.value),
       title: option.label,
+      systemImage: option.systemImage,
       group: title,
       on: option.value === selected,
     })),

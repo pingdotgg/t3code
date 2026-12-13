@@ -147,14 +147,14 @@ const makeLaptopWith = (
       ProviderReplayHarness.layerWithRegistry(
         { name: "peer-link-requests" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
-      ),
-    ).pipe(
-      Layer.provide(
-        Layer.succeed(ProviderContinuationRequests.ProviderContinuationRequests, {
-          offer: () => Effect.void,
-          take: Effect.never,
-        }),
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: false,
+          continuationRequests: Layer.succeed(
+            ProviderContinuationRequests.ProviderContinuationRequests,
+            { offer: () => Effect.void, take: Effect.never },
+          ),
+        },
       ),
     );
     const layerThreads = ThreadManagement.layer.pipe(

@@ -18,3 +18,12 @@ describe("isSvgAttachment", () => {
     expect(isSvgAttachment({ name: "photo.png", mimeType: "image/png" })).toBe(false);
   });
 });
+
+describe("imageMimeType", () => {
+  it("infers JPEG for a .jfif photo with missing or generic metadata", () => {
+    expect(imageMimeType({ name: "photo.JFIF", mimeType: "" })).toBe("image/jpeg");
+    expect(imageMimeType({ name: "photo.jfif", mimeType: "application/octet-stream" })).toBe(
+      "image/jpeg",
+    );
+  });
+});

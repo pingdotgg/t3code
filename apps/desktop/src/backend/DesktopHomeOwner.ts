@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Probes the server's native SQLite ownership lock and an SSH-launched server's command line.
+// oxlint-disable effecttsgo/node-builtin-import -- Probes the server's native SQLite ownership lock and an SSH-launched server's command line.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
@@ -163,9 +163,10 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
     const { baseDir } = yield* DesktopEnvironment.DesktopEnvironment;
     const lockPath = path.join(baseDir, "ssh-launch", ".launch.lock");
     const lockContents = `${process.pid}\n`;
-    const takeLock = fs
-      .writeFileString(lockPath, lockContents, { flag: "wx" })
-      .pipe(Effect.retry(Schedule.spaced("250 millis")));
+    const takeLock = fs.writeFileString(lockPath, lockContents, { flag: "wx" }).pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- lock wait while another launch holds the lock; the SSH_LAUNCH_LOCK_WAIT timeout where takeLock runs ends it
+      Effect.retry(Schedule.spaced("250 millis")),
+    );
     const releaseLock = fs.readFileString(lockPath).pipe(
       Effect.flatMap((contents) => (contents === lockContents ? fs.remove(lockPath) : Effect.void)),
       Effect.ignore,

@@ -577,4 +577,10 @@ describe("filter picker choices", () => {
       ["juliana", 0],
     ]);
   });
+
+  it("matches loaded authors typed without their accents", () => {
+    const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+
+    expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
+  });
 });

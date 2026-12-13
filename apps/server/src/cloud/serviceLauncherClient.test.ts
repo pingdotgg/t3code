@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -19,7 +21,7 @@ import {
   type ServiceLauncherChildMessage,
   type ServiceLauncherParentMessage,
 } from "./serviceProtocol.ts";
-import { posixLauncherScript } from "./pinnedRuntime.ts";
+import { generatedWindowsShimTarget, posixLauncherScript } from "./pinnedRuntime.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 
 class FakeLauncherProcess {
@@ -278,6 +280,35 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
         assert.equal(yield* fs.readFileString(installed), posixLauncherScript(exe("2.0.0")));
         assert.equal(yield* fs.readFileString(onPath), posixLauncherScript(exe("2.0.0")));
       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("moves a recorded Windows shim when the service home is a junction", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const home = path.join(root, "home");
+      const alias = path.join(root, "alias");
+      const exe = (dir: string, version: string) =>
+        path.join(dir, "runtime", "versions", version, "t3.exe");
+      for (const version of ["1.0.0", "2.0.0"]) {
+        const file = exe(home, version);
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "");
+      }
+      yield* Effect.promise(() => NodeFSP.symlink(home, alias, "junction"));
+      const shim = path.join(root, "t3.cmd");
+      yield* fs.writeFileString(path.join(home, "runtime", "launchers"), `${shim}\r\n`);
+      for (const baseDir of [home, alias]) {
+        yield* fs.writeFileString(shim, `@echo off\r\n"${exe(home, "1.0.0")}" %*`);
+        yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        const target = generatedWindowsShimTarget(yield* fs.readFileString(shim));
+        assert.isDefined(target);
+        assert.equal(path.basename(path.dirname(target)), "2.0.0");
+      }
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   // regression: #45698 an update from the app left the Windows t3.cmd shim on the old runtime

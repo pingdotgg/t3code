@@ -73,9 +73,16 @@ const REASON_LINK =
 /** Drops trailing sentence punctuation; a `)` stays when the link opened a matching `(`. */
 function trimPunctuation(link: string): string {
   let end = link.length;
+  let extraClosers = 0;
+  for (const char of link) {
+    if (char === "(") extraClosers -= 1;
+    if (char === ")") extraClosers += 1;
+  }
   while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
-    const kept = link.slice(0, end);
-    if (link[end - 1] === ")" && kept.split("(").length > kept.split(")").length - 1) break;
+    if (link[end - 1] === ")") {
+      if (extraClosers <= 0) break;
+      extraClosers -= 1;
+    }
     end -= 1;
   }
   return link.slice(0, end);
@@ -95,28 +102,61 @@ function trimEmphasis(link: string, before: string) {
   return closed ? link : trimPunctuation(link.slice(0, -run.length));
 }
 
-/** The one distinct http(s) link in `reason`, for agents that put it there instead of in `url`. */
-function reasonLink(reason: string): string | undefined {
-  const raw = Array.from(reason.matchAll(REASON_LINK), (match) => {
+function reasonLinks(reason: string) {
+  return Array.from(reason.matchAll(REASON_LINK), (match) => {
     const [, ticked, angled, target, bare] = match;
-    if (bare === undefined) return ticked ?? angled ?? target ?? "";
-    const before = reason.slice(0, match.index);
-    let link = trimPunctuation(bare);
-    for (let next = trimEmphasis(link, before); next !== link; next = trimEmphasis(link, before)) {
-      link = next;
+    const start = match.index;
+    let link = ticked ?? angled ?? target ?? "";
+    if (bare !== undefined) {
+      const before = reason.slice(0, start);
+      link = trimPunctuation(bare);
+      for (
+        let next = trimEmphasis(link, before);
+        next !== link;
+        next = trimEmphasis(link, before)
+      ) {
+        link = next;
+      }
     }
-    return link;
+    const end = start + (bare === undefined ? match[0].length : link.length);
+    return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target };
   });
-  // Two spellings of one page (`https://a.dev` and `https://a.dev/`) count once.
-  const links = new Set(raw.map((link) => secretRequestPageUrl(link)?.href ?? link));
-  return links.size === 1 ? [...links][0] : undefined;
 }
 
-/** Only http(s), so an agent cannot make the card open another scheme. */
+function requestLink(url: string | undefined, links: ReturnType<typeof reasonLinks>) {
+  const first = links[0]?.href;
+  const raw = url ?? (links.every((link) => link.href === first) ? first : undefined);
+  const page = raw === undefined ? null : secretRequestPageUrl(raw);
+  return page === null ? null : { href: page.href, host: page.host };
+}
+
 export function secretRequestLink(item: Pick<SecretRequestItem, "url" | "reason">) {
-  const raw = item.url ?? reasonLink(item.reason);
-  const url = raw === undefined ? null : secretRequestPageUrl(raw);
-  return url === null ? null : { href: url.href, host: url.host };
+  return requestLink(item.url, item.url === undefined ? reasonLinks(item.reason) : []);
+}
+
+/** Match normalized destinations, but split at the original spelling in the reason. */
+export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "reason">) {
+  const reason = item.reason.trim();
+  const links = reasonLinks(reason);
+  const link = requestLink(item.url, links);
+  if (link === null) return { before: reason, link, after: "" };
+  const span = links.find(({ href, end }) => href === link.href && !reason.startsWith("](", end));
+  if (span === undefined) return { before: reason === "" ? "" : reason + " ", link, after: "" };
+  const after = reason.slice(span.end);
+  const before = reason.slice(0, span.start);
+  if (span.target !== undefined) {
+    const open = before.lastIndexOf("[");
+    if (open !== -1) {
+      const label = before.slice(open + 1);
+      const prefix = before.slice(0, open);
+      return label &&
+        label.toLowerCase() !== link.host &&
+        secretRequestPageUrl(label)?.href !== link.href
+        ? { before: prefix + label + " (", link, after: ")" + after }
+        : { before: prefix, link, after };
+    }
+  }
+  return { before, link, after };
 }
 
 export type SecretRequestDisplay =

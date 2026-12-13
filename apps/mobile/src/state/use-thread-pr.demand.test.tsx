@@ -104,46 +104,44 @@ const setup = Effect.fn("TestThreadPr.setup")(function* () {
     httpBaseUrl: "https://sidebar.test",
     wsBaseUrl: "wss://sidebar.test",
   });
-  const supervisor = yield* Effect.gen(function* () {
-    return EnvironmentSupervisor.EnvironmentSupervisor.of({
-      target,
-      state: yield* SubscriptionRef.make<SupervisorConnectionState>({
-        ...AVAILABLE_CONNECTION_STATE,
-        phase: "connected" as const,
-        desired: true,
-        network: "online" as const,
-        attempt: 1,
-        generation: 1,
-      }),
-      session: yield* SubscriptionRef.make(
-        Option.some({
-          client: {
-            [WS_METHODS.pullRequestsSummary]: (input: PullRequestRef) =>
-              Effect.gen(function* () {
-                requests.push({ environmentId: currentEnvironment, input });
-                if (replyGate !== null) yield* replyGate.await;
-                return {
-                  ...input,
-                  provider: "github",
-                  state,
-                  title: `Change ${input.number}`,
-                  url: `https://github.com/${input.repository}/pull/${input.number}`,
-                  baseBranch: "main",
-                  headBranch: "feature",
-                  isDraft: false,
-                  updatedAt: null,
-                };
-              }),
-            [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
-          },
-          ready: Effect.void,
-        } as unknown as RpcSession),
-      ),
-      prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-      connect: Effect.void,
-      disconnect: Effect.void,
-      retryNow: Effect.void,
-    });
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target,
+    state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "connected" as const,
+      desired: true,
+      network: "online" as const,
+      attempt: 1,
+      generation: 1,
+    }),
+    session: yield* SubscriptionRef.make(
+      Option.some({
+        client: {
+          [WS_METHODS.pullRequestsSummary]: (input: PullRequestRef) =>
+            Effect.gen(function* () {
+              requests.push({ environmentId: currentEnvironment, input });
+              if (replyGate !== null) yield* replyGate.await;
+              return {
+                ...input,
+                provider: "github",
+                state,
+                title: `Change ${input.number}`,
+                url: `https://github.com/${input.repository}/pull/${input.number}`,
+                baseBranch: "main",
+                headBranch: "feature",
+                isDraft: false,
+                updatedAt: null,
+              };
+            }),
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+        },
+        ready: Effect.void,
+      } as unknown as RpcSession),
+    ),
+    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
   });
   let currentEnvironment = environmentId;
   const environment = {

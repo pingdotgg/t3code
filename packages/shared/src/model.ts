@@ -547,6 +547,20 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
+// Long-running reasoning is an explicit choice for the current thread.
+export function isStickyModelOption(option: ProviderOptionSelection): boolean {
+  return option.id !== "reasoningEffort" || option.value !== "persistent";
+}
+
+export function modelSelectionForReuse(selection: ModelSelection | null): ModelSelection | null {
+  if (!selection?.options || selection.options.every(isStickyModelOption)) return selection;
+  return createModelSelection(
+    selection.instanceId,
+    selection.model,
+    selection.options.filter(isStickyModelOption),
+  );
+}
+
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
 export function pickModelSelection(
   current: ModelSelection | null | undefined,

@@ -110,7 +110,7 @@ function readActiveCopyReferenceTarget(
 
   const diffSelection =
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, panelRef)
+      ? selectThreadDiffPanelSelection(useDiffPanelStore.getState(), panelRef)
       : null;
 
   const sideThreadTitle =
@@ -199,7 +199,7 @@ export function useActiveCopyReferenceTarget(
   );
   const diffSelection = useDiffPanelStore((state) =>
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(state.byThreadKey, panelRef)
+      ? selectThreadDiffPanelSelection(state, panelRef)
       : null,
   );
   const panelEnvironmentId =

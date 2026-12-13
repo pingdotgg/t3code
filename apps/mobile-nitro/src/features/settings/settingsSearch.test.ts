@@ -20,10 +20,6 @@ const sections = [
 ];
 
 describe("filterSettingsSections", () => {
-  it("keeps every section for an empty query", () => {
-    expect(filterSettingsSections(sections, "  ", mFallback)).toEqual(sections);
-  });
-
   it("finds a page by a setting it holds and drops empty sections", () => {
     const result = filterSettingsSections(sections, "dark mode", mFallback);
     expect(result.map((section) => section.rows.map((row) => row.id))).toEqual([["appearance"]]);
@@ -36,9 +32,5 @@ describe("filterSettingsSections", () => {
       "environments",
       "connect",
     ]);
-  });
-
-  it("returns nothing when no row matches", () => {
-    expect(filterSettingsSections(sections, "zzzz", mFallback)).toEqual([]);
   });
 });

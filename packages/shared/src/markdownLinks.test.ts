@@ -41,12 +41,21 @@ describe("inlineCodeFilePathCandidate", () => {
     ["odd/C%23.md", null],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
+    // regression: #47935 a bare root is not a folder chip
+    ["~/", null],
+    ["./", null],
+    ["../", null],
+    ["/", null],
     // regression: #37740 absolute paths with spaces are files, commands are not
     ["/Users/me/Path Test/notes with spaces.md", "/Users/me/Path Test/notes with spaces.md"],
     ["cd /tmp && ls", null],
     ["~\\@work\\notes.md", "~/@work/notes.md"],
     ["~\\$235/mo", null],
     ["\\$0.50", null],
+    // resolvers cut a name at `#` or `?`, so such a path would open a cut-off file
+    ["~/src/C#/Program.cs", null],
+    ["/Users/me/What?.md", null],
+    ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -128,6 +137,13 @@ describe("parseMarkdownFileLink", () => {
     expect(parseMarkdownFileLink("Résumé%20final.pdf")?.path).toBe("Résumé final.pdf");
     expect(parseMarkdownFileLink("資料.備份")?.path).toBe("資料.備份");
   });
+
+  it.each(["\u200C/home/user/reports/cases.zip", "%E2%80%8C/home/user/reports/cases.zip"])(
+    "ignores a stray zero-width prefix before an absolute path in %s",
+    (href) => {
+      expect(resolveMarkdownFileLinkTarget(href, "/repo")).toBe("/home/user/reports/cases.zip");
+    },
+  );
 
   it("reads line ranges and opens them at their first line", () => {
     expect(parseMarkdownFileLink("/repo/src/http.ts:42-64")).toEqual({
@@ -271,6 +287,12 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
   });
+
+  it("rejects a rooted path with `#` or `?` in a name but keeps `#L` anchors", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~/src/C#/Program.cs")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("/Users/me/What?.md")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("/home/u/a.ts#L12")).toBe(true);
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
@@ -307,5 +329,13 @@ describe("absoluteFilePathMatches", () => {
     ]) {
       expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
     }
+  });
+
+  it.each([
+    ["see /home/u/issue#12/log.txt now", []],
+    ["see /Users/me/What?.md now", []],
+    ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
+  ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 });

@@ -55,8 +55,14 @@ describe("embeddedScripts", () => {
     [`bun --cwd dir -e 'console.log(1)'`, "typescript", "console.log(1)"],
     [`bun -d FOO:3 -l .js:jsx -e 'console.log(FOO)'`, "typescript", "console.log(FOO)"],
     [`zsh +bc 'echo hi'`, "shellscript", "echo hi"],
+    [`FOO=$(python3 -c 'print(1)')`, "python", "print(1)"],
+    [`export FOO=$(node -e 'console.log(1)')`, "javascript", "console.log(1)"],
+    [`ARR=($(python3 -c 'print(1)'))`, "python", "print(1)"],
+    [`a[$(python3 -c 'print(1)')]=2`, "python", "print(1)"],
+    [`(( x = $(python3 -c 'print(1)') ))`, "python", "print(1)"],
+    [`for (( i = $(python3 -c 'print(0)'); i < 1; i++ )); do :; done`, "python", "print(0)"],
   ])("finds the inline script in %s", (command, language, script) => {
-    expect(scriptsOf(command)).toEqual([[language, script, expect.any(String)]]);
+    expect(scriptsOf(command)).toEqual([[language, script, script]]);
   });
 
   it.each([
@@ -72,6 +78,7 @@ describe("embeddedScripts", () => {
     ["arguments after a bun script", `bun run dev -p 3000`],
     ["arguments after a PowerShell script file", `pwsh ./build.ps1 -c Release`],
     ["a zsh script file after `-b` ends options", `zsh -b -c 'echo hi'`],
+    ["an unparsable arithmetic substitution", `echo $(( $(python3 -c 'print(1)' | ) ))`],
   ])("finds nothing for %s", (_case, command) => {
     expect(scriptsOf(command)).toEqual([]);
   });

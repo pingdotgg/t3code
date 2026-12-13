@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalFetch:off globalTimers:off - vendored upstream protocol, not an Effect service.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-fetch, effecttsgo/global-timers -- vendored upstream protocol, not an Effect service.
 import {
   createRemoteJWKSet,
   customFetch,

@@ -9,6 +9,14 @@ export const OwnerWindowContext = createContext<Window | null>(null);
 
 export const useOwnerWindow = (): Window => use(OwnerWindowContext) ?? window;
 
+/** The document an event happened in: a thread pop-out's, or this page's. */
+export function eventDocument(event: Event): Document {
+  const { target } = event;
+  if (target === null) return document;
+  if ("ownerDocument" in target) return (target as Node).ownerDocument ?? (target as Document);
+  return "document" in target ? (target as Window).document : document;
+}
+
 /**
  * `instanceof Element` for an element of either window. Markup parsed from HTML in a thread
  * pop-out, such as a highlighted code block, is made by the pop-out's window.

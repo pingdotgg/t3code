@@ -105,7 +105,7 @@ function AccessScopeSummary({
           <button
             type="button"
             aria-label={gt`${{ label }}: show ${{ scopes: scopeCountLabel }}`}
-            className="cursor-help underline decoration-border underline-offset-2 outline-hidden hover:text-foreground focus-visible:text-foreground"
+            className="cursor-help underline decoration-border underline-offset-2 focus-visible:outline-hidden hover:text-foreground focus-visible:text-foreground"
           />
         }
       >
@@ -431,9 +431,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                       role="radio"
                       aria-checked={isSelected}
                       className={cn(
-                        "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-checked:focus-visible:outline-4 forced-colors:aria-checked:focus-visible:outline-double forced-colors:aria-checked:focus-visible:-outline-offset-4",
                         isSelected
-                          ? "border-foreground/60 bg-muted/30"
+                          ? "border-foreground/60 bg-muted/30 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                           : "border-border/50 hover:bg-muted/20",
                       )}
                       onClick={() => setQrEndpointId(option.id)}
@@ -514,6 +514,13 @@ const DEVICE_TYPE_LABELS: Record<
   bot: msg({ context: "kind of device a signed-in client runs on" })`Bot`,
 };
 
+function ConnectedDurationTooltip({ lastConnectedAt }: { lastConnectedAt: string }) {
+  const gt = useGT();
+  const m = useMessages();
+  const nowMs = useNowSecond();
+  return gt`Connected for ${{ duration: formatElapsedDurationLabel(lastConnectedAt, nowMs, m) }}`;
+}
+
 type ConnectedClientListRowProps = {
   clientSession: ServerClientSessionRecord;
   revokingClientSessionId: string | null;
@@ -529,14 +536,11 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
 }: ConnectedClientListRowProps) {
   const gt = useGT();
   const m = useMessages();
-  const nowMs = useNowSecond();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const isLive = clientSession.current || clientSession.connected;
   const lastConnectedAt = clientSession.lastConnectedAt;
-  const statusTooltip = isLive
-    ? lastConnectedAt
-      ? gt`Connected for ${{ duration: formatElapsedDurationLabel(lastConnectedAt, nowMs, m) }}`
-      : gt`Connected`
+  const statusLabel = isLive
+    ? gt`Connected`
     : lastConnectedAt
       ? gt`Last connected at ${{ time: formatAccessTimestamp(lastConnectedAt, timestampFormat) }}`
       : gt`Not connected yet.`;
@@ -558,9 +562,13 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <ConnectionStatusDot
-              tooltipText={statusTooltip}
+              tooltipText={statusLabel}
+              tooltipContent={
+                isLive && lastConnectedAt ? (
+                  <ConnectedDurationTooltip lastConnectedAt={lastConnectedAt} />
+                ) : null
+              }
               dotClassName={isLive ? "bg-success" : "bg-muted-foreground/30"}
-              pingClassName={isLive ? "bg-success/60 duration-2000" : null}
             />
             <h3 className="text-sm font-medium text-foreground">{primaryLabel}</h3>
             {clientSession.current ? (
@@ -748,6 +756,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                 value={pairingLabel}
                 onChange={(event) => setPairingLabel(event.target.value)}
                 placeholder={gt`e.g. Living room iPad`}
+                dir="auto"
                 disabled={isCreatingPairingLink}
                 autoFocus
                 onKeyDown={(event) => {

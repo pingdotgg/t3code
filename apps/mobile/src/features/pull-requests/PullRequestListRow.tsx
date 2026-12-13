@@ -217,7 +217,7 @@ export const PullRequestListRow = memo(
               >
                 {item.title}
               </Text>
-              <View className="flex-row items-center gap-1.5">
+              <View className="min-h-[20px] flex-row items-center gap-1.5">
                 <View className="min-w-0 flex-1 flex-row items-center gap-1">
                   {item.labels.slice(0, 2).map((label) => (
                     <ListRowLabel key={label.name} label={label} textClassName={mutedForeground} />

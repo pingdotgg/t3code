@@ -1,3 +1,4 @@
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -33,6 +34,7 @@ const makeKeyedLease = () => {
 const workspaceLease = makeKeyedLease();
 const checkoutLease = makeKeyedLease();
 const terminalLease = makeKeyedLease();
+const turnStartLease = makeKeyedLease();
 
 /** Exclusive over the folder: for work that removes, recreates or rewrites it. */
 export const withWorkspaceLease = <A, E, R>(
@@ -46,19 +48,44 @@ const withSharedWorkspaceLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
 
-// Git mutations exclude each other, but hold the folder shared so a long commit
-// or push does not keep terminals from opening there.
+// Turn startup can recreate the checkout. Keep it apart from terminal startup
+// and local Git changes, but let it overlap publishing an already prepared branch.
+export const withTurnStartLease = <A, E, R>(
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => withSharedWorkspaceLease(cwd, turnStartLease(cwd, EXCLUSIVE, effect));
+
+export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+
+// Keep the branch stable and the directory alive through push and PR creation.
+export const withGitActionLease = <A, E, R>(
+  cwd: string,
+  run: (local: WithLocalChanges) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  withSharedWorkspaceLease(
+    cwd,
+    checkoutLease(
+      cwd,
+      EXCLUSIVE,
+      run((effect) => turnStartLease(cwd, 1, effect)),
+    ),
+  );
+
+// A branch switch may already have passed its idle check. Reserve it before
+// waiting for a push, so a later turn cannot start on the outgoing branch.
 export const withGitCheckoutLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => checkoutLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, effect));
+): Effect.Effect<A, E, R> =>
+  withSharedWorkspaceLease(cwd, turnStartLease(cwd, 1, checkoutLease(cwd, EXCLUSIVE, effect)));
 
 // Terminal startup can recreate a removed worktree, so opens on one path exclude
 // each other; they hold the folder shared so they do not wait for Git work.
 export const withTerminalLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => terminalLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, effect));
+): Effect.Effect<A, E, R> =>
+  terminalLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, turnStartLease(cwd, 1, effect)));
 
 // A restore rewrites files under its directory, so it must exclude provider
 // startup in any overlapping workspace: symlink aliases, parents, and children.
@@ -86,11 +113,17 @@ const conflicts = (path: Path.Path, a: Reservation, b: Reservation) =>
   (a.kind === "restore" || b.kind === "restore") &&
   (contains(path, a.cwd, b.cwd) || contains(path, b.cwd, a.cwd));
 
-const reserve = (path: Path.Path, reservation: Reservation): Effect.Effect<void> =>
+const reserve = (
+  path: Path.Path,
+  reservation: Reservation,
+  tracker: Quiescence.QuiescenceTracker,
+): Effect.Effect<void> =>
   Effect.suspend(() => {
     for (const held of reservations) {
       if (conflicts(path, held, reservation)) {
-        return Deferred.await(reservationReleased).pipe(Effect.andThen(reserve(path, reservation)));
+        return tracker
+          .waiting(Deferred.await(reservationReleased))
+          .pipe(Effect.andThen(reserve(path, reservation, tracker)));
       }
     }
     reservations.add(reservation);
@@ -136,7 +169,8 @@ const withReservation =
     canonicalize(fileSystem, path, cwd).pipe(
       Effect.flatMap((canonical) => {
         const reservation: Reservation = { cwd: canonical, kind };
-        return reserve(path, reservation).pipe(
+        return Quiescence.Quiescence.pipe(
+          Effect.flatMap((tracker) => reserve(path, reservation, tracker)),
           Effect.andThen(effect),
           Effect.ensuring(release(reservation)),
         );

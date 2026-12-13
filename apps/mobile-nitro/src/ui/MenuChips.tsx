@@ -72,16 +72,16 @@ export function FilterMenuChip(props: {
   readonly onSelect: (id: string) => void;
   readonly active?: boolean;
   readonly icon?: boolean;
+  readonly selectionIcon?: string;
 }) {
   const theme = useTheme();
   const active = props.active === true;
   const tint = active ? theme.primaryForeground : theme.iconMuted;
+  const icon = props.icon ? "line.3.horizontal.decrease" : props.selectionIcon;
   const { onSelect } = props;
   return (
     <View layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
-      {props.icon === true ? (
-        <Icon name="line.3.horizontal.decrease" size={15} color={tint} />
-      ) : null}
+      {icon ? <Icon name={icon} size={15} color={tint} /> : null}
       <Text
         fontSize={13}
         fontWeight="medium"
@@ -104,10 +104,12 @@ export function FilterMenuChip(props: {
 /** A filter chip, like apps/mobile's list chips: its selection and a chevron, opening a native menu. */
 function MenuChip(props: { readonly group: FilterGroup }) {
   const { group } = props;
-  const label = group.items.find((item) => item.on)?.title ?? group.items[0]?.title ?? "";
+  const selected = group.items.find((item) => item.on);
+  const label = selected?.title ?? group.items[0]?.title ?? "";
   return (
     <FilterMenuChip
       label={label}
+      selectionIcon={selected?.systemImage}
       accessibilityTitle={`${group.items[0]?.group ?? ""}: ${label}`}
       items={group.items}
       onSelect={(id) => {
@@ -253,7 +255,14 @@ export function MenuChips(props: {
         "onPress" in group ? (
           <ButtonChip key={group.id} chip={group} />
         ) : (
-          <MenuChip key={group.items[0]?.group ?? ""} group={group} />
+          <MenuChip
+            key={
+              group.items.find((item) => item.on && item.systemImage)?.id ??
+              group.items[0]?.group ??
+              ""
+            }
+            group={group}
+          />
         ),
       )}
     </ChipRow>

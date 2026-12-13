@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Measures the real Node HTTP and WebSocket transports.
+// oxlint-disable effecttsgo/node-builtin-import -- Measures the real Node HTTP and WebSocket transports.
 import * as NodeHttp from "node:http";
 import * as NodeZlib from "node:zlib";
 

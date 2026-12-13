@@ -1,5 +1,5 @@
 // A test of an eval script, which works on plain file paths.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodePath from "node:path";
 
 import { expect, it } from "vite-plus/test";

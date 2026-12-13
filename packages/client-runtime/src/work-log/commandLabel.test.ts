@@ -67,28 +67,10 @@ describe("commandProgramName", () => {
     },
   );
 
-  it.each(["if test -f package.json; then vp test; fi"])(
-    "falls back for shell syntax and internal control commands: %s",
-    (command) => {
-      expect(commandProgramName(command)).toBeNull();
-    },
-  );
-
-  it.each([["vp test && git status", "vp"]])(
-    "uses the first executable-looking program: %s",
-    (command, program) => {
-      expect(commandProgramName(command)).toBe(program);
-    },
-  );
-
-  it.each([["cd packages/client-runtime && vp test run", "vp"]])(
-    "skips leading cd commands and uses the next useful program: %s",
-    (command, program) => {
-      expect(commandProgramName(command)).toBe(program);
-    },
-  );
-
   it.each([
+    ["vp test && git status", "vp"],
+    ["cd packages/client-runtime && vp test run", "vp"],
+    ["# first comment\n  # second comment\ngit status", "git"],
     ["source ~/.nvm/nvm.sh && nvm use", "nvm"],
     ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', "pnpm"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
@@ -127,8 +109,12 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each(["command -v git", "command -v rg || exit 1"])(
-    "does not treat shell lookup and commandless wrapper forms as executions: %s",
+  it.each([
+    "command -v git",
+    "command -v rg || exit 1",
+    "if test -f package.json; then vp test; fi",
+  ])(
+    "does not treat shell syntax, lookups, and commandless wrapper forms as executions: %s",
     (command) => {
       expect(commandProgramName(command)).toBeNull();
     },
@@ -158,10 +144,6 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it("uses the command after leading shell comments", () => {
-    expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
-  });
-
   it.each([
     // bash decodes an ANSI-C quoted delimiter, so the body ends at `EOF`
     ["cd repo <<$'E\\x4fF'\nbody\nEOF\ngit status", "git"],
@@ -178,6 +160,16 @@ describe("commandDisplayText with shell option terminators", () => {
     ["zsh --emulate sh -c 'printf ok'", "printf ok"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+
+describe("ANSI-C byte escapes", () => {
+  it.each([
+    ["bash -c $'caf\\xc3\\xa9 --version'", "café", "café --version"],
+    ["bash -c $'caf\\303\\251 --version'", "café", "café --version"],
+    ["bash -c $'echo \\xef\\xbb\\xbfhi'", "echo", "echo \uFEFFhi"],
+  ])("decodes %j as UTF-8", (input, program, display) => {
+    expect([commandProgramName(input), commandDisplayText(input)]).toEqual([program, display]);
   });
 });
 

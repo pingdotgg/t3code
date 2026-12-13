@@ -211,8 +211,7 @@ const makeHandler = Effect.gen(function* () {
       );
     };
 
-    // A handshake that fails is the provider's startup failure, which its adapter shows with a
-    // Sign in card (asking the gateway); a later call fails mid-turn, where only T3 can ask.
+    // Startup failures live in Settings. Only a failed call mid-turn needs a chat prompt.
     const handshake = body === undefined || isHandshake(body);
     const signInRequired = Effect.sync(() => route.setSignInRequired(true)).pipe(
       Effect.andThen(handshake ? Effect.void : notices.announce(scope.thread.threadId, name)),

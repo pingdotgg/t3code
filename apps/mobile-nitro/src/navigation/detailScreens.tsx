@@ -105,7 +105,9 @@ export function detailScreens(m: MessageResolver) {
         name="PullRequest"
         component={PullRequestScreen}
         getId={({ params }) =>
-          `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
+          params.fromLinkedList
+            ? undefined
+            : `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
         }
         options={({ route }) => ({ title: route.params.title })}
       />

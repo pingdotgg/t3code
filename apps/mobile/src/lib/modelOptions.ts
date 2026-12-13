@@ -21,6 +21,7 @@ import {
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
+  isStickyModelOption,
 } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -362,7 +363,8 @@ export function withStoredThreadModelOptions(
   ) {
     return selection;
   }
-  return { ...selection, options: stored.options };
+  const options = stored.options.filter(isStickyModelOption);
+  return options.length > 0 ? { ...selection, options } : selection;
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and

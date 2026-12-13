@@ -335,6 +335,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       topologyRevision: Effect.succeed(0),
       getById: () => Ref.get(currentProject).pipe(Effect.asSome),
     }),
+    Effect.provide(FetchHttpClient.layer),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
   );

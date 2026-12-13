@@ -408,7 +408,8 @@ function forEachCommand(
       visit(node as Command);
       break;
     case "CommandExpansion":
-    case "ProcessSubstitution": {
+    case "ProcessSubstitution":
+    case "ArithmeticCommandExpansion": {
       const { script } = node as Extract<WordPart, { type: "CommandExpansion" }>;
       if (script && !script.errors?.length && script.source === undefined) {
         forEachCommand(script.commands, visit, seen);
@@ -416,9 +417,10 @@ function forEachCommand(
       return;
     }
   }
-  // Word parts are lazy getters, which Object.values skips.
-  if ("parts" in node) forEachCommand(node.parts, visit, seen);
-  for (const value of Object.values(node)) {
+  // unbash builds children like Word.parts and Assignment.value in lazy getters, which
+  // Object.values skips; its node classes list them all in toJSON.
+  const { toJSON } = node as { toJSON?: () => object };
+  for (const value of Object.values(toJSON ? toJSON.call(node) : node)) {
     if (typeof value === "object") forEachCommand(value, visit, seen);
   }
 }

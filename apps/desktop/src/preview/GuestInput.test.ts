@@ -155,13 +155,18 @@ describe("preview guest input", () => {
     type Box = readonly [left: number, top: number, right: number, bottom: number];
     // Boxes are in each frame's viewport. The page is scrolled 1000px and holds a cross-site
     // frame with a 10px border and a same-site frame; the cross-site frame, scrolled 300px,
-    // holds another cross-site frame.
+    // holds another cross-site frame drawn at half size.
     const documents: Record<
       string,
       {
         readonly ownFrameId: string;
         readonly scroll: { readonly pageX: number; readonly pageY: number };
-        readonly owners: ReadonlyArray<{ border: Box; content: Box; frameId: string }>;
+        readonly owners: ReadonlyArray<{
+          border: Box;
+          content: Box;
+          frameId: string;
+          scale?: number;
+        }>;
       }
     > = {
       page: {
@@ -176,11 +181,17 @@ describe("preview guest input", () => {
         ownFrameId: "CROSS",
         scroll: { pageX: 0, pageY: 300 },
         owners: [
-          { border: [100, 100, 300, 300], content: [100, 100, 300, 300], frameId: "NESTED" },
+          {
+            border: [100, 100, 300, 300],
+            content: [100, 100, 300, 300],
+            frameId: "NESTED",
+            scale: 0.5,
+          },
         ],
       },
       "session-nested": { ownFrameId: "NESTED", scroll: { pageX: 0, pageY: 0 }, owners: [] },
     };
+    const quad = (box: Box) => [box[0], box[1], box[2], box[1], box[2], box[3], box[0], box[3]];
     const inside = ([left, top, right, bottom]: Box, x: number, y: number) =>
       x >= left && x < right && y >= top && y < bottom;
     const makeFramedGuest = (
@@ -215,8 +226,16 @@ describe("preview guest input", () => {
             return { node: { frameId: owner?.frameId ?? document.ownFrameId } };
           }
           if (method === "DOM.getBoxModel") {
-            const [left, top, right, bottom] = owner!.content;
-            return { model: { content: [left, top, right, top, right, bottom, left, bottom] } };
+            const [left, top, right, bottom] = owner!.border;
+            const scale = owner!.scale ?? 1;
+            return {
+              model: {
+                content: quad(owner!.content),
+                border: quad(owner!.border),
+                width: (right - left) / scale,
+                height: (bottom - top) / scale,
+              },
+            };
           }
           input.push({ sessionId, x: params["x"], y: params["y"] });
           return {};
@@ -251,6 +270,9 @@ describe("preview guest input", () => {
         { sessionId: undefined, x: 75, y: 1117 },
         { sessionId: "session-cross", x: 65, y: 318 },
       ]);
+      guest.input.length = 0;
+      await guest.click(160, 299);
+      expect(guest.input.at(-1)).toEqual({ sessionId: "session-nested", x: 100, y: 200 });
     });
 
     it("keeps input over the page, a same-site frame or a frame's border on the page", async () => {

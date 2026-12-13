@@ -24,3 +24,16 @@ it("skips the footnotes label that only screen readers get", () => {
   expect(count("[^1]\n\n[^1]: Detail here.", "Footnotes", { footnotes: "only" })).toBe(0);
   expect(count("[^1]\n\n[^1]: Detail here.", "Detail", { footnotes: "only" })).toBe(1);
 });
+
+it("searches a descriptive file link's label, not its hidden filename", () => {
+  const markdown = "[Get the `notes.ts` packet](/repo/cases.zip) and [notes.ts](/repo/notes.ts)";
+  expect(renderedMarkdownText(markdown, false, { cwd: "/repo", dir: "/repo" })).toBe(
+    "Get the notes.ts packet and notes.ts",
+  );
+  expect(
+    renderedMarkdownText("[Get ![the manifest](./manifest.json)](/repo/cases.zip)", false, {
+      cwd: "/repo",
+      dir: "/repo",
+    }),
+  ).toBe("Get the manifest");
+});

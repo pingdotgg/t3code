@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - verifies native task caching in isolated subprocesses.
+// oxlint-disable effecttsgo/node-builtin-import -- verifies native task caching in isolated subprocesses.
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";

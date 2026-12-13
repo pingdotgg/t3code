@@ -122,6 +122,8 @@ export function ReviewDiffView(
     /** A source file rather than a diff: no change bar. */
     readonly source?: boolean;
     readonly wordWrap: boolean;
+    /** Extra clearance below the last row, e.g. for a floating selection bar. */
+    readonly extraBottomInset?: number;
     readonly refreshing?: boolean;
     readonly handle?: Ref<ReviewDiffHandle>;
   },
@@ -240,7 +242,7 @@ export function ReviewDiffView(
     <NativeReviewDiff
       layout={{ flex: 1 }}
       contentInsetTop={insets.top}
-      contentInsetBottom={insets.bottom}
+      contentInsetBottom={insets.bottom + (props.extraBottomInset ?? 0)}
       tokensResetKey={tokensResetKey}
       collapsedFileIdsJson={JSON.stringify(props.collapsedFileIds)}
       viewedFileIdsJson={JSON.stringify(props.viewedFileIds)}

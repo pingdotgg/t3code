@@ -135,7 +135,7 @@ export function renderedMarkdownText(
     if (text) blocks.push(text);
     text = "";
   };
-  const visit = (node: Nodes, inPre: boolean) => {
+  const visit = (node: Nodes, inPre: boolean, inLink = false) => {
     if (node.type === "text") {
       if (inPre) text += node.value;
       else {
@@ -154,24 +154,28 @@ export function renderedMarkdownText(
       return;
     }
     const meta = chips.get(node);
-    if (meta) {
-      const chip = chipLabel(meta);
-      if (tag === "code" || tag === "img") {
-        text += chip;
+    if (meta && node.type === "element") {
+      if (tag === "img" && inLink) {
+        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+        text += String(node.properties.alt ?? "") || meta.basename;
         return;
       }
-      const href = node.type === "element" ? String(node.properties.href) : "";
-      // A link labelled with its own path shows only the chip; any other label precedes it.
-      if (!isMarkdownFileLinkLabel(plainText(node), normalizeMarkdownLinkHrefKey(href))) {
-        for (const child of node.children) visit(child, inPre);
-        text += " ";
+      if (tag === "code" || tag === "img") {
+        text += chipLabel(meta);
+        return;
       }
-      text += chip;
+      const href = String(node.properties.href);
+      // Path, blank, and image-only labels are a chip; any other label is the link itself.
+      if (isMarkdownFileLinkLabel(plainText(node), normalizeMarkdownLinkHrefKey(href))) {
+        text += chipLabel(meta);
+      } else {
+        for (const child of node.children) visit(child, inPre, true);
+      }
       return;
     }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
-    for (const child of node.children) visit(child, inPre || tag === "pre");
+    for (const child of node.children) visit(child, inPre || tag === "pre", inLink || tag === "a");
     if (block) flush();
   };
   visit(root, false);

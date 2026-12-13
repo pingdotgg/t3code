@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Measures real local HTTP/WebSocket sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- Measures real local HTTP/WebSocket sockets.
 import * as NodeHttp from "node:http";
 import * as NodeUtil from "node:util";
 import { assert, it } from "@effect/vitest";
@@ -734,5 +734,5 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
       if (path && contents) yield* fs.writeFileString(path, contents);
     yield* Effect.log(report);
     assert.deepEqual(transferBudgetViolations(runs), []);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))),
 );

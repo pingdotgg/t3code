@@ -911,9 +911,7 @@ export const make: Effect.Effect<
 
     update: (input) =>
       target("update", input).pipe(
-        Effect.flatMap((scope) =>
-          fieldArgs("update", input).pipe(Effect.map((fields) => ({ scope, fields }))),
-        ),
+        Effect.zipWith(fieldArgs("update", input), (scope, fields) => ({ scope, fields })),
         // `az` names a work item by id alone, so the read proves the item is the scope's own; it
         // also names the field the item keeps its text in.
         Effect.flatMap(({ scope, fields }) =>
@@ -974,10 +972,9 @@ export const make: Effect.Effect<
             operation: "setState",
             closed: Effect.succeed(new Set()),
           }).pipe(
-            Effect.flatMap((item) =>
-              workItemTypes({ ...scope, cwd: input.cwd, operation: "setState" }).pipe(
-                Effect.map((types) => workItemStates(types, item)),
-              ),
+            Effect.zipWith(
+              workItemTypes({ ...scope, cwd: input.cwd, operation: "setState" }),
+              (item, types) => workItemStates(types, item),
             ),
             Effect.filterOrFail(
               (states) => states.some((state) => state.name === input.state),

@@ -67,10 +67,14 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   let afterBlankLine = false;
   let insightIndent: string | null = null;
   const headingKeys = new Set<string>();
+  const mayHaveHtml = text.includes("<");
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-    // Inline syntax and path/directive colons need the renderer before their slug is known.
-    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(headingText)) return true;
+    // Simple code and bold identifiers keep the same slug because it drops backticks and stars.
+    // Raw HTML can supply its own ids, so keep those documents on the whole-message path.
+    const remainingSyntax = headingText.replace(/`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g, "x");
+    if (mayHaveHtml && remainingSyntax !== headingText) return true;
+    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
     const key = githubHeadingSlug(headingText);
     if (!key) return false;
     if (headingKeys.has(key)) return true;
@@ -82,6 +86,9 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
+  // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
+  let paragraphStart = 0;
+  let paragraphHasHtml = false;
   for (const line of text.split("\n")) {
     const opener = FENCE_PATTERN.exec(line)?.[1];
     const mayUnderline = afterContentLine;
@@ -110,8 +117,10 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       afterBlankLine = true;
     } else {
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
-      if (UNCLOSED_HTML_PATTERN.test(line) && UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line)))
-        return null;
+      if (UNCLOSED_HTML_PATTERN.test(line)) {
+        if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
+        paragraphHasHtml = true;
+      }
       afterContentLine = opener === undefined;
       if (
         afterBlankLine &&
@@ -131,6 +140,15 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
+    }
+    if (!afterContentLine) {
+      if (
+        paragraphHasHtml &&
+        UNCLOSED_HTML_PATTERN.test(stripCodeSpans(text.slice(paragraphStart, lineStart)))
+      )
+        return null;
+      paragraphHasHtml = false;
+      paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
   }

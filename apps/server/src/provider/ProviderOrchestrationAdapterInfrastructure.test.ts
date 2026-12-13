@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind } from "@t3tools/contracts";
@@ -36,7 +37,11 @@ it.effect("subagent threads stored under a legacy id keep it when re-derived", (
       }),
     ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
     const ids = yield* IdAllocator.IdAllocatorV2.pipe(
-      Effect.provide(layerIdAllocator.pipe(Layer.provide(layerStored))),
+      Effect.provide(
+        layerIdAllocator.pipe(
+          Layer.provide(Layer.merge(layerStored, NodeCrypto.layerSecureRandom)),
+        ),
+      ),
     );
 
     assert.strictEqual(ids.derive.subagentThread(stored), legacyId);

@@ -16,12 +16,26 @@ export interface PendingReviewCommentRange extends Pick<
   readonly rowId: string;
 }
 
+/** The thread and section a selection was made in, and the content reference it was made over. */
+export interface ReviewCommentSelectionScope {
+  readonly key: string;
+  /** Compared by `===`: a git section's diff hash, a turn's diff, or a file's text. */
+  readonly content: string | null;
+}
+
+export function isSameReviewCommentSelectionScope(
+  a: ReviewCommentSelectionScope | null,
+  b: ReviewCommentSelectionScope | null,
+): boolean {
+  return a !== null && b !== null && a.key === b.key && a.content === b.content;
+}
+
 /**
  * apps/mobile's line selection. `scope` names the thread, section and diff it was made over, so
  * a selection from another section or an older diff reads as empty.
  */
 export interface ReviewCommentSelection {
-  readonly scope: string | null;
+  readonly scope: ReviewCommentSelectionScope | null;
   readonly target: ThreadReviewCommentTarget | null;
   readonly pending: PendingReviewCommentRange | null;
 }

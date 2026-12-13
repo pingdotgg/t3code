@@ -1,0 +1,121 @@
+import { assert, describe } from "@effect/vitest";
+
+import { createOxlintRuleHarness } from "../test/utils.ts";
+
+const rule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {
+  filename: "fixture.test.ts",
+});
+
+describe("t3code/no-mock-soup-in-tests", () => {
+  rule.valid(
+    "allows zero-mock pure unit tests and Story tests",
+    `
+      import { assert, it } from "@effect/vitest";
+      import * as Effect from "effect/Effect";
+
+      it.effect("checks behavior without mocks", () => Effect.sync(() => assert.equal(1 + 1, 2)));
+    `,
+  );
+
+  rule.invalid(
+    "reports vi.mock in tests",
+    `
+      import { vi } from "vite-plus/test";
+
+      vi.mock("./entities", { spy: true });
+    `,
+    (output) => {
+      assert.match(output, /Do not use vi\.mock in tests/);
+    },
+  );
+
+  rule.invalid(
+    "reports vi.doMock in tests",
+    `
+      import { vi } from "vite-plus/test";
+
+      vi.doMock("./entities", () => ({}));
+    `,
+    (output) => {
+      assert.match(output, /Do not use vi\.doMock in tests/);
+    },
+  );
+
+  rule.valid(
+    "ignores computed identifier lookups like vi[mock]()",
+    `
+      import { vi } from "vite-plus/test";
+
+      const mock = "fn" as const;
+      vi[mock]();
+    `,
+  );
+
+  rule.invalid(
+    "reports Layer.mock in tests",
+    `
+      import * as Layer from "effect/Layer";
+
+      const stub = Layer.mock(SomeService)({});
+    `,
+    (output) => {
+      assert.match(output, /Do not use Layer\.mock in tests/);
+    },
+  );
+});
+
+const storyRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {
+  filename: "apps/server/src/orchestration-v2/story/Helper.ts",
+});
+
+storyRule.invalid(
+  "reports Layer.mock in story helper files",
+  `
+    import * as Layer from "effect/Layer";
+
+    export const stub = Layer.mock(SomeService)({});
+  `,
+  (output) => {
+    assert.match(output, /Do not use Layer\.mock in tests/);
+  },
+);
+
+const productionRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests");
+
+productionRule.valid(
+  "ignores non-test files such as testkits",
+  `
+    import * as Layer from "effect/Layer";
+
+    export const stub = Layer.mock(SomeService)({});
+  `,
+);
+
+const legacyRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {
+  filename: "legacy.test.ts",
+  ruleOptions: [{ maxOccurrences: 1 }],
+});
+
+describe("t3code/no-mock-soup-in-tests with maxOccurrences", () => {
+  legacyRule.valid(
+    "allows occurrences up to the ceiling",
+    `
+      import * as Layer from "effect/Layer";
+
+      const stub = Layer.mock(SomeService)({});
+    `,
+  );
+
+  legacyRule.invalid(
+    "reports occurrences beyond the ceiling",
+    `
+      import * as Layer from "effect/Layer";
+
+      const first = Layer.mock(ServiceA)({});
+      const second = Layer.mock(ServiceB)({});
+    `,
+    (output) => {
+      assert.equal(output.match(/no-mock-soup-in-tests/g)?.length, 1);
+    },
+  );
+});

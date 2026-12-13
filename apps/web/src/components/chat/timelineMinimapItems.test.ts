@@ -65,4 +65,62 @@ describe("resolveTimelineMinimapPreview", () => {
     });
     expect(preview?.assistantText).toBe("Press Ctrl+C, then vp test.");
   });
+  it("previews Codex citations, follow-ups and templates as the chip and label they show", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText:
+        'Is <div class="x"> in :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} or `:codex-file-citation{path="/a.ts"}`?',
+      assistantText:
+        'See :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} and :codex-followup[**run** `vp test`]{prompt="Run the tests"}.\n\n::artifact-template{skill_name="artifact-template-hello-world" skill_directory="/skills/hello" display_name="Hello World" artifact_kind="document"}',
+    });
+    expect(preview?.userText).toBe(
+      'Is <div class="x"> in app.ts or :codex-file-citation{path="/a.ts"}?',
+    );
+    expect(preview?.assistantText).toBe(
+      "See app.ts and run vp test. Hello World (Document template)",
+    );
+  });
+
+  it("runs the text inside u, mark and small together, as the reply shows it", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>",
+    });
+    expect(preview?.assistantText).toBe("Note: run vp test. See docs.");
+  });
+
+  it("runs the text inside a details summary together, as the reply shows it", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText:
+        "<details>\n<summary>Test output (<code>vp test</code>)</summary>\n\nAll 12 tests passed.\n\n</details>",
+    });
+    expect(preview?.assistantText).toBe("Test output (vp test) All 12 tests passed.");
+  });
+
+  it("runs the text inside a definition list's terms and details together", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText:
+        "<dl>\n<dt><code>--force</code>:</dt>\n<dd>Skips the <b>check</b>.</dd>\n</dl>",
+    });
+    expect(preview?.assistantText).toBe("--force: Skips the check.");
+  });
+
+  it("keeps paragraphs inside a definition's details apart", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "<dl><dt>Term</dt><dd><p>One.</p><p>Two.</p></dd></dl>",
+    });
+    expect(preview?.assistantText).toBe("Term One. Two.");
+  });
 });

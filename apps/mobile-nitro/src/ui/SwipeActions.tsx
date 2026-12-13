@@ -49,6 +49,7 @@ export type SwipeActionSpec = {
   readonly accessibilityLabel: string;
   readonly systemImage: string;
   readonly tone: "primary" | "secondary" | "danger";
+  readonly fullSwipe?: "dismiss" | "close" | "none";
   readonly menu?: { readonly title?: string; readonly items: ReadonlyArray<MenuEntry> };
 };
 
@@ -84,12 +85,13 @@ function toNativeActions(actions: ReadonlyArray<SwipeActionSpec>, theme: Theme):
     ...toneColors(theme, action.tone),
     menu: flattenedSwipeMenu(action.menu),
     menuTitle: action.menu?.title ?? "",
+    fullSwipe: action.fullSwipe ?? "dismiss",
   }));
 }
 
 /**
  * apps/mobile's thread row swipe, native: dragging the children left reveals `actions`, and a full
- * swipe fires the first. `resetKey` snaps the row closed when a recycled cell shows other content.
+ * swipe follows the first action's setting. `resetKey` snaps a recycled row closed.
  * An `onAction` that resolves false (the action failed) slides the row back.
  */
 export function SwipeActions(

@@ -59,7 +59,7 @@ function splitsFlag(value: string, offset: number): boolean {
 }
 
 /** apps/mobile's compactMenuBranchLabel: long branch names keep their start and end. */
-export function compactBranchLabel(value: string, maxLength = 24): string {
+export function compactBranchLabel(value: string, maxLength = 18): string {
   if (value.length <= maxLength) return value;
   const headLength = Math.ceil((maxLength - 1) / 2);
   const tailStart = value.length - Math.floor((maxLength - 1) / 2);

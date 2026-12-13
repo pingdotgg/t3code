@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The private-network gate guards the node:http server.
+// oxlint-disable effecttsgo/node-builtin-import -- The private-network gate guards the node:http server.
 import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

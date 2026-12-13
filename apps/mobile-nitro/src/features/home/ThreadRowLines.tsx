@@ -73,7 +73,6 @@ const METADATA_TRAILING_LAYOUT = {
   gap: 6,
   minHeight: METADATA_LINE_HEIGHT,
 };
-const ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const INLINE_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -88,6 +87,17 @@ const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const FLEX_NONE_LAYOUT = { flexShrink: 0 } as const;
+// Title lines use flex-start so wrapped titles stay anchored; center sibling items on line 1.
+const TITLE_LINE_SHRINK_LAYOUT = {
+  flexShrink: 1,
+  minHeight: TITLE_LINE_HEIGHT,
+  justifyContent: "center",
+} as const;
+const TITLE_LINE_NONE_LAYOUT = {
+  flexShrink: 0,
+  minHeight: TITLE_LINE_HEIGHT,
+  justifyContent: "center",
+} as const;
 // The title keeps room for a few letters beside badges that do not shrink.
 const TITLE_GROW_LAYOUT = { flex: 1, minWidth: 48 } as const;
 const TITLE_SHRINK_LAYOUT = { flexShrink: 1, minWidth: 48 } as const;
@@ -185,8 +195,6 @@ export function renderThreadRowToken(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
   theme: Theme,
-  /** False centers the project icon on a metadata line instead of the title's first line. */
-  alignToTitleLine = true,
 ): ReactNode {
   const fade = content.fade === true;
   const opacity = fade ? FADE_OPACITY : 1;
@@ -210,9 +218,8 @@ export function renderThreadRowToken(
           {content.title}
         </Text>
       );
-    case "projectIcon": {
-      if (content.project === null) return null;
-      const favicon = (
+    case "projectIcon":
+      return content.project === null ? null : (
         <ProjectFavicon
           environmentId={content.environmentId}
           projectTitle={content.project.title}
@@ -226,8 +233,6 @@ export function renderThreadRowToken(
             : { fallbackProjects: content.projectIconFallbacks })}
         />
       );
-      return alignToTitleLine ? <View layout={ICON_WRAP_LAYOUT}>{favicon}</View> : favicon;
-    }
     case "projectName":
       if (!content.project?.title) return null;
       return (
@@ -418,12 +423,10 @@ export function ThreadRowLines(props: {
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
   const nodes = new Map<SidebarRowToken, ReactNode>();
-  const itemNode = (token: SidebarRowToken, onTitleLine: boolean) => {
+  const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
     const node =
-      token.id === "time" && status !== null
-        ? status
-        : renderThreadRowToken(token, content, theme, onTitleLine);
+      token.id === "time" && status !== null ? status : renderThreadRowToken(token, content, theme);
     nodes.set(token, node);
     return node;
   };
@@ -434,7 +437,7 @@ export function ThreadRowLines(props: {
     lines: layout,
     titleLine,
     keepLines: errorLine ? [...layout.keepLines, errorLine] : layout.keepLines,
-    hasContent: (token) => itemNode(token, layout[titleLine].includes(token)) !== null,
+    hasContent: (token) => itemNode(token) !== null,
   });
   const lines =
     errorLine && resolvedLines[errorLine] === null
@@ -447,7 +450,7 @@ export function ThreadRowLines(props: {
   const timeShown = VISIBLE_ROW_LINES.some((line) =>
     layout[line].some((token) => token.id === "time"),
   );
-  const trailing = slotTime ? itemNode(slotTime, titleLine === "top") : timeShown ? null : status;
+  const trailing = slotTime ? itemNode(slotTime) : timeShown ? null : status;
   const showsTopTrailing = trailing !== null || Boolean(props.topTrailing);
   // Lines under the title start where the title text does.
   const hasLeadingProjectIcon = layout[titleLine]
@@ -459,7 +462,7 @@ export function ThreadRowLines(props: {
 
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
     tokens.map((token) => {
-      const node = itemNode(token, onTitleLine);
+      const node = itemNode(token);
       if (node === null) return null;
       const grows =
         token.id === "spacer" ||
@@ -474,9 +477,13 @@ export function ThreadRowLines(props: {
                 : TITLE_SHRINK_LAYOUT
               : grows
                 ? FLEX_GROW_LAYOUT
-                : isTextItem(token)
-                  ? FLEX_SHRINK_LAYOUT
-                  : FLEX_NONE_LAYOUT
+                : onTitleLine
+                  ? isTextItem(token)
+                    ? TITLE_LINE_SHRINK_LAYOUT
+                    : TITLE_LINE_NONE_LAYOUT
+                  : isTextItem(token)
+                    ? FLEX_SHRINK_LAYOUT
+                    : FLEX_NONE_LAYOUT
           }
         >
           {node}

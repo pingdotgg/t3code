@@ -61,6 +61,29 @@ describe("prepareImageForAttachment encoding", () => {
   });
 });
 
+describe("prepareImageForAttachment decoding", () => {
+  it("rejects a truncated PNG whose header still reads", async () => {
+    const canvas = new OffscreenCanvas(800, 600);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no 2d context");
+    for (let x = 0; x < 800; x += 10) {
+      context.fillStyle = `hsl(${x % 360} 80% 50%)`;
+      context.fillRect(x, 0, 10, 600);
+    }
+    const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+    const whole = new File([bytes], "shot.png", { type: "image/png" });
+    const truncated = new File([bytes.slice(0, Math.floor(bytes.length / 2))], "shot.png", {
+      type: "image/png",
+    });
+
+    expect(await prepareImageForAttachment(whole, 10 * 1024 * 1024)).toMatchObject({ ok: true });
+    expect(await prepareImageForAttachment(truncated, 10 * 1024 * 1024)).toEqual({
+      ok: false,
+      reason: "unreadable",
+    });
+  });
+});
+
 describe("prepareImageForAttachment color", () => {
   // P3 green lies outside sRGB, so an sRGB canvas clips it; a P3 canvas would turn sRGB red's
   // stored (255,0,0) into P3 values.

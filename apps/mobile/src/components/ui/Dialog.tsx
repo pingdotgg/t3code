@@ -1,5 +1,5 @@
 import { msg } from "gt-react-native";
-import { Alert } from "react-native";
+import { Alert, type AlertButton } from "react-native";
 
 import { m } from "../../i18n/messages";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
@@ -8,6 +8,10 @@ export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.type
 
 export function alert(...args: Parameters<typeof Alert.alert>): void {
   Alert.alert(...args);
+}
+
+export function choose(title: string, choices: readonly AlertButton[]): void {
+  Alert.alert(title, undefined, [...choices, { text: m(msg("Cancel")), style: "cancel" }]);
 }
 
 export function confirm(request: ConfirmDialogRequest): void {

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - Native display handoff has a bounded acknowledgement window.
+// oxlint-disable effecttsgo/global-timers -- Native display handoff has a bounded acknowledgement window.
 import {
   AmbientLight,
   Box3,

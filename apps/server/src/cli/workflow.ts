@@ -38,7 +38,9 @@ const SignalResult = Schema.Struct({
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 const jsonArgument = (text: string, what: string) =>
   decodeJson(text).pipe(
-    Effect.mapError(() => new ThreadUsageError({ detail: `${what} is not valid JSON.` })),
+    Effect.mapError(
+      (cause) => new ThreadUsageError({ detail: `${what} is not valid JSON.`, cause }),
+    ),
   );
 
 const runLine = (run: WorkflowRun) =>

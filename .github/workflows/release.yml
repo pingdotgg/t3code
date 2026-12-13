@@ -267,10 +267,7 @@ jobs:
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Check
-        run: vp check
-
-      - name: Typecheck
-        run: vp run typecheck
+        run: vp run check
 
   # Keep tests on their own runners, using the same package split and server
   # shards as CI (test, test_web, test_server in ci.yml). Keep the two in sync.

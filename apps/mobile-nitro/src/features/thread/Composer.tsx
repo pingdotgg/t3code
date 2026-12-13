@@ -8,7 +8,10 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -43,6 +46,7 @@ import {
   type ComposerTrigger,
   detectComposerTrigger,
   isClearComposerCommand,
+  isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
@@ -148,6 +152,7 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
+import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -385,49 +390,6 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
   );
 }
 
-const LEVEL_PILL_WIDTH = 160;
-const LEVEL_PILL_HEIGHT = 36;
-// Clears the native scroll-to-latest button: on iOS it is centered in the 50 points above the composer.
-const LEVEL_PILL_GAP = 60;
-const LEVEL_PILL_BAR_HEIGHT = 20;
-
-/**
- * The level for a draft that already had text when dictation began. It hangs above the composer
- * column out of flow, so the column's bounds, which set the conversation's inset, do not change.
- */
-function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
-  return (
-    <View
-      isUserInteractionEnabled={false}
-      layout={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        top: -(LEVEL_PILL_HEIGHT + LEVEL_PILL_GAP),
-        alignItems: "center",
-      }}
-    >
-      <ComposerSurface radius={LEVEL_PILL_HEIGHT / 2}>
-        <View
-          layout={{
-            width: LEVEL_PILL_WIDTH,
-            height: LEVEL_PILL_HEIGHT,
-            marginLeft: 12,
-            marginRight: 12,
-          }}
-        >
-          <Waveform
-            levels={props.levels}
-            width={LEVEL_PILL_WIDTH}
-            top={(LEVEL_PILL_HEIGHT - LEVEL_PILL_BAR_HEIGHT) / 2}
-            height={LEVEL_PILL_BAR_HEIGHT}
-          />
-        </View>
-      </ComposerSurface>
-    </View>
-  );
-}
-
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
 function ComposerNotice(props: {
   readonly icon: string;
@@ -563,6 +525,7 @@ export function Composer(props: {
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
+    readonly userInput: ThreadPendingUserInput | null;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
@@ -696,7 +659,7 @@ export function Composer(props: {
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
   const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
     restoreComposerDraft(composerKey, text, records);
-    replaceDraft(text);
+    replaceDraft(readComposerDraft(composerKey).text);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -770,10 +733,9 @@ export function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
-  // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
-  // placeholder. A draft that already had text stays readable, and its level floats above instead.
+  // Keep the bars over an empty draft until the transcript lands so the placeholder never flashes.
   const coversDraft = !dictation.draftHadText && (recording || transcribing);
-  const levelFloats = dictation.draftHadText && (recording || phase === "transcribing");
+  const inlineLevel = dictation.draftHadText && (recording || phase === "transcribing");
   const dictationBusy = phase === "preparing" || transcribing;
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
@@ -824,7 +786,8 @@ export function Composer(props: {
     m,
   );
   const empty = !hasContent;
-  const showStop = empty && controls?.interruptibleRunId != null && queuedEdit === null;
+  const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
+  const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
@@ -932,7 +895,7 @@ export function Composer(props: {
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
     if (queuedEdit !== null) {
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references);
+      const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
       if (failure === null) clearDraft();
       settle(failure, false);
       return;
@@ -1072,7 +1035,7 @@ export function Composer(props: {
       ? m(msg("Send feedback to decline this request"))
       : m(msg("Send a message to decline and redirect the agent"))
     : (props.placeholder ?? m(msg("Ask anything")));
-  const message = dictation.state.error ?? error ?? attachmentBlock;
+  const message = error ?? attachmentBlock;
   const compatibility = local.provider?.compatibilityAdvisory;
   const advisory =
     compatibility?.message &&
@@ -1115,7 +1078,16 @@ export function Composer(props: {
       insert();
       return;
     }
-    if (await addPastedTextAttachment({ key: composerKey, environmentId, text })) return;
+    const existingAttachmentNames = keptAttachments.map(({ name }) => name);
+    if (
+      await addPastedTextAttachment({
+        key: composerKey,
+        environmentId,
+        text,
+        existingAttachmentNames,
+      })
+    )
+      return;
     if (!wouldExceedInputLimit) insert();
     else {
       void showAlert(
@@ -1222,7 +1194,14 @@ export function Composer(props: {
     }
   };
 
-  const attachButton = (
+  // Attachments are disabled during dictation. Reuse that space without reflowing the draft.
+  const leadingControl = inlineLevel ? (
+    <View layout={{ width: BUTTON, height: BUTTON, alignItems: "center" }}>
+      <View layout={{ width: 28, height: BUTTON }}>
+        <Waveform levels={dictation.levels} width={28} top={TEXT_INSET} height={LINE_HEIGHT} />
+      </View>
+    </View>
+  ) : (
     <AttachButton
       size={BUTTON}
       enabled={editable && !dictating}
@@ -1267,10 +1246,12 @@ export function Composer(props: {
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"
-          onPress={() => props.run?.onStop()}
+          onPress={onStop}
+          enabled={canOperate}
           filled
           large={usesLargeControls}
           tone="danger"
+          menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
         />
       ) : showResume ? (
         <RoundButton
@@ -1314,11 +1295,21 @@ export function Composer(props: {
         threadRef={props.threadRef}
         draftKey={composerKey}
         trigger={dictating || !editable ? null : trigger}
+        atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         hasThread={props.run !== undefined}
         onEdit={menuEdit}
       />
-      {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {props.run?.userInput ? (
+        <PendingUserInputCard
+          key={props.run.userInput.requestId}
+          threadRef={props.threadRef}
+          request={props.run.userInput}
+          canOperate={canOperate}
+          onStop={onStop}
+          composerShowsStop={showStop}
+        />
+      ) : null}
       {queuedEdit === null ? null : (
         <View
           layout={{
@@ -1397,7 +1388,14 @@ export function Composer(props: {
         />
       )}
       <ComposerFeedback composerKey={composerKey} />
-      {message === null ? null : (
+      {dictation.state.error !== null ? (
+        <ComposerNotice
+          icon="exclamationmark.circle"
+          text={dictation.state.error}
+          tone="danger"
+          onDismiss={dictation.dismissError}
+        />
+      ) : message === null ? null : (
         <Text
           fontSize={13}
           color={theme.danger}
@@ -1437,7 +1435,7 @@ export function Composer(props: {
           }}
         >
           <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-            {expanded ? null : attachButton}
+            {expanded ? null : leadingControl}
             <View
               layout={{
                 flex: 1,
@@ -1574,7 +1572,7 @@ export function Composer(props: {
           </View>
           {expanded ? (
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              {attachButton}
+              {leadingControl}
               {trailingControls}
             </View>
           ) : null}

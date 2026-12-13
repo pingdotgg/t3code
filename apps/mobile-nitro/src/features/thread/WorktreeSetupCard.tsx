@@ -96,6 +96,7 @@ function elapsed(
 }
 
 const stageLabels = {
+  "check-project": msg("Check project and base branch"),
   fetch: msg("Fetch base branch"),
   checkout: msg("Check out files"),
   submodules: msg("Init submodules"),

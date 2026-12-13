@@ -38,7 +38,7 @@ const withHost = (environment: NodeJS.ProcessEnv, home: string) =>
   );
 
 // Shaped like the SDK's minified class: the constructor is not named after the error.
-// @effect-diagnostics-next-line extendsNativeError:off - mimics the Cursor SDK's own native Error class.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- mimics the Cursor SDK's own native Error class.
 class o extends Error {
   override name = "WriteIterableClosedError";
 }

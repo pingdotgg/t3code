@@ -52,7 +52,8 @@ export function useMediaActions(
   source: MediaActionsSource | undefined,
   onOpenFile?: () => void,
   options?: {
-    readonly getSaveImageSignal?: () => AbortSignal;
+    /** Lets a started save finish after the viewer closes; only its result UI stops with unmount. */
+    readonly keepSavingAfterClose?: boolean;
     readonly onAttachFile?: AttachPreviewFile | undefined;
   },
 ) {
@@ -90,17 +91,17 @@ export function useMediaActions(
 
   const run = (
     kind: NonNullable<typeof busy>,
-    task: (source: MediaActionsSource, signal: AbortSignal) => Promise<void>,
+    task: (source: MediaActionsSource, signal: AbortSignal, mounted: AbortSignal) => Promise<void>,
   ) => {
     if (!source || controller.current || !canReadHostMedia(hostEnvironmentId)) return;
     const request = new AbortController();
     controller.current = request;
     setBusy(kind);
     const signal =
-      kind === "save-to-library" && options?.getSaveImageSignal
-        ? options.getSaveImageSignal()
+      kind === "save-to-library" && options?.keepSavingAfterClose
+        ? new AbortController().signal
         : request.signal;
-    return task(source, signal)
+    return task(source, signal, request.signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
@@ -173,7 +174,7 @@ export function useMediaActions(
   };
 
   const saveToLibrary = () =>
-    run("save-to-library", async (source, signal) => {
+    run("save-to-library", async (source, signal, mounted) => {
       if (savedTimer.current !== null) {
         clearTimeout(savedTimer.current);
         savedTimer.current = null;
@@ -188,7 +189,7 @@ export function useMediaActions(
       if (result === null) return;
       if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      if (!signal.aborted) {
+      if (!mounted.aborted) {
         setSaved(true);
         savedTimer.current = setTimeout(() => {
           savedTimer.current = null;

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs before the Effect runtime starts, on raw file descriptors.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs before the Effect runtime starts, on raw file descriptors.
 import * as NodeFS from "node:fs";
 import * as NodeTty from "node:tty";
 

@@ -4,6 +4,7 @@ import {
   createPullRequestStackAtomFamily,
   patchPullRequestListEntries,
   pullRequestPendingEditsAtom,
+  withObservedPullRequestMergeability,
 } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId, PullRequestListInput, PullRequestRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -98,6 +99,17 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
   detail: (target, value, registry) =>
     Effect.sync(() => {
       observePullRequestSummary(registry, target.environmentId, value);
+      // The head is reconciled where it is cached; pages past it hold their own rows.
+      for (const atom of registry.getNodes().keys()) {
+        const listing =
+          typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
+        if (listing === undefined || listing[0] !== target.environmentId) continue;
+        registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
+          if (pages === null) return pages;
+          const entries = withObservedPullRequestMergeability(pages.entries, target.input, value);
+          return entries === pages.entries ? pages : { ...pages, entries };
+        });
+      }
       const previous = AsyncResult.value(registry.get(composerPullRequests.detail(target)));
       if (Option.isSome(previous) && previous.value.headSha !== value.headSha)
         registry.refresh(composerPullRequests.filesViewed(target));

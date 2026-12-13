@@ -500,6 +500,55 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps a definition list's term and meaning apart in a copied cell", () => {
+    // Raw HTML in chat renders a definition list inside the cell, one line per term and meaning.
+    const rendered = markdownTree(
+      "<table><tr><th>Word</th></tr><tr><td><dl><dt>Term</dt><dd>Meaning</dd></dl></td></tr></table>",
+    );
+    expect(JSON.stringify(rendered)).toMatch(/"tagName":"td".*"tagName":"dl".*"tagName":"dt"/);
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row(new FakeElement("TH").append(new FakeText("Word")))),
+      new FakeElement("TBODY").append(
+        row(
+          td(
+            new FakeElement("DL").append(
+              new FakeElement("DT").append(new FakeText("Term")),
+              new FakeElement("DD").append(new FakeText("Meaning")),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(serializeTableElementToCsv(table as unknown as Element)).toBe("Word\nTerm Meaning");
+    expect(serializeTableElementToHtml(table as unknown as Element)).toMatch(
+      /<td style="[^"]*">Term<br>Meaning<\/td>/,
+    );
+    expect(serializeTableElementForChat(table as unknown as Element).text).toMatch(
+      /\nTerm Meaning\n/,
+    );
+  });
+
+  it("keeps the text on each side of a rule apart in a copied cell", () => {
+    // The chat renders a rule inside a table cell, so the text around it sits on two lines.
+    const rendered = markdownTree("| Note |\n| --- |\n| Intro<hr>Details |");
+    expect(JSON.stringify(rendered)).toMatch(/"tagName":"td".*"tagName":"hr"/);
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row(new FakeElement("TH").append(new FakeText("Note")))),
+      new FakeElement("TBODY").append(
+        row(td(new FakeText("Intro"), new FakeElement("HR"), new FakeText("Details"))),
+      ),
+    );
+
+    expect(serializeTableElementToCsv(table as unknown as Element)).toBe("Note\nIntro Details");
+    expect(serializeTableElementToHtml(table as unknown as Element)).toMatch(
+      /<td style="[^"]*">Intro<br>Details<\/td>/,
+    );
+    expect(serializeTableElementForChat(table as unknown as Element).text).toMatch(
+      /\nIntro Details\n/,
+    );
+  });
+
   it("keeps each column's left, centre and right alignment in copied Markdown", () => {
     // The chat renders a GFM column alignment as the cell's text-align style.
     const th = (value: string, textAlign: string) =>

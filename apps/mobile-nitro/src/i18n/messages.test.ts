@@ -1,6 +1,7 @@
 import { msg, part, plural, select } from "gt-i18n";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
+import "../platform/intlPolyfills.ts";
 import { applyLanguage, m } from "./messages.ts";
 
 describe("mobile-nitro i18n (GT v12)", () => {
@@ -36,5 +37,13 @@ describe("mobile-nitro i18n (GT v12)", () => {
     expect(m(msg`#${{ number: 42 }} changes`)).not.toBe("#42 changes");
     await applyLanguage("en", []);
     expect(m(msg("Cancel"))).toBe("Cancel");
+  });
+
+  it("keeps cached plural answers apart for rules that differ", () => {
+    const ask = (rules: Intl.PluralRules) => [1, 2].map((count) => rules.select(count));
+    expect(ask(new Intl.PluralRules("en"))).toEqual(["one", "other"]);
+    expect(ask(new Intl.PluralRules("en", { type: "ordinal" }))).toEqual(["one", "two"]);
+    expect(ask(new Intl.PluralRules("ru"))).toEqual(["one", "few"]);
+    expect(new Intl.PluralRules("en", { minimumFractionDigits: 1 }).select(1)).toBe("other");
   });
 });

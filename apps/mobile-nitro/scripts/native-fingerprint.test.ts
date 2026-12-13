@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds a throwaway checkout on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- builds a throwaway checkout on disk.
 /// <reference types="node" />
 
 import { assert, it } from "@effect/vitest";
