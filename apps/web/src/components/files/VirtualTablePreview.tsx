@@ -62,7 +62,7 @@ export default function VirtualTablePreview(props: {
   const columnWidth = props.source
     ? 0
     : Math.max(128, Math.min(320, (width - 56) / Math.min(props.columns, 6)));
-  // Widen the line number gutter past five digits so numbers from 100,000 up stay inside it.
+  // px-2 padding plus ~8px per text-xs digit; 56px holds five digits.
   const rowHeader = Math.max(56, 16 + 8 * String(props.count).length);
   const sizes = Array.from(
     { length: props.columns },
