@@ -1003,6 +1003,22 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
 }
 
+export interface NativeHistoryTurn {
+  readonly id: string;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly messages: ReadonlyArray<{
+    readonly id: string;
+    readonly role: "user" | "assistant";
+    readonly text: string;
+  }>;
+}
+
+export interface NativeHistoryPrefix {
+  readonly length: number;
+  readonly fingerprint: string;
+}
+
 export class ProviderAdapterV2 extends Context.Service<
   ProviderAdapterV2,
   {
@@ -1025,6 +1041,22 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;
+    readonly readNativeHistory?: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly previousHead: string | undefined;
+      readonly previousPrefix?: NativeHistoryPrefix;
+    }) => Effect.Effect<
+      {
+        readonly head: string;
+        readonly turnIds: ReadonlyArray<string>;
+        readonly completedTurns: ReadonlyArray<NativeHistoryTurn>;
+        readonly completeInventory?: true;
+        readonly prefix?: NativeHistoryPrefix;
+        readonly reusedPrefix?: true;
+      } | null,
+      ProviderAdapterReadThreadSnapshotError
+    >;
+
     /**
      * True when `steerTurn` on the provider thread's running turn would decline this text, so
      * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.

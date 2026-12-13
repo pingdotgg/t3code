@@ -1,0 +1,396 @@
+{
+  "provider": "codex",
+  "protocol": "codex.app-server",
+  "version": "0.172.0",
+  "scenario": "read-paginated-native-history",
+  "metadata": {
+    "source": "Codex CLI stdio, fresh isolated CODEX_HOME and synthetic loopback Responses server",
+    "threadId": "01a230ee-cafa-7091-8edd-1464bbaf6e20"
+  },
+  "entries": [
+    {
+      "type": "expect_outbound",
+      "frame": {
+        "method": "thread/read",
+        "id": 1,
+        "params": {
+          "threadId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+          "includeTurns": false
+        }
+      }
+    },
+    {
+      "type": "emit_inbound",
+      "frame": {
+        "id": 1,
+        "result": {
+          "thread": {
+            "id": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+            "environments": null,
+            "extra": null,
+            "sessionId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+            "forkedFromId": null,
+            "attachedToThreadId": null,
+            "parentThreadId": null,
+            "preview": "Synthetic first prompt",
+            "ephemeral": false,
+            "section": null,
+            "sectionEnteredAt": null,
+            "projectId": null,
+            "historyMode": "paginated",
+            "modelProvider": "loopback",
+            "model": "gpt-5.4",
+            "reasoningEffort": null,
+            "createdAt": 1796117285,
+            "updatedAt": 1796117285,
+            "recencyAt": 1796117285,
+            "status": {
+              "type": "notLoaded"
+            },
+            "path": "/tmp/t3-codex-history-fixture/codex/sessions/2026/12/01/rollout-2026-12-01T01-28-05-01a230ee-cafa-7091-8edd-1464bbaf6e20.jsonl",
+            "cwd": "/tmp/t3-codex-history-fixture/workspace",
+            "cliVersion": "0.172.0",
+            "originator": "isolated-codex-history-recorder",
+            "source": "vscode",
+            "canAcceptDirectInput": null,
+            "threadSource": null,
+            "agentNickname": null,
+            "agentRole": null,
+            "gitInfo": null,
+            "name": null,
+            "daybreakEnabled": null,
+            "daybreakProgramPropagationEnrolled": null,
+            "turns": []
+          },
+          "readState": {
+            "firstUnread": {
+              "type": "turn",
+              "turnId": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588"
+            },
+            "revision": "659f8ccb-9da9-4bcc-afc7-9072a77bb3ef"
+          }
+        }
+      }
+    },
+    {
+      "type": "expect_outbound",
+      "frame": {
+        "method": "thread/turns/list",
+        "id": 2,
+        "params": {
+          "threadId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+          "limit": 25,
+          "sortDirection": "desc",
+          "itemsView": "notLoaded"
+        }
+      }
+    },
+    {
+      "type": "emit_inbound",
+      "frame": {
+        "id": 2,
+        "result": {
+          "data": [
+            {
+              "id": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588",
+              "rootTurnId": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588",
+              "items": [],
+              "itemsView": "notLoaded",
+              "status": "completed",
+              "error": null,
+              "startedAt": 1796117285,
+              "completedAt": 1796117285,
+              "durationMs": 92
+            }
+          ],
+          "nextCursor": null,
+          "backwardsCursor": "{\"requestedThreadId\":\"01a230ee-cafa-7091-8edd-1464bbaf6e20\",\"rolloutOrdinal\":1,\"includeAnchor\":true,\"scope\":{\"kind\":\"turns\"}}"
+        }
+      }
+    },
+    {
+      "type": "expect_outbound",
+      "frame": {
+        "method": "thread/turns/list",
+        "id": 3,
+        "params": {
+          "threadId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+          "limit": 25,
+          "sortDirection": "desc",
+          "itemsView": "full",
+          "cursor": null
+        }
+      }
+    },
+    {
+      "type": "emit_inbound",
+      "frame": {
+        "id": 3,
+        "result": {
+          "data": [
+            {
+              "id": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588",
+              "rootTurnId": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588",
+              "items": [
+                {
+                  "type": "userMessage",
+                  "id": "01a230ee-cbb5-7fb0-a32a-9c78593f43f4",
+                  "clientId": null,
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Synthetic first prompt",
+                      "text_elements": []
+                    }
+                  ],
+                  "startedAtMs": 1796117285815,
+                  "completedAtMs": 1796117285815
+                },
+                {
+                  "type": "agentMessage",
+                  "moderation": null,
+                  "id": "msg_954dad2388b144ce82bf150bca7d0ea2",
+                  "text": "Synthetic first reply",
+                  "phase": null,
+                  "memoryCitation": null,
+                  "delivery": null,
+                  "questions": null,
+                  "startedAtMs": 1796117285831,
+                  "completedAtMs": 1796117285832
+                }
+              ],
+              "itemsView": "full",
+              "status": "completed",
+              "error": null,
+              "startedAt": 1796117285,
+              "completedAt": 1796117285,
+              "durationMs": 92
+            }
+          ],
+          "nextCursor": null,
+          "backwardsCursor": "{\"requestedThreadId\":\"01a230ee-cafa-7091-8edd-1464bbaf6e20\",\"rolloutOrdinal\":1,\"includeAnchor\":true,\"scope\":{\"kind\":\"turns\"}}"
+        }
+      }
+    },
+    {
+      "type": "expect_outbound",
+      "frame": {
+        "method": "thread/read",
+        "id": 4,
+        "params": {
+          "threadId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+          "includeTurns": false
+        }
+      }
+    },
+    {
+      "type": "emit_inbound",
+      "frame": {
+        "id": 4,
+        "result": {
+          "thread": {
+            "id": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+            "environments": null,
+            "extra": null,
+            "sessionId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+            "forkedFromId": null,
+            "attachedToThreadId": null,
+            "parentThreadId": null,
+            "preview": "Synthetic first prompt",
+            "ephemeral": false,
+            "section": null,
+            "sectionEnteredAt": null,
+            "projectId": null,
+            "historyMode": "paginated",
+            "modelProvider": "loopback",
+            "model": "gpt-5.4",
+            "reasoningEffort": null,
+            "createdAt": 1796117285,
+            "updatedAt": 1796117285,
+            "recencyAt": 1796117285,
+            "status": {
+              "type": "notLoaded"
+            },
+            "path": "/tmp/t3-codex-history-fixture/codex/sessions/2026/12/01/rollout-2026-12-01T01-28-05-01a230ee-cafa-7091-8edd-1464bbaf6e20.jsonl",
+            "cwd": "/tmp/t3-codex-history-fixture/workspace",
+            "cliVersion": "0.172.0",
+            "originator": "isolated-codex-history-recorder",
+            "source": "vscode",
+            "canAcceptDirectInput": null,
+            "threadSource": null,
+            "agentNickname": null,
+            "agentRole": null,
+            "gitInfo": null,
+            "name": null,
+            "daybreakEnabled": null,
+            "daybreakProgramPropagationEnrolled": null,
+            "turns": []
+          },
+          "readState": {
+            "firstUnread": {
+              "type": "turn",
+              "turnId": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588"
+            },
+            "revision": "bee7d690-baab-4445-92f3-f4eec3311fa7"
+          }
+        }
+      }
+    },
+    {
+      "type": "expect_outbound",
+      "frame": {
+        "method": "thread/turns/list",
+        "id": 5,
+        "params": {
+          "threadId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+          "limit": 25,
+          "sortDirection": "desc",
+          "itemsView": "notLoaded"
+        }
+      }
+    },
+    {
+      "type": "emit_inbound",
+      "frame": {
+        "id": 5,
+        "result": {
+          "data": [
+            {
+              "id": "01a230ee-cc39-7f81-a5d1-52dcf2c968d9",
+              "rootTurnId": "01a230ee-cc39-7f81-a5d1-52dcf2c968d9",
+              "items": [],
+              "itemsView": "notLoaded",
+              "status": "completed",
+              "error": null,
+              "startedAt": 1796117285,
+              "completedAt": 1796117285,
+              "durationMs": 42
+            },
+            {
+              "id": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588",
+              "rootTurnId": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588",
+              "items": [],
+              "itemsView": "notLoaded",
+              "status": "completed",
+              "error": null,
+              "startedAt": 1796117285,
+              "completedAt": 1796117285,
+              "durationMs": 92
+            }
+          ],
+          "nextCursor": null,
+          "backwardsCursor": "{\"requestedThreadId\":\"01a230ee-cafa-7091-8edd-1464bbaf6e20\",\"rolloutOrdinal\":14,\"includeAnchor\":true,\"scope\":{\"kind\":\"turns\"}}"
+        }
+      }
+    },
+    {
+      "type": "expect_outbound",
+      "frame": {
+        "method": "thread/items/list",
+        "id": 6,
+        "params": {
+          "threadId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+          "turnId": "01a230ee-cc39-7f81-a5d1-52dcf2c968d9",
+          "cursor": null,
+          "sortDirection": "asc",
+          "limit": 100
+        }
+      }
+    },
+    {
+      "type": "emit_inbound",
+      "frame": {
+        "id": 6,
+        "result": {
+          "data": [
+            {
+              "turnId": "01a230ee-cc39-7f81-a5d1-52dcf2c968d9",
+              "item": {
+                "type": "userMessage",
+                "id": "01a230ee-cc5b-79c0-88cb-892d14f0bef4",
+                "clientId": null,
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Synthetic second prompt",
+                    "text_elements": []
+                  }
+                ],
+                "startedAtMs": 1796117285980,
+                "completedAtMs": 1796117285980
+              },
+              "startedAtMs": 1796117285980,
+              "completedAtMs": 1796117285980
+            },
+            {
+              "turnId": "01a230ee-cc39-7f81-a5d1-52dcf2c968d9",
+              "item": {
+                "type": "agentMessage",
+                "moderation": null,
+                "id": "msg_06d6e56d108d4f0db5446b4c8db29455",
+                "text": "Synthetic second reply",
+                "phase": null,
+                "memoryCitation": null,
+                "delivery": null,
+                "questions": null,
+                "startedAtMs": 1796117285985,
+                "completedAtMs": 1796117285985
+              },
+              "startedAtMs": 1796117285985,
+              "completedAtMs": 1796117285985
+            }
+          ],
+          "nextCursor": null,
+          "backwardsCursor": "{\"requestedThreadId\":\"01a230ee-cafa-7091-8edd-1464bbaf6e20\",\"rolloutOrdinal\":17,\"includeAnchor\":true,\"scope\":{\"kind\":\"itemsByCreatedAtOrdinal\"}}"
+        }
+      }
+    },
+    {
+      "type": "expect_outbound",
+      "frame": {
+        "method": "thread/turns/list",
+        "id": 7,
+        "params": {
+          "threadId": "01a230ee-cafa-7091-8edd-1464bbaf6e20",
+          "limit": 25,
+          "sortDirection": "desc",
+          "itemsView": "notLoaded"
+        }
+      }
+    },
+    {
+      "type": "emit_inbound",
+      "frame": {
+        "id": 7,
+        "result": {
+          "data": [
+            {
+              "id": "01a230ee-cc39-7f81-a5d1-52dcf2c968d9",
+              "rootTurnId": "01a230ee-cc39-7f81-a5d1-52dcf2c968d9",
+              "items": [],
+              "itemsView": "notLoaded",
+              "status": "completed",
+              "error": null,
+              "startedAt": 1796117285,
+              "completedAt": 1796117285,
+              "durationMs": 42
+            },
+            {
+              "id": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588",
+              "rootTurnId": "01a230ee-cb6d-7b62-8bb5-2e8f23b2b588",
+              "items": [],
+              "itemsView": "notLoaded",
+              "status": "completed",
+              "error": null,
+              "startedAt": 1796117285,
+              "completedAt": 1796117285,
+              "durationMs": 92
+            }
+          ],
+          "nextCursor": null,
+          "backwardsCursor": "{\"requestedThreadId\":\"01a230ee-cafa-7091-8edd-1464bbaf6e20\",\"rolloutOrdinal\":14,\"includeAnchor\":true,\"scope\":{\"kind\":\"turns\"}}"
+        }
+      }
+    }
+  ]
+}

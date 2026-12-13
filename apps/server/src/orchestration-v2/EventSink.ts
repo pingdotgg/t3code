@@ -129,6 +129,7 @@ export interface EventSinkV2Shape {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
+    readonly turnItemsAfterRun?: ReadonlyMap<OrchestrationV2TurnItem["id"], number>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
     /**
@@ -523,6 +524,7 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
+      turnItemsAfterRun?: ReadonlyMap<OrchestrationV2TurnItem["id"], number>,
     ) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
@@ -544,6 +546,7 @@ const layerBase: Layer.Layer<
               event.payload,
               event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
               event.payload.id === moveTurnItemToEnd,
+              turnItemsAfterRun?.get(event.payload.id),
             );
             return { ...event, payload };
           }),
@@ -615,7 +618,7 @@ const layerBase: Layer.Layer<
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd">,
+        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd" | "turnItemsAfterRun">,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -656,6 +659,7 @@ const layerBase: Layer.Layer<
               : events,
             input.moveTurnItemToEnd,
             input.keepStoredContextUsage,
+            input.turnItemsAfterRun,
           );
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

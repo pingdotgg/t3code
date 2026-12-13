@@ -98,7 +98,10 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import {
+  NATIVE_HISTORY_ITEM_PREFIX,
+  TURN_ITEM_RUN_POSITION_RANGE,
   createOrchestrationV2TurnItemVisibility,
+  nativeMirrorAfterRunOrdinal,
   withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -162,6 +165,8 @@ import {
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+
+const NATIVE_HISTORY_ITEM_GLOB = NATIVE_HISTORY_ITEM_PREFIX + "*";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -1420,6 +1425,15 @@ export function applyToProjection(
         ...base,
         turnItems: upsertById(base.turnItems, event.payload),
       });
+    case "native-history.items-removed": {
+      const itemIds = new Set(event.payload.items.map((item) => item.turnItemId));
+      const messageIds = new Set(event.payload.items.map((item) => item.messageId));
+      return withLocalVisibleTurnItems({
+        ...base,
+        turnItems: base.turnItems.filter((item) => !itemIds.has(item.id)),
+        messages: base.messages.filter((message) => !messageIds.has(message.id)),
+      });
+    }
     case "plan.updated":
       return {
         ...base,
@@ -1579,6 +1593,11 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeNativeHistoryRemovalItems = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ turnItemId: TurnItemId, messageId: MessageId })),
+  ),
+);
 
 // Empty filters still scan SQLite rows; short-circuit them, including turnItemTypes: [].
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
@@ -1889,16 +1908,28 @@ function makeForkMarkerTurnItem(input: {
   };
 }
 
+/** Whether a fork through `sourceRunOrdinal` inherits a source row that belongs to no run. */
+export function inheritsRunlessTurnItem(input: {
+  readonly historyOrigin: OrchestrationV2ThreadProjection["thread"]["historyOrigin"];
+  readonly item: Pick<OrchestrationV2TurnItem, "id" | "ordinal">;
+  readonly sourceRunOrdinal: number;
+}): boolean {
+  const { id, ordinal } = input.item;
+  const afterRun = nativeMirrorAfterRunOrdinal({ id, ordinal, runId: null });
+  return afterRun === undefined
+    ? input.historyOrigin === "v1_import"
+    : afterRun < input.sourceRunOrdinal;
+}
+
 function isTurnItemAtOrBeforeRun(input: {
   readonly historyOrigin: OrchestrationV2ThreadProjection["thread"]["historyOrigin"];
-  readonly itemRunId: OrchestrationV2TurnItem["runId"];
+  readonly item: Pick<OrchestrationV2TurnItem, "id" | "runId" | "ordinal">;
   readonly runOrdinalById: ReadonlyMap<NonNullable<OrchestrationV2TurnItem["runId"]>, number>;
   readonly sourceRunOrdinal: number;
 }): boolean {
-  if (input.itemRunId === null) {
-    return input.historyOrigin === "v1_import";
-  }
-  const ordinal = input.runOrdinalById.get(input.itemRunId);
+  const { item } = input;
+  if (item.runId === null) return inheritsRunlessTurnItem({ ...input, item });
+  const ordinal = input.runOrdinalById.get(item.runId);
   return ordinal !== undefined && ordinal <= input.sourceRunOrdinal;
 }
 
@@ -1987,7 +2018,7 @@ function visibleTurnItemsThroughRun(input: {
         isVisible(item) &&
         isTurnItemAtOrBeforeRun({
           historyOrigin: input.sourceProjection.thread.historyOrigin,
-          itemRunId: item.runId,
+          item,
           runOrdinalById,
           sourceRunOrdinal: sourceRun.ordinal,
         }),
@@ -3545,6 +3576,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             `;
               break;
             }
+            case "native-history.items-removed": {
+              const candidates = yield* encodeNativeHistoryRemovalItems(event.payload.items);
+              const items = yield* sql<{ message_id: string }>`
+                DELETE FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ${event.threadId}
+                  AND provider_thread_id = ${event.payload.providerThreadId}
+                  AND run_id IS NULL
+                  AND turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                  AND type IN ('user_message', 'assistant_message')
+                  AND EXISTS (
+                    SELECT 1
+                    FROM json_each(${candidates}) AS candidate
+                    WHERE json_extract(candidate.value, '$.turnItemId') = turn_item_id
+                      AND json_extract(candidate.value, '$.messageId') =
+                        json_extract(payload_json, '$.messageId')
+                  )
+                RETURNING json_extract(payload_json, '$.messageId') AS message_id
+              `;
+              if (items.length > 0) {
+                const messageIds = encodeIdList(items.map((item) => item.message_id));
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_messages
+                  WHERE thread_id = ${event.threadId}
+                    AND run_id IS NULL
+                    AND message_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                    AND message_id IN (SELECT value FROM json_each(${messageIds}))
+                `;
+              }
+              break;
+            }
             case "checkpoint-scope.created": {
               const payloadJson = yield* encodeCheckpointScopePayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
@@ -3761,6 +3822,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       window: ProjectionWindow,
     ) {
+      const requiredRunOrdinal = sql`(
+        SELECT ordinal FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${threadId} AND run_id = ${window.requiredRunId ?? null}
+      )`;
       const deferWorkMode = normalizeDeferredWorkMode(window.deferWork);
       const deferWorkEnabled = deferWorkMode !== undefined;
       const deferTurnEnabled = deferWorkMode === "turn";
@@ -3833,21 +3898,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ${window.requiredRunId ?? null} IS NULL
                       OR (
                         item.run_id IS NULL
-                        AND EXISTS (
-                          SELECT 1
-                          FROM orchestration_v2_projection_threads AS source_thread
-                          WHERE source_thread.thread_id = item.thread_id
-                            AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
-                        )
+                        AND CASE WHEN item.turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                          THEN item.ordinal < ${requiredRunOrdinal} * ${TURN_ITEM_RUN_POSITION_RANGE}
+                          ELSE EXISTS (
+                            SELECT 1
+                            FROM orchestration_v2_projection_threads AS source_thread
+                            WHERE source_thread.thread_id = item.thread_id
+                              AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
+                          )
+                        END
                       )
                       OR (
-                        run.ordinal <= (
-                          SELECT required_run.ordinal
-                          FROM orchestration_v2_projection_runs AS required_run
-                          WHERE required_run.thread_id = item.thread_id
-                            AND required_run.run_id = ${window.requiredRunId ?? null}
-                          LIMIT 1
-                        )
+                        run.ordinal <= ${requiredRunOrdinal}
                         AND run.run_id IN (SELECT value FROM json_each(${window.forkRunIdsJson ?? "[]"}))
                       )
                     )
@@ -5996,19 +6058,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ORDER BY run.ordinal DESC
                     LIMIT 1
                   ), effective_boundary AS (
-                    SELECT COALESCE(
-                      (SELECT ordinal FROM fork_boundary),
-                      (
+                    SELECT MAX(
+                      COALESCE((SELECT ordinal FROM fork_boundary), -1),
+                      COALESCE((
                         SELECT ordinal
                         FROM orchestration_v2_projection_turn_items
                         WHERE thread_id = ${forkedFrom.threadId}
                           AND run_id IS NULL
-                          AND json_extract(payload_json, '$.historyOrigin') = 'v1_import'
+                          AND turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                          AND ordinal < fork_run.ordinal * ${TURN_ITEM_RUN_POSITION_RANGE}
                         ORDER BY ordinal DESC, turn_item_id DESC
                         LIMIT 1
-                      ),
-                      -1
+                      ), -1),
+                      COALESCE((
+                        SELECT ordinal
+                        FROM orchestration_v2_projection_turn_items
+                        WHERE thread_id = ${forkedFrom.threadId}
+                          AND run_id IS NULL
+                          AND turn_item_id NOT GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                          AND EXISTS (
+                            SELECT 1 FROM orchestration_v2_projection_threads AS source_thread
+                            WHERE source_thread.thread_id = ${forkedFrom.threadId}
+                              AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
+                          )
+                        ORDER BY ordinal DESC, turn_item_id DESC
+                        LIMIT 1
+                      ), -1)
                     ) AS ordinal
+                    FROM fork_run
                   )
                   SELECT turn_item_id
                   FROM orchestration_v2_projection_turn_items
@@ -8761,7 +8838,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 isInheritedVisible(row.item) &&
                 isTurnItemAtOrBeforeRun({
                   historyOrigin: source.records.thread.historyOrigin,
-                  itemRunId: row.item.runId,
+                  item: row.item,
                   runOrdinalById: ordinals,
                   sourceRunOrdinal: sourceRun.ordinal,
                 }),
@@ -10958,7 +11035,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             THEN COALESCE((
               SELECT item_count FROM orchestration_v2_projection_turn_item_counts
               WHERE thread_id = source.thread_id AND run_key = ''
-            ), 0) ELSE 0 END AS runless_item_count
+            ), 0) - (
+              SELECT COUNT(*) FROM orchestration_v2_projection_turn_items item
+              INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+              WHERE item.thread_id = source.thread_id AND item.run_id IS NULL
+                AND item.turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                AND item.ordinal >= cut.ordinal * ${TURN_ITEM_RUN_POSITION_RANGE}
+            ) ELSE (
+              SELECT COUNT(*) FROM orchestration_v2_projection_turn_items item
+              INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+              WHERE item.thread_id = source.thread_id AND item.run_id IS NULL
+                AND item.turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                AND item.ordinal < cut.ordinal * ${TURN_ITEM_RUN_POSITION_RANGE}
+            ) END AS runless_item_count
         FROM ancestry
         CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
         CROSS JOIN orchestration_v2_projection_threads source

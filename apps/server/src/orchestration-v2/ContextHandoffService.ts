@@ -28,7 +28,11 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
+import {
+  inheritsRunlessTurnItem,
+  type ProjectionStoreV2Shape,
+  type ProviderSwitchHistoryItem,
+} from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -171,12 +175,18 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
             }
           : run,
       );
-    const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
-      turnItemRunIds: [
-        ...throughRuns.map((run) => run.id),
-        ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
-      ],
+    const records = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
+      turnItemRunIds: [...throughRuns.map((run) => run.id), null],
     });
+    const turnItems = records.turnItems.filter(
+      (item) =>
+        item.runId !== null ||
+        inheritsRunlessTurnItem({
+          historyOrigin: source.thread.historyOrigin,
+          item,
+          sourceRunOrdinal: throughRun.ordinal,
+        }),
+    );
     const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
     return {
       items: visibleConversationItems(

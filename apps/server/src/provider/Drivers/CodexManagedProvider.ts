@@ -24,10 +24,12 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
+import { makeCodexNativeHistoryReader } from "../CodexNativeHistory.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
   checkCodexProviderStatus,
+  makeCodexAppServerHelper,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
@@ -67,6 +69,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     config,
     environment: yield* mergeProviderInstanceEnvironment(input.environment),
   });
+  const historyHelper = yield* makeCodexAppServerHelper().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+  );
   const continuationIdentity = codexContinuationIdentity(runtime.homeLayout);
   const stamp = withInstanceIdentity({
     instanceId,
@@ -321,7 +326,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   yield* runtime.auth.controller.subscribe("managed-codex-snapshot").pipe(
     Stream.filter((state) => ["idle", "succeeded", "failed", "cancelled"].includes(state.phase)),
     // Sign-out interrupts in-flight probes; keep listening for its subsequent idle refresh.
-    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Stream.runForEach(() =>
+      historyHelper.invalidateAll.pipe(
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      ),
+    ),
     Effect.forkScoped,
   );
   // An update lookup or a finished update changes what is offered or installed.
@@ -353,6 +363,36 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         }),
     ),
   );
+  const readNativeHistory = yield* makeCodexNativeHistoryReader({
+    driver: DRIVER,
+    instanceId,
+    enabled,
+    helper: historyHelper,
+    withAccess: runtime.auth.controller.withAccess,
+    launch: runtime.resolve.pipe(
+      Effect.map((effective) => ({
+        binaryPath: effective.config.binaryPath,
+        homePath: effective.config.homePath,
+        launchArgs: effective.config.launchArgs,
+        environment: effective.environment,
+        extendEnv: false,
+        verify: Effect.gen(function* () {
+          const current = yield* runtime.auth.read;
+          if (
+            Option.isNone(current) ||
+            (yield* runtime.auth.profileKey(current.value)) !== effective.revision
+          ) {
+            yield* historyHelper.invalidateAll;
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation: "session",
+              detail: "The ChatGPT connection changed while reading Codex history. Retry.",
+            });
+          }
+        }),
+      })),
+    ),
+  });
   const nativeGeneration = yield* makeCodexTextGeneration(
     config,
     undefined,
@@ -395,7 +435,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     accentColor,
     enabled,
     snapshot,
-    orchestrationAdapter,
+    orchestrationAdapter: { ...orchestrationAdapter, readNativeHistory },
     textGeneration,
     investigatesCheckout: true,
     auth: runtime.auth.controller,

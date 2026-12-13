@@ -140,6 +140,7 @@ import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchServic
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
+import * as NativeHistorySync from "../src/orchestration-v2/NativeHistorySync.ts";
 import * as PeerClientPairing from "../src/peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
@@ -1076,6 +1077,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         BackgroundPolicy.layer,
         CommandOutputHub.layer,
         ThreadViewers.layer,
+        Layer.mock(NativeHistorySync.NativeHistorySync)({ watchThread: () => Effect.void }),
       ).pipe(Layer.provideMerge(layerSettingsAndPower));
 
       const reviewDiffFixture = makeReviewDiffPreviewFixture(BENCH_WORKSPACE_ROOT);
