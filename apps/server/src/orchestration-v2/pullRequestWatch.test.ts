@@ -509,22 +509,14 @@ describe("evaluatePullRequestWatch", () => {
         [],
       );
     }
-    const baseline = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), ready, noRemarks);
-    assert.deepEqual(baseline.changes, []);
-    assert.deepEqual(evaluatePullRequestWatch(baseline.next, ready, noRemarks).changes, []);
     const progress = evaluatePullRequestWatch(start.next, ready, noRemarks);
     assert.deepEqual(progress.changes, [{ kind: "reported-checks-passed", missing: ["gitea-mq"] }]);
     assert.isFalse(progress.next.passed);
     assert.isTrue(progress.next.checksPending);
-    const seeded = evaluatePullRequestWatch(
-      watch({ awaitingBaseline: "all", checksPending: true }),
-      ready,
-      noRemarks,
-    );
-    assert.deepEqual(seeded.changes, progress.changes);
-    assert.isFalse(seeded.next.passed);
-    assert.isTrue(seeded.next.checksPending);
-    assert.deepEqual(evaluatePullRequestWatch(seeded.next, ready, noRemarks).changes, []);
+    // CI can finish before the first read, and a start not seeded pending must still tell it.
+    const first = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), ready, noRemarks);
+    assert.deepEqual(first.changes, progress.changes);
+    assert.deepEqual(evaluatePullRequestWatch(first.next, ready, noRemarks).changes, []);
     const message = pullRequestWatchMessage({
       number: 1,
       url: "https://gitea.example/o/r/pulls/1",

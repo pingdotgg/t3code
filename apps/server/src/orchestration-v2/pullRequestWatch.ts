@@ -231,12 +231,11 @@ export function evaluatePullRequestWatch(
         reported.every(isPassingCheck) &&
         successes.some((name) => !reportedChecks.includes(name))
       ) {
-        if (!checksBaseline || watch.checksPending === true) {
-          changes.push({
-            kind: "reported-checks-passed",
-            missing: required.filter((check) => check.unreported).map((check) => check.name),
-          });
-        }
+        // Not hidden by the baseline: a status that never posted blocks the PR until someone acts.
+        changes.push({
+          kind: "reported-checks-passed",
+          missing: required.filter((check) => check.unreported).map((check) => check.name),
+        });
         reportedChecks = [...new Set([...reportedChecks, ...successes])];
       }
     }
