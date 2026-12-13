@@ -1,5 +1,6 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import { CopyTextButton } from "./CopyTextButton";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
   WorkLogLabel,
@@ -565,6 +566,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           activities={props.activities}
           environmentId={props.environmentId}
           edgeFadeColor={props.edgeFadeColor}
+          iconSubtleColor={props.iconSubtleColor}
           renderReasoning={props.renderReasoning}
         />
       </WorkLogBlock>
@@ -593,6 +595,8 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
 function ThreadReasoningGroupEntry(props: {
   readonly row: ThreadFeedActivity;
   readonly environmentId: EnvironmentId;
+  readonly index: number;
+  readonly iconSubtleColor: ColorValue;
   readonly renderReasoning: (text: string) => ReactNode;
 }) {
   const gt = useGT();
@@ -614,12 +618,22 @@ function ThreadReasoningGroupEntry(props: {
           ? gt`Output is no longer available.`
           : gt`Loading output…`;
   return (
-    <View>
-      {text ? props.renderReasoning(text) : null}
-      {status ? (
-        <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
-          {status}
-        </Text>
+    <View className="flex-row items-start">
+      <View className="min-w-0 flex-1 pb-1 pt-2.5">
+        {text ? props.renderReasoning(text) : null}
+        {status ? (
+          <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+            {status}
+          </Text>
+        ) : null}
+      </View>
+      {text && status === null ? (
+        <CopyTextButton
+          accessibilityLabel={`${gt`Copy message`} ${props.index + 1}`}
+          text={text}
+          tintColor={props.iconSubtleColor}
+          buttonSize={44}
+        />
       ) : null}
     </View>
   );
@@ -629,6 +643,7 @@ function ThreadReasoningGroup(props: {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly environmentId: EnvironmentId;
   readonly edgeFadeColor: string;
+  readonly iconSubtleColor: ColorValue;
   readonly renderReasoning: (text: string) => ReactNode;
 }) {
   const scrollOffset = useSharedValue(0);
@@ -660,11 +675,13 @@ function ThreadReasoningGroup(props: {
           contentHeight.set(height);
         }}
       >
-        {props.activities.map((row) => (
+        {props.activities.map((row, index) => (
           <ThreadReasoningGroupEntry
             key={row.id}
             row={row}
+            index={index}
             environmentId={props.environmentId}
+            iconSubtleColor={props.iconSubtleColor}
             renderReasoning={props.renderReasoning}
           />
         ))}
