@@ -106,16 +106,27 @@ private fun isModelUnavailable(error: GenAiException): Boolean = when (error.err
 }
 
 internal suspend fun collectGoogleVoiceTranscript(
-  responses: Flow<SpeechRecognizerResponse>
+  responses: Flow<SpeechRecognizerResponse>,
+  locale: Locale = Locale.ROOT
 ): String {
   val text = StringBuilder()
   var partial = ""
   var completed = false
+  var trailingFillerStart: Int? = null
+
+  fun appendUtterance(utterance: String) {
+    if (utterance.isEmpty()) return
+    // A detached German ".Ah" can appear at stop. Keep it if dictation continues.
+    val detachedAh = locale.language == "de" && text.lastOrNull() == '.' &&
+      (utterance == "Ah" || utterance == "Ah.")
+    trailingFillerStart = if (detachedAh) text.length else null
+    text.append(utterance)
+  }
+
   responses.collect { response ->
     when (response) {
-      // Separators between final utterances are supplied by the SDK.
       is SpeechRecognizerResponse.FinalTextResponse -> {
-        text.append(response.text)
+        appendUtterance(response.text)
         partial = ""
       }
       is SpeechRecognizerResponse.PartialTextResponse -> partial = response.text
@@ -126,7 +137,8 @@ internal suspend fun collectGoogleVoiceTranscript(
   }
   requireCompleteAudio(completed) { "Speech recognition did not complete the recording." }
   // Some sessions complete with a trailing partial instead of another final event.
-  return text.append(partial).toString().trim()
+  appendUtterance(partial)
+  return text.substring(0, trailingFillerStart ?: text.length).trim()
 }
 
 internal interface GoogleSpeechClient : Closeable {
@@ -137,6 +149,7 @@ internal interface GoogleSpeechClient : Closeable {
 
 internal class MlKitSpeechClient(context: Context, locale: Locale, mode: Int) : GoogleSpeechClient {
   private val context = context.applicationContext
+  private val recognitionLocale = locale
   private val recognizer = SpeechRecognition.getClient(
     speechRecognizerOptions {
       this.locale = locale
@@ -160,7 +173,8 @@ internal class MlKitSpeechClient(context: Context, locale: Locale, mode: Int) : 
         collectGoogleVoiceTranscript(
           pacedRecordedResponses(pcm, pipe) {
             recognizer.startRecognition(request)
-          }
+          },
+          recognitionLocale
         )
       } finally {
         // Stop inference before closing the SDK-owned descriptor, including cancellation.
@@ -173,7 +187,8 @@ internal class MlKitSpeechClient(context: Context, locale: Locale, mode: Int) : 
     val request = speechRecognizerRequest { audioSource = pipe.source }
     try {
       collectGoogleVoiceTranscript(
-        livePcmResponses(capture, pipe) { recognizer.startRecognition(request) }
+        livePcmResponses(capture, pipe) { recognizer.startRecognition(request) },
+        recognitionLocale
       )
     } finally {
       withContext(NonCancellable) { runCatching { recognizer.stopRecognition() } }

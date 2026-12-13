@@ -68,6 +68,31 @@ class GoogleVoiceTranscriberTest {
     )
   }
 
+  @Test
+  fun dropsOnlyAnIsolatedUnspacedGermanAhAtStop() = runBlocking {
+    suspend fun transcript(
+      vararg finals: String,
+      partial: String = "",
+      locale: Locale = Locale.GERMANY
+    ): String {
+      val responses = flow {
+        for (text in finals) emit(SpeechRecognizerResponse.FinalTextResponse(text, emptyList()))
+        if (partial.isNotEmpty()) emit(SpeechRecognizerResponse.PartialTextResponse(partial))
+        emit(SpeechRecognizerResponse.CompletedResponse)
+      }
+      return collectGoogleVoiceTranscript(responses, locale)
+    }
+
+    assertEquals("Prüfe label.pdf.", transcript("Prüfe label.pdf.", "Ah."))
+    assertEquals("Das passt.", transcript("Das passt.", partial = "Ah"))
+    assertEquals("Ah.", transcript("Ah."))
+    assertEquals("Das passt. Ah.", transcript("Das passt.", " Ah."))
+    assertTrue(transcript("Das passt.", partial = "Ah, stimmt.").endsWith("Ah, stimmt."))
+    assertEquals("Das passt.Ah.", transcript("Das passt.Ah."))
+    assertTrue(transcript("Done.", "Ah.", locale = Locale.ENGLISH).endsWith("Ah."))
+    assertTrue(transcript("Das passt.", "Ah.", " Noch etwas.").endsWith("Ah. Noch etwas."))
+  }
+
   private class Client(
     var status: Int,
     val onStatus: () -> Unit = {},
