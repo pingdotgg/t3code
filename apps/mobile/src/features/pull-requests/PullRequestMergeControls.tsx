@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -49,6 +50,7 @@ export function PullRequestMergeControls(props: {
   const { pr, stack } = props;
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const terminology = sourceControlClients.get(pr.provider).changeRequest;
   const target = pullRequestTarget(props.params);
   const permissions = usePullRequestPermissions(props.params, pr);
@@ -183,6 +185,19 @@ export function PullRequestMergeControls(props: {
       (stack.stack ? stackAutoMerge && scope !== null && !scope.reason : canMergeSingle)) &&
     permissions.canWrite &&
     canPerformPullRequestAction(pr, autoAction);
+
+  const messageMethod = method === "merge" || method === "squash" ? method : null;
+  const messageAction =
+    pr.capabilities.mergeMessage !== true ||
+    pr.mergeQueue ||
+    stack.stack !== null ||
+    messageMethod === null
+      ? null
+      : canMerge
+        ? "merge"
+        : canAutoMerge && autoAction === "enable-auto-merge"
+          ? "enable-auto-merge"
+          : null;
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -387,6 +402,15 @@ export function PullRequestMergeControls(props: {
                   state: id === method ? ("on" as const) : ("off" as const),
                   attributes: { disabled: !canMerge && !canAutoMerge },
                 })),
+                ...(messageAction
+                  ? [
+                      {
+                        id: "edit-commit-message",
+                        title: gt`Edit commit message…`,
+                        image: "pencil.circle",
+                      },
+                    ]
+                  : []),
                 ...(canAutoMerge
                   ? [
                       {
@@ -403,6 +427,13 @@ export function PullRequestMergeControls(props: {
           if (selected) {
             setSelectedMethod(selected);
             void savePreferences({ pullRequestMergeMethod: selected });
+          } else if (id === "edit-commit-message" && messageAction && messageMethod) {
+            navigation.navigate("PullRequestMergeMessage", {
+              ...props.params,
+              action: messageAction,
+              mergeMethod: messageMethod,
+              ...(pr.headSha ? { shownHeadSha: pr.headSha } : {}),
+            });
           } else if (id === autoAction && canAutoMerge) confirm(autoAction);
         }}
       />

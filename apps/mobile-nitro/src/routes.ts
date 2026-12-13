@@ -14,6 +14,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   PullRequestActor,
   PullRequestListEntry,
+  PullRequestMessageMergeMethod,
   PullRequestReviewPosition,
   PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
@@ -134,6 +135,13 @@ export type DetailRoutes = AddProjectRoutes & {
           };
         }
     );
+  /** The commit message a squash or merge commit writes, prefilled from the host. */
+  PullRequestMergeMessage: DetailRoutes["PullRequest"] & {
+    readonly action: "merge" | "enable-auto-merge";
+    readonly mergeMethod: PullRequestMessageMergeMethod;
+    /** The head the merge controls showed; a message read for another head is not sent. */
+    readonly shownHeadSha?: string;
+  };
   PullRequestLabels: DetailRoutes["PullRequest"];
   PullRequestReviewers: DetailRoutes["PullRequest"];
   /** A shell of the thread's workspace; without `terminalId`, its running one or the default. */

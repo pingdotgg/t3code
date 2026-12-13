@@ -13,6 +13,7 @@ import {
   PullRequestListState,
   PullRequestMergeability,
   PullRequestMergeMethod,
+  PullRequestCommitMessage,
   PullRequestReviewVerdict,
   PullRequestReviewDecision,
   PullRequestState,
@@ -946,6 +947,12 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
     ...ThreadPullRequestInput.fields,
     expectedHeadSha: TrimmedNonEmptyString,
     method: Schema.optional(PullRequestMergeMethod),
+    commitMessage: Schema.optional(
+      PullRequestCommitMessage.annotate({
+        description:
+          "Commit title and body in place of the host's. Needs method squash or merge; not with stack.",
+      }),
+    ),
     auto: Schema.optional(
       Schema.Boolean.annotate({
         description: "Merge when required checks pass. GitLab: a push cancels.",

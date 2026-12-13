@@ -7423,5 +7423,15 @@
   "92a87c41f8368428": "T3 Code can't tell whether this is the device you're using. To revoke it, open one of these environments.",
   "24c2ed79ad9fe161": ["Revoke all other clients on ", ["environment"], "?"],
   "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
-  "33a463528e3f883a": "Unused pairing links stop working too."
+  "33a463528e3f883a": "Unused pairing links stop working too.",
+  "dbbcf7a83420a072": "Auto-merge writes this message when the checks pass.",
+  "7a3e5ffca654808d": "The merge writes this message in place of the host's default.",
+  "adfaeb2835e59f90": "New commits arrived since you opened this page. Refresh to review them.",
+  "53cd2cfbc47f3754": "Loading the default message…",
+  "fe61fc4ebc5c45c6": "Title",
+  "5cb570b80eb2de14": "Extended description",
+  "e4e3ee55c2f9a5f9": "Edit commit message…",
+  "e90e33bd3672ccf6": "Commit title",
+  "087be4f220cd9c0d": "Enabling…",
+  "6918728f87efdcf5": "Merging…"
 }

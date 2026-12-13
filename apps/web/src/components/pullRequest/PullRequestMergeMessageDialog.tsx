@@ -1,0 +1,169 @@
+import type {
+  EnvironmentId,
+  PullRequestCommitMessage,
+  PullRequestMessageMergeMethod,
+  PullRequestRef,
+} from "@t3tools/contracts";
+import { T, useGT, useMessages } from "gt-react";
+import { useId, useState } from "react";
+
+import { pullRequestEnvironment } from "~/state/pullRequests";
+import { useEnvironmentQuery } from "~/state/query";
+import { Alert, AlertDescription } from "../ui/alert";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Spinner } from "../ui/spinner";
+import { Textarea } from "../ui/textarea";
+
+export type MergeMessageAction = "merge" | "enable-auto-merge";
+
+type Draft = { readonly title: string; readonly body: string; readonly headSha: string };
+
+/** Mounted only while open, so each opening reads the host's message for the current head. */
+export function PullRequestMergeMessageDialog({
+  environmentId,
+  reference,
+  mergeMethod,
+  action,
+  submitLabel,
+  shownHeadSha,
+  onClose,
+  onSubmit,
+}: {
+  environmentId: EnvironmentId;
+  reference: PullRequestRef;
+  mergeMethod: PullRequestMessageMergeMethod;
+  action: MergeMessageAction;
+  submitLabel: string;
+  shownHeadSha: string | undefined;
+  onClose: () => void;
+  onSubmit: (message: PullRequestCommitMessage, headSha: string) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const id = useId();
+  const query = useEnvironmentQuery(
+    pullRequestEnvironment.mergeMessage({
+      environmentId,
+      input: { ...reference, mergeMethod },
+    }),
+    useMessages(),
+  );
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [sending, setSending] = useState(false);
+  if (draft === null && query.data !== null) setDraft(query.data);
+  const title = draft?.title.trim() ?? "";
+  const newerHead = draft !== null && shownHeadSha !== undefined && draft.headSha !== shownHeadSha;
+  const canSubmit = draft !== null && title !== "" && !newerHead && !sending;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !sending) onClose();
+      }}
+    >
+      <DialogPopup className="sm:max-w-xl">
+        <form
+          className="flex min-h-0 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!canSubmit) return;
+            setSending(true);
+            void onSubmit({ title, body: draft.body }, draft.headSha).then((sent) => {
+              setSending(false);
+              if (sent) onClose();
+            });
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              <T>Commit message</T>
+            </DialogTitle>
+            <DialogDescription>
+              {action === "enable-auto-merge" ? (
+                <T>Auto-merge writes this message when the checks pass.</T>
+              ) : (
+                <T>The merge writes this message in place of the host's default.</T>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            {draft === null ? (
+              query.error !== null ? (
+                <Alert variant="error">
+                  <AlertDescription>{query.error}</AlertDescription>
+                </Alert>
+              ) : (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Spinner className="size-4" />
+                  <T>Loading the default message…</T>
+                </div>
+              )
+            ) : (
+              <div className="flex flex-col gap-4">
+                {newerHead ? (
+                  <Alert variant="warning">
+                    <AlertDescription>
+                      <T>New commits arrived since you opened this page. Refresh to review them.</T>
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor={`${id}-title`}>
+                    <T context="commit message">Title</T>
+                  </Label>
+                  <Input
+                    id={`${id}-title`}
+                    value={draft.title}
+                    maxLength={1024}
+                    aria-invalid={title === "" || undefined}
+                    disabled={sending}
+                    onChange={(event) =>
+                      setDraft({ ...draft, title: event.target.value.replace(/[\r\n]+/g, " ") })
+                    }
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor={`${id}-body`}>
+                    <T>Extended description</T>
+                  </Label>
+                  <Textarea
+                    id={`${id}-body`}
+                    value={draft.body}
+                    rows={8}
+                    maxLength={65_536}
+                    disabled={sending}
+                    placeholder={gt`Optional`}
+                    onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+                  />
+                </div>
+              </div>
+            )}
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="ghost" disabled={sending} onClick={onClose}>
+              <T>Cancel</T>
+            </Button>
+            <Button type="submit" disabled={!canSubmit}>
+              {sending
+                ? action === "enable-auto-merge"
+                  ? gt`Enabling...`
+                  : gt`Merging...`
+                : submitLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}

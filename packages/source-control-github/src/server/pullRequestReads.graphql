@@ -897,6 +897,7 @@ query PullRequestMergeMessage(
     pullRequest(number: $number) {
       isMergeQueueEnabled
       headRefOid
+      viewerMergeHeadlineText(mergeType: $method)
       viewerMergeBodyText(mergeType: $method)
     }
   }

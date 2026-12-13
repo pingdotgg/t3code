@@ -12899,5 +12899,13 @@
   "92a87c41f8368428": "T3 Code no puede saber si este es el dispositivo que estás usando. Para revocarlo, abre uno de estos entornos.",
   "24c2ed79ad9fe161": ["¿Revocar todos los demás clientes en ", ["environment"], "?"],
   "bd119eaca90fe559": ["Se cerrará la sesión de: ", ["clients"], "."],
-  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar."
+  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar.",
+  "eaee84d879ad3123": "Editar mensaje de commit…",
+  "2e463c1f880b8d56": "Mensaje de commit",
+  "628db5ee2c9d1bcf": "La fusión automática escribe este mensaje cuando pasen las comprobaciones.",
+  "31afeb65bfe3c1e7": "La fusión escribe este mensaje en lugar del predeterminado del host.",
+  "ad53132a711e68f4": "Cargando el mensaje predeterminado…",
+  "eb5f7449624b4e5e": "Llegaron commits nuevos desde que abriste esta página. Actualiza para revisarlos.",
+  "2a40bf07ff456445": "Título",
+  "f4af8a836f23d4ff": "Descripción extendida"
 }

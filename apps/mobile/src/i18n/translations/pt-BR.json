@@ -7879,5 +7879,15 @@
   "92a87c41f8368428": "O T3 Code não consegue saber se este é o dispositivo que você está usando. Para revogá-lo, abra um destes ambientes.",
   "24c2ed79ad9fe161": ["Revogar todos os outros clientes em ", ["environment"], "?"],
   "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
-  "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar."
+  "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
+  "dbbcf7a83420a072": "O merge automático grava esta mensagem quando as verificações passarem.",
+  "7a3e5ffca654808d": "O merge grava esta mensagem no lugar da padrão do host.",
+  "adfaeb2835e59f90": "Novos commits chegaram desde que você abriu esta página. Atualize para revisá-los.",
+  "53cd2cfbc47f3754": "Carregando a mensagem padrão…",
+  "fe61fc4ebc5c45c6": "Título",
+  "5cb570b80eb2de14": "Descrição estendida",
+  "e4e3ee55c2f9a5f9": "Editar mensagem do commit…",
+  "e90e33bd3672ccf6": "Título do commit",
+  "087be4f220cd9c0d": "Ativando…",
+  "6918728f87efdcf5": "Fazendo merge…"
 }

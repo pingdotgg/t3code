@@ -25,6 +25,8 @@ import type {
   PullRequestAction,
   PullRequestDetail,
   PullRequestMergeMethod,
+  PullRequestCommitMessage,
+  PullRequestMessageMergeMethod,
   PullRequestListEntry,
   PullRequestUpdateMethod,
   PullRequestRef,
@@ -57,6 +59,10 @@ import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from 
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
+import {
+  PullRequestMergeMessageDialog,
+  type MergeMessageAction,
+} from "./PullRequestMergeMessageDialog";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
@@ -1010,6 +1016,7 @@ export function PullRequestDetailPanel({
     action: PullRequestAction,
     method?: PullRequestMergeMethod,
     updateMethod?: PullRequestUpdateMethod,
+    message?: { readonly commitMessage: PullRequestCommitMessage; readonly headSha: string },
   ) => {
     onActed?.(action, "sent");
     const result = await runAction({
@@ -1017,9 +1024,10 @@ export function PullRequestDetailPanel({
       input: {
         ...reference,
         action,
-        ...mergeHeadPin(action, shownHeadSha),
+        ...mergeHeadPin(action, message?.headSha ?? shownHeadSha),
         ...(method ? { mergeMethod: method } : {}),
         ...(updateMethod ? { updateMethod } : {}),
+        ...(message ? { commitMessage: message.commitMessage } : {}),
       },
     });
     setPendingAction(null);
@@ -1077,6 +1085,17 @@ export function PullRequestDetailPanel({
     if (!canWriteSourceControl || pendingAction !== null) return false;
     setPendingAction(action);
     return finishAction(action, method, updateMethod);
+  };
+  const [mergeMessageOpen, setMergeMessageOpen] = useState(false);
+  const performWithMessage = async (
+    action: MergeMessageAction,
+    method: PullRequestMessageMergeMethod,
+    commitMessage: PullRequestCommitMessage,
+    headSha: string,
+  ) => {
+    if (!canWriteSourceControl || pendingAction !== null) return false;
+    setPendingAction(action);
+    return finishAction(action, method, undefined, { commitMessage, headSha });
   };
 
   const performCommentAction = async (body: string, action: "close" | "reopen") => {
@@ -1671,6 +1690,24 @@ export function PullRequestDetailPanel({
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
     can("merge");
   const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
+  const messageMergeMethod: PullRequestMessageMergeMethod | null =
+    selectedMergeMethod === "merge" || selectedMergeMethod === "squash"
+      ? selectedMergeMethod
+      : null;
+  const mergeMessageAction: MergeMessageAction | null =
+    detail?.capabilities.mergeMessage !== true ||
+    queue ||
+    messageMergeMethod === null ||
+    mergeBlockedReason !== null ||
+    !canWriteSourceControl
+      ? null
+      : primaryAction === "merge"
+        ? "merge"
+        : primaryAction === "enable-auto-merge"
+          ? "enable-auto-merge"
+          : showsMergeNow
+            ? "merge"
+            : null;
   const statePresentation = detail
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;
@@ -1936,9 +1973,31 @@ export function PullRequestDetailPanel({
                 confirmDeleteBranch={confirmDeleteBranch}
                 pendingAction={pendingAction}
                 perform={perform}
+                onEditMergeMessage={
+                  mergeMessageAction === null ? null : () => setMergeMessageOpen(true)
+                }
                 openOnHostText={openOnHostText}
                 copyReference={copyReference}
               />
+              {mergeMessageOpen && mergeMessageAction !== null && messageMergeMethod !== null ? (
+                <PullRequestMergeMessageDialog
+                  key={pullRequestKey}
+                  environmentId={environmentId}
+                  reference={reference}
+                  mergeMethod={messageMergeMethod}
+                  action={mergeMessageAction}
+                  submitLabel={
+                    mergeMessageAction === "merge"
+                      ? selectedMergeMethodLabel
+                      : pendingAutoMergeLabel
+                  }
+                  shownHeadSha={shownHeadSha}
+                  onClose={() => setMergeMessageOpen(false)}
+                  onSubmit={(message, headSha) =>
+                    performWithMessage(mergeMessageAction, messageMergeMethod, message, headSha)
+                  }
+                />
+              ) : null}
             </>
           ) : null}
           {onClose ? (

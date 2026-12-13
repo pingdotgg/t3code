@@ -8075,5 +8075,15 @@
   "92a87c41f8368428": "T3 Code kann nicht erkennen, ob dies das Gerät ist, das du gerade verwendest. Öffne zum Widerrufen eine dieser Umgebungen.",
   "24c2ed79ad9fe161": ["Alle anderen Clients auf ", ["environment"], " widerrufen?"],
   "bd119eaca90fe559": ["Abgemeldet werden: ", ["clients"], "."],
-  "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr."
+  "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr.",
+  "dbbcf7a83420a072": "Auto-Merge schreibt diese Nachricht, wenn die Checks bestehen.",
+  "7a3e5ffca654808d": "Der Merge schreibt diese Nachricht anstelle der Standardnachricht des Hosts.",
+  "adfaeb2835e59f90": "Seit dem Öffnen dieser Seite sind neue Commits eingegangen. Aktualisiere, um sie zu prüfen.",
+  "53cd2cfbc47f3754": "Standardnachricht wird geladen…",
+  "fe61fc4ebc5c45c6": "Titel",
+  "5cb570b80eb2de14": "Erweiterte Beschreibung",
+  "e4e3ee55c2f9a5f9": "Commit-Nachricht bearbeiten…",
+  "e90e33bd3672ccf6": "Commit-Titel",
+  "087be4f220cd9c0d": "Wird aktiviert…",
+  "6918728f87efdcf5": "Wird gemergt…"
 }

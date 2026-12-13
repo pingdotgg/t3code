@@ -13686,5 +13686,13 @@
   "92a87c41f8368428": "T3 Code nie może ustalić, czy to urządzenie, którego używasz. Aby je unieważnić, otwórz jedno z tych środowisk.",
   "24c2ed79ad9fe161": ["Unieważnić wszystkich innych klientów w ", ["environment"], "?"],
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
-  "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać."
+  "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
+  "eaee84d879ad3123": "Edytuj komunikat commita…",
+  "2e463c1f880b8d56": "Komunikat commita",
+  "628db5ee2c9d1bcf": "Automatyczne scalanie zapisze ten komunikat, gdy testy przejdą.",
+  "31afeb65bfe3c1e7": "Scalenie zapisze ten komunikat zamiast domyślnego komunikatu hosta.",
+  "ad53132a711e68f4": "Wczytywanie domyślnego komunikatu…",
+  "eb5f7449624b4e5e": "Od otwarcia tej strony pojawiły się nowe commity. Odśwież, aby je przejrzeć.",
+  "2a40bf07ff456445": "Tytuł",
+  "f4af8a836f23d4ff": "Rozszerzony opis"
 }

@@ -12639,5 +12639,13 @@
   "92a87c41f8368428": "T3 Code kan inte avgöra om det är den här enheten du använder. Öppna en av dessa miljöer för att återkalla den.",
   "24c2ed79ad9fe161": ["Återkalla alla andra klienter på ", ["environment"], "?"],
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
-  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera."
+  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
+  "eaee84d879ad3123": "Redigera commit-meddelande…",
+  "2e463c1f880b8d56": "Commit-meddelande",
+  "628db5ee2c9d1bcf": "Automatisk sammanslagning skriver det här meddelandet när kontrollerna går igenom.",
+  "31afeb65bfe3c1e7": "Sammanslagningen skriver det här meddelandet i stället för värdens standardmeddelande.",
+  "ad53132a711e68f4": "Läser in standardmeddelandet…",
+  "eb5f7449624b4e5e": "Nya commits har tillkommit sedan du öppnade sidan. Uppdatera för att granska dem.",
+  "2a40bf07ff456445": "Rubrik",
+  "f4af8a836f23d4ff": "Utökad beskrivning"
 }

@@ -50,6 +50,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   labels: true,
   edit: { changeRequest: true, comment: true, maintainerEdits: true },
   withheldFileDiff: true,
+  mergeMessage: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {
@@ -740,6 +741,9 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("setReviewerRequest"))),
     ),
 
+    getMergeMessage: (input) =>
+      cli.getMergeRequestMergeMessage(input).pipe(Effect.mapError(fail("getMergeMessage"))),
+
     runAction: writing((input) =>
       Effect.gen(function* () {
         const mergeTrainsEnabled =
@@ -758,6 +762,7 @@ export const make = Effect.gen(function* () {
           ...(mergeTrainsEnabled ? { mergeTrainsEnabled: true } : {}),
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
           ...(input.removeAgentCreditsOnMerge === true ? { removeAgentCreditsOnMerge: true } : {}),
+          ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
           ...(input.expectedHeadSha === undefined
             ? {}
             : { expectedHeadSha: input.expectedHeadSha }),
