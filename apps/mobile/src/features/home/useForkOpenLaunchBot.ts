@@ -4,11 +4,11 @@ import { useEffect } from "react";
 
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { useThreadShells } from "../../state/entities";
+import { launchBotStep } from "./fork-launch-bot";
 
-// ponytail: a fixed window stands in for "shells loaded", which mobile has no signal for.
-const LAUNCH_WINDOW_MS = 8_000;
 const launchedAt = Date.now();
 let decided = false;
+let homeShown = false;
 
 /**
  * fork: bots. A cold start that lands on the thread list opens the Chief of staff bot's thread
@@ -21,12 +21,19 @@ export function useForkOpenLaunchBot(
   const target = forkLaunchBotThread(useThreadShells(), null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the launch bot once its shell arrives
   useEffect(() => {
+    if (homeVisible) homeShown = true;
     if (decided || target === null) return;
-    decided = true;
     const threadOpen =
       rootNavigationRef.isReady() &&
-      rootNavigationRef.getRootState()?.routes.some((route) => route.name === "Thread");
-    if (!homeVisible || threadOpen || Date.now() - launchedAt > LAUNCH_WINDOW_MS) return;
-    open(target);
+      (rootNavigationRef.getRootState()?.routes.some((route) => route.name === "Thread") ?? false);
+    const step = launchBotStep({
+      homeVisible,
+      homeShown,
+      threadOpen,
+      sinceLaunchMs: Date.now() - launchedAt,
+    });
+    if (step === "wait") return;
+    decided = true;
+    if (step === "open") open(target);
   }, [homeVisible, open, target]);
 }
