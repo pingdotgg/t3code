@@ -103,7 +103,8 @@ export function BackgroundWorkDetails(props: {
         ? gt({ context: "title of a background shell command" })`Command`
         : kindLabel(task.kind);
     const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
-    const outputItemId = itemId && streamsOutput && item?.status === "running" ? itemId : undefined;
+    // A background command's row settles at launch while its output keeps streaming.
+    const outputItemId = itemId && streamsOutput ? itemId : undefined;
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
     const remoteChild =
       task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
@@ -182,11 +183,13 @@ export function BackgroundWorkDetails(props: {
                     </div>
                   ) : null}
                   {outputItemId ? (
-                    <div className="font-mono text-xs whitespace-pre-wrap break-words">
+                    <div className="flex h-64 flex-col rounded-md border border-border bg-(--terminal-background) p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-(--terminal-foreground)">
                       <CommandOutputPanel
                         environmentId={props.environmentId}
                         threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
                         itemId={outputItemId}
+                        showWaiting
+                        className="max-h-none min-h-0 flex-1 text-(--terminal-foreground) scrollbar-thumb-foreground/18 scrollbar-track-transparent [scrollbar-width:thin]"
                       />
                     </div>
                   ) : null}
