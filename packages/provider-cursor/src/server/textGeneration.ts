@@ -199,15 +199,15 @@ function workerHomeDirectory(
   if (environment === undefined) return fallback;
   if (platform === "win32") {
     return (
-      environment.USERPROFILE?.trim() ||
+      environment.USERPROFILE ||
       (environment.HOMEDRIVE && environment.HOMEPATH
         ? `${environment.HOMEDRIVE}${environment.HOMEPATH}`
         : undefined) ||
-      environment.HOME?.trim() ||
+      environment.HOME ||
       fallback
     );
   }
-  return environment.HOME?.trim() || fallback;
+  return environment.HOME || fallback;
 }
 
 export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(function* (
