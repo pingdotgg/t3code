@@ -1442,6 +1442,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
+      omittedFilePaths: Schema.optional(Schema.Array(Schema.String)),
     }),
   ),
   delivery: Schema.optional(

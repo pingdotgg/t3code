@@ -323,6 +323,69 @@ describe("handoff budget", () => {
         TurnItemId.make("f1"),
       );
     });
+
+    // Preparation and delivery each select, so a path dropped by the first must survive the second.
+    const bothPasses = (
+      candidates: ReadonlyArray<OrchestrationV2HistoricalMessage>,
+      to: number,
+      bytes: number,
+    ) => {
+      const coverage = handoffCoverage({
+        threadId,
+        coveredRunOrdinals: { from: 1, to },
+        items: [{ id: candidates[0]!.itemId }, { id: candidates.at(-1)!.itemId }],
+      });
+      const prepared = selectHistory({ messages: candidates, coverage, budget: bytes });
+      const delivered = selectHistory({ ...prepared, coverage, budget: bytes });
+      assert.isAtMost(historyCost(prepared.messages, prepared.context), bytes);
+      assert.isAtMost(historyCost(delivered.messages, delivered.context), bytes);
+      return delivered;
+    };
+    const uuid = (id: string) => `0f8fad5b-d9cb-469f-a165-${id.padStart(12, "0")}`;
+
+    it("lists every changed path, and how to reach unlisted items, in a long switch", () => {
+      const delivered = bothPasses(
+        [
+          user(1, "Split the parser into modules."),
+          { ...user(2, "Keep each module under 200 lines."), itemId: TurnItemId.make(uuid("u2")) },
+          ...Array.from({ length: 40 }, (_, i) => ({
+            ...fileChange(2, `src/module${i}.ts`),
+            itemId: TurnItemId.make(uuid(`f${i}`)),
+          })),
+          ...Array.from({ length: 250 }, (_, i) => ({
+            ...assistant(3 + Math.floor(i / 10), "x".repeat(1_000)),
+            itemId: TurnItemId.make(uuid(`a${i}`)),
+          })),
+          command(27, 1, "ok"),
+        ],
+        27,
+        budget,
+      );
+      const carried = [delivered.context, ...delivered.messages.map((m) => m.text)].join("\n");
+      for (let i = 0; i < 40; i++) assert.match(carried, new RegExp(`src/module${i}\\.ts\\b`));
+      assert.isAbove(delivered.omittedFilePaths.length, 0);
+      assert.include(delivered.context, "Source app runs: 1-27.");
+      assert.match(delivered.context, /\d+ older omitted items are not listed; page to them/);
+      assert.include(delivered.context, "afterPosition=-1");
+    });
+
+    it("adds nothing to the header of a short history that fits a small budget whole", () => {
+      const candidates = [
+        { ...user(1, "Fix the build."), itemId: TurnItemId.make(uuid("u")) },
+        { ...fileChange(1, "src/build.ts"), itemId: TurnItemId.make(uuid("f")) },
+        { ...assistant(1, "a".repeat(1_700)), itemId: TurnItemId.make(uuid("a")) },
+      ].map((m) => ({
+        ...m,
+        threadId: ThreadId.make(uuid("t")),
+        runId: RunId.make(uuid("r")),
+        providerThreadId: ProviderThreadId.make(uuid("p")),
+        runStatus: "completed",
+      }));
+      const delivered = bothPasses(candidates, 1, 4_096);
+      assert.deepEqual(delivered.messages, candidates);
+      assert.notInclude(delivered.context, "Files changed");
+      assert.notInclude(delivered.context, "afterPosition");
+    });
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
