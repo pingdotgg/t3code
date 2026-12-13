@@ -95,6 +95,7 @@ export const sourceControlMediaResponse = Effect.fn(
     }
   }
   const response = yield* fetchMedia({
+    cwd: asset.cwd,
     url: asset.url,
     headers: forwarded,
     ...(repository === undefined ? {} : { repository }),
