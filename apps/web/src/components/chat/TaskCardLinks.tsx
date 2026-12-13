@@ -9,6 +9,7 @@ import {
 } from "../../lib/openPullRequestLink";
 import { PullRequestLinkPreview } from "../pullRequest/PullRequestLinkPreview";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { readThreadShell } from "../../state/entities";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { JiraLinkPreview } from "./JiraLinkPreview";
@@ -103,7 +104,11 @@ function TaskCardPullRequestLink({
   anchor: ReactElement<ComponentPropsWithoutRef<"a">>;
 }) {
   const { threadRef } = use(TimelineRowCtx);
-  const target = usePullRequestPreviewTarget(threadRef?.environmentId ?? null, candidateUrl);
+  const target = usePullRequestPreviewTarget(
+    threadRef?.environmentId ?? null,
+    candidateUrl,
+    threadRef ? readThreadShell(threadRef)?.projectId : undefined,
+  );
   const openChangeRequest = useOpenChangeRequestLink(threadRef ?? undefined);
   const openLink = useOpenLink(threadRef);
 

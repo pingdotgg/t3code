@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Exercise native Windows parent-exit behavior without scoped process cleanup.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise native Windows parent-exit behavior without scoped process cleanup.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 

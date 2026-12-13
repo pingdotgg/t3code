@@ -76,6 +76,9 @@ const make = Effect.gen(function* () {
         forceKillAfter: "3 seconds",
       });
       const child = yield* spawner.spawn(command).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not start the bot sync command.", { threadId, cause }),
+        ),
         Effect.mapError(
           () =>
             new BotRunSyncError({
@@ -95,9 +98,10 @@ const make = Effect.gen(function* () {
   );
 
   const run = Effect.fn("BotSync.run")(function* ({ threadId }: BotRunSyncInput) {
-    const thread = yield* threads
-      .getThreadShell(threadId)
-      .pipe(Effect.mapError(() => new BotRunSyncError({ message: "Could not load the bot." })));
+    const thread = yield* threads.getThreadShell(threadId).pipe(
+      Effect.tapError((cause) => Effect.logWarning("Could not load the bot.", { threadId, cause })),
+      Effect.mapError(() => new BotRunSyncError({ message: "Could not load the bot." })),
+    );
     if (
       !thread?.bot ||
       thread.archivedAt !== null ||
@@ -108,19 +112,21 @@ const make = Effect.gen(function* () {
       return yield* new BotRunSyncError({ message: "Only an active bot can start a sync." });
     }
     const saved = yield* settings.getSettings.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not load the bot sync command.", { threadId, cause }),
+      ),
       Effect.mapError(() => new BotRunSyncError({ message: "Could not load the sync command." })),
     );
     const script = saved.botSyncCommands[threadId];
     if (typeof script !== "string" || !script.trim()) {
       return yield* new BotRunSyncError({ message: "Set a sync command in this bot’s settings." });
     }
-    const project = yield* projects
-      .getShell(thread.projectId)
-      .pipe(
-        Effect.mapError(
-          () => new BotRunSyncError({ message: "Could not load the bot’s project." }),
-        ),
-      );
+    const project = yield* projects.getShell(thread.projectId).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not load the bot’s project.", { threadId, cause }),
+      ),
+      Effect.mapError(() => new BotRunSyncError({ message: "Could not load the bot’s project." })),
+    );
     if (Option.isNone(project)) {
       return yield* new BotRunSyncError({ message: "The bot’s project no longer exists." });
     }

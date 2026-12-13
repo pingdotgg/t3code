@@ -38,7 +38,7 @@ describe("startTabHistory", () => {
 
     store.open(host, "diff");
     await settle();
-    store.toggle(host, "preview");
+    store.open(host, "preview");
     await settle();
     store.open(host, "diff");
     await settle();

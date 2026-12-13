@@ -98,6 +98,7 @@ const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
       response: await showMessageBox(options, owner),
       checkboxChecked: false,
     })),
+  showMessageBoxSync: () => Effect.die("unused"),
   showErrorBox: (title, content) => Effect.sync(() => showErrorBox(title, content)),
 });
 const layer = BrowserSession.layer.pipe(

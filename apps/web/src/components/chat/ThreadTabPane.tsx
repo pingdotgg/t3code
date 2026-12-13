@@ -53,9 +53,11 @@ interface PaneProps {
 export default function ThreadSurfacePane(
   props: Omit<PaneProps, "threadId"> & {
     readonly surface: ThreadSurface;
+    readonly onBackToSubagents?: (() => void) | undefined;
+    readonly onOpenInMainView?: (() => void) | undefined;
   },
 ) {
-  const { surface, ...pane } = props;
+  const { surface, onBackToSubagents: _back, onOpenInMainView: _open, ...pane } = props;
   const threadRef = scopeThreadRef(pane.parentRef.environmentId, surface.threadId);
   const shell = useQuietThreadShell(threadRef);
   const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);

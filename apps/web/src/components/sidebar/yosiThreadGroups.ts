@@ -282,7 +282,8 @@ export function planYosiGroupDrop(input: {
   for (let index = overIndex - 1; index >= 0; index -= 1) {
     const item = moved[index]!;
     if (item.kind === "thread") continue;
-    if (isYosiGroupMarker(item.marker)) groupId = groupIdOfMarker(item.marker);
+    if (item.kind === "marker" && isYosiGroupMarker(item.marker))
+      groupId = groupIdOfMarker(item.marker);
     blockStart = index + 1;
     break;
   }

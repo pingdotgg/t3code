@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The installer helper must outlive the desktop process.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The installer helper must outlive the desktop process.
 import * as NodeChildProcess from "node:child_process";
 
 export function launchWindowsForkUpdateHelper(script: string): Promise<number> {

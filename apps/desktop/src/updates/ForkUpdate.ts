@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The installer must outlive this app; scoped ChildProcess kills children on exit.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The installer must outlive this app; scoped ChildProcess kills children on exit.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Incremental SHA-256 over a ~200 MB download.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Incremental SHA-256 over a ~200 MB download.
 import * as NodeCrypto from "node:crypto";
 
 import type { DesktopForkUpdateState } from "@t3tools/contracts";
