@@ -472,6 +472,64 @@ describe("buildThreadListV2Items", () => {
     expect(layout.settledShelfHeaderIndex).toBe(1);
   });
 
+  it("groups active threads into project folders, with pinned on top and parked threads below", () => {
+    const projectFolders = {
+      groups: [
+        {
+          key: "project-test",
+          memberProjectRefs: [{ environmentId, projectId: ProjectId.make("project-test") }],
+        },
+      ],
+      collapsedKeys: new Set<string>(),
+      showAllKeys: new Set<string>(),
+    };
+    const threads = [
+      makeThread({
+        id: ThreadId.make("active"),
+        title: "Active",
+        projectId: ProjectId.make("project-test"),
+      }),
+      makeThread({ id: ThreadId.make("pinned"), title: "Pinned", pinnedAt: NOW }),
+      makeThread({
+        id: ThreadId.make("snoozed"),
+        title: "Snoozed",
+        snoozedUntil: "2026-06-03T09:00:00.000Z",
+        snoozedAt: "2026-06-01T12:00:00.000Z",
+      }),
+      makeThread({
+        id: ThreadId.make("settled"),
+        title: "Settled",
+        settledOverride: "settled",
+        settledAt: NOW,
+      }),
+    ];
+    const build = (folderRowsMultiline: boolean) =>
+      buildThreadListV2Items({
+        threads,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        snoozedShelfExpanded: true,
+        projectFolders,
+        folderRowsMultiline,
+      });
+
+    expect(build(false).items.map((item) => [item.thread.id, item.variant])).toEqual([
+      ["pinned", "card"],
+      ["active", "folder"],
+      ["snoozed", "slim"],
+      ["settled", "slim"],
+    ]);
+    const multiline = build(true);
+    expect(multiline.items.map((item) => [item.thread.id, item.variant])).toEqual([
+      ["pinned", "card"],
+      ["active", "folder-multiline"],
+      ["snoozed", "slim"],
+      ["settled", "slim"],
+    ]);
+    expect(multiline.projectFolders?.map((folder) => folder.key)).toEqual(["project-test"]);
+  });
+
   it("keeps settled threads in the tail and filters by search query", () => {
     const { items } = buildThreadListV2Items({
       threads: [
