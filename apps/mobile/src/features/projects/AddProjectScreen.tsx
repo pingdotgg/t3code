@@ -112,6 +112,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   useRemoteConnectionStatus,
   useRemoteEnvironmentRuntime,
+  useSavedEnvironmentLabels,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import { chooserDraftKey } from "./AddProjectScreen.logic";
@@ -126,6 +127,7 @@ import {
 interface EnvironmentOption {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly displayLabel: string;
   readonly platform: string;
   readonly machine: EnvironmentMachineKind;
   readonly baseDirectory: string | null;
@@ -484,6 +486,7 @@ function useEnvironmentOptions(
   const serverConfigByEnvironmentId = useServerConfigs();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const { connectedEnvironments } = useRemoteConnectionStatus();
+  const displayLabels = useSavedEnvironmentLabels();
 
   return ((): ReadonlyArray<EnvironmentOption> => {
     const runtimeByEnvironmentId = new Map(
@@ -495,6 +498,7 @@ function useEnvironmentOptions(
       return {
         environmentId: connection.environmentId,
         label: connection.environmentLabel,
+        displayLabel: displayLabels.get(connection.environmentId) ?? connection.environmentLabel,
         platform: platformFromOs(config?.environment.platform.os ?? null),
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
@@ -674,7 +678,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
               <EnvironmentOptionRow
                 key={environment.environmentId}
                 environment={environment}
-                title={environment.label}
+                title={environment.displayLabel}
                 icon={
                   <EnvironmentMachineSymbol
                     kind={environment.machine}
@@ -1309,7 +1313,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
         return (
           <ListRow
             key={option.environmentId}
-            title={option.label}
+            title={option.displayLabel}
             icon={
               <EnvironmentMachineSymbol
                 kind={option.machine}
@@ -1457,10 +1461,10 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             <Text className="px-1 text-sm leading-snug text-foreground-muted" numberOfLines={2}>
               {trimmedName.length > 0
                 ? showMachines
-                  ? gt`Creates ${{ path: pathPreview }} on ${{ environment: environment.label }}`
+                  ? gt`Creates ${{ path: pathPreview }} on ${{ environment: environment.displayLabel }}`
                   : gt`Creates ${{ path: pathPreview }}`
                 : showMachines
-                  ? gt`Goes in ${{ path: environment.newProjectsRoot }} on ${{ environment: environment.label }}`
+                  ? gt`Goes in ${{ path: environment.newProjectsRoot }} on ${{ environment: environment.displayLabel }}`
                   : gt`Goes in ${{ path: environment.newProjectsRoot }}`}
             </Text>
           ) : null}
@@ -1723,7 +1727,7 @@ export function AddProjectLocalFolderScreen(props: {
             />
           ) : null}
           {workspace ? (
-            <Text className="text-sm text-foreground-secondary">{environment.label}</Text>
+            <Text className="text-sm text-foreground-secondary">{environment.displayLabel}</Text>
           ) : null}
           <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton

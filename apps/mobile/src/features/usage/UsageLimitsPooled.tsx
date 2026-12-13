@@ -35,6 +35,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
@@ -729,6 +730,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const insets = useSafeAreaInsets();
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const environmentDisplayLabels = useSavedEnvironmentLabels();
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
   const now = useNowMinuteMs();
   const selectedIds =
@@ -843,7 +845,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               {account.environments.length ? (
                 account.environments.map((environment) => (
                   <Text key={environment.environmentId} className="text-sm text-foreground-muted">
-                    {environment.label}
+                    {environmentDisplayLabels.get(environment.environmentId) ?? environment.label}
                   </Text>
                 ))
               ) : (

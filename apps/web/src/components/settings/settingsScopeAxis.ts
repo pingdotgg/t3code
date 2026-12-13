@@ -4,7 +4,8 @@ import type { EnvironmentPresentation } from "../../state/environments";
 import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";
 
 type ScopeCheckout = SidebarProjectSnapshot["memberProjects"][number];
-type ScopeEnvironment = Pick<EnvironmentPresentation, "environmentId" | "label" | "displayUrl">;
+type ScopeEnvironment = Pick<EnvironmentPresentation, "environmentId" | "label" | "displayUrl"> &
+  Partial<Pick<EnvironmentPresentation, "displayLabel">>;
 
 export function settingsScopeEnvironmentAddress(environment: ScopeEnvironment) {
   if (!environment.displayUrl) return environment.environmentId;
@@ -30,7 +31,7 @@ export function settingsScopeEnvironmentLabels(
       ? environment.displayUrl || environment.environmentId
       : address;
   return {
-    primary: environment.label,
+    primary: environment.displayLabel ?? environment.label,
     secondary: duplicates.length ? secondary : "",
   };
 }

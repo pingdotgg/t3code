@@ -32,6 +32,10 @@ type ProjectGroupMember = Pick<
   "environmentId" | "id" | "environmentLabel"
 >;
 
+function shownEnvironmentLabel(member: ProjectGroupMember): string | null {
+  return readEnvironment(member.environmentId)?.displayLabel ?? member.environmentLabel;
+}
+
 /**
  * Writes one update to each checkout of a project, one machine at a time, and
  * reports the first failure as a toast. Every machine must be connected first.
@@ -54,11 +58,12 @@ export function useProjectGroupUpdate() {
       return environment?.connection.phase !== "connected" || !environment.serverConfig;
     });
     if (unavailable) {
+      const environment = shownEnvironmentLabel(unavailable);
       return failWith(
         failureTitle,
-        unavailable.environmentLabel == null
+        environment == null
           ? m(msg("Connect the selected environment and try again."))
-          : m(msg`Connect ${{ environment: unavailable.environmentLabel }} and try again.`),
+          : m(msg`Connect ${{ environment }} and try again.`),
       );
     }
     for (const member of members) {
@@ -76,11 +81,12 @@ export function useProjectGroupUpdate() {
         () => undefined,
       );
       if (result._tag === "Failure") {
+        const environment = shownEnvironmentLabel(member);
         reportProjectFailure(
           members.length > 1
-            ? member.environmentLabel == null
+            ? environment == null
               ? m(msg`${{ title: failureTitle }} on the current environment`)
-              : m(msg`${{ title: failureTitle }} on ${{ environment: member.environmentLabel }}`)
+              : m(msg`${{ title: failureTitle }} on ${{ environment }}`)
             : failureTitle,
           result,
         );
@@ -140,16 +146,14 @@ export function checkProjectAccess(
   const denied = members.find(
     (member) => !readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
   );
-  return denied
-    ? failWith(
-        failureTitle,
-        denied.environmentLabel == null
-          ? m(msg("This connection cannot change projects in this environment."))
-          : m(
-              msg`This connection cannot change projects in ${{ environment: denied.environmentLabel }}.`,
-            ),
-      )
-    : null;
+  if (!denied) return null;
+  const environment = shownEnvironmentLabel(denied);
+  return failWith(
+    failureTitle,
+    environment == null
+      ? m(msg("This connection cannot change projects in this environment."))
+      : m(msg`This connection cannot change projects in ${{ environment }}.`),
+  );
 }
 
 export function reportProjectFailure(title: string, result: AtomCommandResult<unknown, unknown>) {

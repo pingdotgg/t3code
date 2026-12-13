@@ -285,7 +285,7 @@ export function SavedBackendListRow({
   return (
     <EnvironmentRow
       kind={machineKind}
-      label={environment.label}
+      label={environment.displayLabel}
       dimmed={!enabled}
       subtitle={
         <span className="flex min-w-0 items-center gap-1">
@@ -384,7 +384,7 @@ export function SavedBackendListRow({
         <>
           {diagnosis && diagnosisOpen ? (
             <ConnectionDiagnosisPanel
-              hostLabel={environment.label}
+              hostLabel={environment.displayLabel}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
@@ -420,7 +420,7 @@ export function SavedBackendListRow({
           environmentId={environmentId}
           serverLabel={gt({
             context: "names a T3 server inside sentences such as {serverLabel} updated",
-          })`${{ label: environment.label }} server`}
+          })`${{ label: environment.displayLabel }} server`}
           fromVersion={lastDescriptor?.serverVersion}
           targetVersion={APP_VERSION}
           switchedOn={environment.entry.enabled}
@@ -432,7 +432,7 @@ export function SavedBackendListRow({
           environmentId={environmentId}
           serverLabel={gt({
             context: "names a T3 server inside sentences such as {serverLabel} updated",
-          })`${{ label: environment.label }} server`}
+          })`${{ label: environment.displayLabel }} server`}
           selfUpdate={resolveServerSelfUpdateCapability(environment.serverConfig)}
           installation={environment.serverConfig?.environment.capabilities.serverInstallation}
           desktopAppUpdate={supportsDesktopAppUpdate(environment.serverConfig)}
@@ -452,8 +452,8 @@ export function SavedBackendListRow({
               aria-pressed={environment.pinned}
               aria-label={
                 environment.pinned
-                  ? gt`Unpin ${{ label: environment.label }}`
-                  : gt`Pin ${{ label: environment.label }}`
+                  ? gt`Unpin ${{ label: environment.displayLabel }}`
+                  : gt`Pin ${{ label: environment.displayLabel }}`
               }
               onClick={() => onSetPinned(environmentId, !environment.pinned)}
             />
@@ -482,8 +482,8 @@ export function SavedBackendListRow({
             disabled={isRemoving || blocked}
             aria-label={
               enabled
-                ? gt`Switch off ${{ label: environment.label }}`
-                : gt`Switch on ${{ label: environment.label }}`
+                ? gt`Switch off ${{ label: environment.displayLabel }}`
+                : gt`Switch on ${{ label: environment.displayLabel }}`
             }
             onCheckedChange={(checked) => onSetEnabled(environmentId, checked)}
           />
@@ -498,7 +498,7 @@ export function SavedBackendListRow({
               variant="ghost-muted"
               size="icon-xs"
               disabled={isRemoving}
-              aria-label={gt`More actions for ${{ label: environment.label }}`}
+              aria-label={gt`More actions for ${{ label: environment.displayLabel }}`}
             />
           }
         >

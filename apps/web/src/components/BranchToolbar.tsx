@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useEnvironmentDisplayLabels } from "../state/environments";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   ClipboardApiUnavailableError,
@@ -259,6 +260,7 @@ const RunContextSelector = memo(function RunContextSelector({
   activeThreadMoveMenu,
 }: RunContextSelectorProps) {
   const gt = useGT();
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const m = useMessages();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -597,9 +599,11 @@ const RunContextSelector = memo(function RunContextSelector({
                       >
                         <span className="flex w-full min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate">{env.label}</span>
+                          <span className="min-w-0 flex-1 truncate">
+                            {environmentDisplayLabels.get(env.environmentId) ?? env.label}
+                          </span>
                           <ProjectPinButton
-                            name={env.label}
+                            name={environmentDisplayLabels.get(env.environmentId) ?? env.label}
                             pinned={env.pinned === true}
                             shortcutLabel={pinShortcutLabel}
                             onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
@@ -628,7 +632,7 @@ const RunContextSelector = memo(function RunContextSelector({
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={target.machine} className="size-3" />
-                          <span className="min-w-0 truncate">{target.label}</span>
+                          <span className="min-w-0 truncate">{target.displayLabel}</span>
                         </span>
                       </MenuItem>
                     ))}

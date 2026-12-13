@@ -47,7 +47,9 @@ export function LocalPreviewScreen(props: {
   const gt = useGT();
   const initialUrl = forDevice(props.url);
   const environmentLabel =
-    useEnvironments().presentationById.get(environmentId)?.entry.target.label ??
+    useEnvironments().environments.find(
+      (environment) => environment.environmentId === environmentId,
+    )?.displayLabel ??
     gt({ context: "stands in for an environment name in a sentence" })`the environment`;
   const { themeVariables } = useAppearancePreferences();
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);

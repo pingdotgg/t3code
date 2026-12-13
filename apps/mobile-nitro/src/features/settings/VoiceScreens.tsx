@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -41,7 +42,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentPresentations, sandboxNameScriptAtom } from "../../state/environments.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -650,11 +651,13 @@ export function VoiceScreen() {
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
+  const script = useAtomValue(sandboxNameScriptAtom);
   const [permission, setPermission] = useState(readMicPermission);
   const localSpeechAvailable = useLocalSpeechAvailable();
   const destination = grant?.destination ?? null;
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
-  const grantLabel = grantEnvironment?.entry.target.label ?? "";
+  const grantLabel =
+    grantEnvironment === undefined ? "" : catalogEntryDisplayLabel(grantEnvironment.entry, script);
 
   async function saveDictationEnabled(dictationEnabled: boolean) {
     try {
@@ -694,7 +697,7 @@ export function VoiceScreen() {
             <EnvironmentDestinationRow
               key={envId}
               environmentId={envId}
-              label={env.entry.target.label}
+              label={catalogEntryDisplayLabel(env.entry, script)}
               displayUrl={displayUrl}
               connected={env.connection.phase === "connected"}
               selected={grant?.destination.environmentId === envId}
@@ -805,6 +808,7 @@ export function VoiceAdvancedScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
+  const script = useAtomValue(sandboxNameScriptAtom);
   const preferences = useAtomValue(preferencesAtom);
   const [permission] = useState(readMicPermission);
   const [detectingMics, setDetectingMics] = useState(false);
@@ -859,7 +863,7 @@ export function VoiceAdvancedScreen() {
       {grantEnvironment !== undefined && grantEnvironmentId !== null ? (
         <EnvironmentMethodSections
           environmentId={grantEnvironmentId}
-          label={grantEnvironment.entry.target.label}
+          label={catalogEntryDisplayLabel(grantEnvironment.entry, script)}
           cloudCapable={grantCloudCapable}
           activeKind={grant?.destination.kind ?? null}
           activeCloud={
@@ -1027,7 +1031,11 @@ export function CloudVoiceScreen() {
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const envLabel = presentation?.entry.target.label ?? String(environmentId);
+  const script = useAtomValue(sandboxNameScriptAtom);
+  const envLabel =
+    presentation === null
+      ? String(environmentId)
+      : catalogEntryDisplayLabel(presentation.entry, script);
   const serverConfig = presentation?.serverConfig ?? null;
   const sources =
     canUseReferences &&

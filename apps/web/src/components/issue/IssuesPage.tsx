@@ -223,12 +223,17 @@ export function IssuesPage() {
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
-  const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
+  const environmentFilterLabels = new Map(
+    environments.map((e) => [e.environmentId, e.label] as const),
+  );
+  const environmentLabels = new Map(
+    environments.map((e) => [e.environmentId, e.displayLabel] as const),
+  );
   const filterProjects = issueFilterProjects(
     projects.filter((project) =>
       capableEnvironments.some((e) => e.environmentId === project.environmentId),
     ),
-    environmentLabels,
+    environmentFilterLabels,
   );
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 

@@ -1,4 +1,5 @@
-import { usageLimitsShowUsedAtom } from "../../state/preferences";
+import { sandboxNameScriptAtom, usageLimitsShowUsedAtom } from "../../state/preferences";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -351,6 +352,7 @@ export function useRefreshLimits(
   const now = useNowMinuteMs(tabActive);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
+  const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
   const selected = [...presentations].filter(
     ([environmentId]) =>
       selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId),
@@ -367,7 +369,7 @@ export function useRefreshLimits(
   );
   const failedLabels = selected
     .filter(([environmentId]) => failedIds.has(environmentId))
-    .map(([, presentation]) => presentation.entry.target.label);
+    .map(([, presentation]) => catalogEntryDisplayLabel(presentation.entry, sandboxNameScript));
 
   const refresh = () =>
     Promise.all(

@@ -45,6 +45,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentDisplayLabel } from "../../state/use-remote-environment-registry";
 import { terminalEnvironment } from "../../state/terminal";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
@@ -444,6 +445,12 @@ function ThreadTerminal(props: {
   const routeThreadId = routeThreadIdRaw ? ThreadId.make(routeThreadIdRaw) : null;
   const environment = useEnvironmentPresentation(routeEnvironmentId);
   const isEnvironmentReady = environment.presentation?.connection.phase === "connected";
+  const environmentDisplayLabel = useEnvironmentDisplayLabel(
+    routeEnvironmentId,
+    environment.presentation?.entry.target.label ??
+      selectedEnvironmentConnection?.environmentLabel ??
+      null,
+  );
   // Any new positive value triggers capture, even on remount. Pass one only while pending and keep increasing it.
   const captureSequenceRef = useRef(0);
   const [captureRequest, setCaptureRequest] = useState(0);
@@ -928,9 +935,7 @@ function ThreadTerminal(props: {
           {!isEnvironmentReady ? (
             <EnvironmentConnectionNotice
               environmentLabel={
-                environment.presentation?.entry.target.label ??
-                selectedEnvironmentConnection?.environmentLabel ??
-                gt({ context: "fallback environment name" })`Environment`
+                environmentDisplayLabel ?? gt({ context: "fallback environment name" })`Environment`
               }
               connection={
                 environment.presentation?.connection ?? {

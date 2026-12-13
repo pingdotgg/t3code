@@ -9,6 +9,7 @@ import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentDisplayLabel } from "../../state/use-remote-environment-registry";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
@@ -45,6 +46,10 @@ export function ThreadHeader(props: {
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const environmentDisplayLabel = useEnvironmentDisplayLabel(
+    environmentId,
+    serverConfig?.environment.label ?? null,
+  );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
@@ -63,7 +68,7 @@ export function ThreadHeader(props: {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
       icon: "desktopcomputer",
-      subtitle: serverConfig.environment.label,
+      subtitle: environmentDisplayLabel ?? serverConfig.environment.label,
       overflowOnly: true,
       disabled: !canOperate,
       onPress: async () => {

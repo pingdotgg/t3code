@@ -40,7 +40,10 @@ import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { presentThreadPr } from "../../state/thread-pr-presentation";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import {
+  useEnvironmentDisplayLabel,
+  useSavedRemoteConnections,
+} from "../../state/use-remote-environment-registry";
 import {
   ThreadListV2Row,
   threadRowItemNode,
@@ -229,8 +232,11 @@ export function SettingsThreadRowsRouteScreen() {
     previewProviders[0]?.instanceId ?? FALLBACK_PROVIDER_INSTANCE_ID;
   const localMachine =
     listEnvironments.machineByEnvironmentId.get(primaryEnvironmentId) ?? "server";
-  const localLabel =
-    primaryConnection?.environmentLabel ?? gt({ context: "sample machine name" })`Workstation`;
+  const primaryDisplayLabel = useEnvironmentDisplayLabel(
+    primaryConnection?.environmentId ?? null,
+    primaryConnection?.environmentLabel ?? null,
+  );
+  const localLabel = primaryDisplayLabel ?? gt({ context: "sample machine name" })`Workstation`;
   const showsEnvironments = several ?? connectionList.length > 1;
   const remoteLabel = gt({ context: "sample machine name" })`Studio Mac`;
 

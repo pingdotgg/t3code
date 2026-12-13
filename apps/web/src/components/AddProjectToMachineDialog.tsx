@@ -306,7 +306,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     kind={resolveEnvironmentMachineKind(source?.serverConfig ?? null)}
                     className="size-3.5 shrink-0"
                   />
-                  <span className="truncate">{source?.label ?? gt`This machine`}</span>
+                  <span className="truncate">{source?.displayLabel ?? gt`This machine`}</span>
                 </span>
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
                   <MiddleTruncate value={project?.workspaceRoot ?? ""} />
@@ -340,7 +340,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                       setTargetId(value);
                       setError(null);
                     }}
-                    items={targets.map((t) => ({ value: t.environmentId, label: t.label }))}
+                    items={targets.map((t) => ({ value: t.environmentId, label: t.displayLabel }))}
                   >
                     <SelectTrigger size="sm" aria-label={gt`Machine to add the project to`}>
                       {target ? (
@@ -353,7 +353,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                         <SelectItem key={t.environmentId} value={t.environmentId}>
                           <span className="inline-flex items-center gap-1.5">
                             <EnvironmentMachineIcon kind={t.machine} className="size-3" />
-                            {t.label}
+                            {t.displayLabel}
                           </span>
                         </SelectItem>
                       ))}
@@ -364,7 +364,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     {target ? (
                       <EnvironmentMachineIcon kind={target.machine} className="size-3.5 shrink-0" />
                     ) : null}
-                    <span className="truncate">{target?.label ?? gt`No machine available`}</span>
+                    <span className="truncate">
+                      {target?.displayLabel ?? gt`No machine available`}
+                    </span>
                   </span>
                 )}
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
@@ -398,7 +400,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${id}-path`}>
                 {target
-                  ? gt`Folder on ${{ machine: target.label }}`
+                  ? gt`Folder on ${{ machine: target.displayLabel }}`
                   : gt`Folder on the other machine`}
               </Label>
               <Input
@@ -520,7 +522,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               {submitting
                 ? gt`Starting…`
                 : target
-                  ? gt`Clone to ${{ machine: target.label }}`
+                  ? gt`Clone to ${{ machine: target.displayLabel }}`
                   : gt`Clone to machine`}
             </Button>
           </DialogFooter>

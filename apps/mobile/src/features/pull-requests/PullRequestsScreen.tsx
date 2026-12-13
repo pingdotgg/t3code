@@ -24,6 +24,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useWorkspaceState } from "../../state/workspace";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { PullRequestListRow } from "./PullRequestListRow";
@@ -109,6 +110,9 @@ export function PullRequestsScreen(
   const workspace = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.tabs.pullRequests)!;
   const { environments } = useWorkspaceState();
+  const environmentDisplayLabels = useSavedEnvironmentLabels();
+  const environmentDisplayLabel = (item: (typeof environments)[number]) =>
+    environmentDisplayLabels.get(item.environmentId) ?? item.environmentLabel;
   // Without providers, so a provider status check does not re-render the list.
   const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const insets = useSafeAreaInsets();
@@ -241,14 +245,14 @@ export function PullRequestsScreen(
     environmentId,
     controls,
     environmentLabels: new Map(
-      environments.map((item) => [item.environmentId, item.environmentLabel]),
+      environments.map((item) => [item.environmentId, environmentDisplayLabel(item)]),
     ),
     servesPullRequests: (id) => configs.get(id)?.environment.capabilities.pullRequests === true,
   });
   const filters = usePullRequestListFilters({
     environments: environments.map((item) => ({
       id: String(item.environmentId),
-      label: item.environmentLabel,
+      label: environmentDisplayLabel(item),
     })),
     environmentId,
     onEnvironmentChange: listControls.setEnvironmentId,
@@ -389,7 +393,7 @@ export function PullRequestsScreen(
                 {result.data.errors.map((error) => (
                   <PullRequestListError
                     key={`${error.environmentId} ${error.projectTitle} ${error.message}`}
-                    message={`${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`}
+                    message={`${error.projectTitle || environmentDisplayLabels.get(error.environmentId) || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`}
                   />
                 ))}
               </View>
