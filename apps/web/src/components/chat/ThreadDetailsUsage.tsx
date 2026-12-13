@@ -94,7 +94,7 @@ export function ThreadDetailsUsage({
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
   const rows = [
     ...windows.map((window) => ({
-      key: window.id,
+      key: `${window.kind}:${window.id}`,
       window,
       accountLabel: undefined,
       driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
@@ -139,7 +139,7 @@ export function ThreadDetailsUsage({
               provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = group.reduce(
-            (max, { window }) => ("members" in window ? Math.max(max, window.members.length) : max),
+            (max, { window }) => ("columns" in window ? Math.max(max, window.columns.length) : max),
             1,
           );
           return (
