@@ -674,6 +674,46 @@ it("does not scan ordering or positions for a streamed replacement", () => {
   expect(rows.at(-1)?.item).toBe(items.at(-1));
 });
 
+it("does not scan ordering or positions for an in-order append", () => {
+  const size = 100;
+  let ordinalReads = 0;
+  let positionReads = 0;
+  const items = Array.from({ length: size }, (_, index) => ({
+    ...commandItem(`item-${index}`, "done", index),
+    get ordinal() {
+      ordinalReads++;
+      return index;
+    },
+  }));
+  const rows = items.map((item, index) => ({
+    item,
+    get position() {
+      positionReads++;
+      return index;
+    },
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    sourceItemId: item.id,
+  }));
+  const payload = commandItem(`item-${size}`, "done", size);
+  const next = applyOrchestrationV2ProjectionEvent(
+    { ...emptyProjection, runs: [run], turnItems: items, visibleTurnItems: rows },
+    {
+      id: "in-order-append",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload,
+    } as OrchestrationV2DomainEvent,
+  );
+
+  expect(next?.visibleTurnItems).toHaveLength(size + 1);
+  expect(next?.visibleTurnItems.at(-1)).toMatchObject({ item: payload, position: size });
+  expect(next?.visibleTurnItems[0]).toBe(rows[0]);
+  expect(ordinalReads).toBeLessThanOrEqual(2);
+  expect(positionReads).toBeLessThanOrEqual(2);
+});
+
 it("restores deduped bodies from the records it already holds, also in a partial timeline", () => {
   const messageId = MessageId.make("message-deduped");
   const subagentId = NodeId.make("node-deduped");
