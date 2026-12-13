@@ -63,10 +63,11 @@ const emptyPreviewStateAtom = Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW
   Atom.withLabel("preview:empty-thread"),
 );
 
+const PREVIEW_THREAD_LABEL = "preview:thread:";
 export const previewStateAtom = Atom.family((threadKey: string) =>
   Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW_STATE).pipe(
     Atom.keepAlive,
-    Atom.withLabel(`preview:thread:${threadKey}`),
+    Atom.withLabel(`${PREVIEW_THREAD_LABEL}${threadKey}`),
   ),
 );
 
@@ -91,14 +92,54 @@ const activePreviewSessionsAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("preview:active-sessions"));
 
 /**
- * Every thread whose preview state has been written. Panel tabs and the mini
- * player follow those threads' states from a store this one cannot import
+ * Panel tabs and the mini player follow threads with previews from a store this one cannot import
  * (rightPanelStore -> closedViewStore -> lib/utils -> composerDraftStore ->
  * previewStateStore is a cycle), so they subscribe through this index.
  */
 export const previewThreadRefsAtom = Atom.make<ReadonlyMap<string, ScopedThreadRef>>(
   new Map(),
 ).pipe(Atom.keepAlive, Atom.withLabel("preview:thread-refs"));
+
+export function subscribePreviewChanges(
+  onChange: (ref: ScopedThreadRef, next: ThreadPreviewState, previous: ThreadPreviewState) => void,
+): () => void {
+  const followed = new Map<string, () => void>();
+  const stopIndex = appAtomRegistry.subscribe(
+    previewThreadRefsAtom,
+    (refs) => {
+      for (const [key, stop] of followed) {
+        if (refs.has(key)) continue;
+        stop();
+        followed.delete(key);
+      }
+      for (const [key, ref] of refs) {
+        if (followed.has(key)) continue;
+        const atom = previewStateAtom(key);
+        let previous = appAtomRegistry.get(atom);
+        const stop = appAtomRegistry.subscribe(atom, (next) => {
+          const before = previous;
+          previous = next;
+          onChange(ref, next, before);
+        });
+        followed.set(key, stop);
+      }
+    },
+    { immediate: true },
+  );
+  return () => {
+    stopIndex();
+    for (const stop of followed.values()) stop();
+  };
+}
+
+function hasTrackedPreviewState(state: ThreadPreviewState): boolean {
+  return (
+    Object.keys(state.sessions).length > 0 ||
+    state.desktopOverlay !== null ||
+    Object.keys(state.desktopByTabId).length > 0 ||
+    state.closingTabIds.size > 0
+  );
+}
 
 function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): void {
   const active = Object.keys(state.sessions).length > 0;
@@ -116,17 +157,29 @@ function updateThreadPreviewState(
   update: (current: ThreadPreviewState) => ThreadPreviewState,
 ): void {
   const threadKey = scopedThreadKey(ref);
-  // Indexed before the write so a new thread's subscribers see this change.
-  appAtomRegistry.update(previewThreadRefsAtom, (refs) =>
-    refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
-  );
   const atom = previewStateAtom(threadKey);
-  let nextState = appAtomRegistry.get(atom);
-  const changed = appAtomRegistry.modify(atom, (current) => {
-    nextState = update(current);
-    return [nextState !== current, nextState];
-  });
-  if (changed) syncActivePreviewThread(threadKey, nextState);
+  const current = appAtomRegistry.get(atom);
+  const next = update(current);
+  if (next === current) return;
+
+  // Even an empty first list must reconcile restored tabs before subscribers detach.
+  const tracked = hasTrackedPreviewState(next);
+  if (tracked || hasTrackedPreviewState(current) || next.listLoaded !== current.listLoaded) {
+    appAtomRegistry.update(previewThreadRefsAtom, (refs) =>
+      refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
+    );
+  }
+  appAtomRegistry.set(atom, next);
+  const latest = appAtomRegistry.get(atom);
+  syncActivePreviewThread(threadKey, latest);
+  if (!hasTrackedPreviewState(latest)) {
+    appAtomRegistry.update(previewThreadRefsAtom, (refs) => {
+      if (!refs.has(threadKey)) return refs;
+      const remaining = new Map(refs);
+      remaining.delete(threadKey);
+      return remaining;
+    });
+  }
 }
 
 const dedupeRecentUrls = (existing: string[], url: string): string[] => {
@@ -573,8 +626,10 @@ export function clearThreadPreviewState(ref: ScopedThreadRef): void {
 }
 
 export function resetPreviewStateForTests(): void {
-  for (const threadKey of appAtomRegistry.get(previewThreadRefsAtom).keys()) {
-    appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
+  for (const { atom } of appAtomRegistry.getNodes().values()) {
+    if (atom.label?.[0].startsWith(PREVIEW_THREAD_LABEL) && Atom.isWritable(atom)) {
+      appAtomRegistry.set(atom, EMPTY_THREAD_PREVIEW_STATE);
+    }
   }
   appAtomRegistry.set(previewThreadRefsAtom, new Map());
   appAtomRegistry.set(activePreviewThreadKeysAtom, { keys: new Set<string>() });

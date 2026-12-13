@@ -42,6 +42,7 @@ function detectDiagramType(pele: Pele, source: string): DiagramType | null {
   }
 }
 
+const MAX_TYPESET_ENTRIES = 512;
 let mathLoad: Promise<MathResolver | null> | null = null;
 
 // Pele has no typesetter, so $$...$$ labels go through the KaTeX the chat
@@ -54,7 +55,12 @@ function loadMath(): Promise<MathResolver | null> {
       // Pele calls this on every layout, including resizes.
       return (tex, size) => {
         const key = `${size}:${tex}`;
-        if (typeset.has(key)) return typeset.get(key);
+        const cached = typeset.get(key);
+        if (cached !== undefined) {
+          typeset.delete(key);
+          typeset.set(key, cached);
+          return cached;
+        }
         let markup: ReturnType<MathResolver> = null;
         try {
           if (!probe) {
@@ -85,6 +91,7 @@ function loadMath(): Promise<MathResolver | null> {
           // Unsupported TeX stays readable as its source.
         }
         typeset.set(key, markup);
+        if (typeset.size > MAX_TYPESET_ENTRIES) typeset.delete(typeset.keys().next().value!);
         return markup;
       };
     },

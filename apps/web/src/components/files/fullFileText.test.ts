@@ -5,7 +5,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
 
-import { downloadText } from "./fullFileText";
+import { downloadText, estimatedLines, shouldHighlightFile } from "./fullFileText";
 import { RENDERED_MAX_LINES } from "./largeTextProtocol";
 
 const encoder = new TextEncoder();
@@ -34,6 +34,17 @@ const downloadChunks = (chunks: ReadonlyArray<Uint8Array>) =>
 const download = (file: Uint8Array) => downloadChunks([file]);
 
 describe("downloadText", () => {
+  it.effect("stops highlighting when dense lines follow a sparse 1 MiB preview", () =>
+    Effect.gen(function* () {
+      const preview = "x".repeat(1024 * 1024);
+      const bytes = encoder.encode(preview + "\nshort".repeat(200_000));
+      const estimate = estimatedLines(preview, bytes.length);
+      const file = yield* download(bytes);
+      expect(shouldHighlightFile(estimate, 1)).toBe(true);
+      expect(shouldHighlightFile(estimate, file.lines)).toBe(false);
+    }),
+  );
+
   it.effect("stops at the first text past the lines the main thread can lay out", () =>
     Effect.gen(function* () {
       const file = yield* download(encoder.encode("\n".repeat(RENDERED_MAX_LINES + 10)));

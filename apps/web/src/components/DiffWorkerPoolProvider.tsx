@@ -64,7 +64,7 @@ function createDiffWorkerPool(poolSize: number) {
         }
       },
       poolSize,
-      totalASTLRUCacheSize: 120,
+      totalASTLRUCacheSize: 60,
     },
     {
       theme: themeName,

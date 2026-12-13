@@ -22,8 +22,7 @@ import {
 } from "../../previewMiniPlayerStore";
 import {
   previewNavStatus,
-  previewStateAtom,
-  previewThreadRefsAtom,
+  subscribePreviewChanges,
   setActivePreviewTab,
   type ThreadPreviewState,
 } from "../../previewStateStore";
@@ -156,27 +155,25 @@ function freshlyRevealedServerTabs(
   });
 }
 
-function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
-  const atom = previewStateAtom(threadKey);
-  let previous = appAtomRegistry.get(atom);
-  return appAtomRegistry.subscribe(atom, (next) => {
-    const before = previous;
-    previous = next;
-    // Reveals run first so a revealed tab floats before it gains a panel tab.
-    const revealed = freshlyRevealedServerTabs(before, next);
-    if (revealed.length > 0) {
-      revealServerTabs(threadRef, revealed, {
-        autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
-      });
-    }
-    if (
-      before.sessions !== next.sessions ||
-      before.listLoaded !== next.listLoaded ||
-      before.closingTabIds !== next.closingTabIds
-    ) {
-      followPreviewSessions(threadRef, next, before);
-    }
-  });
+function followThread(
+  threadRef: ScopedThreadRef,
+  next: ThreadPreviewState,
+  before: ThreadPreviewState,
+): void {
+  // Reveals run first so a revealed tab floats before it gains a panel tab.
+  const revealed = freshlyRevealedServerTabs(before, next);
+  if (revealed.length > 0) {
+    revealServerTabs(threadRef, revealed, {
+      autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
+    });
+  }
+  if (
+    before.sessions !== next.sessions ||
+    before.listLoaded !== next.listLoaded ||
+    before.closingTabIds !== next.closingTabIds
+  ) {
+    followPreviewSessions(threadRef, next, before);
+  }
 }
 
 // `openedAt` tells a session apart from one that ended and reopened on the same device while
@@ -491,15 +488,7 @@ export function startEnvironmentDeviceWatches(deps: {
  * in a background thread can open either.
  */
 export function startAgentOpenedPreviews(): () => void {
-  const followed = new Map<string, () => void>();
-  const followNewThreads = (refs: ReadonlyMap<string, ScopedThreadRef>) => {
-    for (const [threadKey, threadRef] of refs) {
-      if (!followed.has(threadKey)) followed.set(threadKey, followThread(threadKey, threadRef));
-    }
-  };
-  const stopIndex = appAtomRegistry.subscribe(previewThreadRefsAtom, followNewThreads, {
-    immediate: true,
-  });
+  const stopThreads = subscribePreviewChanges(followThread);
   const stopDeviceWatches = startEnvironmentDeviceWatches({
     registry: appAtomRegistry,
     connectedEnvironmentIdsAtom: environmentSummaries.connectedEnvironmentIdsAtom,
@@ -507,8 +496,7 @@ export function startAgentOpenedPreviews(): () => void {
     watchEnvironment: watchEnvironmentDevices,
   });
   return () => {
-    stopIndex();
+    stopThreads();
     stopDeviceWatches();
-    for (const stop of followed.values()) stop();
   };
 }

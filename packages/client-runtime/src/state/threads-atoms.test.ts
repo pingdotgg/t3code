@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   EventId,
   ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -35,7 +36,7 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
-import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { createEnvironmentThreadStateAtoms, type EnvironmentThreadState } from "./threads.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -237,7 +238,37 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
   );
   const registry = yield* makeRegistry;
 
+  const openThread = Effect.fnUntraced(function* (id: string, text?: string) {
+    const threadId = ThreadId.make(id);
+    const atom = details.stateAtom({ ...ref, threadId });
+    const unmount = registry.mount(atom);
+    const subscription = yield* Queue.take(subscriptions);
+    if (subscription.afterSequence === undefined && options?.socketSnapshot === false) {
+      const row = v2MessageRow("message", 1);
+      const item = { ...row.item, threadId, text: text ?? "Hello" };
+      yield* Queue.offer(subscription.events, {
+        kind: "snapshot",
+        snapshotSequence: 7,
+        projection: {
+          ...THREAD,
+          thread: { ...THREAD.thread, id: threadId },
+          turnItems: [item],
+          visibleTurnItems: [{ ...row, sourceThreadId: threadId, item }],
+        },
+      });
+    }
+    yield* Queue.offer(subscription.events, { kind: "synchronized" });
+    yield* observeState(registry, atom, (state) => state.status === "live");
+    return {
+      afterSequence: subscription.afterSequence,
+      close: Effect.sync(unmount).pipe(Effect.andThen(Deferred.await(subscription.closed))),
+    };
+  });
+
   return {
+    openThread,
+    visitThread: (id: string, text?: string) =>
+      openThread(id, text).pipe(Effect.flatMap((thread) => thread.close)),
     registry,
     makeRegistry,
     rawAtoms: raw,
@@ -277,6 +308,42 @@ describe("createEnvironmentThreadStateAtoms", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  it.effect(
+    "retains only the 12 most recently closed threads and protects a remounted thread",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ socketSnapshot: false });
+        yield* h.visitThread("active");
+        const active = yield* h.openThread("active");
+        for (let i = 0; i < 13; i++) {
+          yield* h.visitThread(`idle-${i}`);
+        }
+        // Socket closure resumes this fiber inside the atom's teardown, before the last unmount finishes.
+        yield* Effect.yieldNow;
+        expect((yield* h.openThread("idle-1")).afterSequence).toBe(7);
+        yield* active.close;
+        expect((yield* h.openThread("active")).afterSequence).toBe(7);
+        expect((yield* h.openThread("idle-12")).afterSequence).toBe(7);
+        expect((yield* h.openThread("idle-0")).afterSequence).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "evicts by aggregate bytes and drops an oversized snapshot without displacing a warm one",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ socketSnapshot: false });
+        const large = "x".repeat(5 * 1024 * 1024);
+        yield* h.visitThread("older", large);
+        yield* h.visitThread("newer", large);
+        yield* h.visitThread("oversized", large + large);
+        yield* Effect.yieldNow;
+        expect((yield* h.openThread("newer")).afterSequence).toBe(7);
+        expect((yield* h.openThread("oversized")).afterSequence).toBeUndefined();
+        expect((yield* h.openThread("older")).afterSequence).toBeUndefined();
+      }),
+  );
 
   it.effect("keeps warm data and resumes a completed cursor without loading another snapshot", () =>
     Effect.gen(function* () {

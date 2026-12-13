@@ -24,6 +24,14 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
 
+const MAX_TRACKED_THREAD_OPENS = 1_024;
+
+function rememberThreadOpen(opens: Map<string, number>, key: string, time: number) {
+  opens.delete(key);
+  opens.set(key, time);
+  if (opens.size > MAX_TRACKED_THREAD_OPENS) opens.delete(opens.keys().next().value!);
+}
+
 // When this client last sent an open per thread, by its own clock: a server
 // timestamp would be off by any clock skew. Reopening the same active thread
 // within THREAD_OPEN_DEDUPE_MS is deduped, while switching to another thread
@@ -41,10 +49,9 @@ let lastOpenedThreadKey: string | null = null;
  */
 export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, now: number) {
   const key = `${environmentId}:${threadId}`;
-  if (now > (localThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY)) {
-    localThreadOpens.set(key, now);
-    localThreadOpensVersion += 1;
-  }
+  const lastOpen = localThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY;
+  rememberThreadOpen(localThreadOpens, key, Math.max(lastOpen, now));
+  if (now > lastOpen) localThreadOpensVersion += 1;
   if (
     key === lastOpenedThreadKey &&
     now - (sentThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY) < THREAD_OPEN_DEDUPE_MS
@@ -52,7 +59,7 @@ export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, 
     return false;
   }
   lastOpenedThreadKey = key;
-  sentThreadOpens.set(key, now);
+  rememberThreadOpen(sentThreadOpens, key, now);
   return true;
 }
 

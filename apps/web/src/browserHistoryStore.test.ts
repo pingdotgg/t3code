@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type BrowserProfileId,
   EnvironmentId,
@@ -55,7 +56,12 @@ import {
   upsertHistoryEntry,
   useBrowserHistoryStore,
 } from "./browserHistoryStore";
-import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
+import {
+  applyPreviewServerSnapshot,
+  previewStateAtom,
+  resetPreviewStateForTests,
+} from "./previewStateStore";
+import { appAtomRegistry } from "./rpc/atomRegistry";
 
 beforeEach(() => {
   readPreparedConnection.mockReturnValue(null);
@@ -140,6 +146,11 @@ describe("useBrowserHistoryStore", () => {
     recordVisitForThread(threadRef, "http://a.test/#/settings", 1);
     settle("http://a.test/#/settings", "My App");
     expect(useBrowserHistoryStore.getState().byProjectKey["proj-a"]?.[0]?.title).toBe("My App");
+    applyPreviewServerSnapshot(threadRef, null);
+    const atom = previewStateAtom(scopedThreadKey(threadRef));
+    expect(appAtomRegistry.getNodes().get(atom)?.listeners.size).toBe(0);
+    settle("http://a.test/#/settings", "Reopened");
+    expect(useBrowserHistoryStore.getState().byProjectKey["proj-a"]?.[0]?.title).toBe("Reopened");
   });
 
   it("never titles history from an Incognito page, whichever settles first", () => {

@@ -14,6 +14,7 @@ import {
   applyPreviewServerSnapshot,
   beginPreviewSessionClose,
   previewStateAtom,
+  previewThreadRefsAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
@@ -57,6 +58,24 @@ beforeEach(() => {
 });
 
 describe("previewStateStore (single-tab)", () => {
+  it("publishes an empty list once without retaining the thread", () => {
+    const key = scopedThreadKey(ref);
+    const transitions: boolean[] = [];
+    const stop = appAtomRegistry.subscribe(previewThreadRefsAtom, (refs) => {
+      transitions.push(refs.has(key));
+    });
+    try {
+      const empty = { sessions: [], serverEpoch, revision: 1 };
+      reconcilePreviewServerSessions(ref, empty);
+      reconcilePreviewServerSessions(ref, empty);
+      expect(readThreadPreviewState(ref).listLoaded).toBe(true);
+      expect(appAtomRegistry.get(previewThreadRefsAtom).size).toBe(0);
+      expect(transitions).toEqual([true, false]);
+    } finally {
+      stop();
+    }
+  });
+
   it("resized event updates tab viewport without changing the active tab", () => {
     const active = makeSnapshot({ tabId: "tab_a" });
     const background = makeSnapshot({ tabId: "tab_b" });
