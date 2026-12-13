@@ -14168,7 +14168,11 @@
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
   "eaf3beb8101eccd9": "Ninguna opción seleccionada",
   "dea49c81fa97b424": "Las funciones de Labs no son estables",
-  "3a8f8eac50f1a6a6": "Todo lo que hay en Labs sigue en desarrollo. Estas funciones pueden cambiar, fallar o desaparecer en cualquier actualización, y algunas actúan sobre tus hilos y máquinas.",
   "1e238b283c385d38": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
-  "2d4a87c5a5983b82": "Entendido"
+  "2d4a87c5a5983b82": "Entendido",
+  "73620f3c287e81a6": "Todavía en desarrollo",
+  "0c4be7438a3bdded": "Estas funciones pueden cambiar o desaparecer en cualquier actualización.",
+  "7d2f836f6eff012a": "Pueden fallar",
+  "a5c40a364c408a84": "Algunas actúan sobre tus hilos y máquinas, así que espera algún que otro fallo.",
+  "d0a912f64f4ba86f": "Tú decides"
 }

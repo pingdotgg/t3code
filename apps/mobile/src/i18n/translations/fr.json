@@ -14209,7 +14209,11 @@
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
   "eaf3beb8101eccd9": "Aucune sélection",
   "dea49c81fa97b424": "Les fonctionnalités Labs ne sont pas stables",
-  "3a8f8eac50f1a6a6": "Tout ce qui se trouve dans Labs est encore en cours de développement. Ces fonctionnalités peuvent changer, cesser de fonctionner ou disparaître à chaque mise à jour, et certaines agissent sur vos fils et vos machines.",
   "1e238b283c385d38": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
-  "2d4a87c5a5983b82": "J’ai compris"
+  "2d4a87c5a5983b82": "J’ai compris",
+  "73620f3c287e81a6": "Encore en développement",
+  "0c4be7438a3bdded": "Ces fonctionnalités peuvent changer ou disparaître à chaque mise à jour.",
+  "7d2f836f6eff012a": "Des choses peuvent casser",
+  "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
+  "d0a912f64f4ba86f": "Vous gardez la main"
 }

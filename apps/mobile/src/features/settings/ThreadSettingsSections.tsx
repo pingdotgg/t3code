@@ -51,29 +51,44 @@ export function SettingsLabsRouteScreen() {
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           className="flex-1"
-          contentContainerClassName="gap-3 px-6 pt-6 pb-10"
+          contentContainerClassName="gap-9 px-8 pt-8 pb-6"
         >
-          <SymbolView name="flask" size={28} tintColorClassName="accent-foreground-muted" />
-          <Text className="text-xl font-t3-bold text-foreground">
-            {gt`Labs features are not stable`}
-          </Text>
-          <Text className="text-base text-foreground-muted">
-            {gt`Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.`}
-          </Text>
-          <Text className="text-base text-foreground-muted">
-            {gt`Turn on only what you want to try. You can turn any of them off here later.`}
-          </Text>
-          <View className="pt-3">
-            <Button
-              tone="primary"
-              fullWidth
-              label={gt`I understand`}
-              onPress={() => {
-                void savePreferences({ labsWarningAccepted: true });
-              }}
+          <View className="items-center gap-5">
+            <View className="size-16 items-center justify-center rounded-2xl bg-warning">
+              <SymbolView name="flask" size={30} tintColorClassName="accent-warning-foreground" />
+            </View>
+            <Text className="text-center text-2xl font-t3-bold text-foreground">
+              {gt`Labs features are not stable`}
+            </Text>
+          </View>
+          <View className="gap-6">
+            <LabsWarningPoint
+              icon="hammer"
+              title={gt`Still being built`}
+              body={gt`Features here can change or go away in any update.`}
+            />
+            <LabsWarningPoint
+              icon="exclamationmark.triangle"
+              title={gt`Things can break`}
+              body={gt`Some act on your threads and machines, so expect rough edges.`}
+            />
+            <LabsWarningPoint
+              icon="slider.horizontal.3"
+              title={gt`You stay in control`}
+              body={gt`Turn on only what you want to try. You can turn any of them off here later.`}
             />
           </View>
         </ScrollView>
+        <View className="px-6 pt-3" style={{ paddingBottom: Math.max(insets.bottom, 18) + 6 }}>
+          <Button
+            tone="primary"
+            fullWidth
+            label={gt`I understand`}
+            onPress={() => {
+              void savePreferences({ labsWarningAccepted: true });
+            }}
+          />
+        </View>
       </SettingsScreen>
     );
   }
@@ -125,6 +140,22 @@ export function SettingsLabsRouteScreen() {
         <AgentFeedbackSection />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function LabsWarningPoint(props: {
+  readonly icon: ComponentProps<typeof SymbolView>["name"];
+  readonly title: string;
+  readonly body: string;
+}) {
+  return (
+    <View className="flex-row gap-4">
+      <SymbolView name={props.icon} size={26} tintColorClassName="accent-primary-text" />
+      <View className="flex-1 gap-0.5">
+        <Text className="text-base font-t3-medium text-foreground">{props.title}</Text>
+        <Text className="text-base text-foreground-muted">{props.body}</Text>
+      </View>
+    </View>
   );
 }
 
