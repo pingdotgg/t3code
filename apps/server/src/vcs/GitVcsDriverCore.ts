@@ -1302,8 +1302,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
   // Checkout paths for unpinned status reads. An entry is reused only while the nearest `.git`
-  // above cwd is the one it was read under, so a nested `git init` or a removed repository
-  // from any source re-reads at once; the TTL bounds layout changes that keep that entry.
+  // above cwd (and a gitfile's target) is the one it was read under, so a nested `git init`, a
+  // replaced linked worktree or a removed repository re-reads at once.
   const STATUS_PATHS_CACHE_TTL_MS = 60_000;
   const STATUS_PATHS_CACHE_CAPACITY = 512;
   const statusPathsCache = new Map<
@@ -4226,10 +4226,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.ignore({ log: "Debug" }));
   };
 
+  // A linked worktree replaced at the same path keeps its `.git` path but not its gitfile target.
   const findNearestGitEntry = Effect.fnUntraced(function* (cwd: string) {
     let directory = path.resolve(cwd);
     while (true) {
-      if (yield* fileSystem.exists(path.join(directory, ".git"))) return directory;
+      const dotGit = path.join(directory, ".git");
+      const info = yield* fileSystem.stat(dotGit).pipe(Effect.option);
+      if (Option.isSome(info)) {
+        return info.value.type === "File"
+          ? `${directory}\0${yield* fileSystem.readFileString(dotGit)}`
+          : directory;
+      }
       const parent = path.dirname(directory);
       if (parent === directory) return null;
       directory = parent;

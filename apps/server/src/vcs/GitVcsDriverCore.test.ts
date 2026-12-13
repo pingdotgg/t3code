@@ -585,6 +585,19 @@ it.effect("repeat local-only status reads reuse checkout paths until the checkou
       ["new.txt"],
     );
 
+    // A linked worktree replaced at the same path keeps its `.git` path but not its index.
+    const worktrees = yield* makeTmpDir();
+    const active = NodePath.join(worktrees, "active");
+    yield* git(cwd, ["worktree", "add", "-b", "first", active]);
+    yield* driver.statusDetailsLocal(active, { includeDivergence: false });
+    yield* git(cwd, ["worktree", "move", active, NodePath.join(worktrees, "moved")]);
+    yield* git(cwd, ["worktree", "add", "-b", "second", active]);
+    yield* fileSystem.writeFileString(NodePath.join(cwd, ".git/worktrees/active/index.lock"), "");
+    spawnedArgs.length = 0;
+    const replaced = yield* driver.statusDetailsLocal(active, { includeDivergence: false });
+    assert.equal(pathReads(), 1);
+    assert.equal(replaced.branch, "second");
+
     // Worktree config does not touch the common config, and status must still honor it.
     yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
     yield* git(cwd, ["config", "--worktree", "status.showUntrackedFiles", "normal"]);
