@@ -9,8 +9,10 @@ import {
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
 
@@ -50,6 +52,18 @@ export function useThreadTitleMenu(
     onSelect: async (id: string) => {
       if (id === primary.id) return void primary.run(thread);
       if (id !== snooze.id || !triage.secondary) return;
+      // Another client can schedule recovery while the native picker is open.
+      const snoozeIfAvailable = async (until: string) => {
+        const current = appAtomRegistry.get(
+          environmentThreadShells.threadShellAtom({ environmentId, threadId: thread.id }),
+        );
+        if (
+          current &&
+          threadTitleActions(current, new Date().toISOString())?.secondary === "snooze"
+        ) {
+          await Actions.snoozeThread(current, until);
+        }
+      };
       const shown = resolveThreadListV2SnoozePresets(
         {
           secondary: "snooze",
@@ -67,7 +81,7 @@ export function useThreadTitleMenu(
       ]);
       if (index === shown.length) {
         const until = await Actions.chooseCustomSnooze();
-        if (until) await Actions.snoozeThread(thread, until);
+        if (until) await snoozeIfAvailable(until);
         return;
       }
       const preset = shown[index];
@@ -80,7 +94,7 @@ export function useThreadTitleMenu(
         resolve: m,
       });
       if (selection._tag === "selected") {
-        await Actions.snoozeThread(thread, selection.preset.snoozedUntil);
+        await snoozeIfAvailable(selection.preset.snoozedUntil);
       } else {
         alert(
           m(msg("Could not snooze thread")),
