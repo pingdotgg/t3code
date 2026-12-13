@@ -503,11 +503,14 @@ describe("sidebar render isolation", () => {
     );
     vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
     vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
-    vi.mocked(readThreadShell).mockImplementation((ref) =>
-      ref.threadId === settledThread.id && settle.mock.calls.length > 0
-        ? { ...settledThread, settledOverride: "settled", settledAt: settledThread.createdAt }
-        : (threads.find((thread) => thread.id === ref.threadId) ?? null),
-    );
+    vi.mocked(readThreadShell).mockImplementation((ref) => {
+      const thread = threads.find((candidate) => candidate.id === ref.threadId) ?? null;
+      if (thread === null) return null;
+      const settled = settle.mock.calls.some(([args]) => args.input.threadId === ref.threadId);
+      return settled
+        ? { ...thread, settledOverride: "settled", settledAt: thread.createdAt }
+        : thread;
+    });
     stack.defer(() => {
       vi.mocked(useNowMinute).mockReset();
       vi.mocked(useProjects).mockReset();
@@ -570,6 +573,12 @@ describe("sidebar render isolation", () => {
       environmentId: settledThread.environmentId,
       input: { threadId: settledThread.id },
     });
+    await expect.element(row(2)).toHaveAttribute("aria-current", "page");
+
+    // regression: #54765 at the end of the list, settle fell back to the first row instead of the nearest row above.
+    await userEvent.click(screen.getByText("Thread 3", { exact: true }));
+    await expect.element(row(3)).toHaveAttribute("aria-current", "page");
+    await userEvent.click(row(3).getByRole("button", { name: "Settle thread", exact: true }));
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
   });
 });
