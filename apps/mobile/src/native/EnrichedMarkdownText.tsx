@@ -1,9 +1,12 @@
+import { markdownInlineCodeSpans } from "@t3tools/shared/markdownPipeline";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { useAtomValue } from "@effect/atom-react";
+import { AuthFilesystemReadScope } from "@t3tools/contracts";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
   markdownForNativeParsing,
-  markdownWithInlineFileLinks,
+  markdownWithProseFileLinks,
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "../lib/markdownDocument";
@@ -34,9 +37,10 @@ import { attachComposerContextClipboard } from "../lib/composerContextClipboard"
 import { notifyClipboardWriteStart } from "../lib/clipboardWriteObserver";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
+import { projectEnvironment } from "../state/projects";
+import { useEnvironmentScope } from "../state/session";
 import type { HighlightScheme } from "../lib/highlights";
 import {
-  ENRICHED_INLINE_FILE_LINK_REGEX,
   enrichedTextLinkRegex,
   enrichedModelDetails,
   enrichedModelReference,
@@ -232,8 +236,21 @@ function codeBlockElement(
   return undefined;
 }
 
+const markdownFileLinks = projectEnvironment.createMarkdownFileLinks(markdownInlineCodeSpans);
+
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
+  const canReadFiles = useEnvironmentScope(
+    props.fileLinkContext?.environmentId ?? null,
+    AuthFilesystemReadScope,
+  );
+  const normalizedMarkdown = useMemo(
+    () => markdownForNativeParsing(props.markdown),
+    [props.markdown],
+  );
+  const source = useAtomValue(
+    markdownFileLinks(normalizedMarkdown, canReadFiles ? props.fileLinkContext : null),
+  );
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
@@ -273,23 +290,17 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { markdown, fileHrefs } = useMemo(() => {
     if (!fileEmbedLabel) {
       return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
-          mathEnabled,
-        ),
+        markdown: markdownWithTextDirection(markdownForNativeRendering(source), mathEnabled),
         fileHrefs: new Set<string>(),
       };
     }
-    const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(props.markdown),
-      ENRICHED_INLINE_FILE_LINK_REGEX,
-    );
+    const content = markdownWithProseFileLinks(source);
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
     };
-  }, [props.markdown, fileEmbedLabel, mathEnabled]);
+  }, [source, fileEmbedLabel, mathEnabled]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];

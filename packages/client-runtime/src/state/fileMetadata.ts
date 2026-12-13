@@ -1,5 +1,6 @@
 import {
   FILESYSTEM_METADATA_BATCH_LIMIT,
+  FILESYSTEM_METADATA_PATH_MAX_LENGTH,
   type EnvironmentId,
   type FilesystemEntryMetadata,
   type ProjectEntry,
@@ -7,7 +8,15 @@ import {
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { formatInlineCodeFileLink, resolveInlineCodeFilePath } from "@t3tools/shared/markdownLinks";
+import type { markdownInlineCodeSpans } from "@t3tools/shared/markdownPipeline";
+import {
+  isAbsolutePath,
+  isHostPath,
+  isNetworkPath,
+  normalizeFileMetadataPath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -25,7 +34,7 @@ import {
   EnvironmentRpcUnavailableError,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
+import { createEnvironmentQueryAtomFamily, environmentConnectionAtom } from "./runtime.ts";
 
 const METADATA_STALE_TIME_MS = 60_000;
 const METADATA_CACHE_LIMIT = 1024;
@@ -40,6 +49,17 @@ type RetainedMetadata = Map<string, CachedMetadata>;
 interface FileMetadataInput {
   path: string;
   threadId?: ThreadId;
+}
+
+interface ConfirmedFileEntry {
+  readonly path: string;
+  readonly kind: "file" | "directory";
+}
+
+interface MarkdownFileLinkContext {
+  readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId | undefined;
+  readonly cwd?: string | null | undefined;
 }
 
 class FileMetadataRequest extends Request.Class<
@@ -252,6 +272,62 @@ export function createFileMetadataAtoms<R, E>(
       }),
     );
 
+  const confirmedFileEntryFamily = Atom.family((key: string) => {
+    const [environmentId, path, threadId] = JSON.parse(key) as [
+      EnvironmentId,
+      string,
+      ThreadId | null,
+    ];
+    const connection = environmentConnectionAtom(runtime, environmentId);
+    const query = metadata({
+      environmentId,
+      input: { path, ...(threadId === null ? {} : { threadId }) },
+    });
+    return Atom.make((get): ConfirmedFileEntry | null => {
+      if (AsyncResult.getOrElse(get(connection), () => null)?.[0].phase !== "connected")
+        return null;
+      const result = get(query);
+      if (result._tag !== "Success" || result.waiting || !result.value) return null;
+      const { kind, resolvedPath = path } = result.value;
+      return (kind === "file" || kind === "directory") &&
+        isAbsolutePath(resolvedPath) &&
+        !isNetworkPath(resolvedPath)
+        ? { path: resolvedPath, kind }
+        : null;
+    });
+  });
+  const confirmedFileEntry = (environmentId: EnvironmentId, path: string, threadId?: ThreadId) =>
+    isHostPath(path) && !isNetworkPath(path) && path.length <= FILESYSTEM_METADATA_PATH_MAX_LENGTH
+      ? confirmedFileEntryFamily(JSON.stringify([environmentId, path, threadId ?? null]))
+      : null;
+
+  const createMarkdownFileLinks = (scanInlineCode: typeof markdownInlineCodeSpans) => {
+    const markdownFileLinksFamily = Atom.family((key: string) => {
+      const [markdown, context] = JSON.parse(key) as [string, MarkdownFileLinkContext | null];
+      if (!context) return Atom.make(markdown);
+      const spans = scanInlineCode(markdown).flatMap((span) => {
+        const position = resolveInlineCodeFilePath(span.code, context.cwd ?? undefined);
+        if (!position) return [];
+        const target = confirmedFileEntry(context.environmentId, position.path, context.threadId);
+        return target ? [{ ...span, position, target }] : [];
+      });
+      return Atom.make((get) => {
+        let cursor = 0;
+        let result = "";
+        for (const { code, start, end, position, target } of spans) {
+          const entry = get(target);
+          if (!entry) continue;
+          result += markdown.slice(cursor, start);
+          result += formatInlineCodeFileLink(code, { ...position, path: entry.path }, entry.kind);
+          cursor = end;
+        }
+        return cursor === 0 ? markdown : result + markdown.slice(cursor);
+      });
+    });
+    return (markdown: string, context?: MarkdownFileLinkContext | null) =>
+      markdownFileLinksFamily(JSON.stringify([markdown, markdown.includes("`") ? context : null]));
+  };
+
   const rememberEntries = Effect.fnUntraced(function* (
     cwd: string,
     entries: ReadonlyArray<ProjectEntry>,
@@ -357,6 +433,8 @@ export function createFileMetadataAtoms<R, E>(
 
   return {
     metadata,
+    confirmedFileEntry,
+    createMarkdownFileLinks,
     retainThread: (ref: ScopedThreadRef) => retainThreadFamily(threadKey(ref)),
     rememberEntries,
     rememberFile,

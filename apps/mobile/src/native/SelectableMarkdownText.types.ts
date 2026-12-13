@@ -1,3 +1,5 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+
 export interface NativeMarkdownTextStyle {
   readonly selectionColor?: string;
   readonly selectionHandleColor?: string;
@@ -73,6 +75,13 @@ export interface MarkdownLinkCustomization {
 
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
+  readonly fileLinkContext?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly threadId?: ThreadId | undefined;
+        readonly cwd?: string | null | undefined;
+      }
+    | undefined;
   readonly userMessage?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;

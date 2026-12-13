@@ -93,22 +93,28 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           yield* writeTextFile(cwd, ".npmrc", "registry=test");
           yield* fs.makeDirectory(path.join(cwd, "folder.ts"));
           const file = path.join(cwd, "custom-name");
-          const result = yield* service.getMetadata({
-            paths: [
-              file,
-              path.join(cwd, ".npmrc"),
-              path.join(cwd, "folder.ts"),
-              file,
-              path.join(cwd, "missing"),
-              "relative-path",
-            ],
-          });
+          const result = yield* service
+            .getMetadata({
+              paths: [
+                file,
+                path.join(cwd, ".npmrc"),
+                path.join(cwd, "folder.ts"),
+                file,
+                path.join(cwd, "missing"),
+                "relative-path",
+                "~/.npmrc",
+                "~/missing",
+              ],
+            })
+            .pipe(Effect.provideService(HostProcess.HomeDirectory, cwd));
           expect(result.entries).toEqual([
             { kind: "file", byteLength: 5 },
             { kind: "file", byteLength: 13 },
             { kind: "directory" },
             { kind: "file", byteLength: 5 },
             null,
+            null,
+            { kind: "file", byteLength: 13, resolvedPath: path.join(cwd, ".npmrc") },
             null,
           ]);
         }),
@@ -280,7 +286,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const gitBashPath = `/${filePath[0]!.toLowerCase()}${filePath.slice(2).replaceAll("\\", "/")}`;
 
           expect((yield* service.getMetadata({ paths: [gitBashPath] })).entries).toEqual([
-            { kind: "file", byteLength: 8 },
+            {
+              kind: "file",
+              byteLength: 8,
+              resolvedPath: `${filePath[0]!.toUpperCase()}${filePath.slice(1).replaceAll("\\", "/")}`,
+            },
           ]);
           const result = yield* service.readFile({ cwd, relativePath: gitBashPath });
           expect(result).toMatchObject({ contents: "# Notes\n", truncated: false });

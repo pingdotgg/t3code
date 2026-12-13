@@ -2,7 +2,6 @@ import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
 import {
   flattenThemeColor,
   isDarkThemeColor,
@@ -297,7 +296,6 @@ function buildStyleJson(
   const flat: Record<string, unknown> = {
     codeBlockSyntaxColors: theme.syntax,
     linkVariants: hostLinkVariants(linkColor),
-    inlineCodeLinkPattern: INLINE_CODE_FILE_LINK_REGEX.source,
     labels: {
       openLink: resolve(msg("Open link")),
       copyLink: resolve(msg("Copy link")),

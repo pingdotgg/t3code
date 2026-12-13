@@ -1,4 +1,5 @@
 import { modelChipIcon } from "../lib/contextChipIconSource";
+import { inlineCodeFileLinkKind } from "@t3tools/shared/markdownLinks";
 import { useMemo } from "react";
 import {
   assistantCitationLabel,
@@ -101,7 +102,7 @@ function presentation(
     };
   }
   const link = resolveMarkdownLinkPresentation(url);
-  if (link.kind === "file")
+  if (link.kind === "file" && !inlineCodeFileLinkKind(url))
     return {
       label: link.label,
       icon: markdownFileIconSource(link.icon),

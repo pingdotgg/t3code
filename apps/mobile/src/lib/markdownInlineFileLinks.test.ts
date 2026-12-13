@@ -3,15 +3,14 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
-import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
+  markdownForNativeParsing,
   markdownForNativeRendering,
-  markdownWithInlineFileLinks,
+  markdownWithProseFileLinks,
   markdownWithHtml,
 } from "./markdownDocument";
 
-const rewrite = (markdown: string) =>
-  markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+const rewrite = (markdown: string) => markdownWithProseFileLinks(markdown);
 
 describe("absolute paths in prose", () => {
   it("become links without corrupting the source around them", () => {
@@ -20,8 +19,7 @@ describe("absolute paths in prose", () => {
     expect(rewrite(`Saved to ${path}.`)).toBe(`Saved to [${path}](<${path}>).`);
     expect(
       markdownForNativeRendering(
-        "Intro /tmp/notes.md\n| a | c |\n|---|---|\n| `./a\\|b.ts` | b |",
-        ENRICHED_INLINE_FILE_LINK_REGEX,
+        markdownForNativeParsing("Intro /tmp/notes.md\n| a | c |\n|---|---|\n| `./a\\|b.ts` | b |"),
       ),
     ).toContain("[/tmp/notes.md](</tmp/notes.md>)");
     expect(rewrite(String.raw`See \* and /tmp/notes.md.`)).toBe(
@@ -51,34 +49,18 @@ describe("inline code that names a file", () => {
       const document = fixture.replaceAll("\n", ending);
       for (let length = 0; length <= document.length; length++) {
         const prefix = document.slice(0, length);
-        const expected = previousTableBreaks(
-          previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
-        );
+        const expected = previousTableBreaks(markdownWithHtml(prefix));
         expect(
-          markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX),
+          markdownForNativeRendering(markdownForNativeParsing(prefix)),
           JSON.stringify(prefix),
         ).toBe(expected);
       }
     }
   });
 
-  it("becomes a link to the same path", () => {
-    expect(rewrite("See `/tmp/claude-1000/...`.")).toBe("See `/tmp/claude-1000/...`.");
-    expect(rewrite("See `bin/python3.12`.")).toBe("See [bin/python3.12](<bin/python3.12>).");
-    expect(rewrite("See `src/math.ts:2` and `./README.md`.")).toBe(
-      "See [src/math.ts:2](<src/math.ts:2>) and [./README.md](<./README.md>).",
-    );
-    for (const path of [
-      "src/數學.ts:2",
-      "數學/math.ts:2",
-      "數學.ts:2",
-      "src/數學.ts:2-4",
-      "docker/Dockerfile",
-      "/Users/me/Path Test/notes with spaces.md",
-      "~/Library/Mobile Documents/notes.md",
-    ]) {
-      expect(rewrite(`See \`${path}\`.`), path).toBe(`See [${path}](<${path}>).`);
-    }
+  it("keeps file-shaped inline code literal until the environment confirms it", () => {
+    const markdown = "See `repo/.lake`, `~/.cache/lean-rubik-tail`, and [README](./README.md).";
+    expect(markdownForNativeRendering(markdownForNativeParsing(markdown))).toBe(markdown);
   });
 
   it("keeps commands, identifiers and URLs as code", () => {
@@ -96,37 +78,6 @@ describe("inline code that names a file", () => {
 // Freeze the pre-optimization passes so shared transform regressions cannot change the oracle.
 const parser = unified().use(remarkParse).use(remarkGfm);
 type MarkdownNode = Root | RootContent;
-const INLINE_CODE_SPAN = /`+([^`\r\n]+)`+/g;
-
-function previousFileLinks(markdown: string, fileLink: RegExp): string {
-  if (![...markdown.matchAll(INLINE_CODE_SPAN)].some(([, code]) => fileLink.test(code!.trim())))
-    return markdown;
-  const edits: Array<{ start: number; end: number; content: string }> = [];
-  const visit = (node: MarkdownNode) => {
-    if (node.type === "inlineCode") {
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      const escaped = node.value.replace(/[\\[\]&|]/g, "\\$&");
-      if (
-        start !== undefined &&
-        end !== undefined &&
-        fileLink.test(node.value) &&
-        !/[<>]/.test(node.value)
-      )
-        edits.push({
-          start,
-          end,
-          content: `[${escaped}](<${escaped}>)`,
-        });
-    } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node)
-      node.children.forEach(visit);
-  };
-  visit(parser.parse(markdown));
-  for (const edit of edits.toReversed())
-    markdown = markdown.slice(0, edit.start) + edit.content + markdown.slice(edit.end);
-  return markdown;
-}
-
 // A delimiter row such as `|---|:--:|`, possibly inside a blockquote or list item.
 function isTableDelimiterRow(line: string): boolean {
   if (!line.includes("-")) return false;

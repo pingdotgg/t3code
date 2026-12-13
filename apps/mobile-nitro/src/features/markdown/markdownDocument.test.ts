@@ -4,7 +4,6 @@ import {
   extractInlineMarkdownImageUrls,
   markdownLinksJson,
   markdownParts,
-  markdownWithMultilineFileLinks,
   markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
@@ -183,7 +182,7 @@ describe("inline markdown image extraction and rewriting", () => {
 });
 
 describe("markdownLinksJson", () => {
-  it("turns file links and file path code spans into pills, leaving web links alone", () => {
+  it("turns explicit file links into pills, leaving inline code and web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(
         "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts`, [report](sandbox:C:/Users/test/report.md#L7) and [docs](https://example.com).",
@@ -192,7 +191,7 @@ describe("markdownLinksJson", () => {
     );
     expect(
       entries.map((entry: { url: string; pill: { label: string } }) => entry.pill.label),
-    ).toEqual(["View.tsx · L12", "report.md · L7", "path.ts"]);
+    ).toEqual(["View.tsx · L12", "report.md · L7"]);
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
@@ -207,32 +206,6 @@ describe("markdownLinksJson", () => {
     expect(entries.map((entry: { icon: string }) => entry.icon)).toEqual([
       "file-icons/pierre_default.png",
       "file-icons/pierre_default.png",
-    ]);
-  });
-
-  it("links file paths split across lines inside inline code spans and blockquotes", () => {
-    const markdown = [
-      "Open `/Users/me/Mobile",
-      "Documents/spec.md` and:",
-      "> Check `/Users/me/My",
-      "> Folder/notes.md:10`",
-      "```",
-      "`/Users/me/Fenced",
-      "Code/ignored.md`",
-      "```",
-    ].join("\n");
-    const prepared = markdownWithMultilineFileLinks(markdown);
-    expect(prepared).toContain(
-      "[/Users/me/Mobile Documents/spec.md](</Users/me/Mobile Documents/spec.md>)",
-    );
-    expect(prepared).toContain(
-      "[/Users/me/My Folder/notes.md:10](</Users/me/My Folder/notes.md:10>)",
-    );
-    expect(prepared).toContain("`/Users/me/Fenced\nCode/ignored.md`");
-    const entries = JSON.parse(markdownLinksJson(prepared, "#0096af"));
-    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
-      "spec.md",
-      "notes.md · L10",
     ]);
   });
 });

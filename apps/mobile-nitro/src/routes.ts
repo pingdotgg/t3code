@@ -182,7 +182,7 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadLocalPreview: { readonly environmentId: EnvironmentId; readonly url: string };
   /** apps/mobile's review comment sheet for the line selection the review screen holds. */
   ThreadReviewComment: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-  /** A folder of the thread's workspace; `directory` is relative to it, the root when absent. */
+  /** A folder relative to the thread's workspace or an absolute folder on its host. */
   ThreadFiles: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;

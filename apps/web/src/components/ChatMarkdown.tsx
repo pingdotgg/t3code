@@ -8,10 +8,8 @@ import {
   isMarkdownFileLinkLabel,
   isWindowsDrivePathHref,
   shouldRenderMarkdownImageAsFileLink,
-  extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
   extractMarkdownLinkHrefs,
-  inlineCodeFilePathCandidate,
   parseMarkdownSandboxFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -141,7 +139,8 @@ import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
   isLocalEditorFileHref,
   normalizeMarkdownLinkHrefKey,
-  resolveInlineCodeFileLinkMeta,
+  fileLinkMeta,
+  resolveInlineCodeFilePosition,
   resolveMarkdownFileLinkMeta,
   rewriteMarkdownFileUriHref,
   type MarkdownFileLinkMeta,
@@ -518,30 +517,21 @@ const markdownServerConfigFieldsAtom = Atom.family((environmentId: EnvironmentId
   }).pipe(Atom.withLabel("markdown-server-config-fields")),
 );
 
-interface BlockFileLinkSources {
-  readonly hrefs: ReadonlyArray<string>;
-  readonly spans: ReadonlyArray<string>;
-}
-
 function blockFileLinkSources(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
-): BlockFileLinkSources {
-  const hrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
+): ReadonlyArray<string> {
+  return extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
     .filter((href) => !parseComposerContextHref(href))
     .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
     .map(normalizeMarkdownLinkHrefKey)
     .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd));
-  const spans = extractInlineCodeSpans(text).filter((span) =>
-    resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd),
-  );
-  return { hrefs, spans };
 }
 
-// Links and code spans never cross blocks: a streamed reply rescans only its open last block.
+// Links never cross blocks: a streamed reply rescans only its open last block.
 const MAX_CACHED_BLOCK_CHARS = 2_000_000;
-const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
+const finishedBlockFileLinkSources = new Map<string, ReadonlyArray<string>>();
 let cachedBlockChars = 0;
 
 function fileLinkSourcesKey(
@@ -551,12 +541,11 @@ function fileLinkSourcesKey(
   streamingBlocks: ReadonlyArray<string> | null,
 ): string {
   if (!streamingBlocks) {
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir);
-    return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
+    const hrefs = blockFileLinkSources(text, cwd, imageBaseDir);
+    return JSON.stringify([...new Set(hrefs)]);
   }
   const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000`;
   const hrefs = new Set<string>();
-  const spans = new Set<string>();
   const last = streamingBlocks.length - 1;
   for (const [index, block] of streamingBlocks.entries()) {
     // The last block still grows; caching each of its prefixes would only fill the cache.
@@ -573,10 +562,9 @@ function fileLinkSourcesKey(
         cachedBlockChars += key.length;
       }
     }
-    for (const href of sources.hrefs) hrefs.add(href);
-    for (const span of sources.spans) spans.add(span);
+    for (const href of sources) hrefs.add(href);
   }
-  return JSON.stringify([[...hrefs], [...spans]]);
+  return JSON.stringify([...hrefs]);
 }
 
 function resolveFileLinkSources(
@@ -584,22 +572,16 @@ function resolveFileLinkSources(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
 ) {
-  const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
+  const hrefs = JSON.parse(key) as string[];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of hrefs) {
     const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd);
     if (meta) markdownFileLinkMetaByHref.set(href, meta);
   }
-  const inlineCodeFileLinkMetaByText = new Map<string, MarkdownFileLinkMeta>();
-  for (const span of spans) {
-    const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd);
-    if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
-  }
-  const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
-    ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
-    ...[...inlineCodeFileLinkMetaByText.values()].map((meta) => meta.filePath),
-  ]);
-  return { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath };
+  const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath(
+    [...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
+  );
+  return { markdownFileLinkMetaByHref, fileLinkParentSuffixByPath };
 }
 
 function useChatMarkdownState(
@@ -680,6 +662,7 @@ function useChatMarkdownState(
   });
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
@@ -848,8 +831,11 @@ function useChatMarkdownState(
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
   const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
-  const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
+  const { markdownFileLinkMetaByHref, fileLinkParentSuffixByPath } = resolveFileLinkSources(
+    fileLinksKey,
+    cwd,
+    imageBaseDir,
+  );
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -1102,7 +1088,9 @@ function useChatMarkdownState(
       canOperateHost &&
       availableEditors.includes("file-manager");
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
+    const isDirectory = fileLinkMeta.entryKind === "directory";
     const canPreviewMedia =
+      !isDirectory &&
       mediaMimeTypeFromExtension(
         fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf(".")),
       ) !== null;
@@ -1121,6 +1109,7 @@ function useChatMarkdownState(
             : fileLinkMeta.filePath
         }
         isAppBundle={isAppBundle}
+        entryKind={fileLinkMeta.entryKind}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
@@ -1181,7 +1170,7 @@ function useChatMarkdownState(
             : undefined
         }
         onOpenInBrowser={
-          canPreviewFiles && isBrowserPreviewFile(fileLinkMeta.filePath)
+          !isDirectory && canPreviewFiles && isBrowserPreviewFile(fileLinkMeta.filePath)
             ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
             : undefined
         }
@@ -1195,6 +1184,7 @@ function useChatMarkdownState(
     agentDirectories,
     canOperateHost,
     canOperatePreview,
+    canReadFiles,
     cwd,
     diffThemeName,
     environmentId,
@@ -1206,7 +1196,6 @@ function useChatMarkdownState(
     headingLevelOffset,
     imageBaseDir,
     workspaceMutationId,
-    inlineCodeFileLinkMetaByText,
     inline,
     mathEnabled,
     isStreaming,
@@ -1276,33 +1265,45 @@ function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   };
 }
 
+const unconfirmedCodeFile = Atom.make(null);
+
 function MarkdownCode({
   node,
   children,
   className,
   ...props
 }: ComponentProps<"code"> & { node?: HastElement | undefined }) {
-  const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } = use(
+  const { canReadFiles, cwd, environmentId, imageBaseDir, threadRef, fileLinkChip } = use(
     ChatMarkdownRendererContext,
   );
-  if (node?.properties?.dataInlineCode != null) {
-    const codeText = nodeToPlainText(children);
-    const fileLinkMeta =
-      inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd);
-    if (fileLinkMeta) {
-      return fileLinkChip(
-        fileLinkMeta,
-        `\`${codeText}\``,
-        true,
-        inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
-      );
-    }
-  }
-  return (
-    <code {...props} className={className}>
+  const codeText = nodeToPlainText(children);
+  const position =
+    node?.properties?.dataInlineCode == null
+      ? null
+      : resolveInlineCodeFilePosition(codeText, cwd, imageBaseDir ?? cwd);
+  const entry = useAtomValue(
+    (position && environmentId && canReadFiles
+      ? projectEnvironment.confirmedFileEntry(environmentId, position.path, threadRef?.threadId)
+      : null) ?? unconfirmedCodeFile,
+  );
+  const code = (
+    <code
+      {...props}
+      className={className}
+      style={entry ? { ...props.style, color: "inherit" } : props.style}
+    >
       {children}
     </code>
+  );
+  if (!position || entry === null) return code;
+  const target =
+    entry.kind === "directory" ? { path: entry.path } : { ...position, path: entry.path };
+  return fileLinkChip(
+    fileLinkMeta(target, cwd, null, entry.kind),
+    `\`${codeText}\``,
+    true,
+    undefined,
+    code,
   );
 }
 
@@ -2242,14 +2243,7 @@ const markdownIslandOptionsByState = new WeakMap<
 function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslandOptions {
   const cached = markdownIslandOptionsByState.get(state);
   if (cached) return cached;
-  const {
-    cwd,
-    headingLevelOffset,
-    imageBaseDir,
-    inlineCodeFileLinkMetaByText,
-    onTaskListChange,
-    skills,
-  } = state;
+  const { canReadFiles, cwd, headingLevelOffset, imageBaseDir, onTaskListChange, skills } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
@@ -2268,12 +2262,9 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         case "input":
           return node.properties.type === "checkbox" && onTaskListChange !== undefined;
         case "code": {
-          if (node.properties.dataInlineCode == null) return false;
+          if (!canReadFiles || node.properties.dataInlineCode == null) return false;
           const codeText = hastPlainTextDeep(node);
-          return (
-            (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd)) != null
-          );
+          return resolveInlineCodeFilePosition(codeText, cwd, imageBaseDir ?? cwd) !== null;
         }
         case "p":
         case "li":

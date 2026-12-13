@@ -94,7 +94,11 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
             if (anchor && nested.has(anchor)) anchors.pop();
           }
         }
-      } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
+      } else if (
+        rawType === "html" &&
+        (node.type === "text" || node.type === "inlineCode") &&
+        (rawTextTag || anchors.length > 0)
+      ) {
         anchorAt.set(node, rawTextTag || anchors.includes(null) ? null : anchors.at(-1)!);
       }
       // Markdown links render as anchors: they close raw ones, including any opened in their label.
@@ -575,6 +579,32 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
 }
 
 const linkDestinationProcessor = unified().use(remarkParse).use(remarkKeepWindowsPaths);
+const inlineCodeProcessor = unified().use(remarkParse).use(remarkGfm);
+
+export function markdownInlineCodeSpans(markdown: string) {
+  const spans: Array<{ code: string; start: number; end: number }> = [];
+  const offset = markdown.startsWith("\uFEFF") ? 1 : 0;
+  const tree = inlineCodeProcessor.parse(markdown);
+  const rawAnchors = /<a[\s>]/i.test(markdown) ? scanRawHtmlAnchors("html")(tree) : null;
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "inlineCode") {
+      if (rawAnchors?.insideAnchor(node)) return;
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start !== undefined && end !== undefined) {
+        spans.push({
+          code: node.value.replace(/\r\n|[\r\n]/g, " "),
+          start: start + offset,
+          end: end + offset,
+        });
+      }
+    } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {
+      node.children.forEach(visit);
+    }
+  };
+  visit(tree);
+  return spans;
+}
 
 // An angle destination cannot hold an unescaped `<` or `>`, or end on a lone backslash.
 const ANGLE_DESTINATION_CONTENT = /^(?:[^\\<>]|\\.)*$/;

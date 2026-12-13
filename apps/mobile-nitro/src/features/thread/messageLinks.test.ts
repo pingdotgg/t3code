@@ -41,6 +41,8 @@ describe("messageLinkTarget", () => {
         "mailto:hello@example.com",
         "/repo/src/http.ts:42",
         "src/http.ts",
+        "/repo/notes%23draft%2520.md:7#t3-inline-code",
+        "/repo/archive.pdf#t3-inline-directory",
         "t3-settings://general",
         "/workflows?env=env-there&run=run-1",
         "/workflows?env=%20&run=run-1",
@@ -48,13 +50,15 @@ describe("messageLinkTarget", () => {
         const target = messageLinkTarget(href);
         return target.kind === "thread"
           ? `thread ${target.link.environmentId} ${target.link.threadId}`
-          : target.kind === "file"
-            ? `file ${target.path} ${target.line}`
-            : target.kind === "workflowRun"
-              ? `workflowRun ${target.run.environmentId} ${target.run.runId}`
-              : target.kind === "none"
-                ? "none"
-                : `${target.kind} ${target.url}`;
+          : target.kind === "directory"
+            ? `directory ${target.path}`
+            : target.kind === "file"
+              ? `file ${target.path} ${target.line}`
+              : target.kind === "workflowRun"
+                ? `workflowRun ${target.run.environmentId} ${target.run.runId}`
+                : target.kind === "none"
+                  ? "none"
+                  : `${target.kind} ${target.url}`;
       }),
     ).toEqual([
       "thread env-there thread-1",
@@ -66,6 +70,8 @@ describe("messageLinkTarget", () => {
       "external mailto:hello@example.com",
       "file /repo/src/http.ts 42",
       "file src/http.ts undefined",
+      "file /repo/notes#draft%20.md 7",
+      "directory /repo/archive.pdf",
       "none",
       "workflowRun env-there run-1",
       "none",

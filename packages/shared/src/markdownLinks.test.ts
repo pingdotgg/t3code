@@ -3,11 +3,11 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  resolveInlineCodeFilePath,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
 import {
-  INLINE_CODE_FILE_LINK_REGEX,
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
@@ -38,7 +38,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["src/a.ts,src/b.ts", null],
     ["make&&./run.sh", null],
     ["docs/R&D/notes.md", null],
-    ["odd/C%23.md", null],
+    ["odd/C%23.md", "odd/C%23.md"],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
     // regression: #47935 a bare root is not a folder chip
@@ -52,13 +52,25 @@ describe("inlineCodeFilePathCandidate", () => {
     ["~\\@work\\notes.md", "~/@work/notes.md"],
     ["~\\$235/mo", null],
     ["\\$0.50", null],
-    // resolvers cut a name at `#` or `?`, so such a path would open a cut-off file
-    ["~/src/C#/Program.cs", null],
-    ["/Users/me/What?.md", null],
+    ["~/src/C#/Program.cs", "~/src/C#/Program.cs"],
+    ["/Users/me/What?.md", "/Users/me/What?.md"],
     ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
+});
+
+it.each([
+  ["./draft?notes.md", "/repo/draft?notes.md", undefined],
+  ["./report#draft.md", "/repo/report#draft.md", undefined],
+  ["./a%20b.md", "/repo/a%20b.md", undefined],
+  [String.raw`./a\b.md`, String.raw`/repo/a\b.md`, undefined],
+  ["./report#draft.md#L4", "/repo/report#draft.md", 4],
+  ["src/main.ts:7", "/repo/src/main.ts", 7],
+])("resolves the literal filename in inline code %s", (code, path, line) => {
+  const target = resolveInlineCodeFilePath(code, "/repo");
+  expect(target?.path).toBe(path);
+  expect(target?.line).toBe(line);
 });
 
 describe("parseMarkdownFileLink", () => {
@@ -262,36 +274,6 @@ describe("resolveMarkdownFileLinkTarget", () => {
         "/D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
       ),
     ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx:69");
-  });
-});
-
-describe("INLINE_CODE_FILE_LINK_REGEX", () => {
-  // iOS compiles the source with ICU, which reads a bare `[` inside a class as a nested set and
-  // rejects the pattern: no inline code path was a file link in either iOS app.
-  it("has no unescaped bracket inside a character class", () => {
-    const source = INLINE_CODE_FILE_LINK_REGEX.source;
-    let inClass = false;
-    const nested: number[] = [];
-    for (let index = 0; index < source.length; index += 1) {
-      const char = source[index];
-      if (char === "\\") index += 1;
-      else if (char === "[" && inClass) nested.push(index);
-      else if (char === "[") inClass = true;
-      else if (char === "]") inClass = false;
-    }
-    expect(nested).toEqual([]);
-    expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/[id]/+page.svelte")).toBe(true);
-  });
-
-  it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
-    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
-    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
-  });
-
-  it("rejects a rooted path with `#` or `?` in a name but keeps `#L` anchors", () => {
-    expect(INLINE_CODE_FILE_LINK_REGEX.test("~/src/C#/Program.cs")).toBe(false);
-    expect(INLINE_CODE_FILE_LINK_REGEX.test("/Users/me/What?.md")).toBe(false);
-    expect(INLINE_CODE_FILE_LINK_REGEX.test("/home/u/a.ts#L12")).toBe(true);
   });
 });
 

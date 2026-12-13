@@ -21,6 +21,23 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
 }));
 const parsedSources = vi.hoisted(() => [] as string[]);
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
+const confirmedPaths = vi.hoisted(() => new Map<string, string>());
+vi.mock(import("../state/projects"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      confirmedFileEntry: (_environmentId, path) => {
+        const confirmed = confirmedPaths.get(path);
+        return Atom.make(
+          confirmed === undefined ? null : { path: confirmed, kind: "file" as const },
+        );
+      },
+    },
+  };
+});
 vi.mock(import("../useNativeFileDrag"), async (original) => {
   const actual = await original();
   return {
@@ -347,13 +364,15 @@ it("highlights the words of a block whose last word renders as a chip or with a 
 });
 
 it.each([
-  ["a file chip", "/tmp/project"],
+  ["a confirmed link", "/tmp/project"],
   ["inline code", undefined],
 ])("highlights the words a reply repeats after a path shown as %s", async (_shown, cwd) => {
+  setup();
+  if (cwd) confirmedPaths.set(`${cwd}/src/app.ts`, `${cwd}/src/app.ts`);
   const markdown = "Open `src/app.ts:12` then L, the next line of app.ts in src";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={cwd} text={markdown} />
+      <ChatMarkdown cwd={cwd} text={markdown} environmentId={EnvironmentId.make("workspace")} />
     </div>,
   );
   const reading = readAloudController.start("reply", markdown, {
@@ -374,7 +393,6 @@ it.each([
   // "line" is said for the path but shown nowhere in it, so the reply's own "line" stays unlit.
   expect(await painted(spoken.indexOf("line"), "line")).toEqual([]);
   expect(await painted(spoken.indexOf("12"), "12")).toEqual(["path: 12"]);
-  // The chip's "L12" and the path's folder are not words the reply says.
   expect(await painted(spoken.indexOf("L,"), "L")).toEqual(["prose: L"]);
   expect(await painted(spoken.lastIndexOf("line"), "line")).toEqual(["prose: line"]);
   expect(await painted(spoken.lastIndexOf("app.ts"), "app.ts")).toEqual(["prose: app.ts"]);
@@ -462,6 +480,7 @@ it("tints a block formula while its words are spoken", async () => {
 });
 
 function setup() {
+  confirmedPaths.clear();
   appearance.value = "light";
   parsedSources.length = 0;
   settingsOverrides.mathRenderingEnabled = false;
@@ -834,10 +853,14 @@ describe("ChatMarkdown inline code selection", () => {
     expect(selections).toEqual(lines);
   });
 
-  it("selects the whole line on triple-click beside a desktop-draggable inline-code file chip", async () => {
+  it("selects the whole line on triple-click beside a desktop-draggable inline-code file link", async () => {
     setup();
     // Desktop on macOS and Windows makes local file chips draggable for native file drags.
     nativeFileDrag.enabled = true;
+    confirmedPaths.set(
+      "/tmp/project/config/app.yaml.example",
+      "/tmp/project/config/app.yaml.example",
+    );
     filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
     await using screen = await renderText(
       "The template (`config/app.yaml.example`) and two docs still say 5 fps.",
@@ -850,7 +873,7 @@ describe("ChatMarkdown inline code selection", () => {
     );
     await vi.waitFor(() =>
       expect(
-        screen.container.querySelector("a.chat-markdown-file-link")?.getAttribute("draggable"),
+        screen.container.querySelector("a > code")?.parentElement?.getAttribute("draggable"),
       ).toBe("true"),
     );
     const paragraph = screen.container.querySelector("p")!;

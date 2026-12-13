@@ -7,8 +7,8 @@ import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import { markdownMathRanges, mayContainMath } from "./markdownMath.ts";
 import {
-  inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
+  parseInlineCodeFilePath,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
@@ -210,8 +210,8 @@ interface SpokenFile {
   readonly lines: ReadonlyArray<string>;
 }
 
-function spokenFile(href: string): SpokenFile | undefined {
-  const file = parseMarkdownFileLink(href);
+function spokenFile(text: string, inlineCode = false): SpokenFile | undefined {
+  const file = inlineCode ? parseInlineCodeFilePath(text) : parseMarkdownFileLink(text);
   if (!file) return undefined;
   const lines =
     file.line === undefined
@@ -247,8 +247,7 @@ function fileParts(path: string, file: SpokenFile) {
  * lines. Null for code read as written. Renderers search only these parts for a cue.
  */
 export function readAloudFileParts(code: string) {
-  const path = inlineCodeFilePathCandidate(code);
-  const file = path ? spokenFile(path) : undefined;
+  const file = spokenFile(code, true);
   return file ? fileParts(code, file) : null;
 }
 
@@ -393,8 +392,7 @@ export function readAloudSpeech(
     if (node.type === "inlineMath") return padded(spread(formula(node.value, node), node));
     // Files show as chips and bare addresses in full; both are read the way a person would say them.
     if (node.type === "inlineCode") {
-      const path = inlineCodeFilePathCandidate(node.value);
-      const file = path ? spokenFile(path) : undefined;
+      const file = spokenFile(node.value, true);
       if (file) return sayFile(file, node);
     }
     if (node.type === "link") {

@@ -8,6 +8,7 @@ import {
   type FilesystemGetMetadataInput,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { markdownInlineCodeSpans } from "@t3tools/shared/markdownPipeline";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -135,6 +136,23 @@ describe("file metadata", () => {
         { concurrency: "unbounded" },
       );
       expect(h.batches.slice(1)).toEqual([["/workspace/new"], ["/workspace/new"]]);
+
+      const source = "Inspect `./known`, `repo/.lake`, and `~/notes.md:7`.";
+      h.values.set("/workspace/known", { kind: "directory" });
+      h.values.set("~/notes.md", { kind: "file", resolvedPath: "/actual-home/notes.md" });
+      const markdownFileLinks = h.atoms.createMarkdownFileLinks(markdownInlineCodeSpans);
+      const local = markdownFileLinks(source, {
+        environmentId: ENVIRONMENT_ID,
+        cwd: "/workspace",
+      });
+      expect(h.registry.get(local)).toContain("`repo/.lake`");
+      yield* h.read("/workspace/known");
+      yield* h.read("/workspace/repo/.lake");
+      yield* h.read("~/notes.md");
+      expect(h.registry.get(local)).toBe(
+        "Inspect [./known](</workspace/known#t3-inline-directory>), " +
+          "`repo/.lake`, and [\\~/notes.md:7](</actual-home/notes.md:7#t3-inline-code>).",
+      );
     }),
   );
 

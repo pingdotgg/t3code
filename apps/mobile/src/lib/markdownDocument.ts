@@ -7,11 +7,7 @@ import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
 } from "@t3tools/shared/markdownScriptPunctuationAutolinks";
-import {
-  absoluteFilePathMatches,
-  inlineCodeFilePathCandidate,
-  parseMarkdownFileLink,
-} from "@t3tools/shared/markdownLinks";
+import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
@@ -372,71 +368,22 @@ export function withReferenceDefinitions(
   return `${[...definitions].join("\n")}\n\n${fragment}`;
 }
 
-// Start only at the beginning of a backtick run to avoid retrying every suffix.
-const INLINE_CODE_SPAN = /(?<!`)`+([^`]+)(?=`)/g;
-const INLINE_CODE_LINE_ENDING = /\r\n|[\r\n]/g;
-const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
-
-// The native regex stops at whitespace; the shared classifier decides paths with spaces.
-function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
-  return fileLink.test(code) || (/\s/.test(code) && inlineCodeFilePathCandidate(code) !== null);
-}
-
-export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdown, fileLink, false);
+export function markdownWithProseFileLinks(markdown: string): string {
+  return transformNativeMarkdown(markdown, true, false);
 }
 
 function transformNativeMarkdown(
   markdown: string,
-  fileLink: RegExp | undefined,
+  proseFiles: boolean,
   tableBreaks: boolean,
 ): string {
   const breakTables = tableBreaks && mayHaveTableUnderText(markdown);
-  let linkFiles = false;
-  if (fileLink) {
-    for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
-      if (
-        isInlineCodeFileLink(code!.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim(), fileLink)
-      ) {
-        linkFiles = true;
-        break;
-      }
-    }
-  }
-  const linkProseFiles = fileLink !== undefined && absoluteFilePathMatches(markdown).length > 0;
-  if (!linkFiles && !linkProseFiles && !breakTables) return markdown;
+  const linkProseFiles = proseFiles && absoluteFilePathMatches(markdown).length > 0;
+  if (!linkProseFiles && !breakTables) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
-  const fileEdits: MarkdownEdit[] = [];
-  let rewritesPipe = false;
   const visit = (node: MarkdownNode) => {
-    if (linkFiles && node.type === "inlineCode") {
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      const code = node.value.replace(INLINE_CODE_LINE_ENDING, " ");
-      const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
-      if (
-        start !== undefined &&
-        end !== undefined &&
-        fileLink !== undefined &&
-        isInlineCodeFileLink(code, fileLink) &&
-        parseMarkdownFileLink(code) !== null &&
-        !/[<>]/.test(code)
-      ) {
-        const edit = {
-          start,
-          end,
-          content: `[${escaped}](<${escaped}>)`,
-        };
-        edits.push(edit);
-        fileEdits.push(edit);
-        if (code.includes("|")) rewritesPipe = true;
-      }
-    } else if (
-      linkProseFiles &&
-      node.type === "text" &&
-      node.position?.start.offset !== undefined
-    ) {
+    if (linkProseFiles && node.type === "text" && node.position?.start.offset !== undefined) {
       const start = node.position.start.offset;
       const raw = source.slice(start, node.position.end.offset);
       for (const { index, path } of absoluteFilePathMatches(raw)) {
@@ -449,7 +396,6 @@ function transformNativeMarkdown(
           content: `[${escaped}](<${escaped}>)`,
         };
         edits.push(edit);
-        fileEdits.push(edit);
       }
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node)
       node.children.forEach((child, index) => {
@@ -477,9 +423,6 @@ function transformNativeMarkdown(
       });
   };
   visit(parse(markdown));
-  // Rewritten pipes can change table structure, so preserve the original pass ordering.
-  if (breakTables && rewritesPipe)
-    return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
   return applyMarkdownEdits(markdown, edits);
 }
 
@@ -504,7 +447,7 @@ function mayHaveTableUnderText(markdown: string): boolean {
 
 /** md4c starts tables only at paragraph starts; insert breaks to match GFM. */
 export function markdownWithTableBreaks(markdown: string): string {
-  return transformNativeMarkdown(markdown, undefined, true);
+  return transformNativeMarkdown(markdown, false, true);
 }
 
 // `>` covers a destination continued on a blockquote line.
@@ -665,8 +608,8 @@ export function parseMarkdownDocument(markdown: string): Root {
   return parser.parse(normalizedMarkdown(markdown));
 }
 
-export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true);
+export function markdownForNativeRendering(markdown: string): string {
+  return transformNativeMarkdown(markdown, true, true);
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */

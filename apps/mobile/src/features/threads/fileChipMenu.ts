@@ -1,4 +1,5 @@
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { inlineCodeFileLinkKind } from "@t3tools/shared/markdownLinks";
 import { fileBasename } from "@t3tools/shared/path";
 import type { ThreadId } from "@t3tools/contracts";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
@@ -18,6 +19,7 @@ import {
 export interface FileChipTarget {
   readonly fullPath?: string;
   readonly relativePath?: string;
+  readonly directory?: true;
 }
 
 export function fileChipClipboardPath(
@@ -46,10 +48,12 @@ export function resolveFileChipTarget(
   return {
     ...(fullPath ? { fullPath } : {}),
     ...(relativePath ? { relativePath } : {}),
+    ...(inlineCodeFileLinkKind(href) === "directory" ? { directory: true } : {}),
   };
 }
 
 function fileChipMetadata(target: FileChipTarget) {
+  if (target.directory) return null;
   const path = target.fullPath ?? target.relativePath;
   if (!path) return null;
   const name = fileBasename(path);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isLocalEditorFileHref,
-  resolveInlineCodeFileLinkMeta,
+  resolveInlineCodeFilePosition,
   resolveMarkdownFileLinkMeta,
 } from "./markdown-links";
 import {
@@ -49,8 +49,8 @@ describe("relative links inside a rendered host file", () => {
       filePath: "/tmp/report/appendix.md",
       workspaceRelativePath: null,
     });
-    const inline = resolveInlineCodeFileLinkMeta("Makefile:12", "/repo", "/tmp/report");
-    expect(inline).toMatchObject({ filePath: "/tmp/report/Makefile", line: 12 });
+    const inline = resolveInlineCodeFilePosition("Makefile:12", "/repo", "/tmp/report");
+    expect(inline).toMatchObject({ path: "/tmp/report/Makefile", line: 12 });
     expect(resolveMarkdownFileLinkMeta("src/main.ts", "/repo", "/repo/docs")).toMatchObject({
       filePath: "/repo/docs/src/main.ts",
       workspaceRelativePath: "docs/src/main.ts",
@@ -58,28 +58,28 @@ describe("relative links inside a rendered host file", () => {
   });
 });
 
-describe("resolveInlineCodeFileLinkMeta", () => {
+describe("resolveInlineCodeFilePosition", () => {
   it("links bare filenames only when a line suffix marks them as file references", () => {
-    expect(resolveInlineCodeFileLinkMeta("script.ts:10", "/Users/julius/project")).toMatchObject({
-      targetPath: "/Users/julius/project/script.ts:10",
+    expect(resolveInlineCodeFilePosition("script.ts:10", "/Users/julius/project")).toMatchObject({
+      path: "/Users/julius/project/script.ts",
       line: 10,
     });
-    expect(resolveInlineCodeFileLinkMeta("AGENTS.md", "/Users/julius/project")).toBeNull();
+    expect(resolveInlineCodeFilePosition("AGENTS.md", "/Users/julius/project")).toBeNull();
   });
 
   it("ignores hosts, ports, and versions", () => {
-    expect(resolveInlineCodeFileLinkMeta("127.0.0.1:3000", "/Users/julius/project")).toBeNull();
-    expect(resolveInlineCodeFileLinkMeta("localhost:3000", "/Users/julius/project")).toBeNull();
+    expect(resolveInlineCodeFilePosition("127.0.0.1:3000", "/Users/julius/project")).toBeNull();
+    expect(resolveInlineCodeFilePosition("localhost:3000", "/Users/julius/project")).toBeNull();
     expect(
-      resolveInlineCodeFileLinkMeta("example.com/index.html", "/Users/julius/project"),
+      resolveInlineCodeFilePosition("example.com/index.html", "/Users/julius/project"),
     ).toBeNull();
-    expect(resolveInlineCodeFileLinkMeta("example.com:8080", "/Users/julius/project")).toBeNull();
-    expect(resolveInlineCodeFileLinkMeta("10.0.0.1:80:1", "/Users/julius/project")).toBeNull();
+    expect(resolveInlineCodeFilePosition("example.com:8080", "/Users/julius/project")).toBeNull();
+    expect(resolveInlineCodeFilePosition("10.0.0.1:80:1", "/Users/julius/project")).toBeNull();
     expect(
-      resolveInlineCodeFileLinkMeta("localhost/index.html", "/Users/julius/project"),
+      resolveInlineCodeFilePosition("localhost/index.html", "/Users/julius/project"),
     ).toBeNull();
     expect(
-      resolveInlineCodeFileLinkMeta("example.uk/index.html", "/Users/julius/project"),
+      resolveInlineCodeFilePosition("example.uk/index.html", "/Users/julius/project"),
     ).toBeNull();
   });
 });
