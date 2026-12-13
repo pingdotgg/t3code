@@ -4321,7 +4321,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   return messages;
                 });
                 return Effect.gen(function* () {
-                  const messages = yield* readAbandoned;
+                  // Allow one retry within the cleanup deadline before we give up on ownership.
+                  const messages = yield* readAbandoned.pipe(
+                    Effect.timeout("4 seconds"),
+                    Effect.retry({ times: 1 }),
+                  );
                   if (!messages) return;
                   // Cancelling the HTTP request leaves the native summary running. Stop only
                   // our unfinished compaction, then validate the final messages again.

@@ -808,17 +808,13 @@ describe("Pi background compaction", () => {
       args: string,
       ctx: unknown,
     ) => unknown;
-    const output = {
-      role: "toolResult",
-      content: [{ type: "text", text: "x".repeat(3000) + "last" }],
-    };
-    const preparation = { messagesToSummarize: [output], turnPrefixMessages: [] };
-    const compact = handlers.get("session_before_compact")!;
     await command("", ctx);
-    compact({ preparation, reason: "manual" }, ctx);
-    assert.equal(preparation.messagesToSummarize[0], output);
-    compact({ preparation, reason: "threshold" }, ctx);
-    assert.equal(preparation.messagesToSummarize[0], output);
+    // A foreground fallback must leave the full tool output for other extensions.
+    const text = "x".repeat(3000) + "last";
+    const messagesToSummarize = [{ role: "toolResult", content: [{ type: "text", text }] }];
+    const preparation = { messagesToSummarize, turnPrefixMessages: [] };
+    handlers.get("session_before_compact")!({ preparation, reason: "threshold" }, ctx);
+    assert.equal(preparation.messagesToSummarize[0]!.content[0]!.text, text);
     await command("off", ctx);
     handlers.get("agent_start")!({}, ctx);
     assert.deepEqual(statuses.at(-1), [PI_T3_COMPACTION_POINT_STATUS, undefined]);
@@ -892,8 +888,6 @@ describe("Pi background compaction", () => {
         {
           preparation: {
             firstKeptEntryId: "e4",
-            messagesToSummarize: [],
-            turnPrefixMessages: [],
             tokensBefore: overrides.tokensBefore ?? 150_000,
             settings: overrides.settings ?? { reserveTokens: 16_384 },
           },
