@@ -322,6 +322,57 @@ it.effect("reports the stored task when the row was replaced during the run", ()
   ),
 );
 
+it.effect("keeps a one-time task due when an edited-out gate skips the run", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const prompts = yield* Ref.make<ReadonlyArray<string>>([]);
+    const gatedLayer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          dependencies,
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: (request) =>
+              Ref.update(prompts, (all) => [...all, request.initialMessage?.text ?? ""]).pipe(
+                Effect.andThen(Effect.die("synthetic")),
+              ),
+          }),
+          Layer.mock(ProcessRunner.ProcessRunner)({
+            run: () =>
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(finish)),
+                Effect.as({ code: 1, timedOut: false } as never),
+              ),
+          }),
+        ),
+      ),
+    );
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const original = yield* decodeInput({
+        ...input,
+        gateScript: "test -f ready",
+        workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+        schedule: { type: "once", runAt: "2026-11-01T08:01:00.000Z" },
+      });
+      const { task } = yield* service.upsert(original);
+      yield* TestClock.adjust("66 seconds");
+      yield* Deferred.await(started);
+      const edited = yield* service.upsert({
+        ...original,
+        id: task.id,
+        gateScript: null,
+        prompt: "Updated",
+      });
+      expect(edited.task.nextRunAt).toBe(task.nextRunAt);
+      yield* Deferred.succeed(finish, undefined);
+      yield* TestClock.adjust("15 seconds");
+      expect(yield* Ref.get(prompts)).toEqual(["Updated"]);
+    }).pipe(Effect.provide(gatedLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("starts a timed run only after its gate script exits 0", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
