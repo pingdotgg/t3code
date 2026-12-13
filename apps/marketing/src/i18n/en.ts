@@ -8,6 +8,7 @@ export const en = {
       "T3 Code: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build, Muse Code and Antigravity.",
     homeLabel: "T3 Code home",
     docs: "Docs",
+    webApp: "Web app",
     download: "Download",
     starsLabel: "Star T3 Code on GitHub, {stars} stars",
     githubStars: "{stars} GitHub stars",
