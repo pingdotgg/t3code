@@ -161,6 +161,7 @@ final class ChatController: UIViewController {
             composer.selectedWorkspace = newValue
             updateDirectory()
             updateWorkspaceTitle()
+            composer.destination = checkoutLabel
         }
     }
 
@@ -292,17 +293,6 @@ final class ChatController: UIViewController {
         resumeButton.menu = filesButton.menu
         addChild(timeline)
         addChild(composer)
-        timeline.onJumpButton = { [weak self] button, history in
-            guard let self else { return button }
-            if canCompose {
-                return composer.includeJumpButton(button, history: history)
-            } else {
-                button.configuration?.title = button.accessibilityLabel
-                button.configuration?.imagePadding = 6
-                controls.addArrangedSubview(button)
-                return button
-            }
-        }
         view.addSubview(timeline.view)
         timeline.view.translatesAutoresizingMaskIntoConstraints = false
         timeline.didMove(toParent: self)
@@ -1094,10 +1084,6 @@ final class ChatController: UIViewController {
         updateHeading()
     }
 
-    func headingSubtitle(machine: String?, status: String?) -> String {
-        [machine, warning?.title, status, project.title, thread?.branch].compactMap { $0 }.joined(separator: " · ")
-    }
-
     private func updateEmptyState() {
         if thread != nil, detail == nil, let workspace, !workspace.shellReady,
            !workspace.waitingForInitialShell, !workspace.isReconnecting {
@@ -1132,11 +1118,13 @@ final class ChatController: UIViewController {
     func updateHeading() {
         let title = thread?.title ?? String(localized: "New thread")
         let identity = machineHeading
-        let host = identity?.name
-        composer.destination = identity.map {
-            .init(machine: visibleApprovalText($0.name), project: visibleApprovalText(checkoutProject ?? CheckoutPath.folderName(cwd)),
-                  suffix: $0.suffix.map(visibleApprovalText))
+        // Keep the distinguishing port or ID visible when two long machine names match.
+        let host = identity.map { machine in
+            if let suffix = machine.suffix, machine.name.count > 16 { return "…" + suffix }
+            return machine.name
         }
+        let projectName = checkoutProject ?? CheckoutPath.folderName(cwd)
+        composer.destination = checkoutLabel
         // Find hides the controls, including the connection banner.
         let status: String?
         if let bannerMessage {
@@ -1146,7 +1134,8 @@ final class ChatController: UIViewController {
         } else {
             status = thread?.isRunning == true ? String(localized: "Working") : nil
         }
-        let subtitle = headingSubtitle(machine: host, status: status)
+        let subtitle = [host, warning?.title ?? status, projectName, host == nil ? thread?.branch : nil]
+            .compactMap { $0 }.joined(separator: " · ")
         updateEmptyState()
         if #available(iOS 26, *) {
             navigationItem.title = title
@@ -1169,12 +1158,7 @@ final class ChatController: UIViewController {
         let size = min(18, UIFont.preferredFont(forTextStyle: .subheadline).pointSize)
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer()
             .font(UIFont.systemFont(ofSize: size, weight: .semibold)).foregroundColor(UIColor.label))
-        // On a compact phone the project already sits beside Send.
-        let detail: String
-        if let host, canCompose, !finding {
-            detail = host + " · " + (warning?.title ?? status ?? thread?.branch ?? project.title)
-        } else { detail = subtitle }
-        var caption = AttributedString(detail, attributes: AttributeContainer()
+        var caption = AttributedString(subtitle, attributes: AttributeContainer()
             .font(UIFont.navigationCaption).foregroundColor(UIColor.secondaryLabel))
         if let host { caption.emphasizeMachine(host) }
         config.attributedSubtitle = caption

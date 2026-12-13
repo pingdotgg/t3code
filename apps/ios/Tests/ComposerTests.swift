@@ -102,7 +102,7 @@ final class ComposerTests: XCTestCase {
     func testFollowUpKeepsTheDraftAndSendDestinationWhenTheTurnEnds() throws {
         let composer = ComposerViewController()
         composer.threadID = "thread"
-        composer.destination = .init(machine: "Laptop")
+        composer.destination = "Laptop"
         composer.view.frame = CGRect(x: 0, y: 0, width: 368, height: 100)
         let selection = ChatSelection(instanceId: "one", model: "test")
         composer.update(catalog: nil, selection: selection, isRunning: true, canSend: true)

@@ -86,6 +86,7 @@ final class ModelPickerController: UITableViewController {
     private var updating = false
     private var sections: [(title: String, showProvider: Bool, rows: [Row])] = []
     private let search = NavigationSearchField()
+    private let settings = UIButton(type: .system)
 
     init(catalog: ProviderCatalog?, selection: Display, problem: String?, environment: String, rpc: RPCClient) {
         providers = catalog?.providers
@@ -126,6 +127,54 @@ final class ModelPickerController: UITableViewController {
         filter()
     }
 
+    func setOptions(_ title: String?, destination: String?, menu: UIMenu?) {
+        guard let title, let menu else {
+            settings.menu = nil
+            if isViewLoaded { updateHeader() }
+            return
+        }
+        settings.menu = menu
+        if settings.configuration?.title == title, settings.configuration?.subtitle == destination {
+            updateHeader()
+            return
+        }
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: "slider.horizontal.3")
+        config.imagePadding = 12
+        config.title = title
+        config.titleAlignment = .leading
+        config.subtitle = destination
+        config.subtitleLineBreakMode = .byTruncatingMiddle
+        config.baseForegroundColor = .label
+        config.contentInsets = .init(top: 8, leading: 18, bottom: 8, trailing: 18)
+        settings.configuration = config
+        settings.accessibilityIdentifier = "model.settings"
+        settings.accessibilityLabel = String(localized: "Settings")
+        settings.accessibilityValue = [title, destination].compactMap { $0 }.joined(separator: ", ")
+        settings.contentHorizontalAlignment = .leading
+        settings.showsMenuAsPrimaryAction = true
+        updateHeader()
+        tableView.setNeedsLayout()
+    }
+
+    private func updateHeader() {
+        let show = settings.menu != nil && (search.text ?? "").isEmpty
+        guard show != (tableView.tableHeaderView === settings) else { return }
+        if show { settings.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52) }
+        tableView.tableHeaderView = show ? settings : nil
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard tableView.tableHeaderView === settings, tableView.bounds.width > 0 else { return }
+        let size = settings.sizeThatFits(CGSize(width: tableView.bounds.width, height: .greatestFiniteMagnitude))
+        let height = max(44, ceil(size.height))
+        if settings.frame.height != height {
+            settings.frame.size.height = height
+            tableView.tableHeaderView = settings
+        }
+    }
+
     func update(catalog: ProviderCatalog?, selection: Display, problem: String?) {
         let favorites = updating ? self.favorites : catalog?.favorites.compactMap(ComposerModelKey.init) ?? []
         guard providers != catalog?.providers || self.selection != selection || self.favorites != favorites ||
@@ -139,6 +188,7 @@ final class ModelPickerController: UITableViewController {
 
     @objc private func filter() {
         let terms = (search.text ?? "").split(whereSeparator: \.isWhitespace)
+        updateHeader()
         savedByRow.removeAll(keepingCapacity: true)
         let favorites = self.favorites.map { saved in
             let key = saved.favoriteRow(in: providers)
@@ -242,7 +292,7 @@ final class ModelPickerController: UITableViewController {
         else { cell.accessibilityTraits.remove(.selected) }
         var content = cell.defaultContentConfiguration()
         content.text = row.model.name
-        content.secondaryText = group.showProvider ? row.provider.name : nil
+        content.secondaryText = group.showProvider && row.provider.name != row.model.name ? row.provider.name : nil
         if selected && selection.checking {
             content.secondaryText = [content.secondaryText, String(localized: "Checking model…")]
                 .compactMap { $0 }.joined(separator: " · ")

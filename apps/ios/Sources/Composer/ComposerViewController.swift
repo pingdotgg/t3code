@@ -28,20 +28,12 @@ final class ComposerStack: UIStackView {
 }
 
 final class ComposerViewController: UIViewController, UITextViewDelegate, NSTextStorageDelegate {
-    struct Destination: Equatable {
-        let machine: String
-        var project: String?
-        var suffix: String?
-
-        var label: String { project.map { machine + " · " + $0 } ?? machine }
-    }
-
     var onSubmit: ((DraftSubmission) async throws -> Void)?
     var onSideChat: ((ComposerSubmission) async throws -> Void)?
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
     var draftPreview: ComposerPreview?
     var onUsage: (() -> Void)?
-    var destination: Destination? { didSet { if oldValue != destination, isViewLoaded { renderControls() } } }
+    var destination: String? { didSet { if oldValue != destination, isViewLoaded { renderControls() } } }
     var shortViewport = false {
         didSet { if shortViewport != oldValue { viewIfLoaded?.setNeedsLayout() } }
     }
@@ -146,11 +138,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let add = UIButton(type: .system)
     private let models = UIButton(type: .system)
     private let modelChevron = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
-    private lazy var largeModelWidth = models.widthAnchor.constraint(equalTo: input.widthAnchor)
-    private var measuredModelWidth: CGFloat?
+    private static let controlWidth: CGFloat = 96 // Plus and Send with their edge insets.
+    private lazy var largeModelWidth = models.widthAnchor.constraint(equalTo: input.widthAnchor, constant: -Self.controlWidth)
     private let stop = UIButton(type: .system)
     private let send = UIButton(type: .system)
-    private weak var messageIndex: UIButton?
     private lazy var actions = UIStackView(arrangedSubviews: [models, stop, send])
     private lazy var surface = ComposerStack(rows: [existingFiles, files], content: [input])
     private lazy var column = ComposerStack(rows: [notice, rewindNotice, freshNotice, editNotice, savedDraft, offlineButton],
@@ -499,7 +490,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             config.baseForegroundColor = warning ? .warningInk : .tintColor
             offlineButton.configuration = config
         }
-        offlineButton.accessibilityValue = destination?.label
+        offlineButton.accessibilityValue = destination
         offlineButton.isUserInteractionEnabled = !draft.queue.isEmpty && !deliveringMessage
         offlineButton.accessibilityTraits = offlineButton.isUserInteractionEnabled ? .button : .staticText
         offlineButton.isHidden = false
@@ -997,10 +988,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         add.accessibilityLabel = String(localized: "Attach")
         add.showsMenuAsPrimaryAction = true
         models.accessibilityIdentifier = "composer.model"
-        models.addAction(UIAction { [weak self] _ in
-            guard let self, !models.showsMenuAsPrimaryAction else { return }
-            showModels()
-        }, for: .touchUpInside)
+        models.addAction(UIAction { [weak self] _ in self?.showModels() }, for: .touchUpInside)
         stop.accessibilityLabel = String(localized: "Stop turn")
         stop.configuration = actionButton("stop.fill", foreground: .white, background: .systemRed)
         stop.addAction(UIAction { [weak self] _ in self?.interrupt() }, for: .touchUpInside)
@@ -1078,25 +1066,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         UIMenuSystem.main.setNeedsRebuild()
     }
 
-    func includeJumpButton(_ button: UIButton, history: UIAction) -> UIView {
-        let index = UIButton(type: .system)
-        index.setImage(history.image, for: .normal)
-        index.addAction(history, for: .touchUpInside)
-        index.tintColor = .label
-        index.accessibilityLabel = history.title
-        index.accessibilityIdentifier = "timeline.history"
-        messageIndex = index
-        let group = UIStackView(arrangedSubviews: [index, button])
-        for item in [index, button] {
-            let width = item.widthAnchor.constraint(equalToConstant: 44)
-            width.priority = .init(999)
-            width.isActive = true
-        }
-        actions.insertArrangedSubview(group, at: 0)
-        updateInputLayout()
-        return group
-    }
-
     private func configureInput() {
         actions.alignment = .center
         for control in [add, models, stop, send] {
@@ -1150,18 +1119,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private func updateInputLayout() {
         let height = view.window?.bounds.height ?? .infinity
         let width = view.bounds.width - 24
-        // Reserve Jump before the first swipe. Even a fractional point of
-        // compression can make UIKit truncate the model or machine name.
-        let controls: CGFloat = 96 + (stop.isHidden || send.isHidden ? 0 : 44) + (threadID == nil ? 0 : 44)
-        let minimum = ceil(max(width * 0.25, editor.placeholder.intrinsicContentSize.width + 8))
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        if large || destination != nil { fitModelLabels(in: width - controls - (height < 520 ? minimum : 0), large: large) }
-        let room = width - controls - ceil(models.intrinsicContentSize.width)
+        let room = width - Self.controlWidth - ceil(models.intrinsicContentSize.width)
         let needsRoom: Bool
         if editor.textStorage.length == 0 {
+            let minimum = ceil(max(width * 0.25, editor.placeholder.intrinsicContentSize.width + 8))
             needsRoom = width > 0 && minimum > room
-        } else if shortViewport, editor.textStorage.length <= 128, let font = editor.font {
-            // A short draft can share the controls row above the Duo keyboard.
+        } else if editor.textStorage.length <= 128, let font = editor.font {
             let text = editor.textStorage.string
             let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
             needsRoom = text.contains(where: \.isNewline) || max(textWidth + 16, width * 0.25) > room
@@ -1169,63 +1133,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             needsRoom = true
         }
         let open = height >= 520 && (needsRoom || !files.isHidden || !existingFiles.isHidden || large)
-        if largeModelWidth.constant != -controls { largeModelWidth.constant = -controls }
         largeModelWidth.isActive = open && large
-        if let messageIndex {
-            let fits = open ? room >= 44 : room >= minimum + 44 && editor.textStorage.length == 0
-            let hide = !fits || large
-            if messageIndex.isHidden != hide { messageIndex.isHidden = hide }
-        }
         guard open != expanded else { return }
         expanded = open
         NSLayoutConstraint.deactivate(open ? inlineLayout : expandedLayout)
         NSLayoutConstraint.activate(open ? expandedLayout : inlineLayout)
-    }
-
-    // Configured buttons ignore UILabel.numberOfLines. Allow a second line
-    // at larger sizes only when the full label fits in those two lines.
-    private func fitModelLabels(in width: CGFloat, large: Bool) {
-        guard width != measuredModelWidth, var config = models.configuration else { return }
-        measuredModelWidth = width
-        func mode(_ label: AttributedString?) -> NSLineBreakMode {
-            guard large, width > 44, let label, !label.characters.contains(where: \.isNewline) else { return .byTruncatingTail }
-            let text = NSAttributedString(label)
-            let line = text.size()
-            guard line.width < 2 * (width - 24) else { return .byTruncatingTail }
-            let size = CGSize(width: width - 24, height: .greatestFiniteMagnitude)
-            let rect = text.boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-            return rect.height <= 2 * ceil(line.height) ? .byWordWrapping : .byTruncatingTail
-        }
-        var subtitle = destination.map { modelSubtitle($0.label) }
-        var indicator = models.isEnabled ? modelChevron : nil
-        var target = mode(subtitle)
-        var name = mode(config.attributedTitle)
-        // A port or the end of a Connect ID can be the only difference between two machines.
-        if let destination, target != .byWordWrapping {
-            let machine = modelSubtitle(destination.machine)
-            if NSAttributedString(machine).size().width > width - 36 {
-                if let suffix = destination.suffix {
-                    let project = destination.project.map { " · " + $0 } ?? ""
-                    let short = modelSubtitle(large ? suffix : "…" + suffix + project)
-                    if large && NSAttributedString(short).size().width > width - 24 { indicator = nil }
-                    subtitle = short
-                } else {
-                    subtitle = machine
-                    target = .byTruncatingMiddle
-                }
-                name = .byTruncatingTail
-            }
-        }
-        if config.titleLineBreakMode != name || config.subtitleLineBreakMode != target ||
-            config.attributedSubtitle != subtitle || config.image !== indicator {
-            config.attributedSubtitle = subtitle
-            config.image = indicator
-            config.titleLineBreakMode = name
-            config.subtitleLineBreakMode = target
-            models.configuration = config
-        }
-        models.subtitleLabel?.adjustsFontSizeToFitWidth = large && destination?.suffix != nil
-        models.subtitleLabel?.minimumScaleFactor = 0.75
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1562,9 +1474,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             }
         }
         let nav = UINavigationController(rootViewController: list)
+        updateModelOptions(list)
         nav.modalPresentationStyle = .pageSheet
         nav.sheetPresentationController?.detents = [.medium(), .large()]
         nav.sheetPresentationController?.prefersGrabberVisible = true
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            nav.sheetPresentationController?.selectedDetentIdentifier = .large
+        }
         if let workspace = (parent as? ChatController)?.workspace {
             list.onRetry = { [weak workspace, weak nav] in
                 guard let workspace else { return }
@@ -1583,7 +1499,21 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         present(nav, animated: true)
     }
 
+    private var modelOptionsTitle: String?
     private var showsPromptEffort: Bool?
+
+    private func updateModelOptions(_ list: ModelPickerController) {
+        let menu = modelOptionsTitle.map { _ in
+            UIMenu(children: [UIDeferredMenuElement.uncached { [weak self, draftIdentity] done in
+                guard let self, self.draftIdentity == draftIdentity, !savingEdit, threadID == nil || enabled else {
+                    done([])
+                    return
+                }
+                done(modelItems())
+            }])
+        }
+        list.setOptions(modelOptionsTitle, destination: destination, menu: menu)
+    }
 
     private func refreshPromptEffort() {
         guard let showsPromptEffort else { return }
@@ -1611,26 +1541,23 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             return option.choices.first { $0.value == value }?.name ?? option.name
         }
         let detail = display.checking ? (display.name == nil ? nil : checking) : (needsChoice ? nil : effort)
-        // Some hosts never finish discovery. Keep explicit selection one tap away.
-        models.showsMenuAsPrimaryAction = !needsChoice && !display.checking
         let account = provider?.name ?? (modelHint ?? pendingHint)?.providerName
-        let offlineAccount = !enabled && provider == nil ? account : nil
         models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
-        measuredModelWidth = nil
-        models.configuration = modelLabel(name, detail: detail ?? offlineAccount, plan: plan, fullAccess: access == "full-access")
-        let destination = self.destination?.label
+        models.configuration = modelLabel(name)
         models.accessibilityLabel = needsChoice || name == String(localized: "Model") ? name : String(localized: "Model, \(name)")
-        models.accessibilityValue = [account, needsChoice ? draft.modelHint?.name : detail,
+        models.accessibilityValue = [account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        stop.isHidden = !running || draft.edit != nil
         stop.isEnabled = enabled && !stopping
         stop.accessibilityValue = destination
         editor.placeholder.text = running ? String(localized: "Follow up…") : plan ? String(localized: "What should we plan?") : String(localized: "Ask anything")
         editor.accessibilityLabel = destination.map { String(localized: "Message \($0)…") } ?? String(localized: "Message")
-        models.menu = UIMenu(title: destination ?? "", children: [UIDeferredMenuElement.uncached { [weak self] done in
-            done(self?.modelItems() ?? [])
-        }])
+        let editing = draft.edit != nil
+        let options = [plan && !editing ? String(localized: "Plan") : nil, detail, editing ? nil : accessLabel(access)]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        modelOptionsTitle = catalogReady && !needsChoice && !display.checking && provider != nil && !options.isEmpty
+            ? options.joined(separator: " · ") : nil
+        if let modelPicker { updateModelOptions(modelPicker) }
         add.menu = UIMenu(title: destination ?? "", children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.addItems() ?? [])
         }])
@@ -1646,52 +1573,17 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         updateSend()
     }
 
-    private func modelSubtitle(_ text: String) -> AttributedString {
-        AttributedString(text, attributes: AttributeContainer()
-            .font(UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traitCollection))
-            .foregroundColor(UIColor.label.withAlphaComponent(0.9)))
-    }
-
-    private func modelLabel(_ name: String, detail: String?, plan: Bool, fullAccess: Bool) -> UIButton.Configuration {
+    private func modelLabel(_ name: String) -> UIButton.Configuration {
         let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
             for: .systemFont(ofSize: 14, weight: .medium), compatibleWith: traitCollection)
-        let title = NSMutableAttributedString(string: "")
-        func icon(_ image: UIImage) {
-            let size = min(25, font.pointSize + 3)
-            let mark = NSTextAttachment()
-            mark.image = image
-            mark.bounds = CGRect(x: 0, y: (font.capHeight - size) / 2, width: size, height: size)
-            title.append(NSAttributedString(attachment: mark))
-            title.append(NSAttributedString(string: " "))
-        }
-        if fullAccess, let lock = UIImage(systemName: "lock.open") {
-            icon(lock.withTintColor(.warningInk, renderingMode: .alwaysOriginal))
-        }
-        if plan {
-            title.append(NSAttributedString(string: String(localized: "Plan") + "  ", attributes: [.foregroundColor: UIColor.systemBlue]))
-        }
-        if let mark = provider?.mark { icon(mark) }
-        let color = models.isEnabled ? UIColor.label : UIColor.secondaryLabel
-        title.append(NSAttributedString(string: name, attributes: [.foregroundColor: color]))
-        if let detail {
-            title.append(NSAttributedString(string: "  " + detail, attributes: [.foregroundColor: UIColor.secondaryLabel]))
-        }
-        title.addAttribute(.font, value: font, range: NSRange(location: 0, length: title.length))
         var config = UIButton.Configuration.plain()
-        config.attributedTitle = AttributedString(buttonTitle: title)
-        config.titleLineBreakMode = .byTruncatingTail
-        config.cornerStyle = .fixed
-        config.background.cornerRadius = 0
-        if let destination {
-            config.attributedSubtitle = modelSubtitle(destination.label)
-            config.subtitleLineBreakMode = .byTruncatingTail
-            config.titleAlignment = .leading
-        }
+        config.attributedTitle = AttributedString(name, attributes: AttributeContainer().font(font))
+        config.titleLineBreakMode = .byTruncatingMiddle
         config.image = models.isEnabled ? modelChevron : nil
         config.imagePlacement = .trailing
-        config.imagePadding = 2
+        config.imagePadding = 4
         config.baseForegroundColor = .label
-        config.contentInsets = .init(top: 0, leading: 3, bottom: 0, trailing: 3)
+        config.contentInsets = .init(top: 0, leading: 5, bottom: 0, trailing: 5)
         return config
     }
 
@@ -1737,11 +1629,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     private func modelItems() -> [UIMenuElement] {
-        let select = UIAction(title: String(localized: "Select model"), subtitle: displayedModel.name,
-                              image: provider?.mark) { [weak self, draftIdentity] _ in
-            if self?.draftIdentity == draftIdentity { self?.showModels() }
-        }
-        var sections: [UIMenuElement] = [select]
+        var sections: [UIMenuElement] = []
         let selected = selection
         let settings = model?.options ?? []
         let primary = model?.promptOption
@@ -1902,8 +1790,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             sendSymbol = symbol
             send.configuration = actionButton(symbol, foreground: .appBackground, background: .label)
         }
-        let hideSend = !stop.isHidden && !hasContent && !busy
-        if send.isHidden != hideSend { send.isHidden = hideSend }
+        let showStop = running && !editing && !hasContent && !busy
+        if send.isHidden != showStop {
+            if send.isTracking { send.cancelTracking(with: nil) }
+            if stop.isTracking { stop.cancelTracking(with: nil) }
+            send.isHidden = showStop
+        }
+        stop.isHidden = !showStop
         send.isEnabled = ready
         updateInputLayout()
     }
@@ -2096,6 +1989,16 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                     ? String(localized: "Could not send feedback to OpenAI.")
                     : String(localized: "Feedback delivery was not confirmed."))
             }
+        }
+    }
+
+    var stopAction: UIAction? {
+        guard running, draft.edit == nil, enabled, !stopping else { return nil }
+        let identity = draftIdentity
+        let run = (parent as? ChatController)?.thread?.activeRunId
+        return UIAction(title: String(localized: "Stop turn"), image: UIImage(systemName: "stop.fill")) { [weak self] _ in
+            guard let self, draftIdentity == identity, (parent as? ChatController)?.thread?.activeRunId == run else { return }
+            interrupt()
         }
     }
 

@@ -60,10 +60,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private let layout = TimelineLayout()
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private lazy var listTop = list.topAnchor.constraint(equalTo: view.topAnchor)
-    var onJumpButton: ((UIButton, UIAction) -> UIView)?
-    private weak var jumpControls: UIView?
-    private weak var jumpButton: UIButton?
-    private var jumpPauses = false
     private weak var messageIndex: MessageIndexController?
     private var findSession: TimelineFindSession?
     private var lastQuery: String?
@@ -321,49 +317,17 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         onReadingStopped?()
     }
 
-    private func updateJump() {
-        guard let onJumpButton else { return }
-        let live = liveReply
-        let pause = live && followsLatest
-        let hidden = followsEnd ? !pause : !live && bottom - list.contentOffset.y < max(96, viewport.height / 4)
-        if let jumpControls, let jumpButton {
-            if jumpControls.isHidden != hidden { jumpControls.isHidden = hidden }
-            if !hidden, pause != jumpPauses { configureJump(jumpButton, pause: pause) }
-            return
-        }
-        guard !hidden else { return }
-        var config = UIButton.Configuration.filled()
-        config.baseBackgroundColor = .tertiarySystemFill
-        config.baseForegroundColor = .label
-        config.background.backgroundInsets = .init(top: 6, leading: 6, bottom: 6, trailing: 6)
-        config.cornerStyle = .capsule
-        config.contentInsets = .zero
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-            guard let self else { return }
-            if jumpPauses { holdPosition() } else { scrollToBottom() }
-        })
-        let history = UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) {
-            [weak self] _ in self?.showMessageIndex()
-        }
-        button.menu = UIMenu(children: [history])
-        jumpButton = button
-        configureJump(button, pause: pause)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        let height = button.heightAnchor.constraint(equalToConstant: 44)
-        height.priority = .init(999)
-        height.isActive = true
-        jumpControls = onJumpButton(button, history)
-    }
-
-    private func configureJump(_ button: UIButton, pause: Bool) {
-        jumpPauses = pause
+    var readingAction: UIAction? {
+        let pause = liveReply && followsLatest
+        guard pause || (!followsEnd && !rows.isEmpty) else { return nil }
         let name = pause ? String(localized: "Pause auto-scroll") : String(localized: "Jump to latest message")
-        button.accessibilityIdentifier = pause ? "timeline.pause" : "timeline.jump"
-        button.accessibilityLabel = name
-        button.accessibilityHint = pause ? String(localized: "The reply keeps streaming.") : nil
-        let symbol = pause ? "pause.fill" : "arrow.down.to.line"
-        button.configuration?.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
-        if button.configuration?.title != nil { button.configuration?.title = name }
+        let action = UIAction(title: name, image: UIImage(systemName: pause ? "pause.fill" : "arrow.down")) {
+            [weak self] _ in
+            guard let self else { return }
+            if pause { holdPosition() } else { scrollToBottom() }
+        }
+        if pause { action.accessibilityHint = String(localized: "The reply keeps streaming.") }
+        return action
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -697,7 +661,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         } else {
             anchor = nil
         }
-        updateJump()
     }
 
     private func index(for id: TimelineRow.ID, nearest: Bool = false) -> Int? {
@@ -886,7 +849,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             list.contentOffset.y = bottom - viewport.height
         }
         list.setContentOffset(CGPoint(x: 0, y: bottom), animated: jumping)
-        updateJump()
         onReadingStopped?()
     }
 
