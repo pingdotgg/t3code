@@ -206,11 +206,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, wrappedDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 const CODEX_A = ProviderInstanceId.make("codex");
 const CODEX_B = ProviderInstanceId.make("codex_personal");
 const CLAUDE_A = ProviderInstanceId.make("claudeAgent");

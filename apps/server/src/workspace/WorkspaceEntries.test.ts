@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import { ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -327,6 +328,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("keeps the case of glob words, which fff matches case-sensitively", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-glob-case-" });
+        yield* writeTextFile(cwd, "README.md");
+        yield* writeTextFile(cwd, "src/Components/Button.tsx");
+        yield* writeTextFile(cwd, "src/Components/Modal.tsx");
+        yield* writeTextFile(cwd, "src/index.ts");
+
+        const search = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 10, kind: "file" }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
+          );
+
+        expect(yield* search("*README*")).toEqual(["README.md"]);
+        expect(yield* search("src/Components/*.tsx")).toEqual([
+          "src/Components/Button.tsx",
+          "src/Components/Modal.tsx",
+        ]);
+        expect(yield* search("*.TS")).toEqual(["src/index.ts"]);
+        expect(yield* search("Readme")).toEqual(["README.md"]);
+      }),
+    );
+
     it.effect("excludes gitignored paths for git repositories", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-gitignore-", git: true });
@@ -369,6 +393,57 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(paths).toContain(".gitmodules");
         expect(paths).not.toContain(".git");
         expect(paths).not.toContain("vendor/sub/.git");
+      }),
+    );
+
+    it.effect("retries the worktree listing without -z only on a Git usage error", () =>
+      Effect.gen(function* () {
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const run = vcsProcess.run;
+        const listings: Array<ReadonlyArray<string>> = [];
+        vi.spyOn(vcsProcess, "run").mockImplementation((input) => {
+          if (input.operation !== "WorkspaceEntries.listWorktrees") return run(input);
+          listings.push(input.args);
+          return input.args.includes("-z")
+            ? Effect.succeed({
+                exitCode: ChildProcessSpawner.ExitCode(129),
+                stdout: "",
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              })
+            : run(input);
+        });
+
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-nested-wt-", git: true });
+        yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+        yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+        yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+
+        const result = yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 });
+
+        expect(result.entries).toContainEqual({ path: ".worktrees/x/src/only.ts", kind: "file" });
+        expect(listings).toEqual([
+          ["worktree", "list", "--porcelain", "-z"],
+          ["worktree", "list", "--porcelain"],
+        ]);
+      }),
+    );
+
+    it.effect("lists worktrees once outside a Git repository", () =>
+      Effect.gen(function* () {
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const run = vi.spyOn(vcsProcess, "run");
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-no-repo-" });
+
+        yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 });
+
+        const listings = run.mock.calls.filter(
+          ([input]) => input.operation === "WorkspaceEntries.listWorktrees",
+        );
+        expect(listings).toHaveLength(1);
       }),
     );
 

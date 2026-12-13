@@ -319,6 +319,15 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
   };
 }
 
+function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
+  return {
+    workspaceMode: strategy.type,
+    baseRef: strategy.type === "worktree" ? strategy.baseRef : "",
+    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : true,
+    existingWorktreePath: strategy.type === "existing_worktree" ? strategy.worktreePath : "",
+  } satisfies Partial<DraftState>;
+}
+
 export function taskToDraft(task: ScheduledTask): DraftState {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
@@ -343,16 +352,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     threadId: task.threadId ?? "",
     savedThreadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
-    workspaceMode: task.workspaceStrategy.type,
-    baseRef: task.workspaceStrategy.type === "worktree" ? task.workspaceStrategy.baseRef : "",
-    startFromOrigin:
-      task.workspaceStrategy.type === "worktree"
-        ? (task.workspaceStrategy.startFromOrigin ?? false)
-        : true,
-    existingWorktreePath:
-      task.workspaceStrategy.type === "existing_worktree"
-        ? task.workspaceStrategy.worktreePath
-        : "",
+    ...workspaceDraft(task.workspaceStrategy),
     modelSelection: task.modelSelection,
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
@@ -393,21 +393,21 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
   };
 }
 
-/** Back in the task's own project, its saved thread returns; a read-only picker can't offer it. */
+/** Back in the task's own project, its saved thread and workspace return; a read-only picker can't offer them. */
 export function changeDraftProject(
   draft: DraftState,
   projectId: string,
-  saved: Pick<ScheduledTask, "projectId" | "threadId"> | null = null,
+  saved: Pick<ScheduledTask, "projectId" | "threadId" | "workspaceStrategy"> | null = null,
 ): DraftState {
   if (projectId === draft.projectId) return draft;
-  if (saved?.threadId && projectId === saved.projectId && draft.threadMode !== "new_thread") {
-    return {
+  if (saved && projectId === saved.projectId) {
+    const restored = {
       ...draft,
+      ...workspaceDraft(saved.workspaceStrategy),
       projectId,
-      threadId: saved.threadId,
-      baseRef: "",
-      existingWorktreePath: "",
+      threadId: saved.threadId ?? "",
     };
+    return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
   }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }

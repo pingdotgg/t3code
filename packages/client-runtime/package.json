@@ -7,7 +7,9 @@
       "types": "./src/account-rotation.ts",
       "default": "./src/account-rotation.ts"
     },
+    "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"

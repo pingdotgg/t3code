@@ -4,7 +4,7 @@ import type {
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   CommandId,
-  type EnvironmentId,
+  EnvironmentId,
   isProviderNativeSubagentThread,
   isRuntimeModeAbove,
   OrchestratorMcpFailure,
@@ -25,9 +25,11 @@ import {
 import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -96,6 +98,24 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   threadId: ThreadId,
   message: string,
 ) {
+  if ((threadId as string) === (scope.environmentId as string)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: `\`${threadId}\` is this environment's id, not a thread id. In \`t3-thread://v2/<environmentId>/<threadId>\`, pass the final segment as \`threadId\`.`,
+    });
+  }
+  const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+  if (Option.isSome(peerLinks)) {
+    const linked = yield* peerLinks.value
+      .get(EnvironmentId.make(threadId))
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(linked)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "thread_not_found",
+        message: `\`${threadId}\` is a linked environment's id, not a thread id. Pass it as \`environmentId\`, and pass the final segment of \`t3-thread://v2/<environmentId>/<threadId>\` as \`threadId\`.`,
+      });
+    }
+  }
   let suggested: ThreadId | null = null;
   for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
     const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
@@ -357,6 +377,33 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
     );
   return { ...context, projection };
 });
+
+// Return recoverable handles before common MCP client timeouts and OpenConnect's ~100 s idle drop.
+export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
+export const MAX_WAIT_TIMEOUT_MS = 45_000;
+
+export const validateThreadWaitTimeoutMs = (
+  timeoutMs: number | undefined,
+): Effect.Effect<number, OrchestratorMcpFailure> => {
+  if (timeoutMs === undefined) return Effect.succeed(DEFAULT_WAIT_TIMEOUT_MS);
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 1) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `timeoutMs (${timeoutMs}) must be between 1 and ${MAX_WAIT_TIMEOUT_MS} ms for t3_thread_wait (default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
+      }),
+    );
+  }
+  if (timeoutMs > MAX_WAIT_TIMEOUT_MS) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TIMEOUT_MS} ms maximum for t3_thread_wait. Pass timeoutMs <= ${MAX_WAIT_TIMEOUT_MS} (default ${DEFAULT_WAIT_TIMEOUT_MS}) and call again on timeout.`,
+      }),
+    );
+  }
+  return Effect.succeed(timeoutMs);
+};
 
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {
   const random = yield* SecureRandom.SecureRandom;

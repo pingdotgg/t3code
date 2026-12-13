@@ -22,6 +22,7 @@ import {
 import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
+  withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
@@ -291,7 +292,20 @@ function upsertVisibleTurnItem(
   // Streamed updates land on the newest rows. Item ids are unique, so the
   // search can start there.
   let index = rows.length - 1;
-  while (index >= 0 && rows[index]!.sourceItemId !== item.id) index -= 1;
+  // The same scan checks whether a new item can append without the ordering
+  // pass: it is later than every local row and no position needs renumbering.
+  let canAppend = true;
+  while (index >= 0) {
+    const row = rows[index]!;
+    if (row.sourceItemId === item.id) break;
+    if (
+      row.position !== index ||
+      (row.visibility === "local" && row.item.ordinal >= item.ordinal)
+    ) {
+      canAppend = false;
+    }
+    index -= 1;
+  }
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -322,29 +336,10 @@ function upsertVisibleTurnItem(
   ) {
     return rows;
   }
-  // Fast path: appending a brand-new highest-ordinal item onto an already-ordered
-  // visibleTurnItems array skips the insertion search and renumber pass.
-  if (index === -1 && isOrderedVisibleRows(rows)) {
-    const tail = rows.at(-1);
-    let canAppend = tail === undefined;
-    if (tail !== undefined) {
-      if (tail.visibility === "local") {
-        canAppend = isLocalRowBeforeOrEqual(tail.item, item);
-      } else {
-        let lastLocalIndex = rows.length - 2;
-        while (lastLocalIndex >= 0 && rows[lastLocalIndex]!.visibility !== "local") {
-          lastLocalIndex -= 1;
-        }
-        canAppend =
-          lastLocalIndex === -1 || isLocalRowBeforeOrEqual(rows[lastLocalIndex]!.item, item);
-      }
-    }
-    if (canAppend) {
-      const appended = rows.slice();
-      appended.push({ ...next, position: rows.length });
-      orderedVisibleRowsCache.add(appended);
-      return appended;
-    }
+  if (index === -1 && canAppend) {
+    const appended = [...rows, { ...next, position: rows.length }];
+    if (isOrderedVisibleRows(rows)) orderedVisibleRowsCache.add(appended);
+    return appended;
   }
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
@@ -552,11 +547,10 @@ export function applyOrchestrationV2ProjectionEvent(
       while (existingIndex >= 0 && base.providerTurns[existingIndex]!.id !== event.payload.id) {
         existingIndex -= 1;
       }
-      const existingTokenUsage =
-        existingIndex === -1 ? undefined : base.providerTurns[existingIndex]!.tokenUsage;
-      const tokenUsage = event.payload.tokenUsage ?? existingTokenUsage;
-      const mergedTurn =
-        tokenUsage === undefined ? event.payload : { ...event.payload, tokenUsage };
+      const mergedTurn = withPreviousProviderTurnUsage(
+        existingIndex === -1 ? [] : [base.providerTurns[existingIndex]!],
+        event.payload,
+      );
       const providerTurns =
         existingIndex === -1
           ? [...base.providerTurns, mergedTurn]

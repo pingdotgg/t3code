@@ -142,12 +142,16 @@ const repositoryKey = (key: string) =>
  * first and open the first, so the user lands where they last worked.
  */
 export function findPromptLinkProjects<
-  P extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
+  P extends {
+    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+    readonly archivedAt?: string | null | undefined;
+  },
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   return projects.filter(
     (project) =>
+      project.archivedAt == null &&
       project.repositoryIdentity != null &&
       keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
   );

@@ -100,6 +100,17 @@ function renderedToggleLabel(
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
+// Removing a video leaves its download open. React can reattach the ref in the same commit.
+function cancelDetachedVideo(video: HTMLVideoElement | null) {
+  if (!video) return;
+  return () =>
+    queueMicrotask(() => {
+      if (video.isConnected) return;
+      video.removeAttribute("src");
+      video.load();
+    });
+}
+
 export function AttachmentFilePreview(props: {
   name: string;
   mimeType: string;
@@ -451,6 +462,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
+        ref={cancelDetachedVideo}
         controls
         playsInline
         src={url}

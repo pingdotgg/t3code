@@ -8,6 +8,8 @@ import {
 } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
+const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
+`;
 const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
 
 function rule1_1Text(
@@ -26,6 +28,7 @@ function rule1_1Text(
 export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   agentRules: AgentRulesSettings = DEFAULT_AGENT_RULES_SETTINGS,
+  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
 ): ReadonlyArray<string> => {
   const part1Bullets = [
     rule1_1Text(nativeSubagents, agentRules),
@@ -38,6 +41,7 @@ export const t3CodeOrchestrationSections = (
     getResolvedAgentRuleText("1.4", agentRules),
     getResolvedAgentRuleText("1.5", agentRules),
     getResolvedAgentRuleText("1.6", agentRules),
+    themeRouting ? THEME_ROUTING.trim() : undefined,
     getResolvedAgentRuleText("1.7", agentRules),
   ].filter((line): line is string => line !== undefined);
 

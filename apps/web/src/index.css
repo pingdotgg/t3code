@@ -827,7 +827,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transparent
     );
   }
-  :root[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
+  body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
   :root {
@@ -2071,6 +2071,11 @@ code {
 .drag-region select,
 .drag-region a {
   -webkit-app-region: no-drag;
+}
+
+/* Inert controls are hidden and unclickable, so they must not punch no-drag holes. */
+.drag-region [inert] * {
+  -webkit-app-region: initial;
 }
 
 /* A no-drag scroll strip already covers its own visible box. Resetting its

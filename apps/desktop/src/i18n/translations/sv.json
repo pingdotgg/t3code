@@ -24,25 +24,21 @@
     ["percent"],
     " %). mncode startar om när nedladdningen är klar."
   ],
-  "bf2b26aeee1552f1": [
-    "Version ",
-    ["version"],
-    " startade korrekt på den här datorn. Ladda ner och installera den för att gå tillbaka."
-  ],
-  "518893f91e445430": ["Ladda ner ", ["version"]],
-  "60372d4553a730fd": "Hämta en annan version från versionssidan.",
+  "542df728e6d87def": "Sök efter uppdateringar på versionssidan.",
   "c53bda742e62e95f": "Öppna versioner",
   "087006d908600c03": "Din organisations hanterade policy hindrade mncode från att starta. Skicka informationen nedan till din IT-administratör.",
-  "e80dbf940e008233": "mncode kunde inte starta",
-  "2a1bb6d6e945a5e9": "Kopiera detaljer",
-  "36376190a4b2e0fa": "Avsluta",
-  "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
   "1661a94e85a2f9f2": [
     "Version ",
     ["version"],
     ". mncode försöker igen i bakgrunden. Loggar: ",
     ["logDir"]
   ],
+  "e80dbf940e008233": "mncode kunde inte starta",
+  "2a1bb6d6e945a5e9": "Kopiera detaljer",
+  "36376190a4b2e0fa": "Avsluta",
+  "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
+  "f826a2c19560c07f": "Den här versionen av mncode stöder inte databasens migreringshistorik. Använd den version som senast skrev till databasen eller installera en kompatibel uppdatering.",
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "d53a7074ae423b9b": "mncode använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",

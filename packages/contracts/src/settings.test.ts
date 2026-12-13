@@ -10,7 +10,6 @@ import {
 } from "./providerInstance.ts";
 import { InferenceServerId } from "./inference.ts";
 import {
-  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -25,7 +24,6 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -183,8 +181,8 @@ describe("account rotation settings", () => {
     });
     const marks = { mac: ["claudeAgent", "claudeAgent_personal"] };
     expect(
-      decodeClientSettingsPatch({ accountRotationEnabled: true, accountRotationInstances: marks }),
-    ).toEqual({ accountRotationEnabled: true, accountRotationInstances: marks });
+      decodeClientSettings({ accountRotationEnabled: true, accountRotationInstances: marks }),
+    ).toMatchObject({ accountRotationEnabled: true, accountRotationInstances: marks });
     const stored = decodeServerSettings({
       rotateProviderAccounts: true,
       providerInstances: { claudeAgent_personal: { driver: "claudeAgent", rotate: true } },
@@ -349,7 +347,6 @@ describe("local inference, darkStyle, noname, and training settings", () => {
   it("defaults darkStyle to gray and accepts oled", () => {
     expect(decodeClientSettings({}).darkStyle).toBe("gray");
     expect(decodeClientSettings({ darkStyle: "oled" }).darkStyle).toBe("oled");
-    expect(decodeClientSettingsPatch({ darkStyle: "oled" })).toEqual({ darkStyle: "oled" });
   });
 
   it("defaults local-first text generation, training settings, and noname disabled", () => {

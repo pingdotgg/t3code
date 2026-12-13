@@ -3,6 +3,7 @@
   "ee478f4526b4ca8f": "Wątek",
   "e059497cb4d3306a": ["Wątek na ", ["machine"]],
   "921d084f1108785b": "Komputer",
+  "d168aa43f84324d6": "Sprawdź projekt i gałąź bazową",
   "246f4ced8ab2303e": "Pobieranie gałęzi bazowej",
   "3086508951da85a5": "Checkout plików",
   "fcf990eb937638a9": "Inicjowanie submodułów",
@@ -53,6 +54,11 @@
     "Polityka organizacji ",
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
+  ],
+  "7f077a6f7a5a8548": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
   ],
   "5d32a2f2dc3fa825": "Użyj domyślnej",
   "9166fb07e13f1ba7": "Gdy wrócisz",
@@ -4616,6 +4622,8 @@
     ]
   ],
   "7ac271fd763812bc": "Wiadomość w kolejce",
+  "d01cbbcbbb3545c6": "Przenieś wyżej",
+  "020d18c320e5dd3f": "Przenieś niżej",
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy się zmieniła. Spróbuj ją wczytać ponownie.",
@@ -4689,6 +4697,7 @@
   "66b784f787acf8c1": "Inne nagranie głosowe jest już aktywne.",
   "8863b8ff85b21afd": "Transkrypcja głosowa jest niedostępna.",
   "2f7255bb3a8f19cc": "Dostęp do mikrofonu jest wymagany do wprowadzania głosowego.",
+  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "9f7fb2408b2b8d4c": "Nie udało się rozpocząć nagrywania głosowego.",
   "1772cf06f647b1bf": "Nagrywanie głosowe zostało przerwane.",
   "5b8c82da953a2290": "Wprowadzanie głosowe zatrzymało się, gdy aplikacja przeszła w tło.",
@@ -6474,11 +6483,13 @@
   "dcfb78b72269e855": ["Kontynuował przez ", ["duration"]],
   "01d648b9b0fedad7": "Kontynuował",
   "5ede12d8455e7071": "Wcześniejsza praca",
+  "ee4d104c54e60bd3": "Agenci",
   "01a5a4203bb508e0": ["Uruchamianie ", ["program"]],
   "d0afd5296ea5b685": ["Niepowodzenie ", ["program"]],
   "fa8fc2599c4baea4": ["Odrzucono ", ["program"]],
   "9381c8db61c7b0d4": ["Zatrzymano ", ["program"]],
   "2916e741be39d31d": ["Uruchomiono ", ["program"]],
+  "eaf3beb8101eccd9": "Nic nie wybrano",
   "49b406b255637447": "Podgląd ograniczony do plików poniżej 50 MB.",
   "ad271893f311ae30": "To archiwum zawiera więcej niż 2048 wpisów.",
   "81cddad25a0e45f4": "Ścieżka w archiwum jest za długa do podglądu.",
@@ -7028,6 +7039,7 @@
   "6218c3fb8624cbcd": "Tylko powiadomienia",
   "763ad513af5fa9d2": "Tylko dźwięk",
   "9dd3469b2a5a9163": "Powiadomienia z dźwiękiem",
+  "1fc9a5b50f2757e7": "Nie udało się otworzyć okna wątku",
   "19b2e495ea84d16a": "Wczytywanie wiadomości...",
   "4998b32b94fbd13b": "Synchronizowanie wiadomości...",
   "b93a0fc300745519": "Nie udało się zsynchronizować wiadomości",
@@ -7068,6 +7080,8 @@
   "39616a09efe97827": "Standardowe",
   "46869d51bf04342d": "Zablokuj proporcje",
   "7dbe0ec516217751": "Odblokuj proporcje",
+  "9bcd5d376f71671d": "Ta karta przeglądarki jest w głównym oknie",
+  "8d5cae422ef84b98": "Wróć do głównego okna, aby zobaczyć przeglądarkę",
   "ccb938b1de43bad1": [["label"], ". Użyj klawiszy strzałek, aby zmienić rozmiar."],
   "8fef72f17b8b2003": "Zmiana rozmiaru viewportu przeglądarki z lewej krawędzi",
   "4273d02029fb65eb": "Zmiana rozmiaru viewportu przeglądarki z prawej krawędzi",
@@ -7354,9 +7368,9 @@
   "f438670e424867a6": "Nie udało się skopiować ścieżki",
   "715bb3406a22f84d": "Każde repozytorium zaczyna od własnej domyślnej gałęzi",
   "5b971ee9c0fee782": ["Repozytoria zaczynają od ", ["branch"], ", gdzie ją mają"],
-  "094778b30d68d027": "Każdy model uruchamia się we własnym worktree.",
   "a1ebe663f55465b5": "Uruchom na",
   "3ee53199085cd423": ["Kontekst uruchomienia: ", ["context"]],
+  "094778b30d68d027": "Każdy model uruchamia się we własnym worktree.",
   "e7fa4b36cd271dda": "Automatyczne balansowanie",
   "0835c108d19201de": "Uruchom na",
   "b969a1b480d68ad4": "Workspace",
@@ -7520,6 +7534,7 @@
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
   "3c9719117805bfaa": "Zaktualizuj serwer mncode tego środowiska, aby korzystać z czatów bocznych.",
+  "7ce4baaec52762dd": "Wróć do głównego okna, aby uruchomić czat boczny.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "f8abce94738017ae": "Nie udało się skompaktować kontekstu.",
@@ -7625,6 +7640,8 @@
   "61baf378ec5ec79b": "Odepnij projekt",
   "518bcedca1107e81": "Przypnij projekt",
   "48ac658eee08010e": "Ustawienia projektu",
+  "7bb1f03cc97c271a": "Nie udało się dodać projektu",
+  "49bebc42afdc9546": "Nazwa tego folderu kończy się białym znakiem, którego nie można zachować w ścieżce projektu. Zmień nazwę folderu i wybierz go ponownie.",
   "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
   "a4c53bf5d0a7ed47": "Zaktualizowano folder projektu",
   "89b07083f1587c13": "Zaktualizowano obszar roboczy wątku",
@@ -7948,6 +7965,9 @@
   "b787aa9ced655c64": "Laptop",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Stacja robocza",
+  "de15a761c845d969": "Poprzednie dopasowanie",
+  "0a64b8e3c2f85eed": "Następne dopasowanie",
+  "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "02f954df6654aca8": "Pobieranie najnowszych zmian...",
   "d200c02e56cb9211": "Rozpoczynanie działania kontroli wersji...",
   "ee305820609daa52": [
@@ -8819,7 +8839,7 @@
   "1afc6188772d29dd": "Nie udało się uśpić wątku",
   "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
-  "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
+  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
@@ -8829,42 +8849,38 @@
   "99b72aeecee88e20": "Nie udało się wybudzić wątku",
   "aaaf9d1c347e7d96": "Nie udało się przypiąć wątku",
   "00659cc1f70ba570": "Nie udało się odpiąć wątku",
-  "b06495be9eda6e6c": "Nie udało się zmienić kolejności aktywnych wątków",
-  "dff11c9fb579760b": "Nie udało się zmienić kolejności przypiętych wątków",
-  "44ef83b3044fe629": "Nie udało się zaktualizować grupy wątku",
+  "b06495be9eda6e6c": "Failed to reorder active threads",
+  "dff11c9fb579760b": "Failed to reorder pinned threads",
+  "44ef83b3044fe629": "Failed to update the thread group",
   "28aac5ae57d05f80": "Nie udało się uśpić wątku",
   "0deb66c028bd202e": [
     [
       "count",
       "plural",
       {
-        "few": ["Nie udało się uśpić ", ["count"], " wątków"],
-        "many": ["Nie udało się uśpić ", ["count"], " wątków"],
-        "one": ["Nie udało się uśpić ", ["count"], " wątku"],
-        "other": ["Nie udało się uśpić ", ["count"], " wątków"]
+        "one": ["Failed to snooze ", ["count"], " thread"],
+        "other": ["Failed to snooze ", ["count"], " threads"]
       }
     ]
   ],
-  "a775ec2c21165f4b": "Nie udało się uśpić wątków",
-  "09c559484f1464e3": ["Uśpij (", ["count"], ")"],
+  "a775ec2c21165f4b": "Failed to snooze threads",
+  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
   "bc5ec5a92e253965": "Niestandardowe…",
-  "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
-  "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
+  "4155b76a259950e4": ["Settle (", ["count"], ")"],
+  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "few": ["Usunąć ", ["count"], " wątki?"],
-        "many": ["Usunąć ", ["count"], " wątków?"],
-        "one": ["Usunąć ", ["count"], " wątek?"],
-        "other": ["Usunąć ", ["count"], " wątków?"]
+        "one": ["Delete ", ["count"], " thread?"],
+        "other": ["Delete ", ["count"], " threads?"]
       }
     ]
   ],
-  "fda0450ccea561e4": "To trwale czyści historię konwersacji tych wątków.",
-  "2f1902bea5d4da3c": "Nie udało się usunąć wątków",
+  "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
+  "2f1902bea5d4da3c": "Failed to delete threads",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -8879,13 +8895,13 @@
   "5e26a7ec14a66804": ["Usunąć wątek \\\"", ["title"], "\\\"?"],
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
   "2713f967f437f01d": "Nie udało się usunąć wątku",
-  "67869bdb794465ef": "Wyniki wyszukiwania wątków",
-  "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątków",
-  "783b07af89f80cc1": "Nie znaleziono wątków",
-  "ca631f58b4dc43da": "Brak aktywnych wątków w tych projektach",
-  "90ed733a01d81862": ["Brak aktywnych wątków w ", ["project"]],
-  "88ebc386a522f422": "Nie ma jeszcze wątków w tych projektach",
-  "cbe7b2d6bc34a814": ["Nie ma jeszcze wątków w ", ["project"]],
+  "67869bdb794465ef": "Thread search results",
+  "234faf7d865dd9e7": "Couldn't search thread messages",
+  "783b07af89f80cc1": "No threads found",
+  "ca631f58b4dc43da": "No active threads in these projects",
+  "90ed733a01d81862": ["No active threads in ", ["project"]],
+  "88ebc386a522f422": "No threads in these projects yet",
+  "cbe7b2d6bc34a814": ["No threads in ", ["project"], " yet"],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -8899,38 +8915,16 @@
     ]
   ],
   "a23adc330fb9a3a3": "Pokaż mniej",
-  "1c8202dc72ed807c": "Przypięte",
-  "3b9253caa570fffe": "Aktywne",
-  "abfca5724188e907": "Pracujące",
-  "738ac7479292dfc6": "Uśpione",
-  "663f4b255cfd45d7": "Dokończone",
+  "1c8202dc72ed807c": "Pinned",
+  "3b9253caa570fffe": "Active",
+  "abfca5724188e907": "Working",
+  "738ac7479292dfc6": "Snoozed",
+  "663f4b255cfd45d7": "Settled",
   "3fa8f2db539948b2": "Wczytywanie",
-  "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
-  "6392f9e0f61ae70c": "Nie ma jeszcze projektów",
+  "b655b62eded46c1a": "Could not load older threads. Retry",
+  "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Pokaż wszystkie projekty",
-  "84fa7d3765db7e84": "Nie ma jeszcze wątków",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " żądania czekają dłużej niż ", ["thresholdSeconds"], " s."],
-        "many": [["count"], " żądań czeka dłużej niż ", ["thresholdSeconds"], " s."],
-        "one": [["count"], " żądanie czeka dłużej niż ", ["thresholdSeconds"], " s."],
-        "other": [["count"], " żądań czeka dłużej niż ", ["thresholdSeconds"], " s."]
-      }
-    ]
-  ],
-  "f9bc0acb1ca61d7a": "Ukryj żądania",
-  "6e31427d97fded16": "Pokaż żądania",
-  "c53fad41bd81565b": "Niektóre żądania są wolne",
-  "66a2c5194e53910c": [
-    "Rozpoczęto ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "84fa7d3765db7e84": "No threads yet",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -9508,6 +9502,7 @@
   "0f1b6a056664b5d9": "Nie można otworzyć ścieżki",
   "6a3e1703658aff72": "Nie można zainicjalizować libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Zamknij i otwórz ponownie terminal, aby ponowić."],
+  "75564189a4660dd1": "Znajdź w terminalu",
   "7ddf4a6c388df5f9": "Pojedynczy",
   "8439849a7c713585": "Skumulowany",
   "bceed73aed25e9b6": "Obok siebie",
@@ -9552,6 +9547,7 @@
   "5c6a6009aedbf1d0": "Zaznacz wszystko",
   "24c98c5086b8e76e": "Odznacz wszystko",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
+  "d5fee41d56b41893": "Fragment pliku",
   "ebabfd5ade14ab44": "Komentarz przeglądu",
   "46514921584caa25": [
     [
@@ -9732,7 +9728,6 @@
   "f5abe37d221769d7": "Nowa grupa…",
   "78b96e6088c4cb45": "Usuń z grupy",
   "53f81ff92ff07943": "Identyfikator wątku",
-  "5d17cc8341b19ee1": "Link do wątku",
   "f9849d33b5718e2e": "Odepnij",
   "1d0c0c1419decff5": "Przypnij",
   "7e902de2e09b5afc": "Wybudź",
@@ -9751,6 +9746,8 @@
   "4e4aef4304d3d46b": "Wróć do głównego okna",
   "fdce7a834dd0dc4e": "Otwórz w osobnym oknie",
   "4412f47232ce48f8": "Przekaż",
+  "3e8600bbd366d3b6": "Kopiuj link",
+  "dbffeb94bb6f66bb": "Kopiuj inne",
   "232e5d23fb153493": "Archiwizuj",
   "3929694003d683ca": "Usuń…",
   "22cdd22bba830acc": "Usuń",
@@ -10004,7 +10001,6 @@
   "5c08b15651d839e7": [["shortcut"], ", aby cofnąć"],
   "c9d86f68f5e2e61f": "Cofnij",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
-  "7bb1f03cc97c271a": "Nie udało się dodać projektu",
   "d147f1131d17866e": "Nie udało się przywrócić projektu z archiwum",
   "2ec3448d40aa5a90": "Nie można dodać projektu",
   "1cb8a5dbdef2d085": ["Clipboard API jest niedostępne podczas kopiowania ", ["target"], "."],
@@ -11333,6 +11329,9 @@
   "a8175464e9a87042": "Więcej opcji zatwierdzenia",
   "6c11f1262e9345cf": "Pokaż pytanie i jego opcje",
   "8d81f55316b149aa": "Ukryj pytanie i jego opcje",
+  "4664bc74668eba7f": "Pytanie",
+  "495fcf43280549d1": [["provider"], " potrzebuje odpowiedzi"],
+  "f2491d1cd8ba6272": "Agent potrzebuje odpowiedzi",
   "2b5e43938bc6c7cf": "Zamknij pytanie bez udzielania odpowiedzi",
   "22fd06b218d9da8a": "Przesyłanie...",
   "90fb00d7799dd2a1": "Prześlij",
@@ -11343,6 +11342,7 @@
   "3f3fb47cac945d51": "Zatrzymywanie",
   "e7bc4bcbd3a22324": "Zatrzymaj generowanie",
   "5274e0fdc6fa45c5": "Zatrzymywanie…",
+  "00965e5fc25107db": ["Przerwij (", ["shortcut"], ")"],
   "54ecd49e45235577": "Przerwij",
   "b81daff902d87761": "Poprzednie pytanie",
   "786e36352b17e2bf": "Poprzednie",
@@ -11513,12 +11513,12 @@
   "51e0f242bd644054": "Rozwinięty podgląd wideo",
   "3ec8b826fe5d5456": "Rozwinięty podgląd obrazu",
   "d9a3a57899d29e65": "Anuluj rysowanie",
+  "5e042a9c692125e7": "Poprzednie multimedia",
+  "99a118d99dd0626c": "Rysuj na obrazie",
   "10f12314e3757c24": "Zamknij podgląd wideo",
   "1b151e9e571d226f": "Zamknij podgląd obrazu",
-  "5e042a9c692125e7": "Poprzednie multimedia",
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
   "66641d0669ac2b37": "Obraz niedostępny. Plik mógł zostać przeniesiony lub usunięty.",
-  "99a118d99dd0626c": "Rysuj na obrazie",
   "2b36dc7c5be8ad4e": "Następne multimedia",
   "49e543f73bb88d18": "Połącz ponownie z tym środowiskiem i otwórz multimedia ponownie.",
   "d6b607cda6d4b09c": "Środowisko zwróciło nieprawidłowy adres URL multimediów.",
@@ -11588,9 +11588,9 @@
   "f857fb59247dda45": "Przenieść ten wątek na inny komputer?",
   "1ad453f8658db1fe": "Przenosi się z rozmową i kodem, łącznie z niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "6b2743e5e1d65c18": "Tylko osoba, która może uruchamiać agentów na tym komputerze, może go przenieść lub odmówić.",
-  "21d0ab2cb7685f9c": "Nie teraz",
   "599ad83173ef7607": "Przenieś",
   "8d565e4ae2a09706": "Powiąż i przenieś",
+  "21d0ab2cb7685f9c": "Nie teraz",
   "7a8be2a02eeeb420": ["Rozwinięty podgląd: ", ["title"]],
   "d14a69aabac45068": "Pomniejsz",
   "f4dee37d2c7da429": "Resetuj powiększenie",
@@ -11721,6 +11721,7 @@
   "e302f2ff8b95e12b": "Nie udało się skopiować ścieżki względnej",
   "62464c2e857ca14f": "Nie udało się skopiować pełnej ścieżki",
   "c0da2587fc795ced": "Podejrzyj multimedia",
+  "0a669d9783403000": "Otwórz diff",
   "ca22903258f8a238": "Otwórz w zintegrowanej przeglądarce",
   "46377bad527326ed": "Pobierz",
   "ca2745d6d9c14356": ["Opcje pliku ", ["label"]],
@@ -11776,9 +11777,9 @@
     },
     " "
   ],
-  "247271111f0b1553": ["Zaloguj się do ", ["server"]],
   "d614def37c09a230": ["Wyłącz ", ["server"], " dla agentów w mncode"],
   "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
+  "247271111f0b1553": ["Zaloguj się do ", ["server"]],
   "f43fa890850a3e27": "Wyłączony",
   "34866ffe6c166212": "Wyłącz",
   "7833bb766b06f6d4": "Nie pytaj ponownie",
@@ -12482,6 +12483,8 @@
   "552e139c0166cffe": "W tempie",
   "e9a32d3bc6c4b17d": "Poniżej tempa",
   "0424f7ef1bbd30f8": "Limity",
+  "1d28859f957f9a4b": "Wykorzystano",
+  "b542cf2e60ab1a0a": "Zostało",
   "4dd4656ecbf1e048": "Skonfiguruj",
   "f70dcd91536eb023": "Okno kontekstu",
   "000eb0d8ff801e9b": "Kontekst",
@@ -12490,18 +12493,21 @@
   "a082cfba804653ff": ["Kontekst: ", ["used"], "% w użyciu"],
   "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],
   "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
+  "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
+  "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
   "19b58960375d4ed7": "Last request",
   "9636d74f8cdb8222": "Measured by T3's gateway",
-  "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
-  "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": ["pozostało ", ["left"], "%"],
-  "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
-  "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
   "8e3bdf76bd97ef90": "Zalogowane konta",
+  "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
   "f6729ad1815600e9": ["+", ["percent"], "% w ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["Źródła: ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
+  "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
   "bdcef6cf8a531442": [["label"], ": pozostało ", ["left"], "% na ", ["accounts"], " kontach"],
+  "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
+  "97e259062514b692": ["pozostało ", ["left"], "%"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Clipboard API jest niedostępne podczas kopiowania żądania do administratora.",
   "2009fe299751c846": "Nie udało się skopiować żądania dla administratora do schowka.",
@@ -12512,9 +12518,6 @@
   "eb14f029220a1981": "Zamknij błąd",
   "e2dd1df33d37f171": "Osiągnięto limit użycia ChatGPT",
   "847d9f569fae7112": "Skopiuj żądanie dla administratora",
-  "de15a761c845d969": "Poprzednie dopasowanie",
-  "0a64b8e3c2f85eed": "Następne dopasowanie",
-  "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
   "735861fe5a3126ac": ["Ciąg dalszy na ", ["machine"]],
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
@@ -12834,6 +12837,18 @@
   "3a02a2fef4bc8115": "Aktywność",
   "2e3883e61e916493": "obraz",
   "ba2e438fdf4bed98": "Wywołania narzędzi",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktywne agenty"],
+        "many": [["count"], " aktywnych agentów"],
+        "one": [["count"], " aktywny agent"],
+        "other": [["count"], " aktywnych agentów"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Skrypt konfiguracji",
   "573cc24c455d486e": [
     "Konfiguracja w tle nadal działa: ",
@@ -12945,6 +12960,7 @@
   ],
   "0832a03c4dc5eac4": "Utworzono wątek",
   "34a2e814d1437969": "Mikrofon zablokowany",
+  "e7f7a1847aaf1a15": "Nie znaleziono mikrofonu",
   "fd863349018b1913": "Wersja robocza niedostępna",
   "d5bb0dc2473a1317": "Już trwa nagrywanie",
   "ed7434ecdbb51112": "Wprowadzanie głosowe niedostępne",
@@ -13968,6 +13984,7 @@
   "3c36a7c887389a2b": "Nie udało się przechwycić zrzutu ekranu. Spróbuj ponownie.",
   "d42b8c628ac8a27d": "Nieoczekiwana odpowiedź Androida na polecenie złożenia.",
   "c586847a4804bd0e": ["Polecenie złożenia nie powiodło się (", ["status"], ")."],
+  "1d693f240f41851d": "Cytuj",
   "f3722f25e8b86480": "Usuń komentarz",
   "af7899e312a4e8a6": "Dodaj komentarz…",
   "2460963f1dc69e20": ["Skomentuj wiersze ", ["rangeLabel"]],
@@ -14193,6 +14210,9 @@
     },
     ". Sprawdź ścieżkę linku lub znajdź plik w Plikach."
   ],
+  "dcb66ca96253d444": "Zacytuj zaznaczenie w kompozytorze",
+  "d1e9fedec3944e77": "Skomentuj zaznaczenie",
+  "742ebcf8df19d4d8": "Skomentuj",
   "a88409ec4e4a99a3": "Nie udało się wczytać czcionki.",
   "e57f07999371a29c": "Podglądy czcionek są ograniczone do 10 MB.",
   "2e6b284aee404f34": "Czcionka jest niedostępna.",
@@ -14927,7 +14947,6 @@
   "c3d8d2c3bec5635f": "Skonfiguruj",
   "5efc72c86adec3f5": "To połączenie nie może sterować terminalami.",
   "441292fac46ad155": "To połączenie nie może zarządzać agentami.",
-  "ee4d104c54e60bd3": "Agenci",
   "179565d65b7426ab": "Dodaj więcej agentów",
   "df94c015517e1027": "Skonfiguruj agenta",
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
@@ -15867,25 +15886,14 @@
   "9864e63ca4ff358a": "Zamknij edytor",
   "29fb3b6df867952f": "Skomentuj",
   "3b15f9504d621ef8": "Nie udało się przesłać przeglądu",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " zatwierdzony"
-  ],
+  "c92c71007261fb79": "Przesłano przegląd",
   "ea920c951eb5d3d8": "Rozwiąż konflikty",
   "d5c847f276c0b2f0": [["label"], ": host scali to sam, gdy jego wymagania zostaną spełnione"],
   "4e4c2216dece760d": "Włączanie...",
   "5bfd2fec5d870931": "Zatwierdzanie...",
   "b581e95321046024": "Potwierdzić zatwierdzenie?",
   "4126e9ffcc03ecca": "Zatwierdź uruchomienie przepływów pracy",
-  "444097f14feb63c5": "Zatwierdzono",
+  "f398801cdffd7c63": "Zatwierdzono przez Ciebie",
   "1549a5d96bbb3b25": "Zatwierdź",
   "249c643b02ef3ea5": [
     "Wykonaj checkout tego",
@@ -16177,6 +16185,23 @@
   ],
   "becf3e34a74397c7": "Nie udało się sprawdzić przynależności do stacka",
   "6b9d2b7e175ebfa0": "Sprawdzanie przynależności do stacka…",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Automatyczne scalanie",
   "d37a348d26551bcc": [
     "Zwiń panel ",
@@ -16510,7 +16535,6 @@
   "2bc15e77eb0c700f": "Nieaktualne",
   "9dde74668b73ad29": "Odpowiedz",
   "0bfeccb3889fefd7": "Skomentuj",
-  "c92c71007261fb79": "Przesłano przegląd",
   "0521b5748d7f17ca": "Zażądaj zmian",
   "796008d45d7ae861": "Host odrzucił przegląd. Twoja wersja robocza jest nadal tutaj, aby spróbować ponownie.",
   "58b486c702e22919": "Podsumuj swój przegląd (opcjonalne)",
@@ -16536,6 +16560,12 @@
   "4b06ecc433d44388": "Żadna osoba z dostępem nie pasuje.",
   "5b111d965d62ac52": "Nie udało się odczytać osób z dostępem.",
   "6f3a7b3922cc79e5": "Już poproszono",
+  "f123603fdca4349c": "Kontrole nie przechodzą",
+  "f73f0112ae73e143": "Twój przegląd",
+  "a96d64f451f486ff": "Kontrole w toku",
+  "c4da46c1c7f9360f": "Wymagany przegląd",
+  "8bab2d861adc005b": "Gotowe do scalenia",
+  "6b283ade3bc91978": "Kontrole przechodzą",
   "3625557b4fc8ba68": "Dopasowano w opisie",
   "ad822604a0059e71": "dopasowano w opisie",
   "e11c623ba869d152": "Dla tego repozytorium nie jest dostępna żadna metoda scalania.",
@@ -17265,28 +17295,37 @@
   "4b45e056cfaefaf6": "Odrzuć z wątku",
   "5f029a6440de2840": "Powiązane elementy są niedostępne",
   "f4c3f09d10b451b3": "Środowisko tego wątku jest niedostępne.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "few": [["openCount"], " otwarte"],
-        "many": [["openCount"], " otwartych"],
-        "one": [["openCount"], " otwarte"],
-        "other": [["openCount"], " otwartych"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "few": [["linkCount"], " powiązane"],
-        "many": [["linkCount"], " powiązanych"],
-        "one": [["linkCount"], " powiązane"],
-        "other": [["linkCount"], " powiązanych"]
+        "few": [["count"], " powiązane"],
+        "many": [["count"], " powiązanych"],
+        "one": [["count"], " powiązany"],
+        "other": [["count"], " powiązanego"]
       }
     ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " otwarte"],
+        "many": [["count"], " otwartych"],
+        "one": [["count"], " otwarty"],
+        "other": [["count"], " otwartego"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "106c1bf3308a8c33": "Obserwowanie: agent budzi się, gdy sprawdzenia się zakończą, ktoś skomentuje albo gałąź wchodzi w konflikt",
   "15a560968264b0ed": "Otwarte",
@@ -17372,7 +17411,6 @@
   "a47b852425d1385a": "Scalone",
   "1b604ba15b1939c0": "Otwórz na hoście",
   "90affb45e8855742": ["Otwórz na ", ["host"]],
-  "3e8600bbd366d3b6": "Kopiuj link",
   "6a3ad942ccef649c": "Nie udało się skopiować linku",
   "aa33f1bf18961089": "Zażądano przeglądu",
   "01ae2533bad86ff9": "Autorstwo",
@@ -17399,6 +17437,7 @@
   "573791b020560b33": "Wszystkie sprawdzenia zakończyły się powodzeniem",
   "0e5132973ebc16b0": "Niektóre sprawdzenia nie zakończyły się powodzeniem",
   "9aac6b5a4c32e535": "Niektóre sprawdzenia jeszcze się nie zakończyły",
+  "444097f14feb63c5": "Zatwierdzono",
   "1c995f89461b6918": "Zatwierdził wcześniejsze zmiany",
   "359dba03e38fe003": "Zażądał zmian we wcześniejszych zmianach",
   "bc9204b56ac17f2f": "Odrzucił przegląd wcześniejszych zmian",
@@ -17486,6 +17525,7 @@
   ],
   "3067f0998a85baff": ["Otwórz profil użytkownika ", ["login"]],
   "e8f34134e0717d84": "Otwórz profil",
+  "7a05b13179a956f4": "Bez uprawnień do zapisu Twoje zatwierdzenie jest widoczne, ale nie liczy się do wymaganych przeglądów.",
   "536afa69113b3cdc": "Pull requesty oczekujące na mój przegląd",
   "3c0e3770fb13d6a9": "Dane stacku mogą być nieaktualne. Nie udało się ich odświeżyć.",
   "3b020e1cfbe7b7de": "Odświeżanie stacku… Wyświetlam zapisane dane.",
@@ -19676,9 +19716,9 @@
   ],
   "d37a8a2b0d0d7e10": "Use this address",
   "a6b134a328f33649": "Change address",
+  "6a328224de0502b9": "domyślna",
   "66900542779613c5": ["Czcionka \"", ["font"], "\" nie jest o stałej szerokości"],
   "dda62607690bac8e": "Kod i terminal wymagają czcionki o stałej szerokości, dlatego bieżąca czcionka została zachowana.",
-  "6a328224de0502b9": "domyślna",
   "3a6db4ed8fb7bb53": "Szukaj czcionek…",
   "ea08337bcadd35b4": "Nie znaleziono czcionek.",
   "8407a5dd7144a553": "Add an inference server",
@@ -19978,6 +20018,7 @@
   "1c49865d3474a6fc": "Wątek: Następny",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
+  "33f48a29f21532b7": "Wątek: Otwórz w osobnym oknie",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
   "e1fd2948276c18e3": "Wątek: Cofnij",
   "a3bcedcc70a86ee9": "Użycie: Koszt",
@@ -20047,6 +20088,7 @@
   "632c010a508f3ff9": "Agenci nie wysyłają zespołowi mncode żadnych informacji zwrotnych.",
   "7c98241737e80b2d": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o mncode i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
   "7cf61c9d75689657": "Agenci zgłaszają też samodzielnie napotkane problemy z mncode, na przykład narzędzie T3, które zawiodło.",
+  "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
@@ -20054,7 +20096,7 @@
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "d15c3375b72fa1de": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",
   "6601877529f4e924": "Wiersze folderów w dwóch liniach",
-  "3c308ae0ad70a2b1": "Kliknij wątek prawym przyciskiem myszy, aby otworzyć go w osobnym oknie.",
+  "4d8fc9313e363b2d": "Otwórz wątek w osobnym oknie z menu jego tytułu lub menu pod prawym przyciskiem myszy.",
   "d5955ff43dc976f4": "Osobne okna wątków",
   "1815e006d19155f8": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do OpenConnect, aby korzystać z linków gości.",
   "8d64869059ad6f90": "Linki dla gości",
@@ -20064,6 +20106,7 @@
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
   "bb45f1f3e73b1a88": "Mieszane",
+  "bfe8496c33b2169d": "Kompaktowanie w tle",
   "d91eeff7c03c9e1b": "Agenci łączą się z serwerami HTTP MCP przez mncode, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
   "889c35cc22f62748": "Brama MCP",
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
@@ -20071,6 +20114,11 @@
   "eaa192350a5a77de": "Szybki checkout worktree",
   "c883c4e2a030429c": "Wybrane komputery używają różnych trybów informacji zwrotnej agentów.",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
+  "6a1d62b29c4562f0": "Funkcje Labs nie są stabilne",
+  "d35a2f7b216acf35": "Wszystko w Labs jest wciąż w budowie. Te funkcje mogą się zmienić, przestać działać lub zniknąć w dowolnej aktualizacji, a niektóre działają na Twoich wątkach i maszynach.",
+  "66825eec862c9c1c": "Włącz tylko to, co chcesz wypróbować. Każdą z nich możesz później wyłączyć tutaj.",
+  "454bb336dd9f898e": "Wróć",
+  "0cba1f5dd57f69fe": "Rozumiem",
   "2610150222f6de88": [
     "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs OpenConnect: sign in and link this machine in",
     " ",
@@ -20319,7 +20367,6 @@
   "6cb2ba29a0e46a59": "Test mikrofonu nie jest dostępny w tej przeglądarce. Użyj HTTPS lub aplikacji pulpitowej.",
   "e1acd960a4559a88": "Nie nagrano żadnego dźwięku. Spróbuj ponownie.",
   "d951f80d14c53fe4": "Nie udało się nagrać dźwięku z mikrofonu. Spróbuj ponownie.",
-  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "44e71e90eca5da2f": "Nie udało się uzyskać dostępu do mikrofonu.",
   "81884cf4474c0fab": "Nagrywaj",
   "dd2d9da97c1faf1f": "Czas nagrania",
@@ -21859,6 +21906,7 @@
   "086390aaf8ac8864": "Pokazuj umiejętności w menu slash",
   "a8b9148b7c375981": "Composer tekstu sformatowanego",
   "707775b217e0ff0b": "Skrót wysyłania",
+  "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
   "606a5e428d8689d7": "Zachowanie kontynuacji",
   "a31a6194d7041928": "Otwieraj subagentów i rozmowy boczne w",
   "9ef3a733ac26bb62": "Wywołania narzędzi w czacie",
@@ -21910,6 +21958,8 @@
   "38eb041dfa98da64": "Zresetuj composer tekstu sformatowanego do domyślnego",
   "eeaf7e17a6924e98": "Wybierz, kiedy Enter wysyła prompt lub wstawia nowy wiersz",
   "9258c0e31a62c306": "Zresetuj skrót wysyłania do domyślnego",
+  "0385e3e3daecde0e": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach. Zapisane na tym urządzeniu.",
+  "1665f300c7036112": "Przywróć domyślne skalowanie załączonych obrazów",
   "67684646fd3d0740": "Uwzględnij też umiejętności w menu poleceń /. Umiejętności pojawiają się zawsze, gdy wpisujesz $.",
   "5330d83faeb09d76": "Zresetuj umiejętności w menu slash do domyślnych",
   "35e215c75ee4d42c": "Kontynuacje",
@@ -22228,6 +22278,18 @@
   "776b57ff6b80a04d": "Szukaj w ustawieniach",
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serwer MCP wymaga uwagi"],
+        "other": ["Serwery MCP wymagające uwagi (", ["count"], ")"],
+        "few": [["count"], " serwery MCP wymagają uwagi"],
+        "many": [["count"], " serwerów MCP wymaga uwagi"]
+      }
+    ]
+  ],
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
@@ -23481,14 +23543,17 @@
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
   "66029954dc3532cb": "Serwery MCP",
   "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
-  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
-  "7f29049c25857579": ["Wylogowano z ", ["server"]],
+  "969c6dfdfacd5f51": "Wymaga uwagi",
+  "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
+  "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
+  "55c84e5619d309ae": ["Usuń ", ["server"], " z mncode"],
+  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
+  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
+  "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
   "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
-  "4f9386d0bebc066a": ["Więcej dla ", ["server"]],
-  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
   "531bbbb850e40b18": ["Włącz ponownie ", ["server"], " dla agentów w mncode"],
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "ac0e43322ffe0fa7": "Pokaż serwery z",
@@ -23523,9 +23588,10 @@
   "1513719fec2eab1c": "Zalogowane",
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
-  "ce3e67b64d87bb9c": "Wylogowywanie…",
-  "42ff0c92702029d4": "Agenci przestają go dostawać od mncode, a mncode się z niego wylogowuje.",
+  "21dd6fd96deac892": "Agenci w mncode przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
+  "8333a5ba8b2c40dd": "mncode wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "24bb5b94557dc12c": "Agenci przestają go dostawać od mncode.",
+  "ce3e67b64d87bb9c": "Wylogowywanie…",
   "6e033e6754f40bdd": "Włącz",
   "994a3e1e70855343": "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do mncode bez zmieniania ich plików.",
   "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
@@ -24486,7 +24552,6 @@
   "f07b905ec4f8c3cb": "Nie wykryto CLI w PATH.",
   "08edaeb8f59af541": ["Brak uwierzytelnienia · ", ["method"]],
   "95ed222ecd6d69b3": "Zainstalowano · logowanie niesprawdzone",
-  "969c6dfdfacd5f51": "Wymaga uwagi",
   "847d799e8022d258": "Dostawca jest zainstalowany, ale serwer nie mógł go w pełni zweryfikować.",
   "93195db6f63012c0": "Niedostępne",
   "0beaafddbbdc15ea": "Dostawca nie przeszedł sprawdzeń startowych.",
@@ -24634,6 +24699,7 @@
   "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj t3 connect tunel",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
+  "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
   "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack symulator emulator ios android pula dzierżawa brama",
@@ -24675,6 +24741,7 @@
   "4a474a930795b92a": "menu komend dolar $ ukośnik /",
   "6f260bda07e34519": "composer rich text tiptap pogrubienie kursywa markdown stylizowany wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return komenda ctrl wielolinijkowy prompt nowa linia composer",
+  "299583213d216715": "skalowanie zmniejszanie 2000px oryginał pełna rozdzielczość zdjęcie zrzut ekranu przesyłanie edytor",
   "f4746c09bca05263": "kolejka steruj uruchomione tura wyślij domyślne zachowanie composer",
   "638e14382e89a758": "podagent czat boczny powiązany wątek kliknięcie prawy panel panel boczny widok główny komenda ctrl środkowe kliknięcie",
   "dc537c6650e2c7b3": "zainstalowane wersje cli nowsza dostępna codex claude cursor grok fx kiro opencode",
@@ -24917,7 +24984,6 @@
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
-  "48fd5559566d388a": "Odrzuć powiadomienie",
   "8331636ba4228be0": [["agent"], " (współdzielony)"],
   "c153f5c952ec25fd": [
     [
@@ -25570,6 +25636,30 @@
       }
     ]
   ],
+  "44f4b38d4af447bd": [
+    "Zaktualizuj ",
+    [
+      "providers",
+      "plural",
+      {
+        "few": [["providers"], " dostawców"],
+        "many": [["providers"], " dostawców"],
+        "one": [["providers"], " dostawcę"],
+        "other": [["providers"], " dostawców"]
+      }
+    ],
+    " na ",
+    [
+      "machines",
+      "plural",
+      {
+        "few": [["machines"], " komputerach"],
+        "many": [["machines"], " komputerach"],
+        "one": [["machines"], " komputerze"],
+        "other": [["machines"], " komputerach"]
+      }
+    ]
+  ],
   "e1d8d85e5aa14824": [
     "Zaktualizuj ",
     [
@@ -25698,8 +25788,6 @@
   "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Przez",
-  "1d28859f957f9a4b": "Wykorzystano",
-  "b542cf2e60ab1a0a": "Zostało",
   "d842db45f35ec58e": "Resetuje się",
   "e686e0ac1986b577": "Równe tempo",
   "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],

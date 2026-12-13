@@ -16,25 +16,21 @@
     ["percent"],
     "%). O mncode reinicia quando o download terminar."
   ],
-  "bf2b26aeee1552f1": [
-    "A versão ",
-    ["version"],
-    " iniciou corretamente neste computador. Baixe e instale-a para voltar."
-  ],
-  "518893f91e445430": ["Baixar ", ["version"]],
-  "60372d4553a730fd": "Obtenha outra versão na página de versões.",
+  "542df728e6d87def": "Confira se há atualizações na página de versões.",
   "c53bda742e62e95f": "Abrir versões",
   "087006d908600c03": "A política gerenciada da sua organização impediu o mncode de iniciar. Envie os detalhes abaixo para o administrador de TI.",
-  "e80dbf940e008233": "O mncode não pôde iniciar",
-  "2a1bb6d6e945a5e9": "Copiar detalhes",
-  "36376190a4b2e0fa": "Sair",
-  "8ac85f6f6b935f15": "O servidor não gerou saída.",
+  "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
   "1661a94e85a2f9f2": [
     "Versão ",
     ["version"],
     ". O mncode tenta novamente em segundo plano. Logs: ",
     ["logDir"]
   ],
+  "e80dbf940e008233": "O mncode não pôde iniciar",
+  "2a1bb6d6e945a5e9": "Copiar detalhes",
+  "36376190a4b2e0fa": "Sair",
+  "8ac85f6f6b935f15": "O servidor não gerou saída.",
+  "f826a2c19560c07f": "Esta versão do mncode não é compatível com o histórico de migrações do banco de dados. Use a versão que gravou dados nele pela última vez ou instale uma atualização compatível.",
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
   "d53a7074ae423b9b": "O mncode vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",

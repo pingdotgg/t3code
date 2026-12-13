@@ -718,12 +718,21 @@ it.effect("pages of runs, each after the last run of the one before, list every 
           input: {},
         });
       }
-      const all = (yield* store.runsWhere({ workflow: "intake" })).map((run) => run.run_id);
+      yield* store.runEnded("r2", "completed", null, "answer");
+      const rows = yield* store.runsWhere({ workflow: "intake" });
+      assert.equal(rows.find((row) => row.run_id === "r2")?.result_json, '"answer"');
+      const all = rows.map((run) => run.run_id);
       assert.deepStrictEqual(all.toSorted(), ["r0", "r1", "r2", "r3", "r4"]);
       const paged: Array<string> = [];
       let before: string | undefined;
       while (true) {
-        const page = yield* store.runsWhere({ workflow: "intake", before, limit: 2 });
+        const page = yield* store.runsWhere({
+          workflow: "intake",
+          before,
+          limit: 2,
+          omitResult: true,
+        });
+        assert.isTrue(page.every((run) => run.result_json === null));
         paged.push(...page.map((run) => run.run_id));
         if (page.length < 2) break;
         before = page.at(-1)!.run_id;
@@ -907,5 +916,6 @@ it("cuts a long detail between grapheme clusters", () => {
   const flag = "\u{1F1FA}\u{1F1F8}";
   assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1998)}${flag}`), "a".repeat(1998));
   assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}e\u0301`), "a".repeat(1999));
+  assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}\u1000\u102b`), "a".repeat(1999));
   assert.strictEqual(WorkflowStore.detailCut("a".repeat(2001)), "a".repeat(2000));
 });

@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/desktop",
-  "version": "0.1.15-pr.16076.60",
+  "version": "0.1.16-pr.16076.61",
   "private": true,
   "type": "module",
   "main": "dist-electron/boot.cjs",

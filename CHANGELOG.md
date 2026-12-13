@@ -2,6 +2,10 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.16-pr.16076.61] - 2026-12-12
+
+- Merged 343 upstream commits through `91b7eff524`, including background compaction, mobile terminal input changes and desktop packaging updates.
+
 ## [0.1.15-pr.16076.60] - 2026-12-12
 
 - Added rule 1.8 for focused reads and resumptions across providers. Restarts can carry forward the next plan step and last error. Pi shortens long bash output when the full log is available.

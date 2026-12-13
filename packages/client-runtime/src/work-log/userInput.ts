@@ -4,6 +4,7 @@ import {
   type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
 import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
+import { mFallback, msg, type M } from "gt-i18n";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -13,9 +14,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 type AnsweredQuestion = Pick<OrchestrationV2UserInputQuestion, "id" | "options">;
 
-export function userInputRequestQuestions(
-  item: OrchestrationV2TurnItem | undefined,
-): ReadonlyArray<AnsweredQuestion> | undefined {
+export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
   return item?.type === "user_input_request" ? item.questions : undefined;
 }
 
@@ -37,6 +36,38 @@ export function getQuestionAnswerText(
   }
   const nested = record(value);
   return nested ? getQuestionAnswerText(nested.answers, question) : "";
+}
+
+export function getQuestionAnswerHistory(
+  answer: UserInputAttachmentAnswerPayload,
+  questions: ReturnType<typeof userInputRequestQuestions>,
+  resolve: M = mFallback,
+) {
+  const ids = new Set([
+    ...Object.keys(answer.questionTextById ?? {}),
+    ...Object.keys(answer.answers),
+    ...Object.keys(answer.attachmentsByQuestionId),
+  ]);
+  const entries = Array.from(ids, (id) => {
+    const question = questions?.find((candidate) => candidate.id === id);
+    const value = answer.answers[id];
+    return {
+      id,
+      question: answer.questionTextById?.[id] || question?.question,
+      text:
+        question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0
+          ? resolve(msg("None selected"))
+          : getQuestionAnswerText(value, question),
+      attachments: answer.attachmentsByQuestionId[id] ?? [],
+    };
+  });
+  const preview =
+    entries
+      .map((entry) => entry.text)
+      .filter(Boolean)
+      .join(" · ") ||
+    entries.flatMap((entry) => entry.attachments.map((file) => file.name)).join(", ");
+  return { entries, preview: preview.replace(/\s+/g, " ").trim() };
 }
 
 export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {

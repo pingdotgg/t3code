@@ -21,6 +21,7 @@ import {
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
+  isStickyModelOption,
 } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -55,8 +56,8 @@ export type ModelOption = {
   readonly canStartByDefault?: true;
   readonly isLegacy: boolean;
   readonly isUnavailable?: boolean;
+  readonly isRetired?: boolean;
   readonly isHidden?: boolean;
-  readonly canHide?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
   readonly providerUpdateRequired?: ProviderUpdateRequired;
@@ -367,7 +368,8 @@ export function withStoredThreadModelOptions(
   ) {
     return selection;
   }
-  return { ...selection, options: stored.options };
+  const options = stored.options.filter(isStickyModelOption);
+  return options.length > 0 ? { ...selection, options } : selection;
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
@@ -523,7 +525,6 @@ function computeModelOptions(
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
-        canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         ...(defaultCandidates.has(model) ? { canStartByDefault: true } : {}),
         isLegacy: model.isLegacy === true,
@@ -590,6 +591,7 @@ function computeModelOptions(
         providerBadge: providerBadgeFor(fallbackModelSelection.instanceId),
         isDefault: false,
         isLegacy: model?.isLegacy === true,
+        isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
         provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
