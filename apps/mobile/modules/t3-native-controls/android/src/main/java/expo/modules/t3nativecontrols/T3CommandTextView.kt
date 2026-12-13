@@ -56,6 +56,7 @@ private class CommandSpannable(
   colors: IntArray
 ) : Spannable by base, GetChars {
   private var ranges = emptyList<Tint>()
+
   private object Recolor : UpdateAppearance
 
   init {
@@ -63,10 +64,12 @@ private class CommandSpannable(
   }
 
   override fun toString() = base.toString()
+
   override fun subSequence(
     startIndex: Int,
     endIndex: Int
   ) = toString().substring(startIndex, endIndex)
+
   override fun getChars(start: Int, end: Int, dest: CharArray, destoff: Int) {
     base.toString().toCharArray(dest, destoff, start, end)
   }
@@ -96,7 +99,9 @@ private class CommandSpannable(
   }
 
   override fun getSpanStart(tag: Any?) = if (tag is Tint) tag.start else base.getSpanStart(tag)
+
   override fun getSpanEnd(tag: Any?) = if (tag is Tint) tag.end else base.getSpanEnd(tag)
+
   override fun getSpanFlags(tag: Any?) =
     if (tag is Tint) Spanned.SPAN_EXCLUSIVE_EXCLUSIVE else base.getSpanFlags(tag)
 
