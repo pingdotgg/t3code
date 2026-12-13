@@ -55,8 +55,10 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
   everything, which put about 310k tokens into every request for the owner (about 108k in the
   Copilot app) and overflowed the default window. The matching error now says how to fix it.
 - **The user's Copilot config loads in threads**: personal skills, Copilot-home hooks and custom
-  agents. sensslen's provider leaves the SDK's config discovery off. Copilot extensions stay off.
+  agents. sensslen's provider loads explicit skill folders instead. Copilot extensions stay off.
 - **Skills in the composer's `$` menu**, and a picked skill runs as Copilot's own command.
+  On a rebuild, keep our skill handling in place of sensslen's f93836f4a5. Their inline
+  expansion and explicit skill roots overlap with our command checks and config discovery.
 - **A cost note on the Long context option** when Copilot charges more past the default window.
 - **Background requests** (titles, commit messages) start no hooks, skills or MCP servers.
 - Tests for the above, and additions to `docs/user/providers-copilot.md`.

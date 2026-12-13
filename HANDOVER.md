@@ -1,4 +1,4 @@
-# Handover: Copilot fork, 2026-12-10
+# Handover: Copilot fork, 2026-12-14
 
 Read [FORK.md](FORK.md) first. It explains the fork, the branches and the recurring jobs. This file
 holds only what is in flight: the state at handover, the open work, and what the owner has decided.
@@ -9,9 +9,9 @@ fork-only: never include it in a pull request to another repository.
 
 | Thing                                 | State                                                     |
 | ------------------------------------- | --------------------------------------------------------- |
-| `feat/github-copilot-provider-stable` | On `v0.1.15`, the latest stable, rebuilt on 2026-12-08.   |
-| sensslen's branch                     | `5664dbe203`, carried squashed as the provider commit.    |
-| `@microsoft/copilot-sdk`              | Pinned 2.0.11, built for Copilot 1.0.124. Protocol 4.     |
+| `feat/github-copilot-provider-stable` | Local rebuild on `v0.1.16` at `64fe9a63cd`, pending push. |
+| sensslen's branch                     | `e821629d5d`, carried squashed as the provider commit.    |
+| `@microsoft/copilot-sdk`              | Pinned 2.0.12, built for Copilot 1.0.125. Protocol 4.     |
 | Copilot engine                        | The installed CLI. Nothing is shipped in the app anymore. |
 
 Refresh these with `node scripts/fork-check.ts status`.
@@ -114,7 +114,7 @@ None of this has been offered to sensslen.
 
 The branch was rebuilt to pick up sensslen's pull requests 4 and 5 and release `v0.1.15`:
 
-- sensslen's provider at `5664dbe203` went onto `v0.1.15` as one commit, without conflicts. Two
+- sensslen's provider at `e821629d5d` went onto `v0.1.15` as one commit, without conflicts. Two
   things the release needs and their branch lacks were added to that commit again: Copilot's icon
   in `apps/mobile-nitro` and a case in `threadSubagents.test.ts`.
 - Dropped, because sensslen merged them: free thread titles with its setting and time limit, and

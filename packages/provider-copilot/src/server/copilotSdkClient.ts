@@ -5,7 +5,7 @@ import {
   type SessionEvent,
   type SessionOptionsBase,
 } from "@microsoft/copilot-sdk";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The SDK client is built synchronously, outside any Effect runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The SDK client is built synchronously, outside any Effect runtime.
 import * as NodeFS from "node:fs";
 
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
@@ -312,8 +312,7 @@ function resolvedWithin<A>(work: Promise<A>, timeoutMs: number): Promise<A | und
   return Promise.race([
     work,
     new Promise<undefined>((resolve) => {
-      // Promise code outside any Effect runtime, like the SDK calls it wraps.
-      // @effect-diagnostics-next-line globalTimers:off
+      // oxlint-disable-next-line effecttsgo/global-timers -- The SDK wraps this promise outside an Effect runtime.
       timer = setTimeout(() => resolve(undefined), timeoutMs);
     }),
   ]).finally(() => clearTimeout(timer));

@@ -1,7 +1,7 @@
 import type { PermissionRequest, PermissionRequestResult } from "@microsoft/copilot-sdk";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The SDK calls its hooks outside any Effect runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The SDK calls its hooks outside any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Pure path resolution runs inside synchronous SDK hooks.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pure path resolution runs inside synchronous SDK hooks.
 import * as NodePath from "node:path";
 
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";

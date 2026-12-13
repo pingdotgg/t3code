@@ -1,6 +1,6 @@
 import type { PermissionRequest } from "@microsoft/copilot-sdk";
 import { assert, it } from "@effect/vitest";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The policy resolves paths with node:path, and Windows adds a drive letter.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The policy resolves paths with node:path, and Windows adds a drive letter.
 import * as NodePath from "node:path";
 
 import {

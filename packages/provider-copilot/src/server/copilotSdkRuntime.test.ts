@@ -439,6 +439,10 @@ it.effect("prefers httpMcpServers when non-empty and preserves user stdio server
         tools: ["*"],
       },
     });
+
+    yield* runtime.newSession({ httpMcpServers: [], mcpServers: [] });
+    assert.deepEqual(fakes.sessionConfig().mcp?.servers, {});
+    assert.equal(fakes.sessionConfig().enableConfigDiscovery, true);
   }).pipe(Effect.scoped),
 );
 

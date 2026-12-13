@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Standalone git/pnpm wrapper with no Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Standalone git/pnpm wrapper with no Effect runtime.
 // Fork-only tooling (see FORK.md). Never include in a pull request to another repository.
 //
 //   node scripts/fork-check.ts status               what is newer upstream, at sensslen, and on npm

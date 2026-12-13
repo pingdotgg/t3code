@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off effectFnOpportunity:off - Standalone check script, run by hand.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/effect-fn-opportunity -- Standalone check script, run by hand.
 // Fork-only tooling (see FORK.md). Never include in a pull request to another repository.
 //
 // Started by `node scripts/fork-check.ts dry|live`. `live` uses the installed Copilot CLI and `dry`
@@ -619,7 +619,7 @@ await Effect.runPromise(
       Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         McpProviderSessions.layer,
       ),
     ),
