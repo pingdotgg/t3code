@@ -9000,8 +9000,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     /**
      * Reads parts of a thread's own timeline without indexing all of it. Null when a full index of
      * this snapshot is cached, or the thread shows fork ancestry and `allowInherited` is off. A fork
-     * opened anyway counts positions from its own first row, so its caller falls back to the full
-     * index wherever an answer depends on inherited rows.
+     * opened anyway reads only its own rows, so its caller falls back to the full index wherever an
+     * answer depends on inherited rows.
      */
     const openLocalTimeline = Effect.fn("ProjectionStore.openLocalTimeline")(function* (
       threadId: ThreadId,
@@ -9028,6 +9028,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const records = yield* getThreadRecords(threadId, []);
       const inheritsHistory = inheritedRunFork(records.thread) !== null;
       if (inheritsHistory && !allowInherited) return null;
+      let inherited = 0;
+      if (inheritsHistory) {
+        // Positions stay those of the full index: inherited rows and fork markers count below.
+        const forks = yield* selectShellForkRows([threadId]);
+        if (forks.length === 0 || forks.some((fork) => fork.source_ordinal === null)) return null;
+        // A broken or cyclic chain has no root. Shell counts can also include hidden interrupts.
+        const sources = sql.in(forks.map((fork) => fork.source_thread_id));
+        const [root] = yield* sql`
+          SELECT 1 FROM orchestration_v2_projection_threads t
+          WHERE t.thread_id IN ${sources} AND NOT (${inheritsShellHistory})
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items item
+              JOIN orchestration_v2_projection_run_attempts a
+                ON a.run_id = item.run_id AND a.root_node_id = item.node_id
+              WHERE item.thread_id IN ${sources}
+                AND item.type = 'run_interrupt_result' AND a.status = 'superseded'
+            )`;
+        if (!root) return null;
+        const counts = yield* shellForkCounts(forks, yield* selectShellForkRuns(forks));
+        for (const fork of counts.values()) inherited += fork.count;
+      }
       // Only these runs and attempts can hide rows, and their columns are all visibility reads.
       const [hidingRuns, superseded] = yield* Effect.all([
         sql<{ id: RunId; status: OrchestrationV2Run["status"] }>`
@@ -9126,7 +9147,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             (row.ordinal === ordinal &&
               Buffer.compare(Buffer.from(row.turn_item_id), Buffer.from(itemId)) < 0),
         );
-        return (rows[0]?.count ?? 0) - hiddenBefore.length;
+        return inherited + (rows[0]?.count ?? 0) - hiddenBefore.length;
       });
       return {
         records,
