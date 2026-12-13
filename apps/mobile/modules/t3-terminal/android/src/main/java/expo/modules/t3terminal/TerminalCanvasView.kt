@@ -178,6 +178,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
   fun hasActiveSelection(): Boolean = selectionActive
 
   fun usableWidth(): Float = max(width - contentPadding * 2f, 1f)
+
   fun usableHeight(): Float = max(height - contentPadding * 2f, 1f)
 
   @Suppress("NestedBlockDepth", "ComplexCondition")

@@ -99,9 +99,7 @@ export function usagePriceTableChanges(
         errors.set(
           draft.id,
           resolve(
-            msg('{target} maps this model. Remove it from "Apply to" or clear its mapping first.', {
-              target: target.label,
-            }),
+            msg`${{ target: target.label }} maps this model. Remove it from "Apply to" or clear its mapping first.`,
           ),
         );
         continue;
@@ -114,14 +112,13 @@ export function usagePriceTableChanges(
       }
       continue;
     }
-    if (currentAlias !== undefined) {
-      changes.push({ model, alias: null });
-      if (
-        !modelPrice(target, model) &&
-        Object.values(draft.values).every((value) => value.trim() === "")
-      )
-        continue;
-    }
+    if (currentAlias !== undefined) changes.push({ model, alias: null });
+    if (
+      (currentAlias !== undefined || !draft.isNew) &&
+      !modelPrice(target, model) &&
+      Object.values(draft.values).every((value) => value.trim() === "")
+    )
+      continue;
     const original = usagePriceForm(model, modelPrice(target, model));
     const form = { ...original, ...draft.values };
     const parsed = parseUsagePriceForm(form);
@@ -135,10 +132,7 @@ export function usagePriceTableChanges(
           ? resolve(msg("Enter a model ID."))
           : missing
             ? resolve(
-                msg("{field} is required on {target}.", {
-                  field: resolve(missing.label),
-                  target: target.label,
-                }),
+                msg`${{ field: resolve(missing.label) }} is required on ${{ target: target.label }}.`,
               )
             : resolve(msg("Use non-negative numbers for prices.")),
       );
@@ -163,7 +157,7 @@ export function usagePriceTableChanges(
       if (seen.has(model)) {
         errors.set(
           draft.id,
-          resolve(msg("Model mappings cannot form a cycle on {target}.", { target: target.label })),
+          resolve(msg`Model mappings cannot form a cycle on ${{ target: target.label }}.`),
         );
         break;
       }

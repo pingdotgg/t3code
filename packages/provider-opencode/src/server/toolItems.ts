@@ -94,6 +94,18 @@ function recordText(input: Record<string, unknown>, ...keys: ReadonlyArray<strin
   return undefined;
 }
 
+// Native apply_patch takes only patch text; the changed paths arrive in completed metadata.
+function applyPatchChanges(metadata: unknown) {
+  const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
+  return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
+    const operation = recordString(file, "type")?.trim();
+    const path = recordString(file, "filePath")?.trim();
+    if (operation === undefined || path === undefined) return [];
+    const movePath = recordString(file, "movePath")?.trim();
+    return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
+  });
+}
+
 function recordNumber(input: unknown, ...keys: ReadonlyArray<string>): number | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   for (const key of keys) {
@@ -303,25 +315,35 @@ export function openCodeToolTurnItem(
       const diffStr =
         recordString(tool.completedMetadata, "diff", "patch") ??
         (base.status === "failed" && output?.trim() ? output : undefined);
+      const files = tool.name === "apply_patch" ? applyPatchChanges(tool.completedMetadata) : [];
+      // Clients read the diff of a lone add or delete change as raw file contents.
+      const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
+      const changes = lone ? [] : files;
       return {
         ...base,
         type: "file_change",
-        fileName: recordString(input, "filePath", "path", "file") ?? tool.name,
+        fileName: recordString(input, "filePath", "path", "file") ?? files[0]?.path ?? tool.name,
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
         ...(diffStr === undefined ? {} : { diffStr }),
+        ...(changes.length === 0 ? {} : { changes }),
       };
     }
     case "file_search": {
-      const pattern = recordString(input, "pattern", "query", "path", "filePath");
-      const searchRoot = (recordString(input, "path", "filePath") ?? pattern)?.trim();
+      const query = recordString(input, "pattern", "query");
+      const path = recordString(input, "path", "filePath");
+      const pattern = query ?? path;
+      const searchRoot = (path ?? pattern)?.trim();
       // Glob lists paths, and a filename like `rules:12:strict.ts` reads as a grep match.
       const isListing = tool.name.toLowerCase().includes("glob");
       return {
         ...base,
         title:
-          formatSearchToolLabel({ input, ...(pattern === undefined ? {} : { pattern }) }) ??
-          base.title,
+          formatSearchToolLabel(
+            isListing && query !== undefined
+              ? { globPattern: query, path }
+              : { input, ...(pattern === undefined ? {} : { pattern }) },
+          ) ?? base.title,
         type: "file_search",
         ...(pattern === undefined ? {} : { pattern }),
         ...(!output?.trim() || searchRoot === undefined

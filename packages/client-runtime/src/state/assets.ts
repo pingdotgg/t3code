@@ -2,7 +2,7 @@ import {
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   type AssetImageDimensions,
-  AssetResource,
+  type AssetResource,
   EnvironmentId,
   type ProjectCloneSnapshot,
   WS_METHODS,
@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
@@ -31,30 +32,10 @@ const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
 export const ASSET_URL_MAX_IN_FLIGHT = 6;
 
-export class InvalidAssetCollectionKeyError extends Schema.TaggedError<InvalidAssetCollectionKeyError>()(
-  "InvalidAssetCollectionKeyError",
-  {
-    key: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Invalid asset collection atom key: ${JSON.stringify(this.key)}.`;
-  }
-}
-
-const decodeAssetCollectionKey = Schema.decodeUnknownSync(
-  Schema.Tuple([EnvironmentId, Schema.Array(AssetResource)]),
-);
-
-function parseAssetCollectionKey(
-  key: string,
-): readonly [EnvironmentId, ReadonlyArray<AssetResource>] {
-  try {
-    return decodeAssetCollectionKey(JSON.parse(key));
-  } catch (cause) {
-    throw new InvalidAssetCollectionKeyError({ key, cause });
-  }
+// Family keys are built here from typed values. Re-decoding them against the wire schema would
+// throw in render on a resource the server is the one to reject, such as an over-long path.
+function parseAssetCollectionKey(key: string) {
+  return JSON.parse(key) as readonly [EnvironmentId, ReadonlyArray<AssetResource>];
 }
 
 export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
@@ -82,10 +63,8 @@ export type AssetUrlState =
       readonly sourcePath?: string;
       readonly imageDimensions?: AssetImageDimensions;
       readonly fileRevision?: string;
+      readonly mcpAppDocumentProof?: string;
     };
-
-export const MISSING_FILE_ACCESS_MESSAGE =
-  "This connection cannot read host files. Pair again with a new link to view it.";
 
 export function blockedAssetUrlState(
   resource: AssetResource | null,
@@ -128,7 +107,55 @@ export function assetUrlStateFromResult(
       ? { imageDimensions: result.value.imageDimensions }
       : {}),
     ...(result.value.fileRevision !== undefined ? { fileRevision: result.value.fileRevision } : {}),
+    ...(result.value.mcpAppDocumentProof !== undefined
+      ? { mcpAppDocumentProof: result.value.mcpAppDocumentProof }
+      : {}),
   };
+}
+
+type ResolvedAssetUrl = Extract<AssetUrlState, { readonly _tag: "Success" }>;
+
+export interface ShownAssetUrl {
+  readonly key: string;
+  readonly state: ResolvedAssetUrl;
+}
+
+/**
+ * Whether the host answered that it will not serve the asset. A failure while the environment
+ * is not connected, or while the query runs again, says nothing about the file.
+ */
+export function isAssetUrlRefused(
+  state: AssetUrlState,
+  connectionPhase: EnvironmentConnectionPhase | undefined,
+  waiting: boolean,
+): boolean {
+  return (
+    state._tag === "Failure" &&
+    (state.reason === "missing-file-access" || (connectionPhase === "connected" && !waiting))
+  );
+}
+
+/**
+ * The URL an image keeps showing. A dropped connection clears the route and fails the query, so
+ * only an answer from the host replaces or removes it: the image on screen is already loaded.
+ */
+export function retainShownAssetUrl(
+  shown: ShownAssetUrl | null,
+  key: string,
+  state: { readonly _tag: "Loading" | "Failure" } | ResolvedAssetUrl,
+  refused: boolean,
+): ShownAssetUrl | null {
+  const kept = shown?.key === key ? shown : null;
+  if (state._tag === "Success") {
+    return kept !== null &&
+      kept.state.url === state.url &&
+      kept.state.expiresAt === state.expiresAt &&
+      kept.state.fileRevision === state.fileRevision &&
+      kept.state.imageDimensions === state.imageDimensions
+      ? kept
+      : { key, state };
+  }
+  return refused ? null : kept;
 }
 
 type AssetUrlTarget = {
@@ -136,9 +163,8 @@ type AssetUrlTarget = {
   readonly input: { readonly resource: AssetResource };
 };
 
-const decodeRevisionedAssetUrlKey = Schema.decodeUnknownSync(
-  Schema.Tuple([EnvironmentId, AssetResource, Schema.NullOr(Schema.String)]),
-);
+const parseRevisionedAssetUrlKey = (key: string) =>
+  JSON.parse(key) as readonly [EnvironmentId, AssetResource, string | null];
 
 const isSettled = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   !AsyncResult.isInitial(result) && !result.waiting;
@@ -190,7 +216,7 @@ export function makeRevisionedAssetUrlFamily(
     Map<string, AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>
   >();
   const family = Atom.family((key: string) => {
-    const [environmentId, resource, revision] = decodeRevisionedAssetUrlKey(JSON.parse(key));
+    const [environmentId, resource, revision] = parseRevisionedAssetUrlKey(key);
     const resourceKey = JSON.stringify([environmentId, resource]);
     const query = createUrl({ environmentId, input: { resource } });
     return Atom.transform(

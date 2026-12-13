@@ -1,0 +1,3 @@
+nitrogen/generated/
+.build/
+.swiftpm/

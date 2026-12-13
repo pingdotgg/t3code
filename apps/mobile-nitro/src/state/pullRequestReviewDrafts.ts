@@ -1,0 +1,101 @@
+import {
+  EMPTY_REVIEW_DRAFT,
+  pullRequestReviewKey,
+  ReviewDraftDocument,
+  type ReviewDraft,
+} from "@t3tools/client-runtime/pull-request-review-drafts";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+
+import { m as mNow } from "../i18n/messages.ts";
+import { t3Platform } from "../platform/native.ts";
+import { appAtomRegistry } from "./registry.ts";
+
+/** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
+const DRAFTS_FILE = "pull-request-drafts.json";
+const SAVE_DELAY_MS = 200;
+
+const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewDraftDocument));
+
+const state = Atom.make<{
+  readonly drafts: Readonly<Record<string, ReviewDraft>>;
+  readonly ready: boolean;
+  readonly error: string | null;
+}>({ drafts: {}, ready: false, error: null }).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:pull-request-review-drafts"),
+);
+
+let loading: Promise<void> | undefined;
+let writes: Promise<boolean> = Promise.resolve(true);
+let timer: ReturnType<typeof setTimeout> | undefined;
+let saved: Readonly<Record<string, ReviewDraft>> | undefined;
+
+function load() {
+  loading ??= t3Platform()
+    .readCacheFile(DRAFTS_FILE)
+    .catch(() => undefined)
+    .then((raw) => {
+      const document = raw === undefined ? undefined : decodeDocument(raw);
+      const drafts = document?._tag === "Some" ? document.value.drafts : {};
+      saved = drafts;
+      appAtomRegistry.set(state, { drafts, ready: true, error: null });
+    });
+  return loading;
+}
+
+/** Writes the drafts now, after any earlier write; false when the file could not be written. */
+function flush(): Promise<boolean> {
+  clearTimeout(timer);
+  timer = undefined;
+  writes = writes.then(async () => {
+    const current = appAtomRegistry.get(state);
+    if (!current.ready) return false;
+    if (current.drafts === saved) return true;
+    const drafts = Object.fromEntries(
+      Object.entries(current.drafts).filter(
+        ([, draft]) => draft.summary || draft.comment || draft.comments.length,
+      ),
+    );
+    try {
+      await t3Platform().writeCacheFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
+      saved = current.drafts;
+      if (appAtomRegistry.get(state).error !== null)
+        appAtomRegistry.set(state, { ...appAtomRegistry.get(state), error: null });
+      return true;
+    } catch {
+      appAtomRegistry.set(state, {
+        ...appAtomRegistry.get(state),
+        error: mNow(msg("Drafts are kept in this session, but could not be saved on this device.")),
+      });
+      return false;
+    }
+  });
+  return writes;
+}
+
+/** The pull request's unsent summary, comment and line comments, saved across launches. */
+export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestReviewKey>[0]) {
+  void load();
+  const snapshot = useAtomValue(state);
+  const key = pullRequestReviewKey(params);
+  const update = (transform: (current: ReviewDraft) => ReviewDraft) => {
+    const current = appAtomRegistry.get(state);
+    if (!current.ready) return;
+    appAtomRegistry.set(state, {
+      ...current,
+      drafts: { ...current.drafts, [key]: transform(current.drafts[key] ?? EMPTY_REVIEW_DRAFT) },
+    });
+    clearTimeout(timer);
+    timer = setTimeout(() => void flush(), SAVE_DELAY_MS);
+  };
+  return {
+    draft: snapshot.drafts[key] ?? EMPTY_REVIEW_DRAFT,
+    ready: snapshot.ready,
+    error: snapshot.error,
+    update,
+    flush,
+  };
+}

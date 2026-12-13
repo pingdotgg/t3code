@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import type {
   AuthMcpClientAccess,
   EnvironmentId,
@@ -22,7 +22,7 @@ export type HandoffRequestDisplay =
 export function handoffRequestDisplay(
   item: Pick<HandoffRequestItem, "handoffStatus" | "acceptedLabel">,
   visibility: "local" | "inherited" | "synthetic",
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): HandoffRequestDisplay {
   switch (item.handoffStatus) {
     case "pending":
@@ -36,7 +36,7 @@ export function handoffRequestDisplay(
         label:
           item.acceptedLabel === undefined
             ? resolve(msg("Accepted"))
-            : resolve(msg("Accepted for {machine}", { machine: item.acceptedLabel })),
+            : resolve(msg`Accepted for ${{ machine: item.acceptedLabel }}`),
       };
     case "declined":
       return { kind: "answered", accepted: false, label: resolve(msg("Declined")) };

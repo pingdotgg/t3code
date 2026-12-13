@@ -30,17 +30,17 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "issues", label: msg("Linked issues") },
   {
     id: "agents",
-    label: msg("Provider", { $context: "the AI provider running a thread, shown as its logo" }),
+    label: msg({ context: "the AI provider running a thread, shown as its logo" })`Provider`,
   },
   { id: "subagents", label: msg("Running subagents") },
   // A thread's status, such as Working or Done, shows in the time's place.
   {
     id: "time",
-    label: msg("Time and status", {
-      $context: "how long ago a thread was active, or its status such as Working",
-    }),
+    label: msg({
+      context: "how long ago a thread was active, or its status such as Working",
+    })`Time and status`,
   },
-  { id: "spacer", label: msg("Spacer", { $context: "flexible empty space in a layout" }) },
+  { id: "spacer", label: msg({ context: "flexible empty space in a layout" })`Spacer` },
 ] as const satisfies ReadonlyArray<{ readonly id: SidebarRowItemId; readonly label: unknown }>;
 
 /** The forms an item can take, in their default-first order; empty for items with one look. */
