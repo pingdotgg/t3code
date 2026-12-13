@@ -2556,6 +2556,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             taskIds: pendingTaskIds,
           };
     const emitEvent = emit(input.events, input.command);
+    // A provider may have queued the steer before its last result was withdrawn.
+    // Close the unread notice in the same commit that frees the next sibling.
+    if (delivery.taskIds.length === 0) {
+      const notice = yield* mapDelegatedCompletionError(
+        projectionStore.getTurnItem({
+          threadId,
+          itemId: idAllocator.derive.userTurnItem({ messageId: delivery.messageId }),
+        }),
+      );
+      if (notice?.type === "notification" && notice.status === "pending") {
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId,
+          ...(notice.runId === null ? {} : { runId: notice.runId }),
+          ...(notice.nodeId === null ? {} : { nodeId: notice.nodeId }),
+          occurredAt: now,
+          payload: { ...notice, status: "interrupted", completedAt: now, updatedAt: now },
+        });
+      }
+    }
     const acceptedIds = new Set(delivery.taskIds);
     const pendingIds = new Set(pendingTaskIds);
     for (const task of projection.subagents) {
@@ -18060,7 +18080,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
         ),
       );
-    const hostEnded =
+    // An empty wake cannot be offered again, even if its host ended unread.
+    const checkUnread =
+      projection.runs[0]?.delegatedCompletion?.delivery?.taskIds.length !== 0 &&
       hostRunId !== null &&
       (yield* readHost(
         projectionStore.getThreadRecords(command.threadId, ["runs"], { runIds: [hostRunId] }),
@@ -18068,7 +18090,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) => run.id === hostRunId && delegatedTaskTerminalStatus(run.status) !== null,
       );
     const unreadAfterEnd =
-      hostEnded &&
+      checkUnread &&
       (yield* readHost(
         projectionStore.getThreadRecords(command.threadId, ["turnItems"], {
           turnItemRunIds: [hostRunId],
@@ -19486,20 +19508,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               subagentRunIds: [...ownerRunIds],
               omitSettledSubagents: true,
             });
-            const liveOwners = new Set(
+            // A finished child can still have a claimed wake queued behind a limit.
+            const pendingOwners = new Set(
               subagents.flatMap((task) =>
                 task.origin === "app_owned" &&
                 task.createdBy !== "user" &&
                 task.runId !== null &&
-                task.result === null &&
-                isOrchestrationV2WorkActive(task.status)
+                ((task.result === null && isOrchestrationV2WorkActive(task.status)) ||
+                  task.completionDelivery?.state === "claimed")
                   ? [task.runId]
                   : [],
               ),
             );
             const dispatch = yield* dispatchWithReceiptEffect(target, [], undefined, {
               projection: { ...projection, subagents },
-              ownerRunIds: liveOwners,
+              ownerRunIds: pendingOwners,
             });
             // Disarming a retry alone preserves the failure that reached the parent.
             return dispatch.storedEvents.some(
@@ -19931,10 +19954,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ? projection
                       : yield* projectionStore.getThreadRecords(threadId, ["runs"]);
                   for (const run of refreshed.runs) {
+                    const delivery = run.delegatedCompletion?.delivery;
+                    if (delivery == null) continue;
+                    // Process loss can retire a steer before its acceptance. A wake
+                    // with a run of its own settles when that run ends instead.
                     if (
-                      run.delegatedCompletion?.delivery !== null &&
-                      run.delegatedCompletion !== undefined
+                      delivery.taskIds.length === 0 &&
+                      !refreshed.runs.some((host) => host.userMessageId === delivery.messageId)
                     ) {
+                      yield* dispatchWithReceiptEffect({
+                        type: "notification.delivery.accept",
+                        commandId: CommandId.make(`command:withdrawn-wake:${delivery.messageId}`),
+                        threadId,
+                        messageId: delivery.messageId,
+                      });
+                    } else {
                       yield* offerDelegatedCompletionDelivery(threadId, run.id);
                     }
                   }
