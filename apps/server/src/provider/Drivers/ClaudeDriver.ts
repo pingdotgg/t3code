@@ -349,7 +349,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ),
           Effect.tap((provider) =>
             provider.auth.status === "unauthenticated"
-              ? Cache.invalidateAll(capabilitiesProbeCache)
+              ? // The next sign-in may be another account the snapshot can no longer tell apart.
+                Cache.invalidateAll(capabilitiesProbeCache).pipe(
+                  Effect.andThen(Ref.set(scopedLimitNames, { overageIncluded: undefined })),
+                )
               : Effect.void,
           ),
           Effect.map(stampIdentity),
