@@ -5,18 +5,13 @@ import type { Preferences } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { newestAgentThreadRowLayout } from "./agentThreadRowLayout.logic";
 
-/** The newest layout an agent set, in any environment, after this device's layout last changed. */
-const newestFor = (preferences: Preferences) => {
-  let newest: { layout: Preferences["threadRowLayout"]; setAt: string } | null = null;
-  for (const { settings } of appAtomRegistry.get(environmentServerConfigsAtom).values()) {
-    const setAt = settings.defaultSidebarRowLayoutSetAt;
-    if (setAt > (newest?.setAt ?? preferences.threadRowLayoutSetAt ?? "")) {
-      newest = { layout: settings.defaultSidebarRowLayout, setAt };
-    }
-  }
-  return newest;
-};
+const newestFor = (preferences: Preferences) =>
+  newestAgentThreadRowLayout(
+    appAtomRegistry.get(environmentServerConfigsAtom).values(),
+    preferences.threadRowLayoutSetAt,
+  );
 
 /** Like web and desktop, each agent set applies once; later edits in Settings win. */
 export function installAgentThreadRowLayout(): () => void {
