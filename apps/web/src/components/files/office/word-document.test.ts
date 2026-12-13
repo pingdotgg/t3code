@@ -1,6 +1,6 @@
 import type { DisplayPage, DisplayPrimitive } from "@betteroffice/docx/layout/render";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { pictureSizes } from "./word-document";
+import { pictureSizes, withIntrinsicTiles } from "./word-document";
 import { createBitmapImageResolver } from "./word-images";
 
 function makePage(primitives: DisplayPrimitive[]): DisplayPage {
@@ -45,40 +45,6 @@ describe("pictureSizes", () => {
     expect(sizes.get("media:0")).toEqual({ width: 960, height: 960 });
     expect(sizes.get("media:1")).toEqual({ width: 600, height: 300 });
   });
-
-  it("keeps tiled shape fills at intrinsic size regardless of primitive order", () => {
-    const tiledShape = (source: string): DisplayPrimitive => ({
-      kind: "shape",
-      x: 0,
-      y: 0,
-      w: 400,
-      h: 200,
-      geometryPath: [],
-      fillPaint: {
-        kind: "picture",
-        pictureSrc: source,
-        pictureFillMode: "tile",
-      },
-    });
-    const image = (relId: string): DisplayPrimitive => ({
-      kind: "image",
-      relId,
-      x: 0,
-      y: 0,
-      w: 400,
-      h: 200,
-    });
-
-    const sizes = pictureSizes(
-      makePage([image("media:0"), tiledShape("media:0"), tiledShape("media:1"), image("media:1")]),
-      1,
-    );
-
-    expect(sizes.has("media:0")).toBe(true);
-    expect(sizes.get("media:0")).toBeUndefined();
-    expect(sizes.has("media:1")).toBe(true);
-    expect(sizes.get("media:1")).toBeUndefined();
-  });
 });
 
 describe("createBitmapImageResolver", () => {
@@ -86,7 +52,7 @@ describe("createBitmapImageResolver", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps tiled intrinsic SVG bitmaps separate from stretched bitmaps across pages", async () => {
+  it("keeps a tiled SVG at its own size beside the same SVG drawn sized on one page", async () => {
     vi.stubGlobal(
       "OffscreenCanvas",
       class {
@@ -101,35 +67,47 @@ describe("createBitmapImageResolver", () => {
     const resolver = createBitmapImageResolver((token) =>
       token === "media:0" ? { bytes: svgBytes, mimeType: "image/svg+xml" } : null,
     );
+    const page = withIntrinsicTiles(
+      makePage([
+        { kind: "image", relId: "media:0", x: 0, y: 0, w: 480, h: 480 },
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 400,
+          h: 200,
+          geometryPath: [],
+          fillPaint: { kind: "picture", pictureSrc: "media:0", pictureFillMode: "tile" },
+        },
+      ]),
+    );
+    const [image, tile] = page.primitives;
+    const tileSource = tile?.kind === "shape" ? tile.fillPaint?.pictureSrc : undefined;
+    const sizes = pictureSizes(page, 1);
 
-    const stretchedSizes = new Map<string, { width: number; height: number } | undefined>([
-      ["media:0", { width: 480, height: 240 }],
+    expect(sizes.get("media:0")).toEqual({ width: 480, height: 480 });
+    expect(image?.kind === "image" && image.relId).toBe("media:0");
+    expect(tileSource).toBeDefined();
+    expect(tileSource).not.toBe("media:0");
+
+    expect(await resolver.resolve("media:0")).toBeNull();
+    expect(await resolver.resolve(tileSource!)).toBeNull();
+
+    const requests = resolver.vectors(sizes);
+    expect(requests.map((request) => request.size)).toEqual([
+      { width: 480, height: 480 },
+      undefined,
     ]);
-    const tiledSizes = new Map<string, { width: number; height: number } | undefined>([
-      ["media:0", undefined],
+
+    const sized = { width: 480, height: 480, close: vi.fn() } as unknown as ImageBitmap;
+    const intrinsic = { width: 24, height: 24, close: vi.fn() } as unknown as ImageBitmap;
+    resolver.provide([
+      { asset: requests[0]!.asset, bitmap: sized },
+      { asset: requests[1]!.asset, bitmap: intrinsic },
     ]);
 
-    expect(await resolver.resolveFor(stretchedSizes)("media:0")).toBeNull();
-    const first = resolver.vectors(stretchedSizes);
-    expect(first).toHaveLength(1);
-    expect(first[0]?.size).toEqual({ width: 480, height: 240 });
-
-    const stretchedBitmap = { width: 480, height: 240, close: vi.fn() } as unknown as ImageBitmap;
-    resolver.provide([{ asset: first[0]!.asset, bitmap: stretchedBitmap }]);
-    expect(await resolver.resolveFor(stretchedSizes)("media:0")).toBe(stretchedBitmap);
-
-    expect(await resolver.resolveFor(tiledSizes)("media:0")).toBeNull();
-    const second = resolver.vectors(tiledSizes);
-    expect(second).toHaveLength(1);
-    expect(second[0]?.size).toBeUndefined();
-
-    const intrinsicBitmap = { width: 24, height: 24, close: vi.fn() } as unknown as ImageBitmap;
-    resolver.provide([{ asset: second[0]!.asset, bitmap: intrinsicBitmap }]);
-
-    expect(await resolver.resolveFor(tiledSizes)("media:0")).toBe(intrinsicBitmap);
-    expect(resolver.vectors(tiledSizes)).toEqual([]);
-    expect(await resolver.resolveFor(stretchedSizes)("media:0")).toBe(stretchedBitmap);
-    expect(resolver.vectors(stretchedSizes)).toEqual([]);
-    expect(stretchedBitmap.close).not.toHaveBeenCalled();
+    expect(await resolver.resolve("media:0")).toBe(sized);
+    expect(await resolver.resolve(tileSource!)).toBe(intrinsic);
+    expect(resolver.vectors(sizes)).toEqual([]);
   });
 });

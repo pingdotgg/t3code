@@ -13,6 +13,7 @@ import {
   GlyphCache,
   rasterizeDisplayPageToBackBuffer,
   type DisplayPage,
+  type DisplayPrimitive,
   type RetainedFrame,
 } from "@betteroffice/docx/layout/render";
 import {
@@ -23,7 +24,7 @@ import {
 import { loadFace, sheetFace, wordFonts } from "./fonts";
 import { maxImageSide, type VectorBitmap } from "./vector-pictures";
 import { withWholeMissingGlyphs } from "./word-glyphs";
-import { createBitmapImageResolver } from "./word-images";
+import { createBitmapImageResolver, intrinsicSource } from "./word-images";
 import { layerFont, type WordPageSize, type WordSpan } from "./word-protocol";
 import { pageText, positionTarget, type TextMeasure } from "./word-text";
 import { PreviewError } from "../previewFailure";
@@ -279,7 +280,8 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
       if (!page) return undefined;
 
       const paintable =
-        painted.get(page) ?? (fitting ? withWholeMissingGlyphs(page, fitting) : page);
+        painted.get(page) ??
+        withIntrinsicTiles(fitting ? withWholeMissingGlyphs(page, fitting) : page);
 
       painted.set(page, paintable);
 
@@ -301,7 +303,7 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
       await rasterizeDisplayPageToBackBuffer(
         surface,
         paintable,
-        { glyphCache, resolveImage: images.resolveFor(sizes) },
+        { glyphCache, resolveImage: images.resolve },
         ratio,
         scale,
       );
@@ -390,12 +392,41 @@ type CropRect = {
   readonly bottom?: number;
 };
 
+/** Points tiled picture fills at their own source, so a picture drawn both tiled and sized on a page keeps both. */
+export function withIntrinsicTiles(page: DisplayPage): DisplayPage {
+  const tiles = (primitives: readonly DisplayPrimitive[]) =>
+    primitives.map((primitive) => {
+      if (primitive.kind !== "shape" || primitive.fillPaint?.kind !== "picture") return primitive;
+
+      const fill = primitive.fillPaint;
+      const source = fill.pictureSrc ?? fill.pictureRelId;
+
+      if (fill.pictureFillMode !== "tile" || !source) return primitive;
+
+      return { ...primitive, fillPaint: { ...fill, pictureSrc: intrinsicSource(source) } };
+    });
+
+  return {
+    ...page,
+    primitives: tiles(page.primitives),
+    ...(page.header && { header: { ...page.header, primitives: tiles(page.header.primitives) } }),
+    ...(page.footer && { footer: { ...page.footer, primitives: tiles(page.footer.primitives) } }),
+    ...(page.noteAreas && {
+      noteAreas: page.noteAreas.map((area) => ({
+        ...area,
+        ...(area.separatorPrimitives && { separatorPrimitives: tiles(area.separatorPrimitives) }),
+        ...(area.primitives && { primitives: tiles(area.primitives) }),
+      })),
+    }),
+  };
+}
+
 /**
- * Each picture's drawn size on a page in device pixels at `density`, before cropping and up to `maxImageSide`.
- * Tiled shape fills repeat at the bitmap's own pixel size, so they map to `undefined`.
+ * Each picture's drawn size on a page in device pixels at `density`, before cropping and up to `maxImageSide`. Tiled
+ * fills repeat at the bitmap's own size, so they have none.
  */
 export function pictureSizes(page: DisplayPage, density: number) {
-  const sizes = new Map<string, { width: number; height: number } | undefined>();
+  const sizes = new Map<string, { width: number; height: number }>();
   const primitives = [
     ...page.primitives,
     ...(page.header?.primitives ?? []),
@@ -407,7 +438,7 @@ export function pictureSizes(page: DisplayPage, density: number) {
   ];
 
   const record = (source: string, drawnWidth: number, drawnHeight: number, crop?: CropRect) => {
-    if (!source || (sizes.has(source) && !sizes.get(source))) return;
+    if (!source) return;
 
     const visibleX = 1 - finite(crop?.left) - finite(crop?.right);
     const visibleY = 1 - finite(crop?.top) - finite(crop?.bottom);
@@ -443,12 +474,8 @@ export function pictureSizes(page: DisplayPage, density: number) {
     const fill = primitive.fillPaint;
     const source = fill.pictureSrc ?? fill.pictureRelId;
 
-    if (!source || !(primitive.w > 0) || !(primitive.h > 0)) continue;
-
-    if (fill.pictureFillMode === "tile") {
-      sizes.set(source, undefined);
+    if (!source || fill.pictureFillMode === "tile" || !(primitive.w > 0) || !(primitive.h > 0))
       continue;
-    }
 
     const stretch = fill.pictureStretchRect;
     const width = primitive.w * (1 - clampStretch(stretch?.left) - clampStretch(stretch?.right));

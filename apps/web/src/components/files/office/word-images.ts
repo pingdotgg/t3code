@@ -7,8 +7,12 @@ import type { VectorBitmap, VectorRequest } from "./vector-pictures";
 /** An embedded image's source, which names a part of the package the session reads. */
 const mediaToken = /^media:(0|[1-9]\d*)$/u;
 
-/** Prefixes intrinsic-size vector requests so tiled fills keep their own bitmap alongside stretched ones. */
 const intrinsicPrefix = "intrinsic:";
+
+/** The source a tiled fill draws from: tiles repeat at the bitmap's own size, so an SVG keeps one at its own size. */
+export function intrinsicSource(source: string) {
+  return `${intrinsicPrefix}${source}`;
+}
 
 /** How many bytes of decoded images stay for repaints; the least recently drawn go first past it. */
 const budget = 256 * 1024 * 1024;
@@ -58,7 +62,10 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
     });
   };
 
-  const resolve = (source: string, intrinsic: boolean): ReturnType<ImageResolver> => {
+  const resolve: ImageResolver = (key) => {
+    const intrinsic = key.startsWith(intrinsicPrefix);
+    const source = intrinsic ? key.slice(intrinsicPrefix.length) : key;
+
     if (!mediaToken.test(source) && !source.startsWith("blob:") && !source.startsWith("data:"))
       return null;
 
@@ -70,7 +77,7 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
       cache.set(source, cached);
 
       if (cached.vector) {
-        drawn.add(source);
+        drawn.add(key);
 
         const bitmap = intrinsic ? cached.vector.intrinsic : cached.bitmap;
 
@@ -85,7 +92,7 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
     entry.image = decode(source, entry).then((decoded) => {
       if (decoded instanceof ImageBitmap) entry.bitmap = decoded;
 
-      if (entry.vector) drawn.add(source);
+      if (entry.vector) drawn.add(key);
 
       return decoded;
     });
@@ -95,29 +102,26 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
   };
 
   return {
-    resolveFor(sizes: ReadonlyMap<string, Size | undefined>): ImageResolver {
-      return (source) => resolve(source, !sizes.get(source));
-    },
+    resolve,
     /**
      * The SVG pictures the paints since the last call drew without a bitmap, or with one smaller than `sizes` asks, at
-     * the size to rasterize them; a picture absent from `sizes` (or mapped to `undefined`) rasterizes at its own size.
+     * the size to rasterize them; a picture absent from `sizes`, or drawn as a tile, rasterizes at its own size.
      */
-    vectors(sizes: ReadonlyMap<string, Size | undefined>): VectorRequest[] {
-      const requests = [...drawn].flatMap<VectorRequest>((source) => {
+    vectors(sizes: ReadonlyMap<string, Size>): VectorRequest[] {
+      const requests = [...drawn].flatMap<VectorRequest>((key) => {
+        const intrinsic = key.startsWith(intrinsicPrefix);
+        const source = intrinsic ? key.slice(intrinsicPrefix.length) : key;
         const entry = cache.get(source);
         const size = sizes.get(source);
 
         if (!entry?.vector || entry.vector.failed) return [];
 
-        if (!size) {
-          if (entry.vector.intrinsic) return [];
+        if (intrinsic)
+          return entry.vector.intrinsic
+            ? []
+            : [{ asset: key, blob: entry.vector.blob, size: undefined }];
 
-          return [
-            { asset: `${intrinsicPrefix}${source}`, blob: entry.vector.blob, size: undefined },
-          ];
-        }
-
-        if (entry.bitmap && covers(entry.bitmap, size)) return [];
+        if (entry.bitmap && (!size || covers(entry.bitmap, size))) return [];
 
         return [{ asset: source, blob: entry.vector.blob, size }];
       });
