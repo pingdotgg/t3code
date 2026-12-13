@@ -1764,7 +1764,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             radius="none"
             hideScrollbars
             scrollFade
-            className="min-w-0 flex-1"
+            className="h-7 min-w-0 flex-1"
             data-drag-region-clipped-no-drag={
               ownsDesktopTitleBar && tabScrollState.hasOverflow ? "" : undefined
             }
@@ -1976,7 +1976,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {ownsDesktopTitleBar ? (
           <span
             aria-hidden
-            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+            className="pointer-events-none fixed top-[calc(var(--workspace-controls-top)+(var(--workspace-topbar-height)-2rem)/2)] right-[var(--workspace-controls-right)] h-8 w-24 [-webkit-app-region:no-drag]"
           />
         ) : null}
       </div>
