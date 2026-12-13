@@ -5,7 +5,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { PullRequestMergeMessage, PullRequestMessageMergeMethod } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -19,7 +19,8 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { m as resolveMessage } from "../../i18n/messages";
 
 export type PullRequestMergeMessageParams = PullRequestParams & {
-  readonly action: "merge" | "enable-auto-merge";
+  /** One button each: a PR that can merge now may also wait for its checks instead. */
+  readonly actions: ReadonlyArray<"merge" | "enable-auto-merge">;
   readonly mergeMethod: PullRequestMessageMergeMethod;
   /** The head the merge controls showed; a message read for another head is not sent. */
   readonly shownHeadSha?: string;
@@ -43,25 +44,31 @@ export function PullRequestMergeMessageScreen({
   const refreshDetail = useAtomRefresh(composerPullRequests.detail(target));
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
   const [draft, setDraft] = useState<PullRequestMergeMessage | null>(null);
-  if (draft === null && query.successResult !== null) setDraft(query.successResult.value);
-  const [busy, setBusy] = useState(false);
+  const [openedAt] = useState(Date.now);
+  const refreshOnOpen = useEffectEvent(() => query.refresh());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each opening asks the host again, even while another editor holds an older answer
+  useEffect(() => refreshOnOpen(), []);
+  if (draft === null && query.successResult !== null && query.successResult.timestamp >= openedAt)
+    setDraft(query.successResult.value);
+  const [sending, setSending] = useState<"merge" | "enable-auto-merge" | null>(null);
+  const busy = sending !== null;
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const title = draft?.title.trim() ?? "";
   const newerHead =
     draft !== null && params.shownHeadSha !== undefined && draft.headSha !== params.shownHeadSha;
   const canSubmit = draft !== null && title !== "" && !newerHead && !busy;
-  const autoMerge = params.action === "enable-auto-merge";
-  const submit = async () => {
+  const autoMergeOnly = !params.actions.includes("merge");
+  const submit = async (action: "merge" | "enable-auto-merge") => {
     if (draft === null || !canSubmit || inFlight.current) return;
     inFlight.current = true;
-    setBusy(true);
+    setSending(action);
     setError(null);
     const response = await runAction({
       ...target,
       input: {
         ...target.input,
-        action: params.action,
+        action,
         mergeMethod: params.mergeMethod,
         expectedHeadSha: draft.headSha,
         commitMessage: { title, body: draft.body },
@@ -70,7 +77,7 @@ export function PullRequestMergeMessageScreen({
     if (!AsyncResult.isSuccess(response)) refreshDetail();
     refreshActivity();
     inFlight.current = false;
-    setBusy(false);
+    setSending(null);
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       setError(
@@ -88,26 +95,31 @@ export function PullRequestMergeMessageScreen({
       title={gt`Commit message`}
       subtitle={`#${params.number} · ${params.repository}`}
       footer={
-        <Button
-          fullWidth
-          tone="contrast"
-          label={
-            busy
-              ? autoMerge
-                ? gt`Enabling…`
-                : gt`Merging…`
-              : autoMerge
-                ? gt`Enable auto-merge`
-                : m(MERGE_METHODS[params.mergeMethod].title)
-          }
-          loading={busy}
-          disabled={!canSubmit}
-          onPress={() => void submit()}
-        />
+        <View className="gap-2">
+          {params.actions.map((action, index) => (
+            <Button
+              key={action}
+              fullWidth
+              tone={index === 0 ? "contrast" : "secondary"}
+              label={
+                action === "enable-auto-merge"
+                  ? sending === action
+                    ? gt`Enabling…`
+                    : gt`Enable auto-merge`
+                  : sending === action
+                    ? gt`Merging…`
+                    : m(MERGE_METHODS[params.mergeMethod].title)
+              }
+              loading={sending === action}
+              disabled={!canSubmit}
+              onPress={() => void submit(action)}
+            />
+          ))}
+        </View>
       }
     >
       <Text className="text-sm text-foreground-muted">
-        {autoMerge
+        {autoMergeOnly
           ? gt`Auto-merge writes this message when the checks pass.`
           : gt`The merge writes this message in place of the host's default.`}
       </Text>

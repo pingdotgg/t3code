@@ -5,7 +5,7 @@ import type {
   PullRequestRef,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -60,7 +60,12 @@ export function PullRequestMergeMessageDialog({
   );
   const [draft, setDraft] = useState<Draft | null>(null);
   const [sending, setSending] = useState(false);
-  if (draft === null && query.data !== null) setDraft(query.data);
+  const [openedAt] = useState(Date.now);
+  const refreshOnOpen = useEffectEvent(() => query.refresh());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each opening asks the host again, even while another editor holds an older answer
+  useEffect(() => refreshOnOpen(), []);
+  if (draft === null && query.data !== null && !query.isPending && query.dataUpdatedAt >= openedAt)
+    setDraft(query.data);
   const title = draft?.title.trim() ?? "";
   const newerHead = draft !== null && shownHeadSha !== undefined && draft.headSha !== shownHeadSha;
   const canSubmit = draft !== null && title !== "" && !newerHead && !sending;
