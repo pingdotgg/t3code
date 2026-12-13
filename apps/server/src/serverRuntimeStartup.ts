@@ -284,7 +284,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         }
       }),
     { concurrency: 4, discard: true },
-  );
+  ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true));
 });
 
 const resolveWelcomeBase = Effect.gen(function* () {

@@ -2607,7 +2607,11 @@ const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker(
     (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
       (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
-        Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
+        Effect.andThen(
+          completion === undefined
+            ? sweep("automatic").pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true))
+            : sweep("manual"),
+        ),
         Effect.exit,
         Effect.flatMap((exit) =>
           completion === undefined
