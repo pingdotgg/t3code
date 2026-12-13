@@ -279,6 +279,55 @@ describe("rejectRequestsUntilServing", () => {
     expect(writeErrors).toEqual([]);
   });
 
+  it("lets a cross-origin web client read the startup status and its retry hint", async () => {
+    const server = HttpResponseErrorGuard.rejectRequestsUntilServing(
+      guardHttpResponseWriteErrors(NodeHttp.createServer()),
+      () => ({ current: 3, total: 5 }),
+    );
+    const port = await listen(server);
+    const crossOrigin = (method: string) =>
+      new Promise<{ statusCode: number | undefined; headers: NodeHttp.IncomingHttpHeaders }>(
+        (resolve, reject) => {
+          const request = NodeHttp.request(
+            {
+              host: "127.0.0.1",
+              port,
+              method,
+              path: "/.well-known/t3/environment",
+              agent: false,
+              headers: {
+                origin: "https://app.t3.codes",
+                ...(method === "OPTIONS"
+                  ? {
+                      "access-control-request-method": "GET",
+                      "access-control-request-headers": "authorization,dpop",
+                    }
+                  : {}),
+              },
+            },
+            (response) => {
+              response.resume();
+              response.on("end", () =>
+                resolve({ statusCode: response.statusCode, headers: response.headers }),
+              );
+            },
+          );
+          requests.push(request);
+          request.on("error", reject);
+          request.end();
+        },
+      );
+
+    const status = await crossOrigin("GET");
+    expect(status.statusCode).toBe(503);
+    expect(status.headers["access-control-allow-origin"]).toBe("*");
+    expect(status.headers["access-control-expose-headers"]).toContain("retry-after");
+
+    const preflight = await crossOrigin("OPTIONS");
+    expect(preflight.statusCode).toBe(204);
+    expect(preflight.headers["access-control-allow-origin"]).toBe("*");
+  });
+
   it.effect(
     "rejects early requests on NodeHttpServer, which adds its own listener before listening",
     () =>
