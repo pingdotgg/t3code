@@ -67,6 +67,7 @@ import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
+import { NativeCommandText } from "../../native/NativeCommandText";
 import {
   commandHighlightLanguage,
   withVisibleControlCharacters,
@@ -923,6 +924,14 @@ export function CommandCodeText({
     () => highlightCommand(code, commandHighlightLanguage(code), theme),
     [code, theme],
   );
+  if (
+    NativeCommandText &&
+    textProps.numberOfLines === undefined &&
+    textProps.onTextLayout === undefined &&
+    lines.reduce((n, line) => n + line.length, 0) > 256
+  ) {
+    return <NativeCommandText lines={lines} />;
+  }
   return <HighlightedCodeText code={code} lines={lines} {...textProps} />;
 }
 
