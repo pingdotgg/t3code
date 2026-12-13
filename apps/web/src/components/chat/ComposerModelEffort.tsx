@@ -8,7 +8,13 @@ import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  InfinityIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -112,15 +118,13 @@ export function describeComposerEffort(
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
-  const glyph =
+  const level =
     reasoning?.type === "select"
-      ? resolveEffortGlyph(
-          reasoning,
-          ultrathink
-            ? "ultrathink"
-            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
-        )
+      ? ultrathink
+        ? "ultrathink"
+        : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection)
       : null;
+  const glyph = reasoning?.type === "select" ? resolveEffortGlyph(reasoning, level) : null;
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
     ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
@@ -158,6 +162,9 @@ export function describeComposerEffort(
           size === "sm" && "-ms-0.5",
         )}
       >
+        {reasoning?.id === "reasoningEffort" && level === "persistent" ? (
+          <InfinityIcon aria-hidden="true" className="size-4" />
+        ) : null}
         {word ? (
           <span data-composer-control-label className="max-w-24 truncate">
             {word}
@@ -189,6 +196,7 @@ const COLUMN_ROW =
 const COLUMN_LABEL = "px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs";
 
 function ColumnRow(props: {
+  persistent?: boolean;
   label: string;
   /** Shown on hover; the column is too narrow to print it under the label. */
   description?: string | undefined;
@@ -215,6 +223,7 @@ function ColumnRow(props: {
   } as const;
   const content = (
     <>
+      {props.persistent ? <InfinityIcon aria-hidden="true" className="size-4" /> : null}
       <span className="min-w-0 flex-1 truncate">{props.label}</span>
       {props.selected ? (
         <>
@@ -364,6 +373,7 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
       {choices.map((option, index) => (
         <ColumnRow
           key={option.id}
+          persistent={descriptor.id === "reasoningEffort" && option.id === "persistent"}
           label={option.label}
           selected={option.id === value}
           tabStop={shown ? option.id === value : index === 0}

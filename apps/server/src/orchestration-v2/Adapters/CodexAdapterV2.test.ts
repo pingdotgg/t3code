@@ -157,14 +157,14 @@ describe("CodexAdapterV2 runtime policy", () => {
     (hasT3Mcp) =>
       Effect.gen(function* () {
         for (const interactionMode of ["plan", "default"] as const) {
-          for (const reasoningEffort of [undefined, "high"] as const) {
+          for (const reasoningEffort of [undefined, "high", "persistent"] as const) {
             const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
               nativeThreadId: "native-mode-switch",
               codexInput: [{ type: "text", text: "test" }],
               runtimePolicy: { runtimeMode: "full-access", interactionMode, cwd: null },
               modelSelection: {
                 instanceId: ProviderInstanceId.make("codex"),
-                model: "gpt-5.4",
+                model: "gpt-6.3-astra",
                 ...(reasoningEffort === undefined
                   ? {}
                   : { options: [{ id: "reasoningEffort", value: reasoningEffort }] }),
@@ -175,7 +175,7 @@ describe("CodexAdapterV2 runtime policy", () => {
             assert.deepEqual(params.collaborationMode, {
               mode: interactionMode,
               settings: {
-                model: "gpt-5.4",
+                model: "gpt-6.3-astra",
                 ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
               },
             });

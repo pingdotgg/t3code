@@ -13,7 +13,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
-import type { TraitsSelectionInput } from "./TraitsPicker";
+import { getReasoningTraitStep, type TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
 const models: ReadonlyArray<ServerProviderModel> = [
@@ -123,4 +123,64 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
     .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
     .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+});
+
+it("requires an explicit pick for persistent reasoning and lets the user leave it", async () => {
+  const astra = {
+    provider: ProviderDriverKind.make("codex"),
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-6.3-astra",
+    models: [
+      {
+        slug: "gpt-6.3-astra",
+        name: "Astra",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              type: "select",
+              label: "Reasoning",
+              currentValue: "medium",
+              options: ["low", "medium", "ultra", "persistent"].map((id) => ({
+                id,
+                label: id[0]!.toUpperCase() + id.slice(1),
+              })),
+            },
+          ],
+        }),
+      },
+    ],
+  };
+  expect(
+    getReasoningTraitStep({
+      ...astra,
+      modelOptions: [{ id: "reasoningEffort", value: "ultra" }],
+      prompt: "",
+      reportedModelSelection: null,
+      direction: 1,
+    })?.modelOptions,
+  ).toContainEqual({ id: "reasoningEffort", value: "low" });
+  function AstraColumn() {
+    const [modelOptions, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+    const traits = {
+      ...astra,
+      modelOptions,
+      onModelOptionsChange: (next: ReadonlyArray<ProviderOptionSelection> | undefined) =>
+        setOptions(next ?? []),
+    };
+    return (
+      <>
+        <ComposerEffortColumn traits={traits} />
+        <p role="status">{describeComposerEffort(traits, "bars", "sm").suffix}</p>
+      </>
+    );
+  }
+  await using screen = await render(<AstraColumn />, { router: false });
+  const row = screen.getByRole("radio", { name: "Persistent" });
+  await userEvent.click(row);
+  await expect.element(row).toHaveAttribute("aria-checked", "true");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Persistent");
+  await userEvent.click(screen.getByRole("radio", { name: "Medium" }));
+  await expect.element(row).toHaveAttribute("aria-checked", "false");
 });

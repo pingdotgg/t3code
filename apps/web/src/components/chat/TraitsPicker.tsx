@@ -285,7 +285,10 @@ export function getReasoningTraitStep(input: {
       .map((value) => ordered.findIndex((option) => option.id === value))
       .find((index) => index >= 0) ?? -1;
   const next = [...ordered.slice(position + 1), ...ordered.slice(0, Math.max(position, 0))].find(
-    (option) => choices.includes(option),
+    // Long-running work requires a deliberate pick, never a shortcut cycling past Ultra.
+    (option) =>
+      choices.includes(option) &&
+      !(descriptor.id === "reasoningEffort" && option.id === "persistent"),
   );
   const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
   return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
