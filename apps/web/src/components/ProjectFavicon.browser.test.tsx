@@ -22,31 +22,6 @@ vi.mock(import("../state/assets"), () => ({
   refreshProjectFaviconUrl: () => state.refresh(),
 }));
 
-it("renders an archived project without requesting a workspace icon", async () => {
-  const project = {
-    environmentId: EnvironmentId.make("test"),
-    workspaceRoot: "/archived",
-    title: "Archived",
-    faviconPath: null,
-    projectIcon: null,
-    archivedAt: "2026-10-02T00:00:00.000Z",
-  };
-  const read = vi.fn(() => null);
-  state.faviconByCwd.set(project.workspaceRoot, Atom.make(read));
-  try {
-    await using screen = await render(<ProjectFavicon project={project} />);
-    expect(screen.container.firstElementChild).not.toBeNull();
-    expect(read).not.toHaveBeenCalled();
-    await using active = await render(
-      <ProjectFavicon project={{ ...project, archivedAt: null }} />,
-    );
-    expect(read).toHaveBeenCalled();
-    expect(screen.container.innerHTML).toBe(active.container.innerHTML);
-  } finally {
-    state.faviconByCwd.delete(project.workspaceRoot);
-  }
-});
-
 it("asks for a new URL when a remote icon's URL stops loading", async () => {
   const registry = AtomRegistry.make();
   const favicon = Atom.make<string | null>("http://127.0.0.1:9/api/assets/expired/favicon.svg");

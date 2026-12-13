@@ -386,6 +386,27 @@ it.effect("skips archived roots and folders during background PR discovery", () 
   }).pipe(Effect.scoped),
 );
 
+it.effect("refreshes archived projects that share a repository with an active turn", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        {
+          ...project({ id: "old", title: "old", workspaceRoot: "/old", repository: "acme/web" }),
+          archivedAt: "2026-10-02T00:00:00.000Z",
+        },
+      ],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"), {})],
+    });
+    yield* service.invalidate({}, { notifyReaders: true });
+    yield* service.list({ state: "open" });
+    const events = yield* startRefreshCollector(service.subscribeRefreshEvents, 1);
+    yield* service.refreshAfterTurn("p1" as ProjectId);
+    const [event] = Array.from(yield* Fiber.join(events));
+    assert.includeMembers([...(event?.scope?.projectIds ?? [])], ["p1", "old"]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

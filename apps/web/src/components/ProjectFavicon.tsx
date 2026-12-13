@@ -34,7 +34,7 @@ const DEFERRED_FAVICON_SETTLE_MS = 50;
 
 export type ProjectFaviconProject = Pick<
   EnvironmentProject,
-  "environmentId" | "workspaceRoot" | "title" | "faviconPath" | "projectIcon" | "archivedAt"
+  "environmentId" | "workspaceRoot" | "title" | "faviconPath" | "projectIcon"
 >;
 
 interface ProjectFaviconProps {
@@ -95,7 +95,6 @@ function renderExplicitProjectIcon(
 export function ProjectFavicon(input: ProjectFaviconProps) {
   const explicit = renderExplicitProjectIcon(input.project, input.className);
   if (explicit !== null) return explicit;
-  if (input.project.archivedAt != null) return previewProjectIcon(input);
   if (input.defer) return <DeferredAutomaticProjectFavicon {...input} />;
   return <AutomaticProjectFavicon {...input} />;
 }
