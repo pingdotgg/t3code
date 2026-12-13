@@ -698,6 +698,14 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           parentPath: cwd,
           entries: [{ name: ".config", fullPath: path.join(cwd, ".config") }],
         });
+
+        const names = (partialPath: string) =>
+          workspaceEntries
+            .browse({ partialPath, includeFiles: true })
+            .pipe(Effect.map((result) => result.entries.map((entry) => entry.name)));
+        expect(yield* names(cwdWithSeparator)).toEqual(["config"]);
+        // `<cwd>/.` resolves to the folder itself, but as a completion it starts a hidden name.
+        expect(yield* names(`${cwdWithSeparator}.`)).toEqual([".config"]);
       }),
     );
 
@@ -741,6 +749,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(result.entries).toEqual([
           { name: "personal", fullPath: path.join(cwd, "personal") },
           { name: "real-dir", fullPath: path.join(cwd, "real-dir") },
+        ]);
+
+        const withFiles = yield* workspaceEntries.browse({
+          partialPath: yield* appendSeparator(cwd),
+          includeFiles: true,
+        });
+        expect(withFiles.entries.map((entry) => [entry.name, entry.kind])).toEqual([
+          ["personal", "directory"],
+          ["real-dir", "directory"],
+          ["file-link", "file"],
+          ["plain.txt", "file"],
         ]);
       }),
     );

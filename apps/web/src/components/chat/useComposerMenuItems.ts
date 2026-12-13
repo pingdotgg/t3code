@@ -16,6 +16,7 @@ import type {
   ProviderDriverKind,
   ProviderInstanceId,
   PullRequestListInput,
+  ServerConfig,
   ServerProvider,
   ThreadId,
   ThreadPullRequestLink,
@@ -39,13 +40,19 @@ import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
+import { serverEnvironment } from "~/state/server";
 import {
   pullRequestEnvironment,
   usePullRequestList,
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
-import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
+import {
+  useComposerPathBrowse,
+  useComposerPathSearch,
+  useDebouncedValue,
+  useThreadSearch,
+} from "~/state/queries";
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
@@ -63,6 +70,8 @@ const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
+
+const environmentOsOf = (config: ServerConfig | null) => config?.environment.platform.os ?? "";
 
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
@@ -146,11 +155,24 @@ export function useComposerMenuItems({
     ...identity,
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
+  const environmentOs = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    environmentOsOf,
+  );
+  const pathBrowse = useComposerPathBrowse(
+    {
+      environmentId,
+      query: isPathTrigger ? pathTriggerQuery : null,
+      platform: environmentOs,
+    },
+    messages,
+  );
+  const searchesWorkspace = isPathTrigger && pathBrowse.entries === null;
   const workspaceEntries = useComposerPathSearch(
     {
       environmentId,
-      cwd: isPathTrigger ? gitCwd : null,
-      query: isPathTrigger ? pathTriggerQuery : null,
+      cwd: searchesWorkspace ? gitCwd : null,
+      query: searchesWorkspace ? pathTriggerQuery : null,
     },
     messages,
   );
@@ -216,6 +238,22 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      if (pathBrowse.entries !== null) {
+        return pathBrowse.entries.map((entry) => ({
+          id: `browse:${entry.kind}:${entry.path}`,
+          type: "path" as const,
+          path: entry.path,
+          pathKind: entry.kind,
+          openQuery: entry.openQuery,
+          searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
+          // As in a shell listing, the trailing separator marks a folder that opens.
+          label: `${entry.name}${entry.openQuery?.slice(-1) ?? ""}`.normalize("NFC"),
+          description: (entry.name === "."
+            ? entry.path
+            : entry.path.slice(0, -entry.name.length)
+          ).normalize("NFC"),
+        }));
+      }
       return [
         ...matchComposerThreadItems(
           {
@@ -432,7 +470,7 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (composerTriggerKind === "path" && (pathBrowse.isPending || workspaceEntries.isPending)) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

@@ -22,9 +22,15 @@ import {
 } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
+import {
+  composerBrowseEntries,
+  getFilesystemBrowsePath,
+  isComposerBrowseQuery,
+} from "@t3tools/client-runtime/state/filesystem";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
+  FilesystemBrowseResult,
   OrchestrationV2GetTurnItemResult,
   ProjectContentMatch,
   ProjectEntry,
@@ -41,7 +47,7 @@ import { useEffect, useState } from "react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useFilesystemReadAccess } from "./filesystem";
+import { filesystemEnvironment, useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
 import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
@@ -453,6 +459,79 @@ export function useComposerPathSearch(
     { allowEmptyQuery: true },
     resolve,
   );
+}
+
+/**
+ * Completes an absolute `@` query from the environment's filesystem. `entries` is null once the
+ * query is known to match nothing there, and while it names no host path.
+ */
+export function useComposerPathBrowse(
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly query: string | null;
+    readonly platform: string;
+  },
+  resolve: MessageResolver = m,
+) {
+  const { environmentId, platform } = target;
+  const query =
+    target.query !== null && isComposerBrowseQuery(target.query, platform) ? target.query : null;
+  const debouncedQuery = useDebouncedValue(query, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
+  const namesOpenFolder = (candidate: string | null) =>
+    candidate !== null &&
+    query !== null &&
+    getFilesystemBrowsePath(candidate, platform).directoryPath ===
+      getFilesystemBrowsePath(query, platform).directoryPath;
+  // Opening a folder lists it at once; only typing a name inside it waits for a pause.
+  const browsedQuery =
+    query !== null && /[\\/]$/.test(query)
+      ? query
+      : namesOpenFolder(debouncedQuery)
+        ? debouncedQuery
+        : null;
+  const fileAccess = useFilesystemReadAccess(environmentId, resolve);
+  const result = useEnvironmentQuery(
+    fileAccess.canReadFiles && browsedQuery !== null
+      ? filesystemEnvironment.browse({
+          environmentId,
+          input: { partialPath: browsedQuery, includeFiles: true },
+        })
+      : null,
+    resolve,
+  );
+  const [settled, setSettled] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly query: string;
+    readonly listing: FilesystemBrowseResult | null;
+  } | null>(null);
+  if (
+    browsedQuery !== null &&
+    (result.data !== null || result.error !== null) &&
+    (settled?.environmentId !== environmentId ||
+      settled.query !== browsedQuery ||
+      settled.listing !== result.data)
+  ) {
+    setSettled({ environmentId, query: browsedQuery, listing: result.data });
+  }
+  const unavailable = !fileAccess.canReadFiles && !fileAccess.isPending;
+  if (query === null || unavailable) return { entries: null, isPending: false };
+
+  const last = settled?.environmentId === environmentId ? settled : null;
+  const entries =
+    last?.listing && namesOpenFolder(last.query)
+      ? composerBrowseEntries(query, platform, last.listing)
+      : [];
+  // Typing on past a query that matched nothing keeps the fallback results on screen.
+  const matchesNothing =
+    entries.length === 0 &&
+    last !== null &&
+    query.startsWith(last.query) &&
+    (last.listing === null ||
+      composerBrowseEntries(last.query, platform, last.listing).length === 0);
+  return {
+    entries: matchesNothing ? null : entries,
+    isPending: last?.query !== query,
+  };
 }
 
 interface ProjectContentSearchTarget {

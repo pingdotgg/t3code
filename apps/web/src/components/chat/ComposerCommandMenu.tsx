@@ -45,6 +45,8 @@ export type ComposerCommandItem =
       type: "path";
       path: string;
       pathKind: ProjectEntry["kind"];
+      /** Picking the item lists this folder in the menu instead of inserting its path. */
+      openQuery?: string | null;
       searchTarget: ComposerPathSearchTarget;
       label: string;
       description: string;

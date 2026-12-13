@@ -1,11 +1,13 @@
 import {
   AuthFilesystemReadScope,
   type FilesystemBrowseEntry,
+  type FilesystemBrowseResult,
   WS_METHODS,
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts";
 import { request } from "../rpc/client.ts";
+import { detectComposerPathTrigger } from "@t3tools/shared/composerTrigger";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { Atom } from "effect/reactivity";
@@ -26,7 +28,9 @@ import {
   getBrowseLeafPathSegment,
   getBrowseParentPath,
   hasTrailingPathSeparator,
+  isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
+  preferredPathSeparator,
 } from "./projects.ts";
 import {
   createEnvironmentQueryAtomFamily,
@@ -93,6 +97,63 @@ export function getFilesystemBrowsePath(query: string, platform = "", enabled = 
     parentPath,
     canBrowseUp: isBrowsing && canNavigateUp(directoryPath),
   };
+}
+
+/** Whether an `@` query names a host path (`/etc`, `~/Work`) instead of searching the workspace. */
+export function isComposerBrowseQuery(query: string, platform = ""): boolean {
+  return (
+    /[\\/]/.test(query) &&
+    isFilesystemBrowseQuery(query, platform) &&
+    !isExplicitRelativeProjectPath(query)
+  );
+}
+
+export interface ComposerBrowseEntry {
+  /** `.` for the open folder itself. */
+  readonly name: string;
+  readonly path: string;
+  readonly kind: "file" | "directory";
+  /** The `@` query that lists this folder, or null when picking the entry inserts its path. */
+  readonly openQuery: string | null;
+}
+
+/** The `@` menu's rows for `query`, from a listing of the folder it names. */
+export function composerBrowseEntries(
+  query: string,
+  platform: string,
+  listing: FilesystemBrowseResult,
+): ReadonlyArray<ComposerBrowseEntry> {
+  const { directoryPath, filterQuery } = getFilesystemBrowsePath(query, platform);
+  const lowerPrefix = filterQuery.normalize("NFC").toLowerCase();
+  const separator = preferredPathSeparator(directoryPath);
+  // An open folder leads with itself, so it can be inserted. A root has no name to link.
+  const openFolder: ReadonlyArray<ComposerBrowseEntry> =
+    filterQuery === "" && !hasTrailingPathSeparator(listing.parentPath)
+      ? [{ name: ".", path: listing.parentPath, kind: "directory", openQuery: null }]
+      : [];
+  return [
+    ...openFolder,
+    ...listing.entries
+      .filter(
+        (entry) =>
+          entry.name.normalize("NFC").toLowerCase().startsWith(lowerPrefix) &&
+          (lowerPrefix.startsWith(".") || !entry.name.startsWith(".")),
+      )
+      .map((entry): ComposerBrowseEntry => {
+        const kind = entry.kind ?? "directory";
+        const openQuery = `${directoryPath}${entry.name}${separator}`;
+        // A space ends an `@` query, so a folder it could not list is inserted instead.
+        const opens =
+          kind === "directory" &&
+          detectComposerPathTrigger(`@${openQuery}`, 0, openQuery.length + 1)?.query === openQuery;
+        return {
+          name: entry.name,
+          path: entry.fullPath,
+          kind,
+          openQuery: opens ? openQuery : null,
+        };
+      }),
+  ];
 }
 
 export function filterFilesystemBrowseEntries(

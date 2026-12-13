@@ -2,10 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 
 import {
+  composerBrowseEntries,
   createBrowseNavigationCoordinator,
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
+  isComposerBrowseQuery,
   resolveFilesystemReadAccess,
 } from "./filesystem.ts";
 
@@ -76,6 +78,56 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowsePath("C:\\Users\\test", "MacIntel").isBrowsing).toBe(false);
     expect(getFilesystemBrowsePath("~/projects/", "", false).isBrowsing).toBe(false);
+  });
+
+  it.each([
+    ["/", "", true],
+    ["/etc/pac", "", true],
+    ["~/", "", true],
+    ["C:\\Users", "windows", true],
+    ["C:\\Users", "linux", false],
+    ["~", "", false],
+    ["./src", "", false],
+    ["../src", "", false],
+    ["src/index.ts", "", false],
+  ])("decides whether @%s on %j browses the host", (query, platform, expected) => {
+    expect(isComposerBrowseQuery(query, platform)).toBe(expected);
+  });
+
+  it("builds the composer's rows for a listing", () => {
+    const rows = (
+      query: string,
+      parentPath: string,
+      names: ReadonlyArray<readonly [string, ("file" | "directory")?]>,
+      platform = "linux",
+    ) =>
+      composerBrowseEntries(query, platform, {
+        parentPath,
+        entries: names.map(([name, kind]) => ({ name, fullPath: `${parentPath}/${name}`, kind })),
+      }).map((entry) => [entry.name, entry.kind, entry.openQuery]);
+
+    expect(
+      rows("~/pac", "/home/me", [
+        ["pacman.d", "directory"],
+        ["pac docs", "directory"],
+        ["pacman.conf", "file"],
+        ["other", "file"],
+      ]),
+    ).toEqual([
+      ["pacman.d", "directory", "~/pacman.d/"],
+      ["pac docs", "directory", null],
+      ["pacman.conf", "file", null],
+    ]);
+    // An older server sends folders without a kind, hidden ones included.
+    expect(rows("/etc/", "/etc", [[".git"], ["ssl"]])).toEqual([
+      [".", "directory", null],
+      ["ssl", "directory", "/etc/ssl/"],
+    ]);
+    expect(rows("/home/me/.", "/home", [["me"]])).toEqual([]);
+    expect(rows("/", "/", [["etc", "directory"]])).toEqual([["etc", "directory", "/etc/"]]);
+    expect(rows("C:\\", "C:\\", [["Users", "directory"]], "windows")).toEqual([
+      ["Users", "directory", "C:\\Users\\"],
+    ]);
   });
 
   it("completes Tab like a shell", () => {

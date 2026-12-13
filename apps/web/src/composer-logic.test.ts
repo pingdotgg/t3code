@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  composerPathReplacement,
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
@@ -322,6 +323,20 @@ describe("detectComposerTrigger", () => {
       rangeStart: "Please inspect ".length,
       rangeEnd: cursorAfterAt,
     });
+  });
+});
+
+describe("composerPathReplacement", () => {
+  it("keeps the menu on an opened folder and finishes any other pick", () => {
+    const opened = composerPathReplacement({ path: "/home/me/work", openQuery: "~/work/" });
+    expect(detectComposerTrigger(opened, opened.length)).toMatchObject({
+      kind: "path",
+      query: "~/work/",
+    });
+
+    const picked = composerPathReplacement({ path: "/home/me/my notes.md", openQuery: null });
+    expect(picked).toBe("[my notes.md](/home/me/my%20notes.md) ");
+    expect(detectComposerTrigger(picked, picked.length)).toBeNull();
   });
 });
 

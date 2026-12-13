@@ -12,6 +12,7 @@ import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 
 import type {
+  FilesystemBrowseEntry,
   FilesystemBrowseInput,
   FilesystemBrowseResult,
   ProjectEntry,
@@ -118,6 +119,9 @@ export class WorkspaceEntries extends Context.Service<
   }
 >()("t3/workspace/WorkspaceEntries") {}
 
+/** Path completion shows one short menu; a longer prefix narrows a folder like `/usr/bin`. */
+const BROWSE_WITH_FILES_LIMIT = 100;
+
 /** Ignored files offered for copying; more than this is a build folder, not config. */
 const IGNORED_FILES_LIMIT = 200;
 
@@ -174,7 +178,12 @@ export const make = Effect.gen(function* () {
     pendingSymlinkTargetStats++;
     return NodeFSP.stat(candidate.fullPath)
       .then(
-        (stats) => (stats.isDirectory() ? candidate : null),
+        (stats) =>
+          stats.isDirectory()
+            ? { ...candidate, kind: "directory" as const }
+            : stats.isFile()
+              ? { ...candidate, kind: "file" as const }
+              : null,
         () => null,
       )
       .finally(() => {
@@ -247,10 +256,16 @@ export const make = Effect.gen(function* () {
 
   const browse: WorkspaceEntries["Service"]["browse"] = Effect.fn("WorkspaceEntries.browse")(
     function* (input) {
-      const resolvedInputPath = yield* resolveBrowseTarget(input, path);
-      const endsWithSeparator = /[\\/]$/.test(input.partialPath) || input.partialPath === "~";
+      const includeFiles = input.includeFiles === true;
+      // Resolving `~/.` drops the dot, but a completion that ends there is starting a hidden name.
+      const dotPrefix = includeFiles
+        ? (/(?<=[\\/])\.{1,2}$/.exec(input.partialPath)?.[0] ?? "")
+        : "";
+      const partialPath = input.partialPath.slice(0, input.partialPath.length - dotPrefix.length);
+      const resolvedInputPath = yield* resolveBrowseTarget({ ...input, partialPath }, path);
+      const endsWithSeparator = /[\\/]$/.test(partialPath) || partialPath === "~";
       const parentPath = endsWithSeparator ? resolvedInputPath : path.dirname(resolvedInputPath);
-      const prefix = endsWithSeparator ? "" : path.basename(resolvedInputPath);
+      const prefix = endsWithSeparator ? dotPrefix : path.basename(resolvedInputPath);
 
       const dirents = yield* Effect.tryPromise({
         try: () => NodeFSP.readdir(parentPath, { withFileTypes: true }),
@@ -271,14 +286,15 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-      const showHidden = endsWithSeparator || prefix.startsWith(".");
-      const lowerPrefix = prefix.toLowerCase();
-      const entries: Array<{ readonly name: string; readonly fullPath: string }> = [];
+      const showHidden = (endsWithSeparator && !includeFiles) || prefix.startsWith(".");
+      // macOS stores names decomposed (NFD), while typed text is composed (NFC).
+      const lowerPrefix = prefix.normalize("NFC").toLowerCase();
+      const entries: Array<FilesystemBrowseEntry> = [];
       const symlinkCandidates: Array<{ readonly name: string; readonly fullPath: string }> = [];
       for (const dirent of dirents) {
         // Project workspace roots are trimmed on decode, so a trailing-space folder would add a different path.
         if (
-          !dirent.name.toLowerCase().startsWith(lowerPrefix) ||
+          !dirent.name.normalize("NFC").toLowerCase().startsWith(lowerPrefix) ||
           (!showHidden && dirent.name.startsWith(".")) ||
           dirent.name.trimEnd() !== dirent.name
         ) {
@@ -286,7 +302,13 @@ export const make = Effect.gen(function* () {
         }
         const fullPath = path.join(parentPath, dirent.name);
         if (dirent.isDirectory()) {
-          entries.push({ name: dirent.name, fullPath });
+          entries.push({
+            name: dirent.name,
+            fullPath,
+            ...(includeFiles ? { kind: "directory" } : {}),
+          });
+        } else if (includeFiles && dirent.isFile()) {
+          entries.push({ name: dirent.name, fullPath, kind: "file" });
         } else if (dirent.isSymbolicLink()) {
           symlinkCandidates.push({ name: dirent.name, fullPath });
         }
@@ -302,14 +324,23 @@ export const make = Effect.gen(function* () {
           { concurrency: MAX_PENDING_SYMLINK_TARGET_STATS },
         );
         for (const candidate of resolvedSymlinks) {
-          if (candidate !== null) entries.push(candidate);
+          if (candidate === null) continue;
+          if (includeFiles) entries.push(candidate);
+          else if (candidate.kind === "directory") {
+            entries.push({ name: candidate.name, fullPath: candidate.fullPath });
+          }
         }
       }
 
       const compare = new Intl.Collator(undefined, { numeric: true }).compare;
+      const sortedEntries = entries.toSorted(
+        (left, right) =>
+          Number(left.kind === "file") - Number(right.kind === "file") ||
+          compare(left.name, right.name),
+      );
       return {
         parentPath,
-        entries: entries.toSorted((left, right) => compare(left.name, right.name)),
+        entries: includeFiles ? sortedEntries.slice(0, BROWSE_WITH_FILES_LIMIT) : sortedEntries,
       };
     },
   );

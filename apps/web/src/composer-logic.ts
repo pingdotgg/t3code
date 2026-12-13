@@ -14,6 +14,7 @@ import {
   detectComposerPathTrigger,
   detectComposerSkillTrigger,
   isPathWord,
+  serializeComposerFileLink,
 } from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
@@ -49,6 +50,14 @@ export function isPathSuggestionCurrent(
     searchTarget.cwd === cwd &&
     searchTarget.query === trigger.query.trim()
   );
+}
+
+/** The text a picked `@` path leaves: the next folder to list, or a finished reference. */
+export function composerPathReplacement(item: {
+  readonly path: string;
+  readonly openQuery?: string | null;
+}): string {
+  return item.openQuery ? `@${item.openQuery}` : `${serializeComposerFileLink(item.path)} `;
 }
 
 export function formatAssistantCitationForComposer(citation: AssistantCitation, comment = "") {
