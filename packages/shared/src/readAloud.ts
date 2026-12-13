@@ -540,17 +540,13 @@ export function readAloudPosition(
   if (!block) return null;
   // A rendered formula is no text a renderer can search, so cues leave it out. A symbol read as
   // its name is searched as the symbol, once for all the words its name spreads over.
-  const hidden: ReadonlyArray<{ start: number; end: number; text?: string }> = [
-    ...speech.formulas,
-    ...speech.named,
-  ];
-  const hiddenAt = (index: number) => {
-    const source = speech.sources[index] ?? ADDED;
-    return hidden.find((entry) => source >= entry.start && source < entry.end);
-  };
+  const hidden = new Map<number, { start: number; end: number; text?: string }>();
+  for (const range of [...speech.named, ...speech.formulas])
+    for (let source = range.start; source < range.end; source++) hidden.set(source, range);
+  const hiddenAt = (index: number) => hidden.get(speech.sources[index] ?? ADDED);
   const shown = (start: number, end: number) => {
     let result = "";
-    let symbol: (typeof hidden)[number] | undefined;
+    let symbol: ReturnType<typeof hiddenAt>;
     for (let index = start; index < end; index++) {
       if ((speech.sources[index] ?? ADDED) === ADDED) continue;
       const range = hiddenAt(index);
@@ -562,22 +558,28 @@ export function readAloudPosition(
   };
   const cue = (start: number, end: number) => {
     const text = shown(start, end);
+    if (!text) return undefined;
     // A word partway into a symbol's name counts the symbol from where its name starts.
     const symbol = hiddenAt(start)?.text ? hiddenAt(start) : undefined;
     let from = start;
     while (symbol && from > block.spokenStart && hiddenAt(from - 1) === symbol) from--;
-    return text
-      ? { text, occurrence: occurrences(shown(block.spokenStart, from), text) }
-      : undefined;
+    return { text, occurrence: occurrences(shown(block.spokenStart, from), text) };
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
   // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
   const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
-  const cues = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)]
-    .map((word) =>
-      cue(block.spokenStart + word.index, block.spokenStart + word.index + word[0].length),
-    )
-    .filter((entry) => entry !== undefined);
+  const words = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)].map((word) => ({
+    start: block.spokenStart + word.index,
+    end: block.spokenStart + word.index + word[0].length,
+  }));
+  // Only the outermost cues are used, so the words between them are not counted.
+  const outermost = (order: typeof words) => {
+    for (const { start, end } of order) {
+      const found = cue(start, end);
+      if (found) return found;
+    }
+    return null;
+  };
   const wordSources = speech.sources
     .slice(spokenStart, spokenEnd)
     .filter((source) => source !== ADDED);
@@ -586,8 +588,8 @@ export function readAloudPosition(
     block: {
       start: block.sourceStart,
       end: block.sourceEnd,
-      first: cues[0] ?? null,
-      last: cues.at(-1) ?? null,
+      first: outermost(words),
+      last: outermost([...words].reverse()),
     },
     word: {
       start: Math.min(...wordSources),
