@@ -126,6 +126,18 @@ Mobile is not built from the fork. A fork feature needs to work on web and deskt
 or summary if it does nothing on mobile, and make sure it does not break the mobile build or shared
 `packages/client-runtime` code.
 
+## GitHub Actions
+
+GitHub previously restricted Actions on this fork after unused upstream workflows ran
+automatically. Keep unused workflows disabled in the fork. Only the manual
+`sidebar-release.yml` workflow is currently needed.
+
+Before pushing an upstream sync, check for new or renamed workflows in `.github/workflows/`,
+especially push and scheduled triggers. After the push, run
+`gh workflow list --all --limit 100 -R Dylan-Grinboju/t3code` and disable each unused active
+workflow with `gh workflow disable <workflow-id> -R Dylan-Grinboju/t3code`. Verify the list
+again before dispatching a release. Leave Actions enabled for the repository.
+
 ## Releases
 
 Releases are built by `.github/workflows/sidebar-release.yml`, which runs only on demand.
