@@ -2,6 +2,7 @@ import type {
   OrchestrationV2DomainEvent,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -324,6 +325,9 @@ export const make = Effect.gen(function* () {
     const unsupported = new Set<ProviderThreadId>();
     // Retry a missing cut when the input changes, never on each streaming output delta.
     const skipped = new Map<ProviderThreadId, Skipped>();
+    // Native compaction invalidates the copy. Late usage from that turn can still
+    // exceed the trigger, but preparing again would pay for a second summary.
+    const compacted = new Set<ProviderTurnId>();
     // Where to ask for the compaction point when token usage leaves it out.
     const sessions = new Map<
       ProviderThreadId,
@@ -396,14 +400,25 @@ export const make = Effect.gen(function* () {
         sessions.clear();
         return;
       }
+      if (event.type === "turn-item.updated" && event.payload.type === "compaction") {
+        const { providerTurnId, status } = event.payload;
+        if (providerTurnId !== null && (status === "running" || status === "completed")) {
+          compacted.add(providerTurnId);
+        }
+        return;
+      }
       if (event.type === "provider-thread.updated") {
         sessions.delete(event.payload.id);
         return;
       }
+      if (event.type !== "provider-turn.updated") return;
+      if (event.payload.status !== "running") {
+        compacted.delete(event.payload.id);
+        return;
+      }
       if (
-        event.type !== "provider-turn.updated" ||
         event.payload.runAttemptId === null ||
-        event.payload.status !== "running" ||
+        compacted.has(event.payload.id) ||
         event.payload.tokenUsage === undefined ||
         unsupported.has(event.payload.providerThreadId) ||
         (yield* compactions.has(event.payload.providerThreadId)) ||
