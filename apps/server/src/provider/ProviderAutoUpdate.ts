@@ -10,9 +10,16 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   attempted: Map<string, string>,
 ) {
-  const settings = yield* (yield* Settings.ServerSettingsService).getSettings;
-  if (!settings.autoUpdateProviders || !settings.enableProviderUpdateChecks) return;
-  if (yield* KeepAwake.hasActiveWork) return;
+  const settings = yield* Settings.ServerSettingsService;
+  const isEligible = Effect.gen(function* () {
+    const current = yield* settings.getSettings;
+    return (
+      current.autoUpdateProviders &&
+      current.enableProviderUpdateChecks &&
+      !(yield* KeepAwake.hasActiveWork)
+    );
+  });
+  if (!(yield* isEligible)) return;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
   for (const { instanceId } of yield* registry.refresh()) {
@@ -35,6 +42,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     );
     const key = ProviderMaintenanceRunner.installationTargetKey(next.driver, capabilities);
     if (!key || attempted.get(key) === latest) continue;
+    if (!(yield* isEligible)) return;
     attempted.set(key, latest);
     yield* runner.updateProvider({ provider: next.driver, instanceId }).pipe(Effect.ignore);
   }
