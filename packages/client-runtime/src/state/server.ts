@@ -16,6 +16,7 @@ import {
   type ServerFeatureFlags,
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerLifecycleReadyPayload,
+  type ServerLifecycleUpdatePendingPayload,
   type ServerLifecycleWelcomePayload,
   type ServerLifecycleStreamReadyEvent,
   type ServerProviderWorkspaceSnapshot,
@@ -524,6 +525,19 @@ function serverUpdateStateForProgressEvent(
   };
 }
 
+function serverUpdateStateForPendingUpdate(
+  pending: ServerLifecycleUpdatePendingPayload,
+  serverVersion: string | null,
+): Extract<ServerUpdateState, { status: "running" }> {
+  return {
+    status: "running",
+    stage: "resuming",
+    fromVersion: serverVersion ?? pending.targetVersion,
+    targetVersion: pending.targetVersion,
+    updateId: pending.updateId,
+  };
+}
+
 function serverUpdateStateForServerVersion(
   state: ServerUpdateState,
   serverVersion: string | null,
@@ -959,6 +973,8 @@ export interface EnvironmentServerWelcomeState {
 }
 
 interface EnvironmentServerLifecycleState extends EnvironmentServerWelcomeState {
+  /** An update the host's launcher accepted, from any client, until a later server is ready. */
+  readonly pendingUpdate: Option.Option<ServerLifecycleUpdatePendingPayload>;
   readonly updateOutcome: Option.Option<ServerSelfUpdateOutcome>;
   readonly legacyThreadMigration: Option.Option<ServerLifecycleLegacyThreadMigrationPayload>;
 }
@@ -967,6 +983,7 @@ const EMPTY_SERVER_LIFECYCLE_STATE: EnvironmentServerLifecycleState = {
   currentSession: null,
   welcomeSession: null,
   welcome: null,
+  pendingUpdate: Option.none(),
   updateOutcome: Option.none(),
   legacyThreadMigration: Option.none(),
 };
@@ -975,7 +992,7 @@ function applyServerLifecycleEvent(
   current: EnvironmentServerLifecycleState,
   session: RpcSession,
   event: {
-    readonly type: "welcome" | "ready" | "legacyThreadMigration";
+    readonly type: "welcome" | "ready" | "legacyThreadMigration" | "updatePending";
     readonly payload: unknown;
   },
 ): EnvironmentServerLifecycleState {
@@ -988,14 +1005,29 @@ function applyServerLifecycleEvent(
         welcome: event.payload as ServerLifecycleWelcomePayload,
       };
     case "ready": {
-      const updateOutcome = (event.payload as ServerLifecycleReadyPayload).updateOutcome;
-      return updateOutcome === undefined
+      const ready = event.payload as ServerLifecycleReadyPayload;
+      // The stopping server replays its own earlier ready; only a later one, from the updated
+      // server or the old version after a rollback, ends the restart.
+      const pendingUpdate = Option.filter(
+        current.pendingUpdate,
+        (pending) => Date.parse(ready.at) <= Date.parse(pending.at),
+      );
+      return ready.updateOutcome === undefined && pendingUpdate === current.pendingUpdate
         ? current
         : {
             ...current,
-            updateOutcome: Option.some(updateOutcome),
+            pendingUpdate,
+            updateOutcome:
+              ready.updateOutcome === undefined
+                ? current.updateOutcome
+                : Option.some(ready.updateOutcome),
           };
     }
+    case "updatePending":
+      return {
+        ...current,
+        pendingUpdate: Option.some(event.payload as ServerLifecycleUpdatePendingPayload),
+      };
     case "legacyThreadMigration":
       return {
         ...current,
@@ -1063,7 +1095,7 @@ export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLif
               ? current
               : { ...current, currentSession },
         );
-        return {};
+        return { updatePending: true };
       }),
     ).pipe(
       Stream.runForEach(([session, event]) =>
@@ -1072,6 +1104,22 @@ export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLif
             current.currentSession === currentSession ? current : { ...current, currentSession },
             session,
             event,
+          ),
+        ).pipe(
+          Effect.andThen(
+            event.type === "updatePending"
+              ? // A host that never comes back must not read as restarting forever.
+                Effect.sleep(SERVER_UPDATE_RESUME_TIMEOUT).pipe(
+                  Effect.andThen(
+                    SubscriptionRef.update(state, (current) =>
+                      Option.getOrNull(current.pendingUpdate) === event.payload
+                        ? { ...current, pendingUpdate: Option.none() }
+                        : current,
+                    ),
+                  ),
+                  Effect.forkScoped,
+                )
+              : Effect.void,
           ),
         ),
       ),
@@ -1384,12 +1432,22 @@ export function createServerEnvironmentAtoms<R, E>(
     }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) =>
-      serverUpdateStateForServerVersion(
+    Atom.make((get) => {
+      const serverVersion = get(configValueAtom(environmentId))?.environment.serverVersion ?? null;
+      const state = serverUpdateStateForServerVersion(
         get(serverUpdateStateAtom(environmentId)),
-        get(configValueAtom(environmentId))?.environment.serverVersion ?? null,
-      ),
-    ).pipe(Atom.withLabel(`environment-data:server:update-state-value:${environmentId}`)),
+        serverVersion,
+      );
+      if (state.status !== "idle") return state;
+      // Another tab or device started this update; it shows here as it does there.
+      const pending = AsyncResult.getOrElse(
+        AsyncResult.map(get(lifecycleStateFamily(environmentId)), (lifecycle) =>
+          Option.getOrNull(lifecycle.pendingUpdate),
+        ),
+        () => null,
+      );
+      return pending === null ? state : serverUpdateStateForPendingUpdate(pending, serverVersion);
+    }).pipe(Atom.withLabel(`environment-data:server:update-state-value:${environmentId}`)),
   );
   const updateStateAtom = (environmentId: EnvironmentId | null) =>
     environmentId === null ? EMPTY_SERVER_UPDATE_STATE_ATOM : updateStateValueAtom(environmentId);

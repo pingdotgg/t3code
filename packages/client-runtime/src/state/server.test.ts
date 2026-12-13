@@ -623,6 +623,80 @@ describe("server state projection", () => {
     }),
   );
 
+  it.effect("holds another client's accepted update across the restart until a later ready", () =>
+    Effect.gen(function* () {
+      type LifecycleEvent = {
+        readonly type: "ready" | "updatePending";
+        readonly payload: unknown;
+      };
+      const firstEvents = yield* Queue.unbounded<LifecycleEvent>();
+      const secondEvents = yield* Queue.unbounded<LifecycleEvent>();
+      const inputs: Array<unknown> = [];
+      const client = (events: Queue.Queue<LifecycleEvent>) =>
+        ({
+          [WS_METHODS.subscribeServerLifecycle]: (input: unknown) => {
+            inputs.push(input);
+            return Stream.fromQueue(events);
+          },
+        }) as unknown as WsRpcProtocolClient;
+      const supervisorSession = yield* SubscriptionRef.make(
+        Option.some(session(client(firstEvents))),
+      );
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+        session: supervisorSession,
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      const pending = {
+        at: "2026-10-19T12:00:10.000Z",
+        targetVersion: "0.1.16",
+        updateId: "update-1",
+      };
+      const ready = (at: string) => ({ type: "ready" as const, payload: { at } });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const state = yield* makeEnvironmentServerWelcomeState().pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          );
+          const nextPending = (targetVersion: string | null) =>
+            SubscriptionRef.changes(state).pipe(
+              Stream.map((value) => Option.getOrNull(value.pendingUpdate)?.targetVersion ?? null),
+              Stream.filter((value) => value === targetVersion),
+              Stream.runHead,
+            );
+
+          const accepted = yield* nextPending("0.1.16").pipe(Effect.forkChild);
+          yield* Queue.offer(firstEvents, ready("2026-10-19T11:00:00.000Z"));
+          yield* Queue.offer(firstEvents, { type: "updatePending", payload: pending });
+          yield* Fiber.join(accepted);
+          expect(inputs).toEqual([{ updatePending: true }]);
+
+          // The old server stops, and one that is still stopping replays its own ready.
+          yield* SubscriptionRef.set(supervisorSession, Option.none());
+          yield* SubscriptionRef.set(supervisorSession, Option.some(session(client(secondEvents))));
+          const resumed = yield* nextPending(null).pipe(Effect.forkChild);
+          yield* Queue.offer(secondEvents, ready("2026-10-19T11:00:00.000Z"));
+          yield* Queue.offer(secondEvents, { type: "updatePending", payload: pending });
+          yield* Queue.offer(secondEvents, ready("2026-10-19T12:01:30.000Z"));
+          yield* Fiber.join(resumed);
+
+          // A host that never comes back stops reading as restarting.
+          const again = yield* nextPending("0.1.16").pipe(Effect.forkChild);
+          yield* Queue.offer(secondEvents, { type: "updatePending", payload: pending });
+          yield* Fiber.join(again);
+          const expired = yield* nextPending(null).pipe(Effect.forkChild);
+          yield* TestClock.adjust("32 minutes");
+          yield* Fiber.join(expired);
+        }),
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("clears a welcome until the reconnected session sends its own", () =>
     Effect.gen(function* () {
       const firstEvents = yield* Queue.unbounded<{

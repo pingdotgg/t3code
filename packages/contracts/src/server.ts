@@ -1483,11 +1483,32 @@ export const ServerLifecycleStreamLegacyThreadMigrationEvent = Schema.Struct({
 export type ServerLifecycleStreamLegacyThreadMigrationEvent =
   typeof ServerLifecycleStreamLegacyThreadMigrationEvent.Type;
 
+/** The service launcher accepted an update and stops this server next. */
+export const ServerLifecycleUpdatePendingPayload = Schema.Struct({
+  at: IsoDateTime,
+  targetVersion: TrimmedNonEmptyString,
+  updateId: TrimmedNonEmptyString,
+});
+export type ServerLifecycleUpdatePendingPayload = typeof ServerLifecycleUpdatePendingPayload.Type;
+
+export const ServerLifecycleStreamUpdatePendingEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  sequence: NonNegativeInt,
+  type: Schema.Literal("updatePending"),
+  payload: ServerLifecycleUpdatePendingPayload,
+});
+
 export const ServerLifecycleStreamEvent = Schema.Union([
   ServerLifecycleStreamWelcomeEvent,
   ServerLifecycleStreamReadyEvent,
   ServerLifecycleStreamLegacyThreadMigrationEvent,
+  ServerLifecycleStreamUpdatePendingEvent,
 ]);
+
+export const ServerLifecycleSubscribeInput = Schema.Struct({
+  /** Earlier clients cannot decode `updatePending`, so it is sent only to those that ask. */
+  updatePending: Schema.optionalKey(Schema.Boolean),
+});
 export type ServerLifecycleStreamEvent = typeof ServerLifecycleStreamEvent.Type;
 
 export const ServerProviderUpdatedPayload = Schema.Struct({

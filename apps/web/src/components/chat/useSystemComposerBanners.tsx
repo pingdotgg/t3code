@@ -15,10 +15,7 @@ import {
 import { WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
-import {
-  ConnectionDiagnosisHeadline,
-  HostStartupProgress,
-} from "../settings/ConnectionDiagnosisDetails";
+import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
   useEnvironmentDisconnectDelay,
@@ -30,7 +27,7 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
+import { ServerUpdateAction, ServerUpdateStageText } from "../ServerUpdateAction";
 import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
 import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
 import {
@@ -267,13 +264,11 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         description:
           serverUpdateState.status === "failed" ? (
             serverUpdateState.message
-          ) : serverUpdateState.stage === "resuming" && activeEnvironment ? (
-            <HostStartupProgress
-              environment={activeEnvironment}
-              fallback={serverUpdateStageLabel(serverUpdateState.stage, messages)}
-            />
           ) : (
-            serverUpdateStageLabel(serverUpdateState.stage, messages)
+            <ServerUpdateStageText
+              environmentId={serverUpdateEnvironmentId}
+              stage={serverUpdateState.stage}
+            />
           ),
         actions: !updateFailed ? (
           disconnectAction

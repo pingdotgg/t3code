@@ -10,7 +10,8 @@ import * as Stream from "effect/Stream";
 type LifecycleEventInput =
   | Omit<Extract<ServerLifecycleStreamEvent, { type: "welcome" }>, "sequence">
   | Omit<Extract<ServerLifecycleStreamEvent, { type: "ready" }>, "sequence">
-  | Omit<Extract<ServerLifecycleStreamEvent, { type: "legacyThreadMigration" }>, "sequence">;
+  | Omit<Extract<ServerLifecycleStreamEvent, { type: "legacyThreadMigration" }>, "sequence">
+  | Omit<Extract<ServerLifecycleStreamEvent, { type: "updatePending" }>, "sequence">;
 
 interface SnapshotState {
   readonly sequence: number;

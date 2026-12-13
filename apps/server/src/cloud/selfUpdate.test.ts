@@ -366,9 +366,12 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           }).pipe(Effect.andThen(Deferred.succeed(accepted, undefined)), Effect.as("launcher-id")),
       });
 
-      const consumed = yield* ServerSelfUpdate.updateProgressStream(selfUpdate, {
-        targetVersion: "1.1.0",
-      }).pipe(
+      const announced = yield* Deferred.make<unknown>();
+      const consumed = yield* ServerSelfUpdate.updateProgressStream(
+        selfUpdate,
+        { targetVersion: "1.1.0" },
+        (handoff) => Deferred.succeed(announced, handoff).pipe(Effect.asVoid),
+      ).pipe(
         Stream.tap((event) =>
           event.type === "progress" && event.stage === "downloading"
             ? Deferred.succeed(sawDownloading, undefined)
@@ -387,6 +390,11 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       yield* Deferred.succeed(releaseDownload, undefined);
       yield* Deferred.await(accepted);
       expect(order).toEqual(["download", "extract", "preflight", "accept"]);
+      // Other clients are told of the handoff even though the requester stopped listening.
+      expect(yield* Deferred.await(announced)).toEqual({
+        updateId: "launcher-id",
+        targetVersion: "1.1.0",
+      });
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason).toBe(
         "A server update is already in progress.",
       );

@@ -37,6 +37,8 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useServerConfigs } from "~/state/entities";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
+import { useEnvironment } from "~/state/environments";
+import { HostStartupProgress } from "./settings/ConnectionDiagnosisDetails";
 import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
@@ -51,10 +53,7 @@ const UPDATE_STAGE_LABELS: Record<ServerUpdateStage, string> = {
 };
 const pendingUpdateEnvironmentIds = new Set<EnvironmentId>();
 
-export function serverUpdateStageLabel(
-  stage: ServerUpdateStage,
-  resolve: MessageResolver = m,
-): string {
+function serverUpdateStageLabel(stage: ServerUpdateStage, resolve: MessageResolver = m): string {
   return resolve(UPDATE_STAGE_LABELS[stage]);
 }
 
@@ -247,9 +246,31 @@ export function canUpdateServer(
   return sessionGrantsScope(result.value, AuthEnvironmentMaintainScope);
 }
 
+/**
+ * The running update's step. While the host restarts, that is what the host itself reports
+ * (starting, or which database step) once it answers.
+ */
+export function ServerUpdateStageText({
+  environmentId,
+  stage,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly stage: ServerUpdateStage;
+}) {
+  const label = serverUpdateStageLabel(stage, useMessages());
+  const environment = useEnvironment(environmentId);
+  return stage === "resuming" && environment ? (
+    <HostStartupProgress environment={environment} fallback={label} />
+  ) : (
+    label
+  );
+}
+
 export function ServerUpdateProgress({
+  environmentId,
   state,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly state: Exclude<ServerUpdateState, { status: "idle" }>;
 }) {
   const messages = useMessages();
@@ -269,7 +290,9 @@ export function ServerUpdateProgress({
   return (
     <div className="mt-1 flex items-center gap-2 text-xs font-medium text-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-foreground" aria-hidden="true" />
-      <span>{serverUpdateStageLabel(state.stage, messages)}</span>
+      <span>
+        <ServerUpdateStageText environmentId={environmentId} stage={state.stage} />
+      </span>
     </div>
   );
 }

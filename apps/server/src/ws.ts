@@ -2160,6 +2160,18 @@ export const layerWsRpc = (
       const npmRelease = yield* NpmRelease.NpmRelease;
       const config = yield* ServerConfig.ServerConfig;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
+      // The requester's own stream is private to it; every other client learns here that the
+      // disconnect coming next is an update restart.
+      const publishUpdatePending = Effect.fnUntraced(function* (accepted: {
+        readonly updateId: string;
+        readonly targetVersion: string;
+      }) {
+        yield* lifecycleEvents.publish({
+          version: 1,
+          type: "updatePending",
+          payload: { at: DateTime.formatIso(yield* DateTime.now), ...accepted },
+        });
+      });
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3604,10 +3616,11 @@ export const layerWsRpc = (
         [WS_METHODS.providerInstallCancel]: (input) => providerInstallation.cancel(input),
         [WS_METHODS.providerInstallSubscribe]: (input) => providerInstallation.subscribe(input),
         [WS_METHODS.providerInstallRemove]: (input) => providerInstallation.remove(input),
-        [WS_METHODS.serverUpdateServer]: (input) => serverSelfUpdate.update(input),
+        [WS_METHODS.serverUpdateServer]: (input) =>
+          serverSelfUpdate.update(input, undefined, publishUpdatePending),
         [WS_METHODS.serverGetNpmRelease]: (input) => npmRelease.get(input),
         [WS_METHODS.serverUpdateServerWithProgress]: (input) =>
-          ServerSelfUpdate.updateProgressStream(serverSelfUpdate, input),
+          ServerSelfUpdate.updateProgressStream(serverSelfUpdate, input, publishUpdatePending),
         [WS_METHODS.serverCommitDesktopUpdate]: (input) =>
           serverSelfUpdate.commitDesktopUpdate(input.requestId),
         [WS_METHODS.serverUpsertKeybinding]:
@@ -4657,7 +4670,7 @@ export const layerWsRpc = (
                 : events;
             }),
           ),
-        [WS_METHODS.subscribeServerLifecycle]: (_input) =>
+        [WS_METHODS.subscribeServerLifecycle]: (input) =>
           Stream.unwrap(
             Effect.gen(function* () {
               const liveBuffer = yield* Queue.unbounded<ServerLifecycleStreamEvent>();
@@ -4668,11 +4681,13 @@ export const layerWsRpc = (
                 { startImmediately: true },
               );
               const snapshot = yield* lifecycleEvents.snapshot;
-              const snapshotEvents = Array.from(snapshot.events).toSorted(
-                (left, right) => left.sequence - right.sequence,
-              );
+              const understood = (event: ServerLifecycleStreamEvent) =>
+                event.type !== "updatePending" || input.updatePending === true;
+              const snapshotEvents = snapshot.events
+                .filter(understood)
+                .toSorted((left, right) => left.sequence - right.sequence);
               const liveEvents = Stream.fromQueue(liveBuffer).pipe(
-                Stream.filter((event) => event.sequence > snapshot.sequence),
+                Stream.filter((event) => event.sequence > snapshot.sequence && understood(event)),
               );
               return Stream.concat(rpcInitialItems(snapshotEvents), liveEvents);
             }),

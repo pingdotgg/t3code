@@ -61,7 +61,10 @@ export class ServerSelfUpdate extends Context.Service<
       reportProgress?: (
         stage: ServerSelfUpdateProgressStage,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
-      onHandoffAccepted?: () => Effect.Effect<void>,
+      onHandoffAccepted?: (accepted: {
+        readonly updateId: string;
+        readonly targetVersion: string;
+      }) => Effect.Effect<void>,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
     readonly commitDesktopUpdate: (
       requestId: string,
@@ -279,7 +282,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
               path.join(serverConfig.baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
             ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.ignore({ log: true })),
           ),
-          Effect.tap(() => onHandoffAccepted()),
+          Effect.tap((updateId) => onHandoffAccepted({ updateId, targetVersion })),
         ),
       );
 
@@ -310,13 +313,14 @@ export const layer = Layer.effect(ServerSelfUpdate, make()).pipe(
 export const updateProgressStream = (
   selfUpdate: ServerSelfUpdate["Service"],
   input: ServerSelfUpdateInput,
+  onHandoffAccepted?: Parameters<ServerSelfUpdate["Service"]["update"]>[2],
 ) =>
   Stream.callback<ServerSelfUpdateProgressEvent, ServerSelfUpdateError>((queue) => {
     const offer = (event: ServerSelfUpdateProgressEvent) =>
       Queue.offer(queue, event).pipe(Effect.ignore);
 
     return selfUpdate
-      .update(input, (stage) => offer({ type: "progress", stage }))
+      .update(input, (stage) => offer({ type: "progress", stage }), onHandoffAccepted)
       .pipe(
         Effect.flatMap((result) => offer({ type: "complete", result })),
         Effect.catchTags({
