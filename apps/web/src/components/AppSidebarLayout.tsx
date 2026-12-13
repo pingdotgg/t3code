@@ -13,6 +13,7 @@ import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/re
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
+import { attachSidebarVibrancy } from "../sidebarVibrancy/sidebarVibrancy";
 import {
   releaseThreadUndoShortcut,
   threadUndoClaimsShortcut,
@@ -511,6 +512,7 @@ export function AppSidebarLayout({
               collapsible="offcanvas"
               data-app-sidebar=""
               {...sidebarArea}
+              ref={isElectron ? attachSidebarVibrancy : undefined}
               role="navigation"
               aria-label={gt`Threads`}
               resizable={{

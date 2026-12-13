@@ -210,8 +210,8 @@ html[data-theme-id="cue"] {
  * `--sidebar-bg` scaled by `--glass-opacity` (17% at 40%, 34% at default 80%,
  * solid 100% at 100%). Another theme drops the whole block so the page paints
  * opaque again at once, and coming back restores it. */
-html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"]:has([data-app-sidebar]),
-html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"]:has([data-app-sidebar]) body {
+html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"],
+html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"] body {
   background: transparent !important;
 }
 
