@@ -722,6 +722,15 @@ const sqliteTempDirectory = Effect.gen(function* () {
 });
 
 const EXT_SUPER_MAGIC = 0xef53;
+const EXT_MAX_CLUSTER_BYTES = 2 ** 28; // Linux EXT4_MAX_CLUSTER_LOG_SIZE
+
+// ext4 bigalloc reports logical blocks in statfs. A directory occupies whole
+// power-of-two clusters. The largest power of two dividing its 512-byte sector
+// count bounds the cluster size from above. An inline directory can report zero.
+const extAllocationBound = (info: FileSystem.File.Info) => {
+  const sectors = Option.getOrElse(info.blocks, () => 0n);
+  return Number(sectors & -sectors) * 512;
+};
 
 const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -731,20 +740,31 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
     try: () => NodeFS.promises.statfs(directory),
     catch: checkError,
   });
-  // ext4 bigalloc reports logical blocks in statfs. A directory occupies whole
-  // power-of-two clusters. The largest power of two dividing its 512-byte sector
-  // count bounds the cluster size from above. An inline directory can report zero.
-  const sectors = Option.getOrElse(info.blocks, () => 0n);
-  const allocationBound =
-    stats.type === EXT_SUPER_MAGIC && info.type === "Directory"
-      ? Number(sectors & -sectors) * 512
-      : stats.bsize;
+  let allocationSize = stats.bsize;
+  let singleBlock = true;
+  if (stats.type === EXT_SUPER_MAGIC && info.type === "Directory") {
+    allocationSize = extAllocationBound(info);
+    singleBlock = allocationSize === stats.bsize;
+    // For an inline directory, size ordinary VACUUM from a same-device ancestor.
+    // A bind mount can hide them all. Never infer the cluster size from free space.
+    if (!allocationSize) {
+      const path = yield* Path.Path;
+      let current = yield* fs.realPath(directory).pipe(Effect.mapError(checkError));
+      while (!allocationSize && path.dirname(current) !== current) {
+        current = path.dirname(current);
+        const parent = yield* fs.stat(current).pipe(Effect.mapError(checkError));
+        if (parent.dev !== info.dev) break;
+        allocationSize = extAllocationBound(parent);
+      }
+      if (!allocationSize) allocationSize = EXT_MAX_CLUSTER_BYTES;
+    }
+  }
   return {
     directory,
     dev: info.dev,
     type: stats.type,
-    allocationSize: Math.max(allocationBound, stats.bsize),
-    singleBlock: allocationBound === stats.bsize,
+    allocationSize,
+    singleBlock,
     freeBytes: stats.bavail * stats.bsize,
   };
 });
