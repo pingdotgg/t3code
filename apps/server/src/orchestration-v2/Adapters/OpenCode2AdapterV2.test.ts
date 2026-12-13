@@ -3651,6 +3651,129 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
+  it.effect("registers T3 MCP where a native session move puts the session", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+        threadId,
+        providerSessionId: "mcp:opencode2-adapter",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer thread-credential",
+        browserToolsAvailable: false,
+      });
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      const server = "t3-code-c26f2f1fb6fbbcc2";
+      const MOVED = "/work/opencode2-moved";
+      const add = (directory: string) =>
+        out("mcp.add", {
+          server,
+          "location[directory]": directory,
+          config: {
+            type: "remote",
+            url: "http://127.0.0.1:3773/mcp",
+            headers: { Authorization: "Bearer thread-credential" },
+            oauth: false,
+          },
+        });
+      const turn = [
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ];
+      // A native move (tools.opencode.session_move) changes the Location that resolves
+      // MCP tools, so the next turn registers T3's server where the session now is.
+      const { runtime, thread } = yield* resumed(
+        [
+          add(WORK),
+          reply("mcp.add", null),
+          ...turn,
+          event("session.moved", {
+            location: { directory: MOVED },
+            projectID: "global",
+            sessionID: SESSION,
+          }),
+          out("mcp.remove", { server, "location[directory]": WORK }),
+          reply("mcp.remove", null),
+          add(MOVED),
+          reply("mcp.add", null),
+          ...turn,
+          // Teardown removes the registration the runtime holds.
+          out("mcp.remove", { server, "location[directory]": MOVED }),
+          reply("mcp.remove", null),
+        ],
+        { version: "2.2.6" },
+      );
+      for (let index = 0; index < 2; index++) {
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        yield* Fiber.join(started);
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }
+    }),
+  );
+
+  it.effect("re-reads the session directory after a reconnect before registering MCP", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+        threadId,
+        providerSessionId: "mcp:opencode2-adapter",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer thread-credential",
+        browserToolsAvailable: false,
+      });
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      const server = "t3-code-c26f2f1fb6fbbcc2";
+      const MOVED = "/work/opencode2-moved";
+      const add = (directory: string) =>
+        out("mcp.add", {
+          server,
+          "location[directory]": directory,
+          config: {
+            type: "remote",
+            url: "http://127.0.0.1:3773/mcp",
+            headers: { Authorization: "Bearer thread-credential" },
+            oauth: false,
+          },
+        });
+      const turn = [
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ];
+      // The stream drops mid-turn and the session moves while it is down, so no
+      // session.moved arrives; the reconnect re-reads the native location instead.
+      const { runtime, thread } = yield* resumed([
+        add(WORK),
+        reply("mcp.add", null),
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        ...reconnected({}, "succeeded"),
+        out("session.get", { sessionID: SESSION }),
+        replyData("session.get", sessionInfo({ location: { directory: MOVED } })),
+        add(MOVED),
+        reply("mcp.add", null),
+        ...turn,
+        out("mcp.remove", { server, "location[directory]": MOVED }),
+        reply("mcp.remove", null),
+      ]);
+      for (let index = 0; index < 2; index++) {
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        // Before 2.2.6 a turn that adds a server waits for OpenCode to load its tools.
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(started);
+        const ended = yield* Fiber.join(terminal);
+        // A turn cut by a stream loss may close interrupted; the second turn is ordinary.
+        if (index === 1) assert.equal(ended?.status, "completed");
+      }
+    }),
+  );
+
   const userMcpName = (server: string) => `t3u-c26f2f1f-${server}`;
   const setUserTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
     Effect.gen(function* () {
@@ -3745,6 +3868,9 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           ...prompt,
           // An external server keeps its MCP servers while T3's event stream reconnects.
           ...reconnected({}, "succeeded"),
+          // A reconnect re-reads the native location before registering MCP again.
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo()),
           removeUserMcp("docs_wiki"),
           reply("mcp.remove", null),
           // Idle Location eviction may have dropped an unchanged server.
