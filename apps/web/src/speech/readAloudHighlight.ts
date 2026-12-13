@@ -11,6 +11,8 @@ import { readAloudController } from "./readAloud";
 const BLOCK_HIGHLIGHT = "t3-read-aloud-block";
 const WORD_HIGHLIGHT = "t3-read-aloud-word";
 const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
+/** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
+const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
 /** Text a listener never hears: controls, icons, labels the UI adds, and math markup. */
 const UNSPOKEN_SELECTOR =
   "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex";
@@ -116,6 +118,8 @@ export function readAloudHighlightRoot(id: string) {
       CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
       CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
       readAloudController.subscribeHighlight(paint);
+      readAloudController.subscribe(markReading);
+      markReading();
     }
     roots.set(id, element);
     paint();
@@ -153,6 +157,15 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
       return formula;
   }
   return null;
+}
+
+/** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
+function markReading() {
+  const { status } = readAloudController.getSnapshot();
+  document.documentElement.toggleAttribute(
+    HIGHLIGHT_MARKER,
+    status !== "idle" && status !== "error",
+  );
 }
 
 function paint() {

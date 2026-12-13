@@ -1758,8 +1758,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <TimelineRowActivityCtx value={activityState}>
           <TooltipScrollDismissArea
             ref={attachTimelineViewportElement}
-            className="relative h-full min-h-0"
+            className="relative h-full min-h-0 [contain:layout_style]"
             data-assistant-citation-viewport="true"
+            data-thread-find-highlights={findActive ? "" : undefined}
             data-timeline-loading={loading ? "true" : undefined}
           >
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
@@ -1782,6 +1783,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               getItemType={getItemType}
               renderItem={renderItem}
               estimatedItemSize={90}
+              drawDistance={96}
               initialScrollAtEnd={
                 !findActive &&
                 citationRequest === null &&
