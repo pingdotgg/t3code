@@ -6591,7 +6591,19 @@ describe("AcpAdapterV2", () => {
               : {}),
             ...("requestKind" in testCase ? { kind: testCase.requestKind } : {}),
           },
-          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+          options: [
+            { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+            // Several allow-once options must not move a command approval off its card.
+            ...(("requestKind" in testCase ? testCase.requestKind : kind) === "execute"
+              ? [
+                  {
+                    optionId: "allow-once-logged",
+                    name: "Allow once with logging",
+                    kind: "allow_once" as const,
+                  },
+                ]
+              : []),
+          ],
         },
         { requestId: "id-only-permission-request", method: "session/request_permission" },
       ).pipe(Effect.forkScoped);
@@ -6599,7 +6611,9 @@ describe("AcpAdapterV2", () => {
         yield* runtime.events.pipe(
           Stream.filter(
             (event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+              event.type === "turn_item.updated" &&
+              (event.turnItem.type === "approval_request" ||
+                event.turnItem.type === "user_input_request"),
           ),
           Stream.runHead,
         ),
@@ -6926,6 +6940,106 @@ describe("AcpAdapterV2", () => {
       });
       yield* Fiber.join(turnFiber);
       assert.deepEqual(outcome, { outcome: "selected", optionId });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("denies an edit with several allow-once options under a read-only sandbox", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+      const makeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          handleRequestPermission: (handler) =>
+            Effect.sync(() => {
+              requestPermission = handler;
+            }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+        }),
+      });
+      const instanceId = ProviderInstanceId.make("acp-test-read-only-choice");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          interruptPromptOnCancel: true,
+          makeRuntime,
+        },
+        selfInvocation,
+        clientTerminals: {},
+      });
+      const threadId = ThreadId.make("thread-acp-read-only-choice");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly" },
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-read-only-choice"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      if (requestPermission === undefined) {
+        return yield* Effect.die("ACP runtime must register a permission handler");
+      }
+      yield* runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        ),
+        Stream.runHead,
+      );
+
+      const answered = requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: {
+            toolCallId: "read-only-edit",
+            title: "Edit file",
+            kind: "edit",
+            locations: [{ path: "src/app.ts" }],
+          },
+          options: [
+            { optionId: "apply", name: "Apply", kind: "allow_once" },
+            { optionId: "apply-backup", name: "Apply with backup", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        },
+        { requestId: "read-only-edit-request", method: "session/request_permission" },
+      );
+      const raisedRequest = runtime.events.pipe(
+        Stream.filter((event) => event.type === "runtime_request.updated"),
+        Stream.runHead,
+        Effect.andThen(Effect.die("A denied edit must not reach the user")),
+      );
+      const { outcome } = yield* Effect.raceFirst(answered, raisedRequest);
+      assert.deepEqual(outcome, { outcome: "selected", optionId: "deny" });
     }).pipe(Effect.provide(layerTest)),
   );
 

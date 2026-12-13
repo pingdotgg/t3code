@@ -1972,8 +1972,6 @@ function permissionChoiceQuestion(
   request: EffectAcpSchema.RequestPermissionRequest,
 ): ReturnType<NonNullable<AcpAdapterV2Flavor["extractPermissionQuestion"]>> {
   const { options } = request;
-  // A command subject is what the user approves, so it stays on the approval card that shows it.
-  if (request.subject?.type === "command") return undefined;
   if (options.filter((option) => option.kind === "allow_once").length < 2) return undefined;
   if (new Set(options.map((option) => option.optionId)).size !== options.length) return undefined;
   const id = request.toolCall.toolCallId.trim();
@@ -9664,31 +9662,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 flavor.answerablePermissionOptions === undefined
                   ? params
                   : { ...params, options: flavor.answerablePermissionOptions(params) };
-              const permissionQuestion =
-                flavor.extractPermissionQuestion?.(params) ??
-                permissionChoiceQuestion(answerableParams);
-              if (permissionQuestion !== undefined) {
-                const userInput = yield* requestUserInputWithAdmission(
-                  handlerGeneration,
-                  (context) =>
-                    applySteerBoundaryPermissionRequest(context, params).pipe(
-                      Effect.as({
-                        nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
-                        nativeMethod: "session/request_permission",
-                        nativeRequestId: params.toolCall.toolCallId,
-                        nativeSessionId: params.sessionId,
-                        questions: [permissionQuestion.question],
-                      }),
-                    ),
-                  transportRequestId,
-                );
-                const response =
-                  userInput.answers === null
-                    ? undefined
-                    : permissionQuestion.respond(userInput.answers);
-                yield* userInput.acknowledgeNativeResponse;
-                return response ?? ({ outcome: { outcome: "cancelled" } } as const);
-              }
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
@@ -9712,9 +9685,39 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
+              const arrivalRequest = policyRequest(arrivalTool);
+              // A choice may not override a policy denial or hide the command an approval names.
+              const permissionQuestion =
+                flavor.extractPermissionQuestion?.(params) ??
+                (parsePermissionRequest(arrivalRequest).kind === "execute" ||
+                dispositionFor(latestRuntimePolicy, arrivalRequest) === "deny"
+                  ? undefined
+                  : permissionChoiceQuestion(answerableParams));
+              if (permissionQuestion !== undefined) {
+                const userInput = yield* requestUserInputWithAdmission(
+                  handlerGeneration,
+                  (context) =>
+                    applySteerBoundaryPermissionRequest(context, params).pipe(
+                      Effect.as({
+                        nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
+                        nativeMethod: "session/request_permission",
+                        nativeRequestId: params.toolCall.toolCallId,
+                        nativeSessionId: params.sessionId,
+                        questions: [permissionQuestion.question],
+                      }),
+                    ),
+                  transportRequestId,
+                );
+                const response =
+                  userInput.answers === null
+                    ? undefined
+                    : permissionQuestion.respond(userInput.answers);
+                yield* userInput.acknowledgeNativeResponse;
+                return response ?? ({ outcome: { outcome: "cancelled" } } as const);
+              }
               if (
                 (followsAgentWorkState &&
-                  dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
+                  dispositionFor(latestRuntimePolicy, arrivalRequest) === "ask") ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
