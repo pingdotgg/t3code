@@ -31,6 +31,21 @@ const makeProvider = (
 });
 
 it.layer(NodeServices.layer)("providerStatusCache", (it) => {
+  it("does not restore an authenticated personal account after changing sign-in method", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const cachedProvider = makeProvider(driver, {
+      auth: { status: "authenticated", type: "oauth-personal", email: "a@example.com" },
+    });
+    const fallbackProvider = makeProvider(driver, {
+      auth: { status: "unknown", type: "oauth-business" },
+      status: "warning",
+    });
+    assert.deepStrictEqual(
+      hydrateCachedProvider({ cachedProvider, fallbackProvider }),
+      fallbackProvider,
+    );
+  });
+
   it("hydrates cached provider status while preserving current settings-derived models", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",

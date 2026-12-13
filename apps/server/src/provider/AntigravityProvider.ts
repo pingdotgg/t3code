@@ -466,6 +466,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const email = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft.auth.email, email);
     // A read already running belongs to the previous account; stop it before the address changes.
+    // A discarded check must not cancel the newer session's read.
+    if ((yield* SubscriptionRef.get(metadata)).authRevision !== before.authRevision) {
+      return yield* getSnapshot;
+    }
     if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
@@ -579,15 +583,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft.auth.email, email);
+    // Another session or health check can switch accounts while the profile is being read.
+    // Check before cancelling a quota read and again when committing after asynchronous cleanup.
+    const superseded = ({ authRevision, draft }: AntigravityProviderState) => {
+      if (authRevision !== before.authRevision && draft.auth.status === "unauthenticated") {
+        return true;
+      }
+      const active = draft.auth.email?.toLowerCase();
+      return active !== before.draft.auth.email?.toLowerCase() && active !== email?.toLowerCase();
+    };
+    const current = yield* SubscriptionRef.get(metadata);
+    if (superseded(current)) return;
+    const accountChanged = isOtherAccount(current.draft.auth.email, email);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
-      if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
-      ) {
-        return [supportedRuntimeModes, state] as const;
-      }
+      if (superseded(state)) return [supportedRuntimeModes, state] as const;
       const { message: _previousMessage, ...draft } = state.draft;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
@@ -660,7 +670,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         )
       : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
+    if (!accountChanged && (!current.draft.usageLimits || current.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }
   });

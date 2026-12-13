@@ -174,8 +174,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
     if (hasToken) {
-      // Copy each time so the read follows the instance's current sign-in, not an older account.
-      yield* fs.copyFile(tokenPath, usageTokenPath);
+      // Register cleanup before copying so a partial copy is removed too. The child closes first.
+      yield* Effect.addFinalizer(() => clear);
+      yield* fs.copyFile(tokenPath, usageTokenPath).pipe(Effect.uninterruptible);
       yield* fs.chmod(usageTokenPath, 0o600);
     }
     // No token file means the CLI keeps the sign-in itself (the 1.5 CLI prefers an unlocked macOS
@@ -230,6 +231,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     );
   });
 
+  const clear = fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore);
+  // An older server or a crash may have left a copy. The new sign-in may never run a probe.
+  yield* clear;
+
   return {
     probe: read.pipe(
       Effect.scoped,
@@ -255,7 +260,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
             Effect.orElseSucceed(() => undefined),
           )
         : Effect.undefined,
-    // Sign-out removes the copied credential with the instance's own.
-    clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
+    clear,
   };
 });
