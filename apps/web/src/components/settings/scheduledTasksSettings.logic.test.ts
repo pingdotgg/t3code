@@ -120,18 +120,21 @@ const legacyTask: ScheduledTask = {
 };
 
 describe("fixed-time scheduled tasks", () => {
-  it("restores the saved thread when the project changes back", () => {
+  it("restores the saved thread and checkout when the project changes back", () => {
     const task: ScheduledTask = {
       ...legacyTask,
       threadId: ThreadId.make("thread:bound"),
       threadMode: "continue",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/repos/checkout" },
     };
     const moved = changeDraftProject(taskToDraft(task), "project:other", task);
     expect(moved.threadId).toBe("");
-    expect(changeDraftProject(moved, task.projectId, task).threadId).toBe("thread:bound");
+    const restored = changeDraftProject(moved, task.projectId, task);
+    expect(restored.threadId).toBe("thread:bound");
+    expect(restored.existingWorktreePath).toBe("/repos/checkout");
     expect(
-      changeDraftProject({ ...moved, threadMode: "new_thread" }, task.projectId, task).threadId,
-    ).toBe("");
+      changeDraftProject({ ...moved, threadMode: "new_thread" }, task.projectId, task),
+    ).toMatchObject({ threadId: "", existingWorktreePath: "/repos/checkout" });
   });
 
   it("keeps a fixed run time and rejects a cleared one", () => {

@@ -15,7 +15,10 @@ import { TestClock } from "effect/testing";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import { AcpRegistryOrchestratorReplayHarness } from "../Adapters/AcpRegistryAdapterV2.testkit.ts";
+import {
+  AcpRegistryOrchestratorReplayHarness,
+  layerAcpRegistryProviderAdapterRegistryReplay,
+} from "../Adapters/AcpRegistryAdapterV2.testkit.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
@@ -25,7 +28,8 @@ import {
   readReplayFixtureTranscript,
   runReplayFixture,
 } from "./ProviderReplayFixtures.ts";
-import { layerProviderReplay } from "./ProviderReplayHarness.ts";
+import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import { layerProviderReplay, layerWithRegistry } from "./ProviderReplayHarness.ts";
 import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeInstructions.ts";
 
 describe("ACP registry replay fixtures", () => {
@@ -205,6 +209,144 @@ describe("ACP registry replay fixtures", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("stores an empty roster when the agent drops a listed terminal as its turn ends", () =>
+    Effect.gen(function* () {
+      const name = "acp_background_terminal_fast_exit";
+      const sessionId = "background-replay-session-1";
+      const update = (sessionUpdate: Record<string, unknown>) => ({
+        type: "emit_inbound" as const,
+        frame: {
+          kind: "notification" as const,
+          method: "session/update",
+          params: { sessionId, update: sessionUpdate },
+        },
+      });
+      const idle = (background: ReadonlyArray<Record<string, unknown>>) =>
+        update({
+          sessionUpdate: "state_update",
+          state: "idle",
+          stopReason: "end_turn",
+          background,
+        });
+      const transcript = {
+        provider: ProviderDriverKind.make("acpRegistry"),
+        protocol: "acp.ndjson-jsonrpc",
+        version: "1",
+        scenario: name,
+        entries: [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 2,
+                info: { name: "background-replay", version: "1" },
+                capabilities: { session: {} },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "user_message",
+            messageId: "user-1",
+            content: [{ type: "text", text: SIMPLE_PROMPT }],
+          }),
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/prompt", result: { messageId: "user-1" } },
+          },
+          update({ sessionUpdate: "state_update", state: "running", background: [] }),
+          update({ sessionUpdate: "terminal_update", terminalId: "term-1", command: "sleep 60" }),
+          idle([{ type: "terminal", terminalId: "term-1" }]),
+          { ...idle([]), label: "cleared" },
+        ],
+      } satisfies ProviderReplayTranscript;
+      const gate = makeProviderReplayGate(["cleared"]);
+      const materialized = yield* materializeFixtureInput({
+        scenario: name,
+        fixtureInput: { steps: [{ type: "message" as const, text: SIMPLE_PROMPT }] },
+        driver: ProviderDriverKind.make("acpRegistry"),
+        modelSelection: { instanceId: ProviderInstanceId.make("acpRegistry"), model: "default" },
+      });
+      const scenario = {
+        ...materialized,
+        name,
+        transcript: yield* AcpRegistryOrchestratorReplayHarness.decodeTranscript(transcript),
+        runtimePolicyOverride: { cwd: yield* checkpointWorkspace(name) },
+      };
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = materialized.projectionThreadIds[0]!;
+        for (const command of materialized.commands) yield* orchestrator.dispatch(command);
+        // The agent sends its empty list as soon as the closing roster is stored, so it races
+        // the run's settlement, which writes that closing roster again.
+        let listed = false;
+        let settled = false;
+        yield* orchestrator.streamStoredEventsFrom({ threadId }).pipe(
+          Stream.takeUntil(({ event }) => {
+            if (event.type === "run.updated" && event.payload.status === "completed")
+              settled = true;
+            if (event.type !== "provider-thread.updated") return false;
+            const roster = event.payload.pendingBackgroundTasks ?? [];
+            if (roster.some((task) => task.taskId === "term-1")) {
+              listed = true;
+              gate.release("cleared");
+            }
+            return listed && settled && roster.length === 0;
+          }),
+          Stream.runDrain,
+        );
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          projection.runs.map((run) => run.status),
+          ["completed"],
+        );
+        assert.deepEqual(
+          projection.providerThreads.map((thread) => [
+            thread.status,
+            thread.pendingBackgroundTasks ?? [],
+          ]),
+          [["idle", []]],
+        );
+      }).pipe(
+        Effect.provide(
+          layerWithRegistry(
+            scenario,
+            layerAcpRegistryProviderAdapterRegistryReplay(scenario.transcript, {
+              replayGate: gate,
+              continuationRequests: { offer: () => Effect.void },
+            }),
+          ),
+        ),
+      );
+    }).pipe(
+      Effect.scoped,
+      provideDeterministicTestRuntime,
+      Effect.provide(
+        IdAllocator.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
+        ),
+      ),
+    ),
   );
 
   itRunsReplayFixtures("acpRegistry", (input) =>
