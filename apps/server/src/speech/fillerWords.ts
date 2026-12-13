@@ -34,10 +34,38 @@ export function removeSpeechFillerWords(
   ];
   const cuePattern = correctionCue?.trim().split(/\s+/).map(escapeRegex).join("\\s+");
   const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}_])(?:(${cuePattern || "(?!)"})(?![\\p{L}\\p{N}_])|(?:${words.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}_])[,.]?)`,
+    `(?<![\\p{L}\\p{N}_])(?:(${cuePattern || "(?!)"})(?![\\p{L}\\p{N}_])|(?:${words.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}_]),?)`,
     "giu",
   );
-  const filtered = text.replace(pattern, (_match, cue: string | undefined) => cue ?? "");
+  const ending = /[^\S\r\n]*(?:[.?!…;:](?![\p{L}\p{N}_])|(?<lineBreak>[\r\n])|$)/uy;
+  let filtered = "";
+  let before = "";
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match[1]) continue;
+
+    // Keep the text before a run of fillers pending until we know what follows it.
+    const gap = text.slice(cursor, match.index);
+    if (/\S|[\r\n]/.test(gap)) {
+      filtered += before;
+      before = gap;
+    }
+    cursor = match.index + match[0].length;
+    ending.lastIndex = cursor;
+    const end = ending.exec(text);
+    if (!end || (end.groups?.lineBreak && match[0].endsWith(","))) continue;
+
+    const separator = /(?<=[^\s.?!…]),?[^\S\r\n]*$/u.exec(before);
+    if (separator) {
+      before = before.slice(0, separator.index);
+    } else if (text[cursor] === "." && text[cursor + 1] !== ".") {
+      // A sentence made entirely of fillers takes its period with it.
+      cursor++;
+      filtered += before;
+      before = "";
+    }
+  }
+  filtered += before + text.slice(cursor);
   return filtered
     .replace(/[^\S\r\n]{2,}/g, " ")
     .replace(/[^\S\r\n]*([\r\n])[^\S\r\n]*/g, "$1")
