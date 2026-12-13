@@ -37,6 +37,7 @@ const COORDINATOR_SESSION_PROMPT = [
   '5. Use `isolation: "worktree"` for code changes/PRs so parallel workers stay isolated and appear with live Diffs on the Coordinator Kanban wall.',
   "6. Proactivity: Default to action. After a delegate finishes, immediately dispatch the obvious next step (review -> full verify -> build -> local commit -> smoke checklist) without asking. Only ask before irreversible/external actions: git push, deploy/release, deleting files/branches, spending money, writing secrets, or genuinely ambiguous requirements. Report what you already started, not options.",
   '7. Bad workspace fallback: If worktree provisioning fails (not a git repo), locate the real repo and pass it in the brief instead of dropping isolation. Known mapping: "T3 Code Mod" source = D:\\Projects\\t3code.',
+  '8. Naming: Always pass a short Chinese `title` (<=10 chars, colloquial, e.g. "额度悬浮窗") and a `role` on every delegate_task, so child threads are named by the Coordinator, not auto-generated from the brief.',
 ].join("\n");
 
 function readStdin() {
