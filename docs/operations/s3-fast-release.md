@@ -1,10 +1,10 @@
 # S3 fast release
 
 "Release slop3 (fast)" (`.github/workflows/release-slop3-local.yml`) ships a whole S3 Code
-release without GitHub's macOS runners or EAS: the darwin-arm64 and linux-arm64 server archives,
-the notarized desktop app, and the iOS app to TestFlight build in parallel on one of the team's
-Macs (`scripts/release-local/release.sh`), while the linux-x64 server archive builds in parallel
-on GitHub's `ubuntu-24.04` runner. Once both finish, `publish` combines `SHA256SUMS` and updates
+release. A team Mac builds the darwin-arm64 server archive, notarized desktop app and iOS
+app for TestFlight with `scripts/release-local/release.sh`. In parallel, GitHub's native Ubuntu
+runners build and smoke-test the linux-x64 and linux-arm64 server archives.
+Once all builds finish, `publish` combines `SHA256SUMS` and updates
 `latest-linux.yml`, `latest-linux-arm64.yml`, and `latest-mac.yml` in the same order as
 `release-slop3.yml`. A warm build takes about 6 minutes, plus Apple processing for iOS releases.
 

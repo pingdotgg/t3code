@@ -16,7 +16,6 @@ need() { command -v "$1" >/dev/null 2>&1 || missing+=("$1 ($2)"); }
 [ "$(uname -sm)" = "Darwin arm64" ] || { echo "needs an Apple silicon Mac" >&2; exit 1; }
 need xcodebuild "install Xcode 27 from the App Store, open it once"
 need pod "brew install cocoapods"
-need docker "install Docker Desktop or OrbStack"
 need vp "curl -fsSL https://vite.plus | bash"
 need rustup "brew install rustup && rustup-init"
 need aws "brew install awscli"
@@ -28,7 +27,6 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 \
   || { echo "Xcode has no iOS SDK: run 'xcodebuild -runFirstLaunch' and 'xcodebuild -downloadPlatform iOS'" >&2; exit 1; }
-docker info >/dev/null 2>&1 || { echo "Docker is installed but not running; start it" >&2; exit 1; }
 rustup target add aarch64-apple-darwin >/dev/null
 
 mkdir -p "$RUNNER_DIR"
