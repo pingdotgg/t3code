@@ -8,7 +8,11 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
-import { findNamedThreadPullRequest, foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import {
+  findNamedThreadPullRequest,
+  foldSearchQuery,
+  referencesNameLink,
+} from "@t3tools/shared/paletteSearch";
 import {
   threadSearchPullRequests,
   visibleThreadPullRequests,
@@ -1469,19 +1473,19 @@ export function ThreadSearchPullRequestNumber({
       (reference) =>
         reference != null &&
         (match
-          ? match.references.includes(reference.url)
+          ? referencesNameLink(match.references, reference.url)
           : pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query)),
     );
   const currentNumber = pr?.number ?? stored?.number;
   const number = match?.number ?? currentNumber;
   const url = pr?.url ?? stored?.url;
   const matchesCurrent =
-    match === undefined || (url !== undefined && match.references.includes(url));
+    match === undefined || (url !== undefined && referencesNameLink(match.references, url));
   // A branch PR can match search without belonging to the linked group, even at the same number.
   const inGroup =
     matchesCurrent ||
-    visibleThreadPullRequests(thread.pullRequests ?? []).some((link) =>
-      match?.references.includes(link.url),
+    visibleThreadPullRequests(thread.pullRequests ?? []).some(
+      (link) => match !== undefined && referencesNameLink(match.references, link.url),
     );
   const presentation = resolveThreadPullRequestBadgePresentation(
     {

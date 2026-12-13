@@ -1400,6 +1400,12 @@ const canonicalLink = (link: string) => {
   return THROUGH_LAST_ITEM_ROUTE.exec(bare)?.[0] ?? bare;
 };
 
+/** Whether references name the same item as a link, so a Files-tab URL matches the item's URL. */
+export const referencesNameLink = (references: ReadonlyArray<string>, link: string) => {
+  const canonical = canonicalLink(link);
+  return references.some((reference) => canonicalLink(reference) === canonical);
+};
+
 type LinkedItemQuery =
   | { readonly kind?: "pr" | "issue"; readonly key: string }
   | { readonly scoped: string }
