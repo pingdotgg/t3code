@@ -1860,6 +1860,10 @@ export const ServerSettings = Schema.Struct({
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   promptSuggestionPreference: Schema.optionalKey(PromptSuggestionPreference),
+  /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
+  backgroundCompactionEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
@@ -2734,6 +2738,7 @@ export const ServerSettingsPatch = Schema.Struct({
       }),
     ),
   ),
+  backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   backgroundActivity: Schema.optionalKey(

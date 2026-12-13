@@ -45,6 +45,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { mergedWorktreeCleanupState } from "@t3tools/shared/projectSettings";
@@ -491,6 +492,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       />
                     </SettingsSection>
                   )}
+                {!projectSelected && (
+                  <SettingsSection title={gt`Background compaction`}>
+                    <SettingsSwitchRow
+                      icon="arrow.down.right.and.arrow.up.left"
+                      label={gt`Background compaction`}
+                      subtitle={managedSubtitle(
+                        "backgroundCompactionEnabled",
+                        m(backgroundCompactionDescription),
+                      )}
+                      value={uniform("backgroundCompactionEnabled")}
+                      disabled={disabledFor("backgroundCompactionEnabled")}
+                      onValueChange={(value) => write({ backgroundCompactionEnabled: value })}
+                    />
+                  </SettingsSection>
+                )}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
               </>
             ) : null}

@@ -120,7 +120,7 @@ import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { providerClients } from "./providerDriverMeta";
 import { getProviderReinstallCommand } from "./providerStatus";
 import { useSearchableSetting } from "./settingsSearch";
-import { CompactIdleThreadsRow } from "./SettingsPanels";
+import { BackgroundCompactionRow, CompactIdleThreadsRow } from "./SettingsPanels";
 import {
   backgroundActivityOverrideSettings,
   buildProviderInstanceUpdatePatch,
@@ -1267,6 +1267,7 @@ export function EnvironmentProviderSettings({
           }
         />
         <CompactIdleThreadsRow />
+        <BackgroundCompactionRow />
       </SettingsSection>
 
       {isAddInstanceDialogOpen && !readOnly ? (

@@ -62,8 +62,9 @@ describe("filterSettingsSections", () => {
     expect(visible(query)).toEqual(expected);
   });
 
-  it("finds thread groups on the Threads page", () => {
+  it("finds thread groups and background compaction on the Threads page", () => {
     expect(visible("Thread groups")).toEqual([["Threads", ["Threads"]]]);
+    expect(visible("Background compaction")).toEqual([["Threads", ["Threads"]]]);
   });
 
   it("drops sections that start empty", () => {

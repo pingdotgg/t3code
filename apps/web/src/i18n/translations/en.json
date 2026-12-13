@@ -71,6 +71,11 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -14536,6 +14541,7 @@
   "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
   "04f0afcb696860e0": "Reset proactive panels to default",
   "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
+  "bfe8496c33b2169d": "Background compaction",
   "d0f59e3bd18a620a": "When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.",
   "c4187917b1a58a7f": "Reset compact idle threads to default",
   "e4ca6af30278cfd4": "New projects",
@@ -15508,6 +15514,7 @@
   "4ee4305040332225": "test voice speech model transcription recognition",
   "6038bf222888a552": "sidebar inactivity days no activity automatically",
   "94f4f71d712505e4": "claude context compaction idle cache tokens usage summary resume",
+  "71112c6803db6c5b": "compact compaction context window summarize pause codex claude pi opencode",
   "3792d438dd71b999": "pull request merge closed automatically sidebar",
   "6481013eafb34fdb": "pull request inactivity auto-settle merge close sidebar",
   "6fe6f36c8f891637": "Days of inactivity before auto-settle",

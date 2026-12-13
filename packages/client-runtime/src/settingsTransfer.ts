@@ -132,6 +132,7 @@ const applicationServerSettingsTransferPolicy = {
   workflowSkippedRunsKept: "local",
   promptSuggestionsEnabled: "portable",
   promptSuggestionPreference: "portable",
+  backgroundCompactionEnabled: "portable",
   mcpGatewayEnabled: "local",
   dismissedMcpSignIns: "local",
   backgroundActivity: "portable",

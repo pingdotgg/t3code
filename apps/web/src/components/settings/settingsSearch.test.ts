@@ -632,6 +632,17 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/labs", "worktree-fast-checkout")).toBe(
       "/settings/worktrees",
     );
+    expect(movedSettingsPath("/settings/labs", "background-compaction")).toBe(
+      "/settings/providers",
+    );
+    expect(movedSettingsPath("/settings/labs", "background-compaction-beta")).toBe(
+      "/settings/providers",
+    );
+    expect(searchSettings("background compaction")[0]).toMatchObject({
+      id: "background-compaction",
+      to: "/settings/providers",
+      scope: "environment-defaults",
+    });
     expect(movedSettingsPath("/settings/labs", "guest-links")).toBeNull();
     expect(movedSettingsPath("/settings/beta", "toString")).toBe("/settings/labs");
   });

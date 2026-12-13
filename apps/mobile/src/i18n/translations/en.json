@@ -71,6 +71,11 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -9180,6 +9185,7 @@
   "2f50aa20dc2b1bf0": "Thread groups",
   "eef1d239d9a63147": "Enable thread groups",
   "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+  "bfe8496c33b2169d": "Background compaction",
   "a3fb8ed4e97fd182": "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
   "6c4bb78722352f63": "Keep the default branch current when there are no local changes.",
   "0412f6f83f185579": "Clones",
@@ -9524,6 +9530,9 @@
   "4fa5f8de74277060": "thread behavior",
   "461c38ddc41b5251": "thread groups",
   "4a9fca8d3d315979": "enable thread groups",
+  "356b52cd742988fa": "background compaction",
+  "a80a6d629e205cde": "compaction",
+  "4ba59d313d036d4a": "context window",
   "909b97f1dfced5df": "Suggestion source",
   "4089d455429d86eb": "follow-ups",
   "b20b211e83d282ce": "queue",

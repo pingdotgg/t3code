@@ -203,6 +203,13 @@ it("surfaces Codex managed requirements rejections for simple and compound polic
   );
   assert.notInclude(sandboxFailure.message, "/private/secret");
 
+  // Codex 0.177's permission-profile requirements reject Full access with this wording.
+  const profileFailure = makeProviderFailure({
+    cause: Cause.fail(codexRejection("managed requirements do not allow `:danger-full-access`")),
+  });
+  assert.include(profileFailure.message, "managed requirements");
+  assert.include(profileFailure.message, "Switch the thread to an access mode the policy allows.");
+
   assert.isUndefined(
     knownProviderFailureMessage(codexRejection("unrelated internal codex error with secret=xyz")),
   );
@@ -223,6 +230,15 @@ it("does not expose defect text nested inside a known error category", () => {
   assert.notInclude(failure.message, "user:pass");
   assert.notInclude(failure.message, "token=secret");
   assert.isBelow(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
+});
+
+it("truncates long provider failure messages at whole grapheme clusters", () => {
+  const limit = MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 1;
+  for (const cluster of ["\u{1F1E9}\u{1F1EA}", "\u{1F469}\u200D\u{1F4BB}", "e\u0301"]) {
+    const kept = "x".repeat(limit - cluster.length + 1);
+    const failure = makeProviderFailure({ message: `${kept}${cluster} tail` });
+    assert.equal(failure.message, `${kept}…`);
+  }
 });
 
 it("keeps only trusted Google account verification URLs on provider failures", () => {

@@ -1034,6 +1034,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
   },
   {
+    id: "background-compaction",
+    title: msg("Background compaction"),
+    to: "/settings/providers",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("compact compaction context window summarize pause codex claude pi opencode"),
+    ],
+  },
+  {
     id: "auto-settle-merged-threads",
     title: msg("Auto-settle merged threads"),
     to: "/settings/threads",
@@ -2006,6 +2015,7 @@ const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
   ["authorized-clients", "/settings/access"],
   ["text-generation", "/settings/threads"],
   ["about", "/settings/about"],
+  ["background-compaction-beta", "/settings/providers"],
 ]);
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */
