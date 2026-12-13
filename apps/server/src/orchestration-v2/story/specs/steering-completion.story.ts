@@ -29,6 +29,41 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("a failed run's unanswered steer does not block the next send", () => {
+    const t1 = Thread.ref("failed-with-unanswered-steer");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "follow-up")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.emit(Provider.turnFailed(t1, { message: "provider disconnected" })),
+      Story.runs(t1, ["failed", "queued:held"]),
+
+      Story.when(Thread.send(t1, "retry")),
+      Story.turnStarts(t1, "retry"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("keeps the queue held when a steer fails after Stop and provider completion", () => {
+    const t1 = Thread.ref("stop-before-steer-failure");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "later")),
+      Story.when(Thread.steer(t1, "redirect")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.runs(t1, ["interrupted", "queued:held"]),
+    );
+  });
+
   it.effect(
     "queues a steering message until turn completion when the provider declines steering",
     () => {

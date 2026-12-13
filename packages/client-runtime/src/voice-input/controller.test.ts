@@ -271,6 +271,26 @@ describe("VoiceInputController", () => {
     expect(denied.recorder.record).not.toHaveBeenCalled();
   });
 
+  it("reports a missing microphone instead of a generic start failure", async () => {
+    const missing = createHarness();
+    missing.recorder.prepareToRecordAsync.mockRejectedValueOnce(
+      new DOMException("No microphone found", "NotFoundError"),
+    );
+    await missing.controller.start();
+    expect(missing.controller.currentState.phase).toBe("error");
+    expect(missing.controller.currentState.error).toContain("No microphone found");
+    expect(missing.controller.currentState.errorCode).toBe("microphone-missing");
+    expect(missing.controller.currentState.errorAction).toBe("settings");
+    expect(missing.recorder.record).not.toHaveBeenCalled();
+
+    const generic = createHarness();
+    generic.recorder.prepareToRecordAsync.mockRejectedValueOnce(new Error("device busy"));
+    await generic.controller.start();
+    expect(generic.controller.currentState.error).toContain("Could not start voice recording");
+    expect(generic.controller.currentState.errorCode).toBe("start-failed");
+    expect(generic.controller.currentState.errorAction).toBe("retry");
+  });
+
   it("records without a duration limit and commits one final transcript", async () => {
     const harness = createHarness();
     await harness.controller.start();

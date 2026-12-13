@@ -9,6 +9,14 @@ it("skips the footnotes label that only screen readers get", () => {
   ]);
 });
 
+it("searches an alert marker that an insight callout shows as text", () => {
+  const text = "★ Insight ─────\n[!NOTE]\nCache keys include the theme.\n─────";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "[!NOTE]",
+    " Cache keys include the theme.",
+  ]);
+});
+
 it("excludes review attachments rendered as context chips", () => {
   const text = [
     "Before **review**",
@@ -132,6 +140,12 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/repo",
     ),
   ).toEqual(["page.tsx · repo/a<b &c and page.tsx · repo/d<e &f"]);
+  expect(
+    assistantSegments(
+      '<a href="https://example.com">outer <a> [inner](https://other.com) tail</a> /tmp/demo-app/src/app.ts:42',
+      "/tmp/demo-app",
+    ),
+  ).toEqual(["outer <a> inner tail app.ts · L42"]);
 });
 
 it.each([
@@ -223,4 +237,14 @@ it("searches skill chip labels inside table cells as the chat renders them", () 
       { name: "design", displayName: "Design" },
     ]),
   ).toEqual(["Design", "Use Design"]);
+});
+
+it.each([
+  "- Cache the result\n★ Insight ─────\nThe cache is warm.\n─────",
+  "1. Cache the result\n   ★ Insight ─────\n   The cache is warm.\n   ─────",
+])("hides insight fences that follow a list item: %j", (text) => {
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "Cache the result",
+    "The cache is warm.",
+  ]);
 });
