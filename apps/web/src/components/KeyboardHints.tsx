@@ -26,20 +26,38 @@ const IDLE_STATE: KeyboardHintsState = { active: false, prefix: "", targets: [] 
 // Install the dispatcher before component effects attach other window listeners.
 registerCommands({})();
 
+export function KeyboardHints() {
+  const target = useActiveProjectTarget();
+  const openLink = useOpenLink(target?.threadRef);
+  const pullRequestsSupported = usePullRequestsSupported();
+  return (
+    <KeyboardHintsView
+      target={target}
+      openLink={openLink}
+      pullRequestsSupported={pullRequestsSupported}
+    />
+  );
+}
+
 /**
  * Draws the hint labels over the current surface and owns the hint mode.
  *
  * The mode lives in a controller rather than in React state so that a key
  * press is answered in the same tick, before any surface can act on it.
  */
-export function KeyboardHints() {
+export function KeyboardHintsView({
+  target,
+  openLink,
+  pullRequestsSupported,
+}: {
+  readonly target: ReturnType<typeof useActiveProjectTarget>;
+  readonly openLink: ReturnType<typeof useOpenLink>;
+  readonly pullRequestsSupported: boolean;
+}) {
   const gt = useGT();
   const [state, setState] = useState<KeyboardHintsState>(IDLE_STATE);
   const controllerRef = useRef<KeyboardHintsController | undefined>(undefined);
   const router = useRouter();
-  const target = useActiveProjectTarget();
-  const openLink = useOpenLink(target?.threadRef);
-  const pullRequestsSupported = usePullRequestsSupported();
   const resolveHintCommand = useEffectEvent((key: KeyboardHintCommandKey) => {
     if (key === KEYBOARD_HINT_ISSUES_KEY) {
       const url = githubIssuesUrl(target?.repositoryIdentity);

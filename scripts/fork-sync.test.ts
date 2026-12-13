@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The staged-changes test drives real git in a temporary repository.
+// oxlint-disable effecttsgo/node-builtin-import -- The staged-changes test drives real git in a temporary repository.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -307,8 +307,8 @@ describe("repairRejection", () => {
       "+  // eslint-disable-next-line @typescript-eslint/no-explicit-any",
       "+  // oxlint-disable-next-line no-explicit-any",
       "+// @effect-diagnostics missingReturnYieldStar:off",
-      // Split so the type checker does not read the test input as a directive.
-      `+// @effect-${"diagnostics"}-next-line nodeBuiltinImport:off`,
+      // Escape @ so the type checker does not read the fixture as a directive.
+      "+// \x40effect-diagnostics-next-line nodeBuiltinImport:off",
     ]) {
       expect(
         repairRejection({ files: ["src/a.ts"], addedLines: [line], binaryFiles: [] }),
