@@ -407,7 +407,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         ...identity,
         settings: decodeSettings({
           source,
-          ...(source === "local" ? { commandPath: "test-agent" } : { agentId: "test-agent" }),
+          ...(source === "local" ? { commandPath: "/opt/bin/grok" } : { agentId: "test-agent" }),
           authMethodId: "grok-login",
         }),
         checkedAt: "2026-08-13T10:00:00.000Z",
@@ -437,7 +437,10 @@ describe("acpRegistrySnapshotReadiness", () => {
         }),
       });
 
+      // Grok's CLI run as a local agent wears the registry's Grok Build mark.
+      const iconId = source === "local" ? "grok-build" : "test-agent";
       expect(snapshot).toMatchObject({
+        iconUrl: `https://cdn.agentclientprotocol.com/registry/v1/latest/${iconId}.svg`,
         installed: true,
         version: source === "local" ? null : "1.0.0",
         status: "warning",

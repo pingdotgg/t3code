@@ -284,9 +284,13 @@ function baseSnapshot(
     readonly probeError?: AcpRegistryOperationError;
   },
 ): ServerProvider {
+  // Grok's own CLI added as a local agent is the registry's Grok Build, so it gets that mark.
+  const runsGrok = /(^|[\\/])grok(\.exe)?$/i.test(input.settings.commandPath);
   const iconUrl =
     input.settings.source === "local"
-      ? null
+      ? runsGrok
+        ? officialAcpRegistryIconUrlForAgentId("grok-build")
+        : null
       : (resolveOfficialAcpRegistryIconUrl(input.probe?.probe.icon) ??
         officialAcpRegistryIconUrlForAgentId(input.settings.agentId));
   return {
