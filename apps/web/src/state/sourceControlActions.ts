@@ -22,6 +22,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -344,15 +345,15 @@ export function readCachedPullRequestResolution(
   if (target.environmentId === null || target.cwd === null || target.reference === null) {
     return null;
   }
-  return AsyncResult.getOrElse(
-    appAtomRegistry.get(
-      gitEnvironment.pullRequestResolution({
-        environmentId: target.environmentId,
-        input: { cwd: target.cwd, reference: target.reference },
-      }),
-    ),
-    () => null,
-  );
+  const query = gitEnvironment.pullRequestResolution({
+    environmentId: target.environmentId,
+    input: { cwd: target.cwd, reference: target.reference },
+  });
+  // `get` would start an unmounted query's request; peek at the value its cache holds instead.
+  const node = appAtomRegistry.getNodes().get(query.initialValueTarget ?? query);
+  const cached: Option.Option<AsyncResult.AsyncResult<GitResolvePullRequestResult, unknown>> =
+    node?.valueOption() ?? Option.none();
+  return Option.getOrNull(Option.flatMap(cached, AsyncResult.value));
 }
 
 export function usePullRequestResolutionState(target: PullRequestResolutionTarget) {

@@ -12,13 +12,17 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   scopes: new Map<string, Set<string>>(),
   requests: [] as { action: string; environmentId: string | null }[],
+  resolutionReads: [] as string[],
 }));
 
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({ operation: null, error: null, isRunning: false }),
 }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+vi.mock("../rpc/atomRegistry", async () => {
+  const { AtomRegistry } = await import("effect/reactivity");
+  return { appAtomRegistry: AtomRegistry.make() };
+});
 vi.mock("../components/sourceControlAppAccessToast", () => ({
   suggestAppAccessForRemote: () => Promise.resolve(),
 }));
@@ -53,11 +57,33 @@ vi.mock("./vcs", () => ({
 vi.mock("./sourceControl", () => ({
   sourceControlEnvironment: { publishRepository: { action: "publish" } },
 }));
-vi.mock("./git", () => ({
-  gitEnvironment: { preparePullRequestThread: { action: "prepare" } },
-}));
+vi.mock("./git", async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  // Like an environment query: a cache that outlives its readers behind a per-mount wrapper.
+  const cache = Atom.family((reference: string) =>
+    Atom.readable(() => {
+      state.resolutionReads.push(reference);
+      return AsyncResult.success({ pullRequest: { number: Number(reference) } });
+    }).pipe(Atom.keepAlive),
+  );
+  const query = Atom.family((reference: string) =>
+    Atom.transform(cache(reference), (get) => get(cache(reference)), {
+      initialValueTarget: cache(reference),
+    }),
+  );
+  return {
+    gitEnvironment: {
+      preparePullRequestThread: { action: "prepare" },
+      pullRequestResolution: (target: { input: { reference: string } }) =>
+        query(target.input.reference),
+    },
+  };
+});
 
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { gitEnvironment } from "./git";
 import {
+  readCachedPullRequestResolution,
   useGitStackedAction,
   usePreparePullRequestThreadAction,
   useSourceControlPublishRepositoryAction,
@@ -175,5 +201,22 @@ describe("pull request worktree attachment permission", () => {
     });
     expect(result._tag).toBe("Failure");
     expect(state.requests).toEqual([]);
+  });
+});
+
+describe("readCachedPullRequestResolution", () => {
+  it("returns a cached resolution without starting a query", () => {
+    const target = (reference: string) => ({ environmentId: primary, cwd: "/repo", reference });
+    expect(readCachedPullRequestResolution(target("1"))).toBeNull();
+    expect(state.resolutionReads).toEqual([]);
+
+    const query = gitEnvironment.pullRequestResolution({
+      environmentId: primary,
+      input: { cwd: "/repo", reference: "123" },
+    });
+    // Once its last reader unmounts, a query keeps only its cache node.
+    appAtomRegistry.get(query.initialValueTarget ?? query);
+    expect(readCachedPullRequestResolution(target("123"))?.pullRequest.number).toBe(123);
+    expect(state.resolutionReads).toEqual(["123"]);
   });
 });
