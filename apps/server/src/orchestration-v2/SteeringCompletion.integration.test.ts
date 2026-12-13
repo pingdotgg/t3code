@@ -5412,3 +5412,104 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
     );
   }),
 );
+
+it.effect("keeps the queue held when a steer fails after Stop and provider completion", () =>
+  Effect.gen(function* () {
+    const name = "stop-before-steer-failure";
+    const steerEntered = yield* Deferred.make<void>();
+    const rejectSteer = yield* Deferred.make<void>();
+    let interruptCalls = 0;
+    const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      name,
+      false,
+      true,
+      Effect.sync(() => {
+        interruptCalls += 1;
+      }),
+      true,
+      undefined,
+      (turn) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(steerEntered, undefined);
+          yield* Deferred.await(rejectSteer);
+          return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
+            driver,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId: turn.providerTurnId,
+            cause: "turn already completed",
+          });
+        }),
+    );
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const first = started[0]!;
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("later"),
+        threadId,
+        messageId: MessageId.make("message:later"),
+        text: "later",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("redirect"),
+        threadId,
+        messageId: MessageId.make("message:redirect"),
+        text: "redirect",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: first.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const steerDelivery = yield* worker.runOnce().pipe(Effect.forkScoped);
+      yield* Deferred.await(steerEntered);
+
+      const settled = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === first.runId &&
+            (event.payload.status === "interrupted" || event.payload.status === "completed"),
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop"),
+        threadId,
+      });
+      yield* worker.runOnce();
+      assert.equal(interruptCalls, 1);
+      yield* Fiber.join(settled);
+
+      yield* Deferred.succeed(rejectSteer, undefined);
+      yield* Fiber.join(steerDelivery);
+      yield* worker.drain();
+
+      const final = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        started.map((item) => item.message.text),
+        ["first"],
+      );
+      assert.deepEqual(
+        final.runs.map((run) => ({ status: run.status, queueHeld: run.queueHeld ?? false })),
+        [
+          { status: "interrupted", queueHeld: false },
+          { status: "queued", queueHeld: true },
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
