@@ -114,7 +114,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
   ComposerDictationButton,
   ComposerDictationError,
-  CompactVoiceWaveform,
+  ComposerDictationLevelPill,
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
@@ -834,6 +834,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               onSelect={composerMenu.onSelect}
             />
           </ComposerPopoverAnchor>
+        ) : showDictationLevel && voiceInput.draftHadText ? (
+          <ComposerPopoverAnchor passthrough>
+            <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
+          </ComposerPopoverAnchor>
         ) : null}
 
         {selectedProviderStatus?.compatibilityAdvisory?.message &&
@@ -905,19 +909,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }}
           >
             <View className="flex-row items-end">
-              {showDictationLevel && voiceInput.draftHadText ? (
-                <View className="size-[44px] shrink-0 items-center justify-center">
-                  <CompactVoiceWaveform audioLevels={voiceInput.audioLevels} />
-                </View>
-              ) : (
-                <ComposerAttachmentButton
-                  size={usesLargeControls ? "large" : "regular"}
-                  disabled={isSubmissionLocked}
-                  supportsFiles={props.serverConfig !== null}
-                  onPickMedia={props.onPickDraftMedia}
-                  onPickFiles={props.onPickDraftFiles}
-                />
-              )}
+              <ComposerAttachmentButton
+                size={usesLargeControls ? "large" : "regular"}
+                disabled={isSubmissionLocked}
+                supportsFiles={props.serverConfig !== null}
+                onPickMedia={props.onPickDraftMedia}
+                onPickFiles={props.onPickDraftFiles}
+              />
               <Animated.View
                 className="min-w-0 flex-1"
                 onLayout={compactEditor.onEditorLayout}
