@@ -7942,29 +7942,6 @@
   "6392f9e0f61ae70c": "Nenhum projeto ainda",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
   "84fa7d3765db7e84": "Nenhuma thread ainda",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " solicitação aguardando"],
-        "other": [["count"], " solicitações aguardando"]
-      }
-    ],
-    " há mais de ",
-    ["thresholdSeconds"],
-    "s."
-  ],
-  "f9bc0acb1ca61d7a": "Ocultar solicitações",
-  "6e31427d97fded16": "Mostrar solicitações",
-  "c53fad41bd81565b": "Algumas solicitações estão lentas",
-  "66a2c5194e53910c": [
-    "Iniciado ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -9670,6 +9647,9 @@
   "a8175464e9a87042": "Mais opções de aprovação",
   "6c11f1262e9345cf": "Mostrar a pergunta e as opções",
   "8d81f55316b149aa": "Ocultar a pergunta e as opções",
+  "4664bc74668eba7f": "Pergunta",
+  "495fcf43280549d1": [["provider"], " precisa de uma resposta"],
+  "f2491d1cd8ba6272": "O agente precisa de uma resposta",
   "2b5e43938bc6c7cf": "Dispensar a pergunta sem responder",
   "22fd06b218d9da8a": "Enviando...",
   "90fb00d7799dd2a1": "Enviar",
@@ -15395,6 +15375,7 @@
   "1b604ba15b1939c0": "Abrir no host",
   "90affb45e8855742": ["Abrir no ", ["host"]],
   "3e8600bbd366d3b6": "Copiar link",
+  "dbffeb94bb6f66bb": "Copiar outros",
   "6a3ad942ccef649c": "Não foi possível copiar o link",
   "aa33f1bf18961089": "Revisão solicitada",
   "01ae2533bad86ff9": "De sua autoria",
@@ -21414,7 +21395,6 @@
   "975137f883225ea8": "Só pastas podem ser adicionadas como projetos",
   "b1334089f58d4000": "Solte arquivos em uma thread para anexá-los.",
   "ba96aa0a018ba351": "Solte pastas para adicionar projetos",
-  "48fd5559566d388a": "Dispensar aviso",
   "8331636ba4228be0": [["agent"], " (compartilhado)"],
   "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
   "dbf65348c52b51c2": [["count"], " máquinas estão com pouca memória"],
@@ -23411,7 +23391,6 @@
   "3929694003d683ca": "Excluir…",
   "fcdec2506ba52c87": "Organizar",
   "73d28359cd450c43": "Renomear…",
-  "5d17cc8341b19ee1": "Link da thread",
   "1d0c0c1419decff5": "Fixar",
   "aefb74928bd5de6a": "Concluir",
   "4412f47232ce48f8": "Transferir",

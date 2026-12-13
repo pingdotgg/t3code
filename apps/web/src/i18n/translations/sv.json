@@ -7880,29 +7880,6 @@
   "6392f9e0f61ae70c": "Inga projekt än",
   "19df05d390e2c3ae": "Visa alla projekt",
   "84fa7d3765db7e84": "Inga trådar än",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " begäran"],
-        "other": [["count"], " begäranden"]
-      }
-    ],
-    " har väntat längre än ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Dölj begäranden",
-  "6e31427d97fded16": "Visa begäranden",
-  "c53fad41bd81565b": "Vissa begäranden är långsamma",
-  "66a2c5194e53910c": [
-    "Startade ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -9586,6 +9563,9 @@
   "a8175464e9a87042": "Fler godkännandealternativ",
   "6c11f1262e9345cf": "Visa frågan och dess alternativ",
   "8d81f55316b149aa": "Dölj frågan och dess alternativ",
+  "4664bc74668eba7f": "Fråga",
+  "495fcf43280549d1": [["provider"], " behöver ett svar"],
+  "f2491d1cd8ba6272": "Agenten behöver ett svar",
   "2b5e43938bc6c7cf": "Stäng frågan utan att svara",
   "22fd06b218d9da8a": "Skickar...",
   "90fb00d7799dd2a1": "Skicka",
@@ -15290,6 +15270,7 @@
   "1b604ba15b1939c0": "Öppna på värden",
   "90affb45e8855742": ["Öppna på ", ["host"]],
   "3e8600bbd366d3b6": "Kopiera länk",
+  "dbffeb94bb6f66bb": "Kopiera annat",
   "6a3ad942ccef649c": "Kunde inte kopiera länken",
   "aa33f1bf18961089": "Granskning begärd",
   "01ae2533bad86ff9": "Skapade av mig",
@@ -21282,7 +21263,6 @@
   "975137f883225ea8": "Endast mappar kan läggas till som projekt",
   "b1334089f58d4000": "Släpp filer på en tråd för att bifoga dem.",
   "ba96aa0a018ba351": "Släpp mappar för att lägga till projekt",
-  "48fd5559566d388a": "Avfärda meddelandet",
   "8331636ba4228be0": [["agent"], " (delad)"],
   "c153f5c952ec25fd": [["count"], " datorer behöver uppmärksamhet"],
   "dbf65348c52b51c2": [["count"], " datorer har ont om minne"],
@@ -23243,7 +23223,6 @@
   "3929694003d683ca": "Ta bort…",
   "fcdec2506ba52c87": "Organisera",
   "73d28359cd450c43": "Byt namn…",
-  "5d17cc8341b19ee1": "Trådlänk",
   "1d0c0c1419decff5": "Fäst",
   "aefb74928bd5de6a": "Markera som klar",
   "4412f47232ce48f8": "Lämna över",
