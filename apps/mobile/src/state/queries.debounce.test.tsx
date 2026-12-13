@@ -35,7 +35,7 @@ vi.mock("./presentation", () => ({
   }),
 }));
 vi.mock("./pull-requests", () => ({
-  composerPullRequests: { list: mocks.pullRequestList },
+  composerPullRequests: { list: mocks.pullRequestList, detail: () => ({}) },
 }));
 vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
@@ -101,6 +101,7 @@ const pullRequestListData = {
 
 import {
   useComposerPathSearch,
+  useComposerPullRequestSearch,
   usePaginatedBranches,
   useThreadSearch,
   type ComposerPathSearchTarget,
@@ -377,4 +378,30 @@ it("keeps ordering unlocked through the final environment response and resets af
   expect(latestSearch!.isSettled).toBe(false);
   act(() => vi.advanceTimersByTime(250));
   expect(latestSearch!.isSettled).toBe(true);
+});
+
+it("# builds suggestions without asking the server to list the project's pull requests", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  mocks.pullRequestList.mockClear();
+  const root = createRoot(document.createElement("div"));
+  function Probe({ query }: { readonly query: string }) {
+    useComposerPullRequestSearch({
+      environmentId: EnvironmentId.make("test-environment"),
+      projectId: ProjectId.make("project-1"),
+      repository: "owner/repo",
+      threadPullRequests: [],
+      query,
+    });
+    return null;
+  }
+  act(() => root.render(<Probe query="" />));
+  act(() => vi.advanceTimersByTime(180));
+  act(() => root.render(<Probe query="2909" />));
+  act(() => vi.advanceTimersByTime(180));
+  act(() => root.unmount());
+  vi.useRealTimers();
+
+  // The project-wide listing reads every tracked repository from the host.
+  expect(mocks.pullRequestList).not.toHaveBeenCalled();
 });
