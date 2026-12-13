@@ -748,14 +748,22 @@ const make = Effect.fn("makeHostResources")(function* () {
         }),
       );
     }).pipe(
-      Effect.map((stats) => {
-        if (stats === null) return null;
+      Effect.flatMap((stats) => {
+        if (stats === null) return Effect.succeed(null);
         const total = Math.round(stats.blocks * stats.bsize);
         const free = Math.min(total, Math.max(0, Math.round(stats.bavail * stats.bsize)));
         if (!Number.isSafeInteger(total) || !Number.isSafeInteger(free) || total < 0 || free < 0) {
-          return null;
+          return Effect.succeed(null);
         }
-        return { free, total };
+        if (platform !== "darwin") return Effect.succeed({ free, total });
+        // APFS frees purgeable space (local snapshots, caches) on demand; statfs counts it as used.
+        return nativeTelemetry.diskAvailableBytes(directory).pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.map((available) => ({
+            free: available === null ? free : Math.min(total, Math.max(free, available)),
+            total,
+          })),
+        );
       }),
     );
   };
