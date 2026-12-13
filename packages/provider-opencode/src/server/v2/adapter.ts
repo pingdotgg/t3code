@@ -596,9 +596,22 @@ const reportOutcome = (state: string | undefined) =>
         ? ("cancelled" as const)
         : ("unknown" as const);
 
-// OpenCode 2.4 renamed the report's <subagent> tag to <background-result kind="subagent">.
-const subagentOutput = (text: string) =>
-  /^<(subagent|background-result)\b[^>]*>\n?([\s\S]*?)\n?<\/\1>$/.exec(text.trim())?.[2] ?? text;
+// OpenCode 2.4 renamed the report's <subagent> tag to <background-result kind="subagent">. Its last
+// attribute, the description, is written unescaped, so it can hold ">" and line breaks.
+const subagentOutput = (text: string, description?: string) => {
+  const report = text.trim();
+  const tag = /^<(subagent|background-result)[\s>]/.exec(report)?.[1];
+  const footer = `</${tag}>`;
+  if (tag === undefined || !report.endsWith(footer)) return text;
+  const described = description === undefined ? "" : ` description="${description}">\n`;
+  const at = described === "" ? -1 : report.indexOf(described);
+  const header =
+    at === -1
+      ? (/^<[^>]*? description=".*?">\n/s.exec(report) ?? /^<[^>]*>\n?/.exec(report))?.[0].length
+      : at + described.length;
+  if (header === undefined) return text;
+  return report.slice(header, -footer.length).replace(/\n$/, "");
+};
 
 // When the child goes idle with its own background work still running, OpenCode keeps "completed"
 // in the report's metadata, says "running" only in the tag's state attribute (the description
@@ -3662,7 +3675,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const outcome = reportOutcome(stringField(payload.metadata, "state"));
       const stopped = state.stoppedChildren.has(childId);
       const running = outcome === "completed" && !stopped && reportsRunningWork(payload.text);
-      const output = subagentOutput(payload.text);
+      const output = subagentOutput(payload.text, payload.description);
       const answer = running ? withoutRunningWork(output) : output;
       const reporting = [...state.calls.values()].filter(
         (candidate) => candidate.child?.sessionId === childId,
@@ -3695,7 +3708,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.reports.set(inboxId, {
         inboxId,
         childId,
-        text: payload.text,
+        text: output,
         report: {
           kind: "subagent",
           label: named?.title ?? stringField(payload.metadata, "description"),
