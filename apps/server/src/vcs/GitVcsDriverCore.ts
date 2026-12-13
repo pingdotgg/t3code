@@ -4513,11 +4513,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
     // Reads without totals still forget a failure whose untracked roots changed, so the next
     // totals read scans at once; unchanged roots inside the backoff skip the merge-base work.
-    const totalsRoot = repositoryPaths?.worktreeRoot ?? cwd;
-    const failure = untrackedTotalsFailures.get(totalsRoot);
+    const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
+    const failure = untrackedTotalsFailures.get(totalsCwd);
     let includeBranchChanges = options?.includeBranchChanges;
     if (failure) {
-      if (failure.roots !== untrackedRoots.join("\0")) untrackedTotalsFailures.delete(totalsRoot);
+      if (failure.roots !== untrackedRoots.join("\0")) untrackedTotalsFailures.delete(totalsCwd);
       else if ((yield* Clock.currentTimeMillis) < failure.retryAt) includeBranchChanges = false;
     }
     const [baseAheadCount, branchChanges] = yield* Effect.all(
@@ -4526,7 +4526,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
         includeBranchChanges
-          ? readBranchChangeTotals(totalsRoot, refName, {
+          ? readBranchChangeTotals(totalsCwd, refName, {
               untrackedRoots,
               headOid,
               ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
