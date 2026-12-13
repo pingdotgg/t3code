@@ -193,3 +193,9 @@ export function settleRoom(
   thread: RoomThreadRecord,
 ): RoomSettleResult;
 export function releaseClaim(current: unknown, runId: string): unknown;
+
+/** The text with each span shaped like a secret replaced by `[redacted]`, and how many characters those spans held. */
+export function redactSecrets(text: string): {
+  readonly text: string;
+  readonly redactedChars: number;
+};

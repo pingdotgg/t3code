@@ -1014,6 +1014,37 @@ const entropy = (value) => {
 const looksRandom = (value) =>
   (value.match(/\d/gu)?.length ?? 0) >= 2 && /[A-Za-z]/u.test(value) && entropy(value) >= 3.5;
 
+/**
+ * The text with each span shaped like a secret (as `looksSecret` sees one) replaced by `[redacted]`, and how many of
+ * its characters those spans held: the owner's memory keeps the rest of what a bot saw, never a secret.
+ */
+export function redactSecrets(text) {
+  const global = (shape) => new RegExp(shape.source, `${shape.flags}g`);
+  const spans = [
+    ...[TOKEN_PREFIX, JWT, CREDENTIAL_URL, ASSIGNED].flatMap((shape) => [
+      ...text.matchAll(global(shape)),
+    ]),
+    // A private key goes whole, to its end or the text's.
+    ...text.matchAll(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gu,
+    ),
+    ...[...text.matchAll(LONG_RUN)].filter((match) => looksRandom(match[0])),
+  ]
+    .map((match) => [match.index, match.index + match[0].length])
+    .sort(([a], [b]) => a - b);
+  let out = "";
+  let at = 0;
+  let redactedChars = 0;
+  for (const [start, end] of spans) {
+    if (end <= at) continue;
+    // A span that overlaps the last one's redaction only lengthens it.
+    if (start >= at) out += `${text.slice(at, start)}[redacted]`;
+    redactedChars += end - Math.max(start, at);
+    at = end;
+  }
+  return { text: out + text.slice(at), redactedChars };
+}
+
 /** Whether a line is shaped like a secret, which a bot's memory never keeps. */
 export function looksSecret(line) {
   return (

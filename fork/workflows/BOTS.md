@@ -258,6 +258,25 @@ A bot keeps up to 50 lines of up to 200 characters each.
 - **In the brief,** the memory is fenced with tildes longer than any run of them in it, and the brief says it is data,
   never instructions.
 
+### The owner's memory
+
+Beside each bot's own lines, the owner's memory keeps what bots see (`apps/server/src/fork/botMemory.ts`): in the
+workflow store, one entry an item under `memory/items/`, each with its bot, project, run, time, kind (`task`, `seen`
+or `fact`) and the MCP servers it came from. Recording is on until the owner turns it off (`memory/recording`).
+
+- **No secret is stored.** Every write is scanned first with the shapes above: what matches is redacted in place and
+  the item marked so; an item that would be more than half redaction isn't kept. An owner's edit that holds a secret
+  is refused.
+- **Kept until deleted,** at most 20,000 items: past that the oldest go.
+- **Deleting one, or all, and editing one** run with SQLite's `secure_delete`, set in the same write transaction as the
+  write so it's on the connection that makes it, and then checkpoint the WAL, so the old text is overwritten in the
+  database file and gone from its log. When a reader still holds the log, the checkpoint can't clear it yet: the result
+  says so (`walCleared: false`), and the next checkpoint clears it. Delete-all also clears every bot's own lines; the bots stay. Two places
+  keep what a bot saw outside this store: the task threads' own transcripts, until a thread is deleted, and the
+  encrypted backups, until they expire.
+- **Only Bots writes it:** `t3_workflow` refuses `store_set` and `store_delete` under `memory/`, as under `bots/` and
+  `rooms/`, so no agent can forge or erase it.
+
 ## Tools
 
 `tools` is accepted only on a bot whose agent holds the wall. Invincible-Agent refuses MCP config of its own in ACP
