@@ -353,8 +353,6 @@ describe("layer", () => {
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(1);
 
-        // Drop and reconnect 5s later (well inside the 15s unchanged-skip window).
-        yield* TestClock.adjust("5 seconds");
         const backoffState: SupervisorConnectionState = {
           ...AVAILABLE_CONNECTION_STATE,
           desired: true,
@@ -368,6 +366,10 @@ describe("layer", () => {
           generation: 2,
         };
         yield* SubscriptionRef.set(connectionState, backoffState);
+        windowTarget.dispatchEvent(new Event("focus"));
+        yield* TestClock.adjust("5 seconds");
+        expect(reports).toHaveLength(1);
+
         yield* SubscriptionRef.set(connectionState, reconnectedState);
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(2);
