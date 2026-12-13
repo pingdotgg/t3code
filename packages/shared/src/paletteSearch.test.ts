@@ -661,6 +661,26 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
         thread("Triage pinned", { activityAt: NOW - 2 * DAY, pinned: true }),
       ]),
     ).toEqual(["Triage pinned", "Triage active", "Triage older settled", "Daily triage run"]);
+
+    // At the use cap, active threads break score ties ahead of heavily-opened settled threads,
+    // while uncapped use still orders ties within the same settled state.
+    expect(
+      rankTitles("math", [
+        thread("Math heavily opened settled", {
+          activityAt: NOW - 2 * DAY,
+          settled: true,
+          opens: { openedAt: NOW - DAY, score: 170, picks: [] },
+        }),
+        thread("Math lab design", {
+          activityAt: NOW,
+          opens: { openedAt: NOW, score: 3, picks: [] },
+        }),
+        thread("Math lab busy active", {
+          activityAt: NOW,
+          opens: { openedAt: NOW, score: 12, picks: [] },
+        }),
+      ]),
+    ).toEqual(["Math lab busy active", "Math lab design", "Math heavily opened settled"]);
   });
 
   it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {
@@ -806,6 +826,9 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);
     expect(scoreMessageMatch("The alpha\nbravo update", "alpha bravo")?.quality).toBe(1.25);
     expect(scoreMessageMatch("The alpha\n\nbravo update", '"alpha bravo"')).toBeNull();
+    // A heading renders as its own block; a shell comment in fenced code does not.
+    expect(scoreMessageMatch("# Quartz\nDiagnostics on", "quartz diagnostics")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("~~~\n# install\nnpm i\n~~~", "install npm")?.quality).toBe(1.25);
     // Near each other ranks above far apart.
     expect(scoreMessageMatch("dev notes: vp is slow, run it", "vp run dev")?.quality).toBe(1.1);
     const far = `run the tests. ${"More notes. ".repeat(10)}Then dev mode, then vp`;

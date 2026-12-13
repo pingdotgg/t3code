@@ -74,7 +74,6 @@ export function createDesktopBootstrapsReader(
   };
 }
 
-export const {
-  readResult: readDesktopBootstrapsResult,
-  readSecondarySnapshot: readDesktopSecondaryBootstraps,
-} = createDesktopBootstrapsReader(() => window.desktopBridge);
+export const { readResult: readDesktopBootstrapsResult } = createDesktopBootstrapsReader(
+  () => window.desktopBridge,
+);
