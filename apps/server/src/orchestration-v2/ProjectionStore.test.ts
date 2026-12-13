@@ -5264,10 +5264,58 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }>(`EXPLAIN QUERY PLAN ${deferredQuery}`);
       const blockedRunsPlan = deferredPlan.find((row) => row.detail === "MATERIALIZE blocked_runs");
       assert.isDefined(blockedRunsPlan);
-      const blockedLookup = deferredPlan.find(
-        (row) => row.parent === blockedRunsPlan!.id && row.detail.startsWith("SEARCH "),
+      const blockedDescendantIds = new Set<number>([blockedRunsPlan!.id]);
+      for (const row of deferredPlan) {
+        if (blockedDescendantIds.has(row.parent)) blockedDescendantIds.add(row.id);
+      }
+      const blockedSearches = deferredPlan
+        .filter((row) => blockedDescendantIds.has(row.parent) && row.detail.startsWith("SEARCH "))
+        .map((row) => row.detail);
+      assert.isTrue(
+        blockedSearches.some((detail) => detail.includes("turn_items_stop_request_idx")),
+        blockedSearches.join("\n"),
       );
-      assert.include(blockedLookup?.detail ?? "", "run_id=?");
+      assert.isTrue(
+        blockedSearches.some((detail) => detail.includes("turn_items_thread_type_idx")),
+        blockedSearches.join("\n"),
+      );
+      assert.isTrue(
+        blockedSearches.some((detail) => detail.includes("turn_items_failed_error_idx")),
+        blockedSearches.join("\n"),
+      );
+      assert.isFalse(
+        blockedSearches.some((detail) => detail.includes("turn_items_thread_run_idx")),
+        blockedSearches.join("\n"),
+      );
+      const { statements: turnStatements, tracer: turnTracer } = traceSqlStatements();
+      yield* projectionStore
+        .getThreadSnapshotWindow(threadId, {
+          rowLimit: sqlPageLimit,
+          userTurnLimit: 10,
+          deferWork: "turn",
+        })
+        .pipe(Effect.withTracer(turnTracer));
+      const boundedCandidateQuery = turnStatements.find(
+        (statement) =>
+          statement.includes("FROM orchestration_v2_projection_turn_item_counts AS counts") &&
+          statement.includes("AND anchor.inline_work_output = 0"),
+      );
+      assert.isDefined(boundedCandidateQuery);
+      const boundedCandidatePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${boundedCandidateQuery}`,
+      )).map((row) => row.detail);
+      assert.isTrue(
+        boundedCandidatePlan.some((detail) => detail.includes("counts USING PRIMARY KEY")),
+        boundedCandidatePlan.join("\n"),
+      );
+      assert.isTrue(
+        boundedCandidatePlan.some((detail) => detail.includes("turn_items_run_ordinal_idx")),
+        boundedCandidatePlan.join("\n"),
+      );
+      assert.isFalse(
+        boundedCandidatePlan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
+        boundedCandidatePlan.join("\n"),
+      );
       assert.lengthOf(deferred.projection.visibleTurnItems, 3);
       assert.strictEqual(deferred.projection.visibleTurnItems[0]?.sourceItemId, promptId);
       const anchor = deferred.projection.visibleTurnItems[1]!;
@@ -5884,6 +5932,49 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           assert.isTrue(
             plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
             plan.join("\n"),
+          );
+          assert.isFalse(
+            plan.some((detail) => detail.includes("turn_items_thread_run_idx")),
+            plan.join("\n"),
+          );
+          const tailQuery = turnFoldStatements.find(([statement]) =>
+            statement.includes("visible_tail AS"),
+          );
+          assert.isDefined(tailQuery);
+          const tailPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${tailQuery![0]}`)
+            .all(...(tailQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          assert.isTrue(
+            tailPlan.some((detail) => detail.includes("turn_items_conversation_idx")),
+            tailPlan.join("\n"),
+          );
+          const metaQuery = turnFoldStatements.find(([statement]) =>
+            statement.includes("conv_payload_json"),
+          );
+          assert.isDefined(metaQuery);
+          const metaPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${metaQuery![0]}`)
+            .all(...(metaQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          assert.isFalse(
+            metaPlan.some((detail) => detail.includes("orchestration_v2_projection_run_attempts")),
+            metaPlan.join("\n"),
+          );
+          assert.isFalse(
+            metaPlan.some((detail) => detail.includes("USE TEMP B-TREE FOR ORDER BY")),
+            metaPlan.join("\n"),
+          );
+          const retainedQuery = turnFoldStatements.find(([statement]) =>
+            statement.includes("retained AS MATERIALIZED"),
+          );
+          assert.isDefined(retainedQuery);
+          assert.notInclude(retainedQuery![0], "blocked_runs AS MATERIALIZED");
+          assert.notInclude(retainedQuery![0], "work_segments AS MATERIALIZED");
+        } else {
+          // Repeated reads of the same settled run reuse the cached turn-fold plan.
+          assert.isUndefined(
+            turnFoldStatements.find(([statement]) => statement.includes("conv_payload_json")),
           );
         }
         const candidateSteps = () => {
