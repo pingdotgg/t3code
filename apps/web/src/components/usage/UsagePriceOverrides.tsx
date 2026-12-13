@@ -172,7 +172,7 @@ export function UsagePriceOverrides({
           initialModel === undefined ||
           model === initialModel ||
           usedModels.has(model) ||
-          drafts.some((draft) => draft.model === model),
+          drafts.some((draft) => draft.model.trim() === model),
       )
       .filter((model) => attempt === null || !newModels.has(model))
       .map(
