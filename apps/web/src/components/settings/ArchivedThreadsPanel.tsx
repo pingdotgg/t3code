@@ -6,15 +6,11 @@ import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  presentThreadShell,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
   projectSearchPathTerm,
-  rankSearchItems,
   scoreThreadSearch,
 } from "@t3tools/shared/paletteSearch";
 import {
@@ -67,98 +63,6 @@ type ArchiveAction = (typeof ARCHIVE_ACTIONS)[number]["action"];
 
 const ARCHIVED_ROW_CHUNK_SIZE = 50;
 const ESTIMATED_ARCHIVED_ROW_PX = 67;
-
-function matchesArchiveText(value: string | null | undefined, query: string): boolean {
-  return value?.toLocaleLowerCase().includes(query) ?? false;
-}
-
-function filterArchivedThreadGroups<
-  T extends EnvironmentThreadShell & {
-    readonly environmentLabel: string;
-    readonly projectTitle: string;
-    readonly projectPath: string;
-  },
-  G extends {
-    readonly key: string;
-    readonly title: string;
-    readonly firstRow: number;
-    readonly threads: ReadonlyArray<T>;
-  },
->(groups: ReadonlyArray<G>, searchQuery: string): ReadonlyArray<G> {
-  const query = searchQuery.trim().toLocaleLowerCase();
-  if (query.length === 0) return groups;
-  const foldedQuery = foldSearchQuery(searchQuery);
-  const filtered: G[] = [];
-  let firstRow = 0;
-
-  for (const group of groups) {
-    let matchingThreads: ReadonlyArray<T>;
-    if (matchesArchiveText(group.title, query)) {
-      matchingThreads = group.threads;
-    } else {
-      const directMatches = new Set<T>();
-      const candidates: T[] = [];
-      for (const thread of group.threads) {
-        if (
-          matchesArchiveText(thread.projectTitle, query) ||
-          matchesArchiveText(thread.projectPath, query) ||
-          matchesArchiveText(thread.environmentLabel, query)
-        ) {
-          directMatches.add(thread);
-        } else {
-          candidates.push(thread);
-        }
-      }
-      if (candidates.length === 0 || foldedQuery.length === 0) {
-        matchingThreads =
-          directMatches.size === group.threads.length
-            ? group.threads
-            : group.threads.filter((thread) => directMatches.has(thread));
-      } else if (directMatches.size > 0) {
-        const searchMatches = new Set(
-          candidates.filter(
-            (thread) =>
-              scoreThreadSearch(
-                foldedQuery,
-                threadSearchSubject(thread, group.title, thread.environmentLabel),
-                0,
-                { typos: false, picks: false },
-              ) !== null,
-          ),
-        );
-        matchingThreads = group.threads.filter(
-          (thread) => directMatches.has(thread) || searchMatches.has(thread),
-        );
-      } else {
-        // Threads match as in every other thread search; the list keeps its newest-first order.
-        const searchMatches = new Set(
-          rankSearchItems(candidates, (thread, options) =>
-            scoreThreadSearch(
-              foldedQuery,
-              threadSearchSubject(thread, group.title, thread.environmentLabel),
-              0,
-              {
-                ...options,
-                picks: false,
-              },
-            ),
-          ).map(({ item }) => item),
-        );
-        matchingThreads = group.threads.filter((thread) => searchMatches.has(thread));
-      }
-    }
-
-    if (matchingThreads.length === 0) continue;
-    filtered.push({
-      ...group,
-      firstRow,
-      threads: matchingThreads,
-    });
-    firstRow += matchingThreads.length;
-  }
-
-  return filtered;
-}
 
 // Thousands of archived threads would mount at once, so each chunk of rows mounts only near the
 // visible part of the settings scroller and otherwise keeps its last measured height.
@@ -225,7 +129,15 @@ export function ArchivedThreadsPanel() {
               selectedProjectKeys.has(`${environmentId}:${project.id}`),
           )
           .map(
-            (project) => [`${environmentId}:${project.id}`, { ...project, environmentId }] as const,
+            (project) =>
+              [
+                `${environmentId}:${project.id}`,
+                {
+                  ...project,
+                  environmentId,
+                  searchPath: projectSearchPathTerm(project.workspaceRoot),
+                },
+              ] as const,
           ),
       ),
     );
@@ -243,8 +155,7 @@ export function ArchivedThreadsPanel() {
           {
             ...presentThreadShell(environmentId, thread),
             environmentLabel: environmentLabels.get(environmentId) ?? environmentId,
-            projectTitle: project.title,
-            projectPath: projectSearchPathTerm(project.workspaceRoot),
+            project,
           },
         ];
       }),
@@ -268,12 +179,7 @@ export function ArchivedThreadsPanel() {
       }
     >();
     for (const project of archivedProjects) {
-      const projectThreads: Array<(typeof threads)[number]> = [];
-      for (const thread of threads) {
-        if (thread.projectId === project.id && thread.environmentId === project.environmentId) {
-          projectThreads.push(thread);
-        }
-      }
+      const projectThreads = threads.filter((thread) => thread.project === project);
       if (projectThreads.length > 0) {
         const physicalProjectKey = `${project.environmentId}:${project.id}` as const;
         const logicalGroup = hasMultipleEnvironments
@@ -293,24 +199,62 @@ export function ArchivedThreadsPanel() {
       }
     }
     const sortedGroups = [];
-    let firstRow = 0;
     for (const [key, group] of groups) {
       sortedGroups.push({
         ...group,
         key,
-        firstRow,
         threads: group.threads.toSorted((left, right) => {
           const leftKey = left.archivedAt ?? left.createdAt;
           const rightKey = right.archivedAt ?? right.createdAt;
           return rightKey.localeCompare(leftKey) || right.id.localeCompare(left.id);
         }),
       });
-      firstRow += group.threads.length;
     }
     return { groups: sortedGroups, hasMultipleEnvironments };
   })();
 
-  const filteredGroups = filterArchivedThreadGroups(archivedGroups, searchQuery);
+  const filteredGroups = (() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    const foldedQuery = foldSearchQuery(searchQuery);
+    const matches = (text: string) => text.toLocaleLowerCase().includes(query);
+    const filtered = [];
+    let firstRow = 0;
+    for (const group of archivedGroups) {
+      let threads = group.threads;
+      if (query && !matches(group.title)) {
+        // As in rankSearchItems, only try typos without a strong match. Keep archive order.
+        for (const typos of [false, true]) {
+          let strong = false;
+          threads = [];
+          for (const thread of group.threads) {
+            if (
+              matches(thread.project.title) ||
+              matches(thread.project.searchPath) ||
+              matches(thread.environmentLabel)
+            ) {
+              strong = true;
+              threads.push(thread);
+              continue;
+            }
+            if (!foldedQuery) continue;
+            const match = scoreThreadSearch(
+              foldedQuery,
+              threadSearchSubject(thread, group.title, thread.environmentLabel),
+              0,
+              { typos, picks: false },
+            );
+            if (match?.strong) strong = true;
+            if (match) threads.push(thread);
+          }
+          if (strong || !foldedQuery) break;
+        }
+      }
+      if (threads.length === 0) continue;
+      filtered.push({ ...group, threads, firstRow });
+      firstRow += threads.length;
+    }
+    return filtered;
+  })();
 
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
 
