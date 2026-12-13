@@ -61,7 +61,10 @@ const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotF
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
 
 const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
+  !(
+    isTextGenerationError(error) &&
+    (error.reason === "usage_limit" || PROVIDER_REFUSAL.test(error.detail))
+  );
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);

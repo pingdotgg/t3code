@@ -38,6 +38,17 @@ import {
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+const decodeExecError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
+      Schema.Struct({
+        type: Schema.Literal("turn.failed"),
+        error: Schema.Struct({ message: Schema.String }),
+      }),
+    ]),
+  ),
+);
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
@@ -122,6 +133,36 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       ),
       Effect.mapError((cause) =>
         normalizeCliError("codex", operation, cause, "Failed to collect process output"),
+      ),
+    );
+
+  // A proxy can ask Codex to sleep for hours. JSON errors expose the 429 before exit.
+  const readNamingEvents = <E>(operation: string, stdout: Stream.Stream<Uint8Array, E>) =>
+    stdout.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.mapError((cause) =>
+        normalizeCliError("codex", operation, cause, "Failed to collect process output"),
+      ),
+      Stream.runFoldEffect(
+        () => "",
+        (last, line) => {
+          const event = decodeExecError(line);
+          if (Option.isNone(event)) return Effect.succeed(last);
+          const message =
+            event.value.type === "error" ? event.value.message : event.value.error.message;
+          return /\b(?:429 Too Many Requests|usage limit|usage_limit_reached|model_cooldown)\b/i.test(
+            message,
+          )
+            ? Effect.fail(
+                new TextGenerationError({
+                  operation,
+                  reason: "usage_limit",
+                  detail: "Codex was rate limited.",
+                }),
+              )
+            : Effect.succeed(message);
+        },
       ),
     );
 
@@ -273,6 +314,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     TextGenerationError,
     S["DecodingServices"]
   > {
+    const naming = operation === "generateBranchName" || operation === "generateThreadTitle";
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -370,6 +412,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           // After launch args, so a launch arg's enabled=true cannot turn a server back on.
           ...codexMcpServerOffFlags(enabledMcpServers),
           "--ephemeral",
+          ...(naming ? ["--json"] : []),
           ...codexThreadSourceArgs(snapshot, operation),
           "--skip-git-repo-check",
           "-s",
@@ -414,7 +457,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
 
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          readStreamAsString(operation, child.stdout),
+          naming
+            ? readNamingEvents(operation, child.stdout)
+            : readStreamAsString(operation, child.stdout),
           readStreamAsString(operation, child.stderr),
           child.exitCode.pipe(
             Effect.mapError((cause) =>
@@ -428,7 +473,19 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       if (exitCode !== 0) {
         const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
-        const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
+        // JSON error events can carry raw provider response bodies: only a fixed detail leaves here.
+        if (naming && stdoutDetail) {
+          return yield* new TextGenerationError({
+            operation,
+            detail: /\b(?:401|403|unauthori[sz]ed|forbidden)\b/i.test(stdoutDetail)
+              ? "Codex CLI request was refused as unauthorized."
+              : /\bquota\b/i.test(stdoutDetail)
+                ? "Codex CLI request was refused due to quota."
+                : `Codex CLI command failed with code ${exitCode}.`,
+            cause: stdoutDetail,
+          });
+        }
+        const detail = stderrDetail || stdoutDetail;
         return yield* new TextGenerationError({
           operation,
           detail:

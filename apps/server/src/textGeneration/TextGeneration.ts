@@ -1,3 +1,4 @@
+import * as Duration from "effect/Duration";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,6 +83,7 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
+    namingTimeout?: Duration.Input,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -91,20 +93,15 @@ export const make = Effect.gen(function* () {
         selection,
       );
     }
-    const instances = yield* registry.listInstances;
-    const snapshots = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
-    const investigates = (instanceId: string) =>
-      instances.some(
-        (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
-      );
-    const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
+    const selectedInstance = yield* registry.getInstance(selection.instanceId);
+    const selected = selectedInstance ? yield* selectedInstance.snapshot.getSnapshot : undefined;
+    const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
       operation === "generateReviewGuide" &&
       (textGenerator !== undefined ||
-        (selected !== undefined && !investigates(selected.instanceId)));
+        (selectedInstance !== undefined && selectedInstance.investigatesCheckout !== true));
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
       cannotInvestigate ||
@@ -115,7 +112,10 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    const findFallback = Effect.fn("TextGeneration.findFallback")(function* (
+      rejected: ModelSelection,
+      allowSameInstance: boolean,
+    ) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -126,7 +126,15 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      const rejected = selection;
+      const instances = yield* registry.listInstances;
+      const snapshots = yield* Effect.forEach(
+        instances.filter(
+          (instance) =>
+            operation !== "generateReviewGuide" || instance.investigatesCheckout === true,
+        ),
+        (instance) => instance.snapshot.getSnapshot,
+      );
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
@@ -143,14 +151,39 @@ export const make = Effect.gen(function* () {
               isProviderTextGenerationCapable(provider) &&
               provider.models.find((candidate) => candidate.slug === model)
                 ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || investigates(instanceId)) &&
               !exhaustedUsageWindow(provider, now, model)
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },
         );
       // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      return fallbackWhere(false) ?? (allowSameInstance ? fallbackWhere(true) : null);
+    });
+    const run = (model: ModelSelection) =>
+      installationGate.execute(
+        model.instanceId,
+        resolveInstance(registry, operation, model.instanceId).pipe(
+          Effect.flatMap((service) => invoke(service, model)),
+        ),
+      );
+    const afterLimit = Effect.fn("TextGeneration.afterLimit")(function* (
+      error: TextGenerationError,
+    ) {
+      if (namingTimeout === undefined || error.reason !== "usage_limit") return yield* error;
+      const remaining =
+        Duration.toMillis(namingTimeout) -
+        (DateTime.toEpochMillis(yield* DateTime.now) - startedAt);
+      if (remaining <= 0) return yield* error;
+      // Keep the quota refusal terminal even when the alternate fails or stalls.
+      // Preflight already checked model-specific windows. A live refusal has no such scope.
+      return yield* findFallback(selection, false).pipe(
+        Effect.flatMap((fallback) => (fallback ? run(fallback) : Effect.fail(error))),
+        Effect.timeout(remaining),
+        Effect.mapError(() => error),
+      );
+    });
+    if (unusable || exhaustedUsageWindow(selected, startedAt, selection.model)) {
+      selection = (yield* findFallback(selection, true)) ?? selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
@@ -166,12 +199,7 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    return yield* installationGate.execute(
-      selection.instanceId,
-      resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
-      ),
-    );
+    return yield* run(selection).pipe(Effect.catch(afterLimit));
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
@@ -196,6 +224,7 @@ export const make = Effect.gen(function* () {
         input.modelSelection,
         input.projectId,
         (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
+        input.responseTimeout ?? "3 minutes",
       );
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
@@ -217,27 +246,22 @@ export const make = Effect.gen(function* () {
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
       );
     }),
-    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
-      return generate(
+    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function* (input) {
+      const linkedContext =
+        input.linkedContext ??
+        (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
+          Effect.provideService(
+            SourceControlProviderRegistry.SourceControlProviderRegistry,
+            sourceControl,
+          ),
+        ));
+      return yield* generate(
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
-        (textGeneration, modelSelection) =>
-          Effect.gen(function* () {
-            const linkedContext =
-              input.linkedContext ??
-              (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
-                Effect.provideService(
-                  SourceControlProviderRegistry.SourceControlProviderRegistry,
-                  sourceControl,
-                ),
-              ));
-            return yield* textGeneration.generateThreadTitle({
-              ...input,
-              linkedContext,
-              modelSelection,
-            });
-          }),
+        (service, modelSelection) =>
+          service.generateThreadTitle({ ...input, linkedContext, modelSelection }),
+        "3 minutes",
       );
     }),
   });
