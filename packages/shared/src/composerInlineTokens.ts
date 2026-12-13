@@ -46,6 +46,11 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+// `(`, `（`, `*` or `~` before a `$` opening a formula (`($x$)`), not one closing it (`($a + *$)`).
+const FORMULA_OPEN_MARKERS_REGEX = new RegExp(
+  String.raw`(?:(?<=\s|${SCRIPT_PUNCTUATION.source})[(*~]+|（[(*~]*)(?=\$+(?!${SKILL_TRAILING_END}|[\$${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]))`,
+  "gu",
+);
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
@@ -212,21 +217,21 @@ export function composerMathRanges(
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
+  const afterDollarOnLine = (at: number) => {
+    const opener = masked.lastIndexOf("$", at);
+    return opener >= 0 && !/[\r\n]/.test(masked.slice(opener, at));
+  };
   // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
   // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
   masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
     if (!/^[^ \r\n]/.test(prefix) || match[prefix.length] !== "$") return match;
-    const opener = masked.lastIndexOf("$", at);
-    return opener >= 0 && !/[\r\n]/.test(masked.slice(opener, at)) ? ` ${match.slice(1)}` : match;
+    return afterDollarOnLine(at) ? ` ${match.slice(1)}` : match;
   });
-  // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
-  const markedSkills = new Set(
-    [...text.matchAll(SKILL_MENTION_PATTERN)]
-      .filter((match) => /[*~]$/.test(match[1] ?? ""))
-      .map((match) => match.index + (match[1] ?? "").length),
+  // Likewise a `$` opening `($x$)` or `*$review*` cannot close one opened by `$20` earlier on the line.
+  masked = masked.replace(FORMULA_OPEN_MARKERS_REGEX, (markers: string, at: number) =>
+    afterDollarOnLine(at) ? " ".repeat(markers.length) : markers,
   );
-  const ranges = findMath(masked).filter(({ end }) => !markedSkills.has(end - 1));
-  return ranges.map(({ start, end }) => ({
+  return findMath(masked).map(({ start, end }) => ({
     start,
     end,
     source: text.slice(start, end),
