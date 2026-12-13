@@ -89,3 +89,34 @@ it.effect(
       expect(yield* KeepAwake.hasActiveWork).toBe(true);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("a provider thread with background tasks still running keeps the machine awake", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-09-01T00:00:00.000Z";
+    const insertProviderThread = (id: string, pendingBackgroundTasks: ReadonlyArray<object>) =>
+      sql`
+        INSERT INTO orchestration_v2_projection_provider_threads (
+          provider_thread_id, thread_id, provider, status, updated_at, payload_json
+        ) VALUES (
+          ${id}, ${`thread-${id}`}, 'claudeAgent', 'idle', ${at},
+          ${JSON.stringify({ status: "idle", pendingBackgroundTasks })}
+        )
+      `;
+
+    yield* insertProviderThread("finished", []);
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+
+    // The turn has ended (no run), but a Claude background subagent is still running.
+    yield* insertProviderThread("background-agent", [
+      {
+        kind: "subagent",
+        taskId: "task-1",
+        itemId: "item-1",
+        runId: "run-1",
+        description: "Background agent",
+      },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
