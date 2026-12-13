@@ -100,10 +100,14 @@ it("reads emoji by the names it is given, mapped back to the emoji", () => {
   expect(speech.named.at(-1)).toEqual({
     start: markdown.indexOf(england),
     end: markdown.indexOf(england) + england.length,
+    text: england,
   });
-  // "england." is said for the flag; the period after it is not the word to highlight.
+  // Each word of the flag's name finds the whole flag the reply shows.
   const name = speech.text.indexOf("england.");
-  expect(readAloudPosition(speech, name, name + 8)?.word.cue).toBeNull();
+  expect(readAloudPosition(speech, name, name + 8)?.word.cue).toEqual({
+    text: `${england}.`,
+    occurrence: 0,
+  });
   expect(readAloudText(markdown, true)).toBe(markdown);
 });
 
@@ -254,14 +258,17 @@ it("leaves rendered formulas out of the cues a renderer searches its text for", 
   expect(readAloudPosition(plain, tex, tex + 3)?.word.cue).toEqual({ text: "$i$", occurrence: 0 });
 });
 
-it("leaves key and emoji names out of the cues, since renderers show the symbols", () => {
+it("cues key and emoji names as the symbols renderers show", () => {
   const markdown = "Press ⌘K and pick a file, and a menu opens.";
   const speech = readAloudSpeech(markdown, true);
   const and = speech.text.indexOf(" and ") + 1;
   // The paragraph shows "⌘K", not "Command K", so this is its first "and".
   expect(readAloudPosition(speech, and, and + 3)?.word.cue).toEqual({ text: "and", occurrence: 0 });
   const command = speech.text.indexOf("Command");
-  expect(readAloudPosition(speech, command, command + 7)?.word.cue).toBeNull();
+  expect(readAloudPosition(speech, command, command + 7)?.word.cue).toEqual({
+    text: "⌘",
+    occurrence: 0,
+  });
   const party = readAloudSpeech("🎉 A party for all!", true, {
     emoji: (emoji) => (emoji === "🎉" ? "party popper" : undefined),
   });

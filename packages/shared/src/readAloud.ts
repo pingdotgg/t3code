@@ -42,9 +42,14 @@ export interface ReadAloudSpeech {
   readonly formulas: ReadonlyArray<{ readonly start: number; readonly end: number }>;
   /**
    * Markdown ranges of what is read as words no renderer shows: symbols read as names, such as
-   * emoji and key glyphs, and the opening mark of a file's path, where its added words sit.
+   * emoji and key glyphs, and the opening mark of a file's path, where its added words sit. A
+   * symbol keeps its `text`, which renderers show while its name is read.
    */
-  readonly named: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+  readonly named: ReadonlyArray<{
+    readonly start: number;
+    readonly end: number;
+    readonly text?: string;
+  }>;
 }
 
 type Run = { text: string; sources: number[] };
@@ -156,7 +161,7 @@ function sayAs(
   run: Run,
   pattern: RegExp,
   wordsFor: (match: string) => string | undefined,
-  named: Array<{ start: number; end: number }>,
+  named: Array<{ start: number; end: number; text?: string }>,
 ): Run {
   const parts: Run[] = [];
   let from = 0;
@@ -165,7 +170,8 @@ function sayAs(
     if (!said) continue;
     const sources = run.sources.slice(match.index, match.index + match[0].length);
     const shown = sources.filter((source) => source !== ADDED);
-    if (shown.length) named.push({ start: Math.min(...shown), end: Math.max(...shown) + 1 });
+    if (shown.length)
+      named.push({ start: Math.min(...shown), end: Math.max(...shown) + 1, text: match[0] });
     parts.push(
       { text: run.text.slice(from, match.index), sources: run.sources.slice(from, match.index) },
       padded({
@@ -305,7 +311,7 @@ export function readAloudSpeech(
   const sources: number[] = [];
   const blocks: ReadAloudBlock[] = [];
   const formulas: Array<{ start: number; end: number }> = [];
-  const named: Array<{ start: number; end: number }> = [];
+  const named: Array<{ start: number; end: number; text?: string }> = [];
   // The formula's words, noting where it is when they replace what the reply shows.
   const formula = (tex: string, node: Positioned) => {
     const spoken = speakMath?.(tex);
@@ -532,28 +538,36 @@ export function readAloudPosition(
     (entry) => spokenStart >= entry.spokenStart && spokenStart < entry.spokenEnd,
   );
   if (!block) return null;
-  // A rendered formula or a named symbol is no text a renderer can search, so cues leave it out.
-  const hidden = [...speech.formulas, ...speech.named];
-  const shownSource = (source: number) =>
-    !hidden.some((range) => source >= range.start && source < range.end);
-  const shownAt = (index: number) => {
+  // A rendered formula is no text a renderer can search, so cues leave it out. A symbol read as
+  // its name is searched as the symbol, once for all the words its name spreads over.
+  const hidden: ReadonlyArray<{ start: number; end: number; text?: string }> = [
+    ...speech.formulas,
+    ...speech.named,
+  ];
+  const hiddenAt = (index: number) => {
     const source = speech.sources[index] ?? ADDED;
-    return source !== ADDED && shownSource(source);
+    return hidden.find((entry) => source >= entry.start && source < entry.end);
   };
   const shown = (start: number, end: number) => {
     let result = "";
-    for (let index = start; index < end; index++) if (shownAt(index)) result += speech.text[index];
+    let symbol: (typeof hidden)[number] | undefined;
+    for (let index = start; index < end; index++) {
+      if ((speech.sources[index] ?? ADDED) === ADDED) continue;
+      const range = hiddenAt(index);
+      if (!range) result += speech.text[index];
+      else if (range !== symbol && range.text) result += range.text;
+      symbol = range;
+    }
     return result;
   };
-  // A word said for a formula or symbol, as "england," for a flag, shows only the punctuation after
-  // it; that punctuation is no cue for the word.
-  const saidFor = (start: number, end: number) =>
-    !/[\p{L}\p{N}]/u.test(shown(start, end)) &&
-    speech.sources.slice(start, end).some((source) => source !== ADDED && !shownSource(source));
   const cue = (start: number, end: number) => {
     const text = shown(start, end);
+    // A word partway into a symbol's name counts the symbol from where its name starts.
+    const symbol = hiddenAt(start)?.text ? hiddenAt(start) : undefined;
+    let from = start;
+    while (symbol && from > block.spokenStart && hiddenAt(from - 1) === symbol) from--;
     return text
-      ? { text, occurrence: occurrences(shown(block.spokenStart, start), text) }
+      ? { text, occurrence: occurrences(shown(block.spokenStart, from), text) }
       : undefined;
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
@@ -578,7 +592,7 @@ export function readAloudPosition(
     word: {
       start: Math.min(...wordSources),
       end: Math.max(...wordSources) + 1,
-      cue: saidFor(spokenStart, spokenEnd) ? null : (cue(spokenStart, spokenEnd) ?? null),
+      cue: cue(spokenStart, spokenEnd) ?? null,
     },
   };
 }
