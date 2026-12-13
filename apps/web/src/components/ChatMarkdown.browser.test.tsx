@@ -1001,12 +1001,7 @@ describe("ChatMarkdown copy", () => {
       selection.removeAllRanges();
       selection.addRange(range);
       // Highlighted code fills in after the first paint.
-      const last = copy
-        .split("\n")
-        .at(-1)!
-        .replace(/^[> ]+/, "");
-      await vi.waitFor(() => expect(chatMarkdownClipboardPayload(selection)?.text).toContain(last));
-      expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+      await vi.waitFor(() => expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy));
     },
   );
 
