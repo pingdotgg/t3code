@@ -845,7 +845,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   WechatBridge.layer.pipe(
     Layer.provide(BotService.layer),
     Layer.provide(RuntimeLayer.layerEventSink),
-    Layer.provide(WechatClient.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+    Layer.provide(WechatClient.layer),
   ),
   SourceControlToolMaintenance.layer.pipe(
     Layer.provide(SourceControlToolInstaller.layer.pipe(Layer.provide(VcsProcess.layer))),
@@ -1550,7 +1550,7 @@ const layerMakeServer = Layer.unwrap(
           DaxiangApproval.layer.pipe(
             Layer.provide(DaxiangApprovalExecutor.layer.pipe(Layer.provide(ProcessRunner.layer))),
             Layer.provide(ExternalLauncher.layer),
-            Layer.provide(DaxiangMessages.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+            Layer.provide(DaxiangMessages.layer),
           ),
         ),
         Layer.provide(UsageLimitLogin.layer),

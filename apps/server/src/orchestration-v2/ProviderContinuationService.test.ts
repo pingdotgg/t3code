@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -103,7 +104,11 @@ const delegatedRetryLayer = (
   );
   const layerWorker = ProviderContinuationService.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+      Layer.mergeAll(
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+        ProviderContinuationRequests.layer,
+        layerThreads,
+      ),
     ),
   );
   return Layer.merge(ProviderContinuationRequests.layer, layerWorker);

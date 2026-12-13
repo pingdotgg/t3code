@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
@@ -13,7 +14,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -118,7 +118,7 @@ const makeTunnel = (
             }),
             host ?? Layer.empty,
             tracer === undefined ? Layer.empty : Layer.succeed(Tracer.Tracer, tracer),
-            SecureRandom.layerWebCrypto,
+            NodeCrypto.layerSecureRandom,
             NetService.layer,
           ),
         ),
