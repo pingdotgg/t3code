@@ -4,6 +4,7 @@
   "ee478f4526b4ca8f": "Hilo",
   "e059497cb4d3306a": ["Hilo en ", ["machine"]],
   "921d084f1108785b": "Máquina",
+  "d168aa43f84324d6": "Comprobar el proyecto y la rama base",
   "246f4ced8ab2303e": "Obtener la rama base",
   "3086508951da85a5": "Hacer checkout de archivos",
   "fcf990eb937638a9": "Inicializar submódulos",
@@ -6692,6 +6693,7 @@
   "518bcedca1107e81": "Fijar proyecto",
   "48ac658eee08010e": "Ajustes del proyecto",
   "7bb1f03cc97c271a": "No se pudo añadir el proyecto",
+  "49bebc42afdc9546": "El nombre de esta carpeta termina con un espacio en blanco, que las rutas de proyecto no pueden conservar. Cambia el nombre de la carpeta y vuelve a seleccionarla.",
   "26e917e1e9996511": "Las rutas de estilo Windows solo son compatibles en Windows.",
   "2f2d2f8df1924538": "Las rutas relativas requieren un proyecto activo.",
   "d147f1131d17866e": "No se pudo desarchivar el proyecto",
@@ -7940,29 +7942,6 @@
   "6392f9e0f61ae70c": "Aún no hay proyectos",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
   "84fa7d3765db7e84": "Aún no hay hilos",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " solicitud lleva"],
-        "other": [["count"], " solicitudes llevan"]
-      }
-    ],
-    " esperando más de ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Ocultar solicitudes",
-  "6e31427d97fded16": "Mostrar solicitudes",
-  "c53fad41bd81565b": "Algunas solicitudes van lentas",
-  "66a2c5194e53910c": [
-    "Iniciado ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -9628,6 +9607,9 @@
   "a8175464e9a87042": "Más opciones de aprobación",
   "6c11f1262e9345cf": "Mostrar la pregunta y sus opciones",
   "8d81f55316b149aa": "Ocultar la pregunta y sus opciones",
+  "4664bc74668eba7f": "Pregunta",
+  "495fcf43280549d1": [["provider"], " necesita una respuesta"],
+  "f2491d1cd8ba6272": "El agente necesita una respuesta",
   "2b5e43938bc6c7cf": "Descartar la pregunta sin responder",
   "22fd06b218d9da8a": "Enviando...",
   "90fb00d7799dd2a1": "Enviar",
@@ -14583,18 +14565,8 @@
   "0bfeccb3889fefd7": "Comentar",
   "c92c71007261fb79": "Revisión enviada",
   "1549a5d96bbb3b25": "Aprobar",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitud de cambios",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " aprobada"
-  ],
+  "f398801cdffd7c63": "Aprobaste",
+  "7a05b13179a956f4": "Sin acceso de escritura, tu aprobación es visible, pero no cuenta para las revisiones requeridas.",
   "0521b5748d7f17ca": "Solicitar cambios",
   "3b15f9504d621ef8": "No se pudo enviar la revisión",
   "796008d45d7ae861": "El host rechazó la revisión. Tu borrador sigue aquí para volver a intentarlo.",
@@ -15360,6 +15332,7 @@
   "1b604ba15b1939c0": "Abrir en el host",
   "90affb45e8855742": ["Abrir en ", ["host"]],
   "3e8600bbd366d3b6": "Copiar enlace",
+  "dbffeb94bb6f66bb": "Copiar otros",
   "6a3ad942ccef649c": "No se pudo copiar el enlace",
   "aa33f1bf18961089": "Revisión solicitada",
   "01ae2533bad86ff9": "Creadas por mí",
@@ -15386,6 +15359,12 @@
   "573791b020560b33": "Todas las comprobaciones se superaron",
   "0e5132973ebc16b0": "Algunas comprobaciones no se superaron",
   "9aac6b5a4c32e535": "Algunas comprobaciones aún no han terminado",
+  "f123603fdca4349c": "Comprobaciones con fallos",
+  "f73f0112ae73e143": "Tu revisión",
+  "a96d64f451f486ff": "Comprobaciones en curso",
+  "c4da46c1c7f9360f": "Revisión requerida",
+  "8bab2d861adc005b": "Lista para fusionar",
+  "6b283ade3bc91978": "Comprobaciones superadas",
   "444097f14feb63c5": "Aprobada",
   "1c995f89461b6918": "Aprobó cambios anteriores",
   "359dba03e38fe003": "Solicitó cambios en una versión anterior",
@@ -20633,8 +20612,21 @@
   "e63d54d19bfab6c5": [["server"], " quitado"],
   "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
   "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
-  "4f9386d0bebc066a": ["Más opciones de ", ["server"]],
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor MCP requiere atención"],
+        "other": [["count"], " servidores MCP requieren atención"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": [["provider"], " requiere iniciar sesión"],
+  "30a9a76e5bc07697": ["No se pudo iniciar en ", ["provider"]],
+  "961326a902d7b9df": ["Quitar ", ["server"], " de T3 Code"],
+  "84f36e855a325b37": "Los agentes de T3 Code dejarán de cargar este servidor. Se conserva la configuración original. Puedes volver a activarlo en «Encontrados en tus agentes».",
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "79a8700babd53540": "Ya está en T3 Code.",
@@ -20669,7 +20661,7 @@
   "09699211838572a5": "Requiere inicio de sesión",
   "4cfc9c05b5b568d7": "Otros servidores",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "b8754f7527d78d38": "Los agentes dejan de recibirlo de T3 Code, y T3 Code cierra su sesión en él.",
+  "1982fcdabf3508e7": "T3 Code cierra la sesión a menos que otra configuración la use.",
   "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",
   "871c4d2ef9412bb1": "Servidores de la configuración propia de tus agentes. Añadir uno lo copia a T3 Code sin cambiar sus archivos.",
   "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
@@ -21378,7 +21370,6 @@
   "975137f883225ea8": "Solo se pueden añadir carpetas como proyectos",
   "b1334089f58d4000": "Suelta archivos en un hilo para adjuntarlos.",
   "ba96aa0a018ba351": "Suelta carpetas para añadir proyectos",
-  "48fd5559566d388a": "Descartar aviso",
   "8331636ba4228be0": [["agent"], " (compartido)"],
   "c153f5c952ec25fd": [["count"], " máquinas necesitan atención"],
   "dbf65348c52b51c2": [["count"], " máquinas tienen poca memoria"],
@@ -23392,7 +23383,6 @@
   "3929694003d683ca": "Eliminar…",
   "fcdec2506ba52c87": "Organizar",
   "73d28359cd450c43": "Cambiar nombre…",
-  "5d17cc8341b19ee1": "Enlace del hilo",
   "1d0c0c1419decff5": "Fijar",
   "aefb74928bd5de6a": "Resolver",
   "4412f47232ce48f8": "Transferir",
@@ -23432,6 +23422,12 @@
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
   "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "6a1d62b29c4562f0": "Las funciones de Labs no son estables",
+  "d35a2f7b216acf35": "Todo lo que hay en Labs sigue en desarrollo. Estas funciones pueden cambiar, fallar o desaparecer en cualquier actualización, y algunas actúan sobre tus hilos y máquinas.",
+  "66825eec862c9c1c": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
+  "454bb336dd9f898e": "Volver",
+  "0cba1f5dd57f69fe": "Entendido",
+  "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo.",
   "0d7edd431553e81d": [["delta"], " % en déficit"],
   "c024eb9eaf496624": [["delta"], " % en reserva"],
   "987c62307fc92009": "Alcanza hasta el restablecimiento",

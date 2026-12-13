@@ -192,6 +192,7 @@ export function mergeOlderHistoryIntoProjection(
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageKeys = new Set<string>();
   const page: ThreadHistoryRow[] = [];
+  let overlapsCurrent = false;
   const earlierWork =
     work &&
     !work.deferredTurn &&
@@ -237,6 +238,7 @@ export function mergeOlderHistoryIntoProjection(
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
     pageKeys.add(key);
+    if (currentByKey.has(key)) overlapsCurrent = true;
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
@@ -280,7 +282,10 @@ export function mergeOlderHistoryIntoProjection(
   } else {
     visible = detached
       ? placeByOrdinal(projection.visibleTurnItems, page)
-      : interleavePage(projection.visibleTurnItems, page, pageKeys);
+      : overlapsCurrent
+        ? interleavePage(projection.visibleTurnItems, page, pageKeys)
+        : // With no shared row to place it by, interleavePage puts the whole page first.
+          [...page, ...projection.visibleTurnItems];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&
@@ -722,9 +727,20 @@ export function historyGapSeamsByRow<Row extends { readonly id: string }>(
 ): ReadonlyMap<string | null, ReadonlyArray<string>> {
   const byRow = new Map<string | null, string[]>();
   if (!seams?.length) return byRow;
-  const ordinals = rows.map(endOrdinal);
+  // Seams come in timeline order, so each search resumes at the last match: no earlier
+  // row matched the previous seam, so none can match a later one. A seam out of order
+  // starts over, reading the ordinals already computed.
+  const ordinals: Array<number | undefined> = [];
+  let index = 0;
+  let previous = -Infinity;
   for (const seam of seams) {
-    const index = ordinals.findIndex((ordinal) => ordinal !== undefined && ordinal >= seam.ordinal);
+    if (!(seam.ordinal >= previous)) index = 0;
+    previous = seam.ordinal;
+    for (; index < rows.length; index++) {
+      if (index === ordinals.length) ordinals.push(endOrdinal(rows[index]!));
+      const ordinal = ordinals[index];
+      if (ordinal !== undefined && ordinal >= seam.ordinal) break;
+    }
     const key = rows[index]?.id ?? null;
     const existing = byRow.get(key);
     if (existing) existing.push(seam.seamItemId);
