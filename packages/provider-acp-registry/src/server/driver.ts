@@ -958,9 +958,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         }
         if (enriched.status === "ready") {
           const completedAt = yield* Clock.currentTimeMillis;
-          // A new version or launch identity starts its own backoff.
+          // A new version or launch identity starts its own backoff. A local agent's new version
+          // is only known from the probe itself, so compare that too.
+          const sameRuntime = !runtimeChanged && cached?.provider.version === enriched.version;
           const provisionalProbes = hasProvisionalCatalog(enriched)
-            ? (runtimeChanged ? 0 : (cached?.provisionalProbes ?? 0)) + 1
+            ? (sameRuntime ? (cached?.provisionalProbes ?? 0) : 0) + 1
             : 0;
           yield* Ref.update(enrichmentCache, (current) =>
             current.generation === cacheState.generation
