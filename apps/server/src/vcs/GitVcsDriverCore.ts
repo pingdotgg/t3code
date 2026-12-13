@@ -4511,7 +4511,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (defaultBranch === null && (refName === "main" || refName === "master")));
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
-    // Every status observes the roots, even when the Changes panel isn't asking for totals.
+    // Reads without totals still forget a failure whose untracked roots changed, so the next
+    // totals read scans at once; unchanged roots inside the backoff skip the merge-base work.
     const totalsRoot = repositoryPaths?.worktreeRoot ?? cwd;
     const failure = untrackedTotalsFailures.get(totalsRoot);
     let includeBranchChanges = options?.includeBranchChanges;
