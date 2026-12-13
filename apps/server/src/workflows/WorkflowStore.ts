@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -137,21 +138,11 @@ interface ReferenceRow {
 export const jsonText = (value: Schema.Json): string => JSON.stringify(value);
 export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Schema.Json;
 
-const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-// Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
 const cutGraphemes = (text: string, maxLength: number): string => {
-  if (maxLength <= 0) return "";
-  if (text.length <= maxLength) return text;
-  let end = 0;
-  for (const { index, segment } of textGraphemes.segment(text)) {
-    if (index + segment.length > maxLength) break;
-    end = index + segment.length;
-  }
-  if (end === 0) {
-    end = splitsSurrogatePair(text, maxLength) ? maxLength - 1 : maxLength;
-  }
-  return text.slice(0, end);
+  const prefix = graphemePrefix(text, maxLength);
+  if (prefix || maxLength <= 0 || !text) return prefix;
+  // Keep some text even when the first cluster exceeds the whole budget.
+  return text.slice(0, splitsSurrogatePair(text, maxLength) ? maxLength - 1 : maxLength);
 };
 
 // A list shows a run's result as one line, so a larger one is sent as that line alone.
