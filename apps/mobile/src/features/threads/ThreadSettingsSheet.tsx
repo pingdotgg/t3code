@@ -324,10 +324,6 @@ type ThreadSettingsSessionValue = {
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
-  readonly toggleHidden: (option: ModelOption) => void;
-  readonly pendingHiddenKeys: ReadonlySet<string>;
-  readonly manageHidden: boolean;
-  readonly setManageHidden: (value: boolean) => void;
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
@@ -337,21 +333,13 @@ type ThreadSettingsSessionValue = {
   readonly currentModelLabel: string | undefined;
   readonly reportedModelSelection: ModelSelection | null;
   readonly providerExpansionOverrides: ReadonlySet<string>;
-  readonly hasLegacyModels: boolean;
-  readonly favoritesOnly: boolean;
-  readonly rail: string | null;
-  readonly selectRail: (key: string | null) => void;
-  readonly providerFilter: string | null;
-  readonly searchProvider: string | null;
+  readonly rail: string;
+  readonly selectRail: (key: string) => void;
   readonly searchQuery: string;
-  readonly showLegacy: boolean;
   readonly applyOptionChange: (id: string, value: string | boolean) => void;
   readonly isApplied: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
-  readonly setFavoritesOnly: (favoritesOnly: boolean) => void;
-  readonly setProviderFilter: (providerKey: string | null) => void;
   readonly setSearchQuery: (query: string) => void;
-  readonly setShowLegacy: (showLegacy: boolean) => void;
   readonly toggleProvider: (providerKey: string) => void;
   /** The provider whose catalog for this folder the picker keeps fresh. */
   readonly workspaceScan: { readonly instanceId: ProviderInstanceId; readonly cwd: string } | null;
@@ -373,19 +361,16 @@ function ThreadSettingsSessionProvider(
     props.environmentId ? environmentCatalog.stateAtom(props.environmentId) : null,
   ).data;
   const connectionGeneration = connection?.phase === "connected" ? connection.generation : null;
-  const [manageHidden, setManageHidden] = useState(false);
-  const pendingHidden = useRef(new Set<string>());
   const pendingFavorites = useRef(
     new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
   );
-  const [pendingHiddenKeys, setPendingHiddenKeys] = useState<ReadonlySet<string>>(() => new Set());
   const isApplied = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
     option.selection.model === props.selectedModel.model;
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
   const providerGroups =
-    (manageHidden || needsHiddenSelection) && config
+    needsHiddenSelection && config
       ? groupByProvider(
           buildModelOptions(
             serverConfigForCwd(config, props.cwd),
@@ -393,7 +378,7 @@ function ThreadSettingsSessionProvider(
             props.lockedProviderInstanceId,
             props.projectId,
             true,
-          ).filter((model) => manageHidden || !model.isHidden || isApplied(model)),
+          ).filter((model) => !model.isHidden || isApplied(model)),
         )
       : props.providerGroups;
   const legacyFavorites = AsyncResult.isSuccess(preferences)
@@ -434,11 +419,8 @@ function ThreadSettingsSessionProvider(
       modelFavoriteKey(favorite.provider, resolveModelFavoriteSlug(catalogProviders, favorite)),
     ),
   );
-  const [showLegacy, setShowLegacy] = useState(false);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [railChoice, setRailChoice] = useState<string | null>();
+  const [railChoice, setRailChoice] = useState<string>();
   const rail =
-    railChoice === null ||
     railChoice === FAVORITES_SECTION_KEY ||
     (railChoice !== undefined && providerGroups.some((group) => group.providerKey === railChoice))
       ? railChoice
@@ -448,13 +430,6 @@ function ThreadSettingsSessionProvider(
             ?.providerKey ??
           providerGroups[0]?.providerKey ??
           FAVORITES_SECTION_KEY);
-  const providerFilter = rail === FAVORITES_SECTION_KEY ? null : rail;
-  const [searchProvider, setSearchProvider] = useState<string | null>(null);
-  const selectRail = (key: string | null) => {
-    setRailChoice(key);
-    setSearchProvider(null);
-    setFavoritesOnly(false);
-  };
   const toggleFavorite = async (option: ModelOption) => {
     const environmentId = props.environmentId;
     if (!favoritesLoaded || !environmentId) return;
@@ -509,35 +484,6 @@ function ThreadSettingsSessionProvider(
       }
     }
   };
-  const toggleHidden = (option: ModelOption) => {
-    if (
-      !settings ||
-      !props.environmentId ||
-      !option.canHide ||
-      pendingHidden.current.has(option.key)
-    )
-      return;
-    pendingHidden.current.add(option.key);
-    setPendingHiddenKeys(new Set(pendingHidden.current));
-    void Haptics.selectionAsync();
-    void saveSettings({
-      environmentId: props.environmentId,
-      input: {
-        patch: {
-          setModelsHidden: [
-            {
-              provider: option.selection.instanceId,
-              model: option.slug,
-              hidden: !option.isHidden,
-            },
-          ],
-        },
-      },
-    }).then(() => {
-      pendingHidden.current.delete(option.key);
-      setPendingHiddenKeys(new Set(pendingHidden.current));
-    });
-  };
   const [searchQuery, setSearchQuery] = useState("");
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -568,10 +514,6 @@ function ThreadSettingsSessionProvider(
   const compatibleRuntimeMode = compatibleRuntimeModeForChoices(
     props.runtimeMode,
     runtimeModeChoices,
-  );
-
-  const hasLegacyModels = providerGroups.some((group) =>
-    group.models.some((model) => model.isLegacy),
   );
 
   const applyOptionChange = (id: string, value: string | boolean) => {
@@ -634,7 +576,7 @@ function ThreadSettingsSessionProvider(
   // Like the web picker's open tab: scanning every provider would spawn a probe per provider.
   const providerInstanceId = props.providerInstanceId ?? props.selectedModel?.instanceId;
   const scannedInstanceId =
-    providerFilter !== null ? ProviderInstanceId.make(providerFilter) : providerInstanceId;
+    rail === FAVORITES_SECTION_KEY ? providerInstanceId : ProviderInstanceId.make(rail);
   const workspaceScan =
     props.cwd && scannedInstanceId ? { instanceId: scannedInstanceId, cwd: props.cwd } : null;
 
@@ -642,10 +584,6 @@ function ThreadSettingsSessionProvider(
     environmentId,
     ...(providerInstanceId ? { providerInstanceId } : {}),
     providerGroups,
-    manageHidden,
-    setManageHidden,
-    toggleHidden,
-    pendingHiddenKeys,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
@@ -657,25 +595,13 @@ function ThreadSettingsSessionProvider(
     favoriteKeys,
     favoritesLoaded,
     providerExpansionOverrides,
-    hasLegacyModels,
-    favoritesOnly,
-    providerFilter,
     searchQuery,
-    showLegacy,
     applyOptionChange,
     isApplied,
     pressModel,
-    setFavoritesOnly,
-    searchProvider: searchProvider === providerFilter ? searchProvider : null,
-    setProviderFilter: (key) => {
-      if (rail === FAVORITES_SECTION_KEY) setFavoritesOnly(true);
-      setRailChoice(key);
-      setSearchProvider(key);
-    },
     rail,
-    selectRail,
+    selectRail: setRailChoice,
     setSearchQuery,
-    setShowLegacy,
     toggleProvider,
     toggleFavorite,
     workspaceScan,
@@ -759,12 +685,6 @@ function ThreadSettingsModelListRow(props: {
       isFavorite={session.favoriteKeys.has(props.option.key)}
       favoritesLoaded={session.favoritesLoaded}
       onToggleFavorite={() => session.toggleFavorite(props.option)}
-      onToggleHidden={
-        session.manageHidden && props.option.canHide
-          ? () => session.toggleHidden(props.option)
-          : undefined
-      }
-      hiddenUpdatePending={session.pendingHiddenKeys.has(props.option.key)}
       option={props.option}
       showProvider={props.showProvider === true}
       selected={session.isApplied(props.option)}
@@ -809,11 +729,7 @@ function subProviderCatalogItems(
   group: ProviderGroup,
   models: ReadonlyArray<ModelOption>,
 ): ReadonlyArray<ThreadSettingsCatalogItem> | null {
-  if (
-    !group.subProviders?.length ||
-    session.searchQuery.trim().length > 0 ||
-    session.favoritesOnly
-  ) {
+  if (!group.subProviders?.length) {
     return null;
   }
   const { ungrouped, groups } = groupModelsBySubProvider(
@@ -857,10 +773,7 @@ function buildThreadSettingsCatalogItems(
   locale: string,
 ): ThreadSettingsCatalogItem[] {
   const searching = session.searchQuery.trim().length > 0;
-  const groups =
-    searching && session.searchProvider
-      ? session.providerGroups.filter((group) => group.providerKey === session.searchProvider)
-      : session.providerGroups;
+  const groups = session.providerGroups;
   const items: ThreadSettingsCatalogItem[] = [];
   if (searching || session.rail === FAVORITES_SECTION_KEY) {
     const models = searching
@@ -869,44 +782,31 @@ function buildThreadSettingsCatalogItems(
     if (!searching) items.push({ kind: "header", key: FAVORITES_SECTION_KEY });
     items.push(
       ...modelItems(
-        models.filter(
-          (option) =>
-            (!option.isRetired || option.isUnavailable) &&
-            (!session.favoritesOnly || session.favoriteKeys.has(option.key)),
-        ),
+        models.filter((option) => !option.isRetired || option.isUnavailable),
         true,
       ),
     );
   }
   for (const group of groups) {
-    if (!searching && session.rail !== null && group.providerKey !== session.rail) continue;
+    if (!searching && group.providerKey !== session.rail) continue;
     if (!searching) {
       items.push({ kind: "header", key: `header:${group.providerKey}`, group });
       const key = `legacy:${group.providerKey}`;
       const expanded = session.providerExpansionOverrides.has(key);
-      const models = group.models.filter(
-        (model) =>
-          (!model.isRetired || model.isUnavailable) &&
-          (!session.favoritesOnly || session.favoriteKeys.has(model.key)),
-      );
+      const models = group.models.filter((model) => !model.isRetired || model.isUnavailable);
       const isOlder = (model: ModelOption) =>
         model.isLegacy && !session.favoriteKeys.has(model.key);
       const older = models.filter(isOlder);
-      const showAll = expanded || session.manageHidden || session.showLegacy;
       const visible = [
         ...models.filter((model) => !isOlder(model)),
-        ...older.filter((model) => showAll || session.isApplied(model)),
+        ...older.filter((model) => expanded || session.isApplied(model)),
       ];
       items.push(...(subProviderCatalogItems(session, group, visible) ?? modelItems(visible)));
-      if (
-        !session.manageHidden &&
-        !session.showLegacy &&
-        older.some((model) => !session.isApplied(model))
-      ) {
+      if (older.some((model) => !session.isApplied(model))) {
         items.push({ kind: "legacy", key, expanded });
       }
     }
-    if (group.updateRequired && !session.favoritesOnly) {
+    if (group.updateRequired) {
       const text = formatProviderUpdateRequiredNotice(
         group.updateRequired,
         session.searchQuery,
@@ -1058,41 +958,6 @@ function ModelRail() {
       model: group.models[0],
     })),
   ];
-  const filters = [
-    {
-      id: "favorites-only",
-      title: gt`Favorites only`,
-      selected: session.favoritesOnly || session.rail === FAVORITES_SECTION_KEY,
-      onPress: () => {
-        if (session.rail === FAVORITES_SECTION_KEY) session.selectRail(null);
-        else session.setFavoritesOnly(!session.favoritesOnly);
-      },
-    },
-    ...(session.hasLegacyModels
-      ? [
-          {
-            id: "show-legacy",
-            title: gt`Show legacy models`,
-            selected: session.showLegacy,
-            onPress: () => session.setShowLegacy(!session.showLegacy),
-          },
-        ]
-      : []),
-    {
-      id: "manage-hidden",
-      title: gt`Manage hidden models`,
-      selected: session.manageHidden,
-      onPress: () => session.setManageHidden(!session.manageHidden),
-    },
-  ];
-  const providers = [
-    { id: "all-providers", title: gt`All providers`, key: null },
-    ...session.providerGroups.map((group) => ({
-      id: `provider:${group.providerKey}`,
-      title: group.providerLabel,
-      key: group.providerKey,
-    })),
-  ];
   return (
     <View className="w-[58px] items-center">
       <ScrollView
@@ -1149,45 +1014,6 @@ function ModelRail() {
           );
         })}
       </ScrollView>
-      <Menu
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={gt`Model filters`}
-        actions={[
-          ...filters.map((filter) => ({
-            id: filter.id,
-            title: filter.title,
-            state: filter.selected ? ("on" as const) : ("off" as const),
-          })),
-          {
-            id: "provider",
-            title: gt`Provider`,
-            subactions: providers.map((provider) => ({
-              id: provider.id,
-              title: provider.title,
-              state: session.providerFilter === provider.key ? "on" : "off",
-            })),
-          },
-        ]}
-        onPressAction={({ nativeEvent }) => {
-          const provider = providers.find((item) => item.id === nativeEvent.event);
-          if (provider) session.setProviderFilter(provider.key);
-          else filters.find((filter) => filter.id === nativeEvent.event)?.onPress();
-        }}
-      >
-        <View className="mb-[11px] size-[46px] items-center justify-center android:size-[48px]">
-          <SymbolView
-            name={
-              session.manageHidden || session.favoritesOnly || session.showLegacy
-                ? "line.3.horizontal.decrease.circle.fill"
-                : "line.3.horizontal.decrease"
-            }
-            size={18}
-            tintColorClassName="accent-icon-subtle"
-            type="monochrome"
-          />
-        </View>
-      </Menu>
     </View>
   );
 }
@@ -1342,7 +1168,7 @@ function ThreadSettingsMainContent(props: {
         <Text className="p-4 text-[15px] text-foreground-muted">
           {searching
             ? gt`No matching models`
-            : session.favoritesOnly || session.rail === FAVORITES_SECTION_KEY
+            : session.rail === FAVORITES_SECTION_KEY
               ? gt`No favorite models`
               : gt`No available models`}
         </Text>
@@ -1368,7 +1194,7 @@ function ThreadSettingsMainContent(props: {
             <AnimatedLegendList
               alwaysBounceVertical
               automaticallyAdjustsScrollIndicatorInsets
-              key={searching ? "search" : (session.rail ?? "all")}
+              key={searching ? "search" : session.rail}
               className="flex-1"
               contentContainerStyle={{ paddingTop: 6, paddingBottom: pinsOptions ? 20 : 16 }}
               contentInsetAdjustmentBehavior="never"
@@ -1391,6 +1217,7 @@ function ThreadSettingsMainContent(props: {
               }
               onLoad={() => setListLoaded(true)}
               renderItem={renderCatalogItem}
+              showImmediately
               showsVerticalScrollIndicator={false}
             />
           }
