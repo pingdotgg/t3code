@@ -1,9 +1,8 @@
 import UIKit
 
 final class AgentBar: UIStackView {
-    private weak var host: UIViewController?
+    private weak var host: ChatController?
     private weak var sheet: UINavigationController?
-    private var rpc: RPCClient?
     private var openThread: ((String) -> Void)?
     private let parent = UIButton(type: .system)
     private let work = UIButton(type: .system)
@@ -33,8 +32,7 @@ final class AgentBar: UIStackView {
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError() }
 
-    func configure(rpc: RPCClient, host: UIViewController, openThread: @escaping (String) -> Void) {
-        self.rpc = rpc
+    func configure(host: ChatController, openThread: @escaping (String) -> Void) {
         self.host = host
         self.openThread = openThread
     }
@@ -110,21 +108,21 @@ final class AgentBar: UIStackView {
             guard let openThread else { return }
             open = { openThread(id) }
         case let .linked(environment, thread, label):
-            guard let rpc, let parent = host as? ChatController else { return }
+            guard let parent = host else { return }
             open = { [weak parent] in
                 guard let parent, let workspace = parent.workspace else { return }
-                let child = LinkedAgentViewController(rpc: rpc, environment: environment, thread: thread, label: label)
+                let child = LinkedAgentViewController(rpc: parent.rpc, environment: environment, thread: thread, label: label)
                 workspace.openLinkedAgent(child, from: parent)
             }
         }
-        if let sheet, let workspace = (host as? ChatController)?.workspace, workspace.ownsInspector(sheet) {
+        if let sheet, let workspace = host?.workspace, workspace.ownsInspector(sheet) {
             workspace.leaveTool(sheet, completion: open)
         } else if let sheet { sheet.dismiss(animated: true, completion: open) }
         else { open() }
     }
 
     func openLog() {
-        guard let rpc, let source = roster?.source, source.inspect else { return }
+        guard let rpc = host?.rpc, let source = roster?.source, source.inspect else { return }
         show(AgentLogController(rpc: rpc, threadID: source.id))
     }
 
@@ -136,7 +134,7 @@ final class AgentBar: UIStackView {
             }
             return
         }
-        if let chat = host as? ChatController, let workspace = chat.workspace,
+        if let chat = host, let workspace = chat.workspace,
            workspace.chat === chat && workspace.canShowInspector {
             workspace.showInspector(controller)
             sheet = controller.navigationController
@@ -158,7 +156,14 @@ final class AgentBar: UIStackView {
     }
 
     func confirm(_ target: AgentStop, name: String, from source: UIViewController) {
-        guard roster?.permits(target) == true, !stopping.contains(target) else { return }
+        guard roster?.permits(target) == true, !stopping.contains(target),
+              let commands = host?.liveCommands, let workspace = host?.workspace else { return }
+        let childRun: String?
+        if case .child(_, _, _, let id) = target,
+           let child = workspace.snapshot.threads.first(where: { $0.id == id }) {
+            // A waiting run can be absent from the shell's interruptible run field.
+            childRun = child.activeRunId ?? (child.status == "waiting" ? child.raw["latestRunId"].string : nil)
+        } else { childRun = nil }
         let title: String
         let message: String
         switch target {
@@ -174,11 +179,14 @@ final class AgentBar: UIStackView {
         }
         let alert = source.paneConfirmation(title: title, message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .destructive) { [weak self, weak source] _ in
-            guard let self, let rpc, let roster, roster.permits(target), stopping.insert(target).inserted else { return }
+            guard let self, let roster, roster.permits(target), let chat = host,
+                  chat.activeSubscription == commands.subscription, let workspace = chat.workspace,
+                  stopping.insert(target).inserted else { return }
+            let catalog = workspace.catalogReady ? workspace.catalog : nil
             refreshSheet()
             Task {
                 defer { self.stopping.remove(target); self.refreshSheet() }
-                do { try await target.send(using: rpc, checked: roster.source.supportsGuardedStop) }
+                do { try await target.send(using: commands, catalog: catalog, childRun: childRun) }
                 catch {
                     guard let source else { return }
                     let failure = source.paneAlert(title: String(localized: "Couldn’t stop work"),

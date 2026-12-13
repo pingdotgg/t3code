@@ -3683,6 +3683,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     /** Reject Stop if the displayed turn changed. Null requires no active turn. */
     expectedActiveRunId: Schema.optionalKey(Schema.NullOr(RunId)),
+    /** Only stop work belonging to this task in a reused child thread. */
+    expectedDelegatedTaskId: Schema.optionalKey(NodeId),
     reason: Schema.optional(Schema.String),
     /**
      * False when the caller stops the thread's delegated tasks itself, as the server's tree walks

@@ -85,24 +85,31 @@ enum AgentStop: Hashable, Sendable {
     case workflow(thread: String, id: String)
     case background(thread: String, run: String?, tasks: Set<String>)
 
-    func send(using rpc: RPCClient, checked: Bool) async throws {
+    func send(using commands: ChatCommands, catalog: ProviderCatalog?, childRun: String?) async throws {
         func interrupt(_ thread: String, _ run: String, _ id: String) async throws {
-            _ = try await rpc.call("orchestration.dispatchCommand", [
+            _ = try await commands.rpc.call("orchestration.dispatchCommand", [
                 "type": "subagent.stop", "commandId": .string(UUID().uuidString),
                 "threadId": .string(thread), "runId": .string(run), "subagentId": .string(id)
-            ])
+            ], whileActive: commands.subscription)
         }
         switch self {
         case let .child(thread, run, id, child):
-            // The parent can settle an unbound task. Older servers refuse that command.
-            if let run { try? await interrupt(thread, run, id) }
-            try await ChatCommands(rpc: rpc).stop(threadID: child)
+            guard let catalog else { throw ComposerProblem("Reconnecting to the host. Try Stop again.") }
+            guard catalog.supportsDelegatedStop else {
+                throw ComposerProblem("Open the agent’s thread to stop its current turn. Update the host to stop it here.")
+            }
+            // The parent settles unbound work. The child must still be on this task and turn.
+            if let run { try await interrupt(thread, run, id) }
+            try await commands.stop(threadID: child, expectedActiveRunID: childRun, checked: true, taskID: id)
         case let .native(thread, run, id):
             try await interrupt(thread, run, id)
         case let .workflow(thread, id):
-            _ = try await rpc.call("orchestration.stopWorkflow", ["threadId": .string(thread), "subagentId": .string(id)])
+            _ = try await commands.rpc.call("orchestration.stopWorkflow", [
+                "threadId": .string(thread), "subagentId": .string(id)
+            ], whileActive: commands.subscription)
         case let .background(thread, run, _):
-            try await ChatCommands(rpc: rpc).stop(threadID: thread, expectedActiveRunID: run, checked: checked)
+            if run == nil, catalog == nil { throw ComposerProblem("Reconnecting to the host. Try Stop again.") }
+            try await commands.stop(threadID: thread, expectedActiveRunID: run, checked: catalog?.supportsGuardedStop == true)
         }
     }
 }
@@ -118,7 +125,6 @@ struct AgentSource: Equatable {
     let agents: [JSON]
     let background: [JSON]
     let canOperate: Bool
-    let supportsGuardedStop: Bool
 
     init(detail: ThreadDetail, canOperate: Bool, catalog: ProviderCatalog? = nil) {
         let thread = detail.thread
@@ -133,7 +139,6 @@ struct AgentSource: Equatable {
         agents = detail.subagents
         background = detail.backgroundTasks
         self.canOperate = canOperate && !detail.isCached
-        supportsGuardedStop = catalog?.supportsGuardedStop == true
     }
 }
 

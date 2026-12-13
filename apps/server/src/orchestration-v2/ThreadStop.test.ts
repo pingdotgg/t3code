@@ -771,6 +771,21 @@ it.effect(
 
       // Start a new follow-up turn directly on the third child after its original task completed.
       yield* send(followupChildId, "follow-up work", "start_immediately");
+      // The inbox has already seen the new run, but the parent panel still shows the original task.
+      const original = parentSubagents.find((task) => task.childThreadId === followupChildId)!;
+      const followup = (yield* orchestrator.getThreadProjection(followupChildId)).runs.at(-1)!;
+      assert.isDefined(followup.delegatedTaskId);
+      const stale = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop-previous-task"),
+          threadId: followupChildId,
+          expectedActiveRunId: followup.id,
+          expectedDelegatedTaskId: original.id,
+        }),
+      );
+      assert.instanceOf(stale, Orchestrator.OrchestratorDispatchError);
+      assert.deepEqual((yield* threadState(followupChildId)).runs, ["completed", "starting"]);
 
       yield* threads.stopDelegatedTasks({
         threadId: parentThreadId,

@@ -124,6 +124,9 @@ final class ChatController: UIViewController {
         if let thread { return activeSubscription != nil && workspace.changingWorkspace != thread.id }
         return workspace.project(project.id)?.raw["archivedAt"] == .null
     }
+    var canStopTurn: Bool {
+        canDirectTurn && canOperate && thread?.archivedAt == nil && thread?.activeRunId != nil && detail?.isCached == false
+    }
     var canManageGoal: Bool { canOperate && canCompose && streamError == nil && connectionMessage == nil }
     private lazy var goal = ThreadGoalBar(chat: self)
     private lazy var fileRecovery = FileRecoveryButton(chat: self)
@@ -730,7 +733,7 @@ final class ChatController: UIViewController {
             else if let notice = MCPSignInNotice(item) { self?.presentSignIn(notice, for: item.id) }
             else { self?.prompts.presentRequest(item) }
         }
-        agents.configure(rpc: rpc, host: self) { [weak workspace] id in workspace?.openThread(id, linked: true) }
+        agents.configure(host: self) { [weak workspace] id in workspace?.openThread(id, linked: true) }
         prompts.workspace = data
         prompts.onOpenURL = { [weak self] in self?.openURL($0) }
         prompts.onOpenThread = { [weak workspace] host, id in workspace?.openThread(id, environmentID: host, linked: true) }
@@ -782,10 +785,11 @@ final class ChatController: UIViewController {
             try await startSideChat(from: threadID, submission: submission)
         }
         composer.onInterrupt = { [weak self] run in
-            guard let self, let threadID, let commands = liveCommands, thread?.activeRunId == run,
-                  let workspace, workspace.catalogReady, let catalog = workspace.catalog else { throw WorkspaceError.unavailable }
+            guard let self, canStopTurn, let threadID, let commands = liveCommands, thread?.activeRunId == run,
+                  let workspace else { throw WorkspaceError.unavailable }
             if worktreeSetup.requestStopIfPreparing() { return }
-            try await commands.stop(threadID: threadID, expectedActiveRunID: run, checked: catalog.supportsGuardedStop)
+            let checked = workspace.catalogReady && workspace.catalog?.supportsGuardedStop == true
+            try await commands.stop(threadID: threadID, expectedActiveRunID: run, checked: checked)
         }
         composer.onSubmit = { [weak self] submission in
             guard let self else { throw WorkspaceError.unavailable }

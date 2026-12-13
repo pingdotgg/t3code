@@ -1578,7 +1578,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         models.accessibilityValue = [account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        stop.isEnabled = enabled && !stopping
         stop.accessibilityValue = destination
         editor.placeholder.text = running ? String(localized: "Follow up…") : plan ? String(localized: "What should we plan?") : String(localized: "Ask anything")
         editor.accessibilityLabel = destination.map { String(localized: "Message \($0)…") } ?? String(localized: "Message")
@@ -1826,6 +1825,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             if stop.isTracking { stop.cancelTracking(with: nil) }
             send.isHidden = showStop
         }
+        stop.isEnabled = canStop && !stopping
         stop.isHidden = !showStop
         send.isEnabled = ready
         updateInputLayout()
@@ -2022,11 +2022,18 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
     }
 
+    private var canStop: Bool {
+        running && (parent as? ChatController)?.canStopTurn == true
+    }
+
     var stopAction: UIAction? {
-        guard running, draft.edit == nil, enabled, !stopping,
-              let run = (parent as? ChatController)?.thread?.activeRunId else { return nil }
+        guard canStop, draft.edit == nil, !stopping, let chat = parent as? ChatController,
+              let run = chat.thread?.activeRunId else { return nil }
         let identity = draftIdentity
-        let title = [String(localized: "Stop turn"), destination].compactMap { $0 }.joined(separator: "\n")
+        let machine = visibleApprovalText(chat.machineName)
+        let project = visibleApprovalText(chat.checkoutProject ?? CheckoutPath.folderName(chat.cwd))
+        let title = [String(localized: "Stop on \(machine)"), project, chat.thread?.branch.map(visibleApprovalText)]
+            .compactMap { $0 }.joined(separator: "\n")
         return UIAction(title: title,
                         image: UIImage(systemName: "stop.fill"), identifier: .stopTurn, attributes: .destructive) { [weak self] _ in
             guard let self, draftIdentity == identity, (parent as? ChatController)?.thread?.activeRunId == run else { return }
@@ -2039,15 +2046,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     private func interrupt() {
-        guard running, stop.isEnabled, let onInterrupt,
+        guard canStop, stop.isEnabled, let onInterrupt,
               let run = (parent as? ChatController)?.thread?.activeRunId else { return }
         let id = target?.id
         stopping = true
         stop.isEnabled = false
         Task {
             guard target?.id == id else { return }
-            defer { if target?.id == id { stopping = false; stop.isEnabled = enabled } }
-            guard running, enabled, (parent as? ChatController)?.thread?.activeRunId == run else { return }
+            defer { if target?.id == id { stopping = false; stop.isEnabled = canStop } }
+            guard canStop, (parent as? ChatController)?.thread?.activeRunId == run else { return }
             do { try await onInterrupt(run) }
             catch {
                 guard target?.id == id else { return }

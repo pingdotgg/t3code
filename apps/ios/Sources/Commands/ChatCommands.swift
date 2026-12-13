@@ -235,18 +235,16 @@ struct ChatCommands: Sendable {
         try await send(thread: thread, text: text, selection: build, planID: planID, checkout: .guarded(queueCheckout))
     }
 
-    func stop(threadID: String) async throws {
-        try await dispatch("thread.stop", threadID)
-    }
-
-    func stop(threadID: String, expectedActiveRunID: String?, checked: Bool) async throws {
+    func stop(threadID: String, expectedActiveRunID: String?, checked: Bool, taskID: String? = nil) async throws {
         if checked {
-            try await dispatch("thread.stop", threadID, ["expectedActiveRunId": expectedActiveRunID.map(JSON.string) ?? .null])
-        } else if let runID = expectedActiveRunID {
+            var fields: [String: JSON] = ["expectedActiveRunId": expectedActiveRunID.map(JSON.string) ?? .null]
+            if let taskID { fields["expectedDelegatedTaskId"] = .string(taskID) }
+            try await dispatch("thread.stop", threadID, fields)
+        } else if let runID = expectedActiveRunID, taskID == nil {
             // Older hosts ignore unknown Stop fields. Interrupt the named turn directly.
             try await dispatch("run.interrupt", threadID, ["runId": .string(runID), "holdQueue": true])
         } else {
-            try await stop(threadID: threadID)
+            throw ComposerProblem("Update the host to stop this work safely.")
         }
     }
 

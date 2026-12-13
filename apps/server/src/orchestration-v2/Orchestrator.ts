@@ -16273,6 +16273,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const active = projection.runs.findLast(
       (run) => isActiveRun(run) && (run.status !== "waiting" || expected !== undefined),
     );
+    const latestRun = projection.runs.findLast((run) => run.status !== "queued");
+    const taskId = command.expectedDelegatedTaskId;
+    if (taskId !== undefined) {
+      const { forkedFrom, lineage } = projection.thread;
+      // A completion can resume an earlier task without copying its task id.
+      let run = active ?? latestRun ?? projection.runs[0];
+      const seen = new Set<RunId>();
+      while (run && run.delegatedTaskId === undefined && !seen.has(run.id)) {
+        const message = yield* projectionStore
+          .getRunMessage(command.threadId, run.id)
+          .pipe(mapDispatchError(command));
+        const parent = message?.delegatedCompletion?.parentRunId;
+        if (parent === undefined) break;
+        seen.add(run.id);
+        run = yield* projectionStore
+          .getRun(command.threadId, parent)
+          .pipe(mapDispatchError(command));
+      }
+      const original = forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined;
+      if (
+        expected === undefined ||
+        lineage.relationshipToParent !== "subagent" ||
+        !run ||
+        seen.has(run.id) ||
+        (run.delegatedTaskId ?? original) !== taskId
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The agent task changed. Check the child thread before stopping it.",
+        });
+      }
+    }
     if (expected !== undefined && expected !== (active?.id ?? null)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -16291,7 +16324,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
         ? Effect.void
         : Ref.update(effects, (existing) => [...existing, delegatedTasksStopEffect(command)]);
-    const latestRun = projection.runs.findLast((run) => run.status !== "queued");
     const target =
       active ??
       (derivePendingBackgroundWork({
