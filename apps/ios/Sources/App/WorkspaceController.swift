@@ -444,7 +444,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
             view.addInteraction(UIHingeInteraction { [weak self] _, update in
-                guard let self, !hasHinge, update.hinge != nil else { return }
+                guard let self, let hinge = update.hinge else { return }
+                // A rotation can restore draft focus while the file is still open.
+                // Only a real close should carry that insertion point to the cover.
+                if hinge.status == .closed, let composer = chat?.composer, composer.hasFocus {
+                    columns?.rememberPane(composer.viewIfLoaded)
+                }
+                guard !hasHinge else { return }
                 hasHinge = true
                 view.setNeedsLayout()
                 chat?.viewIfLoaded?.setNeedsLayout()
