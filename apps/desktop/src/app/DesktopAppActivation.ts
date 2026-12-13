@@ -6,6 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
@@ -223,10 +224,12 @@ export async function startDesktopAppControlServer(input: {
     ({ server, inode } = await bindUnix(input.directory, "take-over"));
   }
 
-  let closed = false;
+  const controller = new AbortController();
+  const { signal } = controller;
   const reclaimOnce = async () => {
     // Replacing an existing socket would let two apps trade the path indefinitely.
-    if (closed || input.directory === null || (await inodeAt(input.address)) !== null) return;
+    if (signal.aborted || input.directory === null || (await inodeAt(input.address)) !== null)
+      return;
     if (await prepareUnixDirectory({ directory: input.directory, userId: input.userId })) {
       // Directory watches follow inodes, so recreate the watch after directory replacement.
       watchDirectory(input.directory);
@@ -263,26 +266,29 @@ export async function startDesktopAppControlServer(input: {
       input.onReclaimError(error);
     }
   };
-  let pollTimer: NodeJS.Timeout | undefined;
   const checkSocket = async () => {
-    await reclaim().catch(input.onReclaimError);
-    if (!closed && input.platform === "darwin") {
-      // oxlint-disable-next-line effecttsgo/global-timers -- The socket poll needs unref() so it cannot keep Electron alive.
-      pollTimer = setTimeout(checkSocket, MACOS_SOCKET_RECLAIM_INTERVAL_MS).unref();
+    while (!signal.aborted) {
+      await reclaim().catch(input.onReclaimError);
+      if (input.platform !== "darwin") return;
+      await NodeTimersPromises.setTimeout(MACOS_SOCKET_RECLAIM_INTERVAL_MS, undefined, {
+        signal,
+        ref: false,
+      });
     }
   };
   if (input.directory !== null) {
     watchDirectory(input.directory);
     // Catch a removal that happened before the watcher started.
-    void checkSocket();
+    void checkSocket().catch((error) => {
+      if (!signal.aborted) input.onReclaimError(error);
+    });
   }
 
   return {
     reclaim,
     close: async () => {
-      if (closed) return;
-      closed = true;
-      clearTimeout(pollTimer);
+      if (signal.aborted) return;
+      controller.abort();
       // Reclaim can replace the watcher; close it afterward.
       await pendingReclaim;
       watcher?.close();
