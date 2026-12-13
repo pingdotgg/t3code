@@ -1847,11 +1847,6 @@ export const ServerSettings = Schema.Struct({
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
   guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
-   * Beta: links to the user's other machines, both ways. Off refuses new links, calls over links
-   * and tasks on another machine; tasks already running there finish.
-   */
-  linkedEnvironmentsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /**
    * Beta: thread groups, for this machine's threads on every client and for its agents. Off hides
    * groups and refuses agent edits; threads keep their group.
    */
@@ -1865,6 +1860,10 @@ export const ServerSettings = Schema.Struct({
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   promptSuggestionPreference: Schema.optionalKey(PromptSuggestionPreference),
+  /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
+  backgroundCompactionEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
@@ -2728,7 +2727,6 @@ export const ServerSettingsPatch = Schema.Struct({
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
-  linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
@@ -2743,6 +2741,7 @@ export const ServerSettingsPatch = Schema.Struct({
       }),
     ),
   ),
+  backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   backgroundActivity: Schema.optionalKey(

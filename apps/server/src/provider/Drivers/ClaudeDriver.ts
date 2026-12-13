@@ -741,6 +741,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             }),
         ),
       ),
+      investigatesCheckout: true,
       consumeResetCredit,
       ...(auth ? { auth } : {}),
     } satisfies ProviderInstance;

@@ -20,7 +20,7 @@ interface Call {
 }
 
 /** The other environment, played by the test: each tool answers from a list, in order. */
-const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) => {
+const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string) => {
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
   const layer = Layer.merge(
@@ -40,7 +40,7 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) =
           }),
       }),
     ),
-    Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(enabled) }),
+    Layer.mock(PeerLinks.PeerLinks)({ disabled }),
   );
   return { calls, layer };
 };
@@ -162,16 +162,16 @@ it.effect("registers a folder that is not a project there yet", () =>
   }),
 );
 
-it.effect("does not start anything while linked environments is off", () =>
+it.effect("does not start anything while a policy turns links off", () =>
   Effect.gen(function* () {
-    const there = peer({}, false);
+    const there = peer({}, "Example Corp turned linked environments off.");
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
       ),
       there.layer,
     ).pipe(Effect.flip);
-    assert.match(error.reason, /Linked environments is off/);
+    assert.match(error.reason, /Example Corp/);
     assert.deepStrictEqual(there.calls, []);
   }),
 );
@@ -302,8 +302,8 @@ it.effect("a turn that ended without its result is waited past until a later tur
       t3_thread_wait: [
         // The turn ended. The agent is waiting to be woken, and has submitted nothing.
         { ...waited, timedOut: false },
-        // Quiet for five minutes, in pieces. A turn that woke in between is under way...
-        ...Array.from({ length: 6 }, () => ({ ...waited, timedOut: true })),
+        // Quiet for five minutes, in 45 s pieces. A turn that woke in between is under way...
+        ...Array.from({ length: 7 }, () => ({ ...waited, timedOut: true })),
         // ...so the wait starts over, and that turn submits.
         { ...waited, timedOut: false, output: { head: "abc" } },
       ],
@@ -324,6 +324,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
     assert.deepStrictEqual(result.output, { head: "abc" });
     const waits = there.calls.filter((call) => call.tool === "t3_thread_wait");
     assert.isTrue(waits.slice(1).every((call) => call.arguments.untilOutput === true));
+    assert.isTrue(waits.every((call) => Number(call.arguments.timeoutMs) <= 45_000));
   }),
 );
 
@@ -332,7 +333,7 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
     const there = peer({
       t3_thread_wait: [
         { ...waited, timedOut: false },
-        ...Array.from({ length: 6 }, () => ({ ...waited, timedOut: true })),
+        ...Array.from({ length: 7 }, () => ({ ...waited, timedOut: true })),
       ],
       t3_thread_read: [
         run("completed"),

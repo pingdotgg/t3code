@@ -29,7 +29,6 @@ const mockEnvironment = {
     },
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
-      linkedEnvironmentsEnabled: true,
     },
   },
 } as unknown as EnvironmentPresentation;
@@ -110,7 +109,7 @@ function withDesktopBridge(bridge: DesktopBridge | undefined): Disposable {
   };
 }
 
-it("groups Local environment and Enable linked environments together under This app above Environments on desktop", async () => {
+it("renders Local environment under This app above Environments on desktop without a linked-environments toggle", async () => {
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "en" });
   using _bridge = withDesktopBridge({
     getLocalEnvironmentEnabled: () => true,
@@ -124,23 +123,16 @@ it("groups Local environment and Enable linked environments together under This 
   const thisAppSection = document.getElementById("this-app");
   const environmentsSection = document.getElementById("remote-environments");
   const localRow = document.getElementById("local-environment");
-  const linkedRow = document.getElementById("linked-environments-beta");
 
   expect(thisAppSection).not.toBeNull();
   expect(environmentsSection).not.toBeNull();
   expect(localRow).not.toBeNull();
-  expect(linkedRow).not.toBeNull();
+  expect(document.getElementById("linked-environments-beta")).toBeNull();
   expect(document.getElementById("linked-environment-settings")).toBeNull();
 
-  // Both switches share the same SettingsGroup card inside #this-app.
   const group = thisAppSection!.querySelector('[data-slot="settings-group"]');
   expect(group).not.toBeNull();
   expect(localRow!.parentElement).toBe(group);
-  expect(linkedRow!.parentElement).toBe(group);
-  expect(localRow!.compareDocumentPosition(linkedRow!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
-    0,
-  );
-  // The combined section appears above the Environments section.
   expect(
     thisAppSection!.compareDocumentPosition(environmentsSection!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -150,10 +142,10 @@ it("groups Local environment and Enable linked environments together under This 
   await expect.element(screen.getByRole("switch", { name: "Local environment" })).toBeVisible();
   await expect
     .element(screen.getByRole("switch", { name: "Enable linked environments" }))
-    .toBeVisible();
+    .not.toBeInTheDocument();
 });
 
-it("renders Enable linked environments above Environments without This app when desktop local toggle is unavailable", async () => {
+it("omits This app and any empty linking section when desktop local toggle is unavailable", async () => {
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "en" });
   using _bridge = withDesktopBridge(undefined);
 
@@ -161,24 +153,13 @@ it("renders Enable linked environments above Environments without This app when 
     router: "/settings/connections",
   });
 
-  const linkedSection = document.getElementById("linked-environment-settings");
   const environmentsSection = document.getElementById("remote-environments");
-  const linkedRow = document.getElementById("linked-environments-beta");
 
   expect(document.getElementById("this-app")).toBeNull();
   expect(document.getElementById("local-environment")).toBeNull();
-  expect(linkedSection).not.toBeNull();
+  expect(document.getElementById("linked-environment-settings")).toBeNull();
+  expect(document.getElementById("linked-environments-beta")).toBeNull();
   expect(environmentsSection).not.toBeNull();
-  expect(linkedRow).not.toBeNull();
-  expect(linkedSection!.contains(linkedRow!)).toBe(true);
-  expect(
-    linkedSection!.compareDocumentPosition(environmentsSection!) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).not.toBe(0);
 
-  await expect
-    .element(screen.getByRole("heading", { name: "Linking between environments" }))
-    .toBeVisible();
-  await expect
-    .element(screen.getByRole("switch", { name: "Enable linked environments" }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Environments" })).toBeVisible();
 });

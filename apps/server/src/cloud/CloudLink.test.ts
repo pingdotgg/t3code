@@ -155,16 +155,16 @@ const withService = <A, E>(
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
       Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          options.onHttpRequest
-            ? Effect.succeed(
-                HttpClientResponse.fromWeb(request, options.onHttpRequest(request.url, stored)),
-              )
-            : Effect.die("unused"),
-        ),
-      ),
+      options.onHttpRequest
+        ? Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, options.onHttpRequest!(request.url, stored)),
+              ),
+            ),
+          )
+        : FetchHttpClient.layer,
       NodeServices.layer,
       NodePlatformCrypto.layer,
     );

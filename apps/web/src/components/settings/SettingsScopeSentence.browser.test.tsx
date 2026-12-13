@@ -114,7 +114,6 @@ it("shows environment and project controls on scoped pages, environment-only on 
   for (const path of [
     "/settings/chat",
     "/settings/general",
-    "/settings/connections",
     "/settings/access",
     "/settings/skills",
     "/settings/agents",
@@ -138,6 +137,7 @@ it("shows environment and project controls on scoped pages, environment-only on 
   for (const path of [
     "/settings/appearance",
     "/settings/diffs",
+    "/settings/connections",
     "/settings/about",
     "/settings/open-source-licenses",
   ]) {

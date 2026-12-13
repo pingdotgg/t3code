@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -210,6 +211,7 @@ export const CodexDriver: ProviderDriver<
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     const host = yield* ProviderHost.ProviderHost;
+    const providerScope = yield* Scope.Scope;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const installation = yield* CodexInstallation.CodexInstallation;
@@ -442,7 +444,7 @@ export const CodexDriver: ProviderDriver<
                     runtime.environment,
                     undefined,
                     models,
-                  ),
+                  ).pipe(Effect.provideService(Scope.Scope, providerScope)),
                 ),
                 Effect.scoped,
                 Effect.catchTags({
@@ -737,6 +739,7 @@ export const CodexDriver: ProviderDriver<
           environmentKeys: environment.map((variable) => variable.name),
         })),
       ),
+      investigatesCheckout: true,
       ...(byok
         ? {
             validateEndpoint: (input: import("@t3tools/contracts").ProviderEndpointValidateInput) =>

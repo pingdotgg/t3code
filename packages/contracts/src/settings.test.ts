@@ -188,7 +188,6 @@ describe("built-in preferences", () => {
       sidebarAutoSettleAfterDays: null,
       fastWorktreeCheckout: true,
       guestSharingEnabled: true,
-      linkedEnvironmentsEnabled: true,
       promptSuggestionsEnabled: true,
       offeredSourceControlProviders: { meituan: true },
       enableAgentDeviceAccess: false,
@@ -214,7 +213,6 @@ describe("built-in preferences", () => {
       sidebarAutoSettleAfterDays: 7,
       fastWorktreeCheckout: false,
       guestSharingEnabled: false,
-      linkedEnvironmentsEnabled: false,
       promptSuggestionsEnabled: false,
       offeredSourceControlProviders: {},
     };

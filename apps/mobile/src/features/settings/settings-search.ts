@@ -182,6 +182,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`thread behavior`,
     msg({ context: "settings search keyword" })`thread groups`,
     msg({ context: "settings search keyword" })`enable thread groups`,
+    msg({ context: "settings search keyword" })`background compaction`,
+    msg({ context: "settings search keyword" })`compaction`,
+    msg({ context: "settings search keyword" })`context window`,
   ],
   SettingsFollowUp: [
     msg("Suggest next prompt"),

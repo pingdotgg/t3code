@@ -34,7 +34,10 @@
     "c9bfca6bc3": "TanStack Source：本 fork 已移除该集成",
     "257baaafe5": "智能体反馈增强：本 fork 已移除该功能并删除 agent_feedback 表",
     "b020481e35": "官方智能体反馈分类：本 fork 已删除反馈入口和数据表",
-    "7a25b52485": "Windows 安装器宽限逻辑：本 fork 已退役原生 Windows，且未区分平台会延迟 macOS/Linux 更新失败提示"
+    "7a25b52485": "Windows 安装器宽限逻辑：本 fork 已退役原生 Windows，且未区分平台会延迟 macOS/Linux 更新失败提示",
+    "08e44ce7e9": "Windows 门控脚本与工作树布局引号修复：本 fork 已退役原生 Windows",
+    "ed2fccbf22": "Windows 代理会话进程组清理：本 fork 已退役原生 Windows",
+    "811c5df48f": "Windows peer 名称查询工作线程内存上限：本 fork 已退役原生 Windows"
   },
   "optionalCommits": {
     "49f8de130a": "Windows 内联路径解析：本 fork 已退役原生 Windows",

@@ -248,6 +248,31 @@ describe("SettingsServerControlsRouteScreen", () => {
     });
   });
 
+  it("toggles background compaction on the Threads page only outside project scope", async () => {
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const toggle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Background compaction",
+    );
+    expect(toggle).toBeDefined();
+
+    await act(async () => {
+      toggle!.click();
+    });
+
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "local",
+      input: { patch: { backgroundCompactionEnabled: true } },
+    });
+
+    mocks.projectSelected = true;
+    act(() => root.render(<SettingsThreadsRouteScreen key="project-scope" />));
+    const hidden = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Background compaction",
+    );
+    expect(hidden).toBeUndefined();
+  });
+
   it("hides thread groups when the machine does not support them", () => {
     act(() => root.render(<SettingsThreadsRouteScreen />));
 

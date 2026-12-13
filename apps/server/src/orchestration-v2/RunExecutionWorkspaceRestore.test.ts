@@ -289,10 +289,11 @@ const startStartupWithExtraRoot = Effect.fn("startStartupWithExtraRoot")(functio
       lastError: null,
     },
     events: Stream.never,
-    subscribeEvents: Effect.succeed({
-      events: Stream.never,
-      close: input.onSubscriptionClose,
-    }),
+    subscribeEvents: () =>
+      Effect.succeed({
+        events: Stream.never,
+        close: input.onSubscriptionClose,
+      }),
     ensureThread: () => Effect.succeed(providerThread),
     resumeThread: () => Effect.succeed(providerThread),
     startTurn: () => Effect.sync(input.onPrompt),

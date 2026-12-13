@@ -47,7 +47,6 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -1548,6 +1547,4 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(AgentAwarenessRelay, make).pipe(
-  Layer.provide(FetchHttpClient.layer),
-);
+export const layer = Layer.effect(AgentAwarenessRelay, make);

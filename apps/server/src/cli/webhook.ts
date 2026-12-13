@@ -62,7 +62,6 @@ const send = Command.make("send", {
         HttpClientRequest.bodyText(sealed.body, "application/jose"),
         HttpClient.execute,
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-        Effect.provide(FetchHttpClient.layer),
         Effect.timeout("30 seconds"),
       );
       if (response.status < 200 || response.status >= 300)
