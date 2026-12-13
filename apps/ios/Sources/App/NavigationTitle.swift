@@ -52,10 +52,12 @@ extension AttributedString {
         self = (try? AttributedString(value, including: ButtonAttributes.self)) ?? AttributedString(value)
     }
 
-    @MainActor mutating func emphasizeMachine(_ machine: String) {
+    @MainActor mutating func emphasizeMachine(_ machine: String, condensed: Bool = false) {
         guard let range = range(of: machine) else { return }
+        let size = UIFont.navigationCaption.pointSize
+        if condensed { self.font = UIFont.systemFont(ofSize: size, weight: .regular, width: .condensed) }
         self[range].foregroundColor = UIColor.label
-        self[range].font = UIFont.boldSystemFont(ofSize: UIFont.navigationCaption.pointSize)
+        self[range].font = UIFont.systemFont(ofSize: size, weight: .bold, width: condensed ? .condensed : .standard)
     }
 }
 

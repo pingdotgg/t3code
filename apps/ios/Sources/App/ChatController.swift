@@ -441,6 +441,7 @@ final class ChatController: UIViewController {
                     return UIMenu(title: navigationItem.title ?? "", children: actions())
                 }
             } else { navigationItem.titleMenuProvider = nil }
+            updateHeading()
         }
         var trailing = cover ? [] : [actionButton]
         if let tool = workspace?.hiddenTool {
@@ -464,7 +465,7 @@ final class ChatController: UIViewController {
         }
         let closeVisit = workspace?.isMainRoot(self) == true ? visitReturnButton : nil
         var leading = [closeVisit ?? (workspace?.hasInspector == true ? showList : nil)].compactMap { $0 }
-        // On the cover, Recents is the first item in the title menu.
+        // On the cover, Recents lives in the title menu.
         if !cover, workspace?.hasThreadHistory == true { leading.append(previousThread) }
         if (navigationItem.leftBarButtonItems ?? []) != leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
@@ -1172,7 +1173,7 @@ final class ChatController: UIViewController {
             navigationItem.title = title
             if !usesTitleButton {
                 if navigationItem.titleView != nil { navigationItem.titleView = nil }
-                if let host { caption.emphasizeMachine(host) }
+                if let host { caption.emphasizeMachine(host, condensed: navigationItem.titleMenuProvider != nil) }
                 navigationItem.attributedSubtitle = caption
                 return
             }
