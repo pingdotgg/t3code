@@ -23,6 +23,7 @@ import {
 } from "./client.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
+// Capped tightly so a stalled lookup cannot push renewals past the 120s lease.
 const STATE_LOOKUP_TIMEOUT_MS = 2_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
@@ -435,9 +436,11 @@ export function makeBackgroundActivity<R>(options: {
               return;
             }
             lookupInFlightByEnvironment.delete(environmentId);
+            // A timed-out lookup (undefined) still reports so lease renewal is never blocked.
             if (state !== undefined && state.phase !== "connected") return;
             const generation = state?.generation;
 
+            // Re-read current state after the lookup so a slow lookup never sends stale data.
             const currentEntries = yield* SubscriptionRef.get(registry.entries);
             const currentEntry = currentEntries.get(environmentId);
             if (currentEntry !== entry || !currentEntry?.enabled) {
