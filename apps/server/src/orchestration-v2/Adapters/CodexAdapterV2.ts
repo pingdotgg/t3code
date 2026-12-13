@@ -510,6 +510,61 @@ function isCodexGoalsUnsupportedError(error: unknown): boolean {
   );
 }
 
+// Codex's built-in permission profile for each sandbox an access mode sends.
+const CODEX_MODE_SANDBOX_PROFILES = {
+  dangerFullAccess: ":danger-full-access",
+  workspaceWrite: ":workspace",
+} as const;
+
+/** Codex 0.176+ rejects a turn whose sandbox maps to a profile managed requirements leave out. */
+function codexModeProfileRejected(
+  error: unknown,
+  sandboxPolicy: CodexSchema.V2TurnStartParams__SandboxPolicy | null | undefined,
+): boolean {
+  if (sandboxPolicy?.type !== "dangerFullAccess" && sandboxPolicy?.type !== "workspaceWrite") {
+    return false;
+  }
+  const profile = CODEX_MODE_SANDBOX_PROFILES[sandboxPolicy.type];
+  return (
+    isCodexAppServerRequestError(error) &&
+    error.code === -32600 &&
+    error.errorMessage.includes(`managed requirements do not allow \`${profile}\``)
+  );
+}
+
+/**
+ * Whether a sandbox Codex reported for a thread grants no more than a workspace mode: no network,
+ * and explicit writable roots only where the mode itself would write, so Codex's protected
+ * subpaths under each root still apply. Anything else, or unknown, is wider.
+ */
+function codexSandboxWithinWorkspace(
+  sandbox: CodexSchema.V2TurnStartParams__SandboxPolicy | undefined,
+  workspaceRoots: ReadonlyArray<string>,
+): boolean {
+  if (sandbox?.type === "readOnly") return sandbox.networkAccess !== true;
+  if (sandbox?.type !== "workspaceWrite" || sandbox.networkAccess === true) return false;
+  const roots = new Set(workspaceRoots.map(withoutTrailingSeparators));
+  return (sandbox.writableRoots ?? []).every((path) => roots.has(withoutTrailingSeparators(path)));
+}
+
+function withoutTrailingSeparators(path: string): string {
+  let trimmed = path;
+  while (trimmed.length > 1 && (trimmed.endsWith("/") || trimmed.endsWith("\\"))) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed;
+}
+
+const decodeCodexThreadSandbox = Schema.decodeUnknownOption(
+  Schema.Struct({
+    thread: Schema.Struct({ id: Schema.String }),
+    sandbox: CodexSchema.V2TurnStartParams__SandboxPolicy,
+  }),
+);
+const decodeCodexSandboxPolicy = Schema.decodeUnknownOption(
+  CodexSchema.V2TurnStartParams__SandboxPolicy,
+);
+
 function isCodexThreadNotFoundError(error: unknown): boolean {
   return (
     isCodexAppServerRequestError(error) &&
@@ -2708,6 +2763,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
           });
         };
+        // The sandbox Codex last reported or accepted per native thread; a turn/start without one
+        // keeps it, so a workspace mode falls back onto it only when it is no wider.
+        const threadSandboxes = new Map<string, CodexSchema.V2TurnStartParams__SandboxPolicy>();
+        const recordThreadSandbox = (response: unknown) =>
+          Option.match(decodeCodexThreadSandbox(response), {
+            onNone: () => undefined,
+            onSome: ({ thread, sandbox }) => void threadSandboxes.set(thread.id, sandbox),
+          });
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
           string,
@@ -5934,7 +5997,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
 
         yield* client.handleServerNotification("thread/settings/updated", (payload) =>
-          Effect.sync(() => reroutedThreads.delete(payload.threadId)).pipe(
+          Effect.sync(() => {
+            reroutedThreads.delete(payload.threadId);
+            Option.match(decodeCodexSandboxPolicy(payload.threadSettings.sandboxPolicy), {
+              onNone: () => threadSandboxes.delete(payload.threadId),
+              onSome: (sandbox) => threadSandboxes.set(payload.threadId, sandbox),
+            });
+          }).pipe(
             Effect.andThen(
               updateSubagentSelection(
                 payload.threadId,
@@ -8727,14 +8796,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return Effect.fail(cause);
               },
             }),
-            Effect.tap(() =>
-              Effect.sync(() =>
+            Effect.tap((response) =>
+              Effect.sync(() => {
                 recordLoad(
                   threadId,
                   mcpServerNames,
                   params.config["features.async_compaction"] === true,
-                ),
-              ),
+                );
+                recordThreadSandbox(response);
+              }),
             ),
             // A resume applies new settings without sending thread/settings/updated.
             Effect.tap((response) =>
@@ -8932,16 +9002,40 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
-            const started = yield* client
-              .request("turn/start", {
-                ...turnStartParams,
-                input,
-                // Retries and continuations resend no prompt, so they carry no steers to confirm.
-                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                  ? {}
-                  : { clientUserMessageId: turnInput.message.messageId }),
-              })
-              .pipe(withAppServerDeadline("turn/start"));
+            const startParams = {
+              ...turnStartParams,
+              input,
+              // Retries and continuations resend no prompt, so they carry no steers to confirm.
+              ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
+                ? {}
+                : { clientUserMessageId: turnInput.message.messageId }),
+            };
+            const { sandboxPolicy: _modeSandbox, ...managedSandboxParams } = startParams;
+            const workspaceRoots = [
+              ...(turnInput.runtimePolicy.cwd == null ? [] : [turnInput.runtimePolicy.cwd]),
+              ...(turnInput.runtimePolicy.workspace?.extraRoots ?? []),
+            ];
+            const started = yield* client.request("turn/start", startParams).pipe(
+              withAppServerDeadline("turn/start"),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (startParams.sandboxPolicy != null)
+                    threadSandboxes.set(threadId, startParams.sandboxPolicy);
+                }),
+              ),
+              // Full access may keep any managed sandbox; a workspace mode only one no wider.
+              Effect.catchIf(
+                (error) =>
+                  turnInput.runtimePolicy.sandboxPolicy === undefined &&
+                  codexModeProfileRejected(error, startParams.sandboxPolicy) &&
+                  (startParams.sandboxPolicy?.type === "dangerFullAccess" ||
+                    codexSandboxWithinWorkspace(threadSandboxes.get(threadId), workspaceRoots)),
+                () =>
+                  client
+                    .request("turn/start", managedSandboxParams)
+                    .pipe(withAppServerDeadline("turn/start")),
+              ),
+            );
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -9486,6 +9580,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     Effect.tap((response) =>
                       Effect.sync(() => {
                         recordLoad(response.thread.id, mcpServerNames, backgroundCompaction);
+                        recordThreadSandbox(response);
                       }),
                     ),
                   ),
@@ -10864,6 +10959,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               );
               recordLoad(response.thread.id, mcpServerNames, forkBackgroundCompaction);
+              recordThreadSandbox(response);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(
