@@ -9874,9 +9874,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd: input.cwd,
       worktreePath: target,
       force: input.force === true,
-      allowUntracked: input.allowUntracked === true,
       execute,
-      review: { confirmed: input.discardChanges },
+      // Automatic cleanup supplies its own policy. Only interactive removal reviews edits.
+      ...(input.allowUntracked !== undefined
+        ? { allowUntracked: input.allowUntracked }
+        : {
+            review: { confirmed: input.discardChanges, removedCheckouts: input.removedCheckouts },
+          }),
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
           timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,

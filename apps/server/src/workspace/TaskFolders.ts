@@ -1003,13 +1003,13 @@ const make = Effect.gen(function* () {
     checkout: TaskFolderCheckout,
     force: boolean,
     deleteBranch: string | undefined,
-    allowUntracked = false,
+    options?: { allowUntracked: boolean } | { removedCheckouts: ReadonlyArray<string> },
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
       force,
-      allowUntracked,
+      ...options,
     });
     if (deleteBranch !== undefined) {
       yield* git
@@ -1028,9 +1028,9 @@ const make = Effect.gen(function* () {
       const registered = new Set(checkouts.map((checkout) => checkout.worktreePath));
       // Status misses ignored repositories. Inspect directories without listing every ignored
       // file in Git output, including folders beside the registered checkouts.
-      const pending = [root];
+      const pending = [{ directory: root, insideCheckout: registered.has(root) }];
       while (pending.length > 0) {
-        const directory = pending.pop()!;
+        const { directory, insideCheckout } = pending.pop()!;
         const entries = yield* fileSystem.readDirectoryEntries(directory);
         if (!registered.has(directory)) {
           const has = (name: string) => entries.some((entry) => entry.name.toLowerCase() === name);
@@ -1038,7 +1038,13 @@ const make = Effect.gen(function* () {
         }
         for (const entry of entries) {
           if (entry.type === "Unknown") return false;
-          if (entry.type === "Directory") pending.push(path.join(directory, entry.name));
+          if (entry.type === "Directory") {
+            const child = path.join(directory, entry.name);
+            pending.push({
+              directory: child,
+              insideCheckout: insideCheckout || registered.has(child),
+            });
+          } else if (!insideCheckout && entry.type !== "SymbolicLink") return false;
         }
       }
       for (const checkout of checkouts) {
@@ -1054,7 +1060,10 @@ const make = Effect.gen(function* () {
         if (status.stdout !== "" || status.stderr !== "") return false;
         const gitlinks: Gitlink[] = [];
         if ((yield* hiddenTrackedChange(cwd, gitDriver.execute, gitlinks)) !== null) return false;
-        if ((yield* manualRemovalBlocker(adminDir, gitlinks, registered)) !== null) return false;
+        if (
+          (yield* manualRemovalBlocker(adminDir, gitlinks, gitDriver.execute, registered)) !== null
+        )
+          return false;
       }
       return true;
     },
@@ -1136,7 +1145,7 @@ const make = Effect.gen(function* () {
         checkout,
         force,
         keepBranchIn.has(checkout.repositoryPath) ? undefined : input.deleteBranch,
-        allowUntracked,
+        input.inspect ? { allowUntracked: allowUntracked === true } : { removedCheckouts: removed },
       ).pipe(
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),

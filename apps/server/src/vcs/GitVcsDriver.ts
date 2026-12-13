@@ -594,6 +594,8 @@ export class GitVcsDriver extends Context.Service<
       input: VcsRemoveWorktreeInput & {
         readonly force?: boolean;
         readonly allowUntracked?: boolean;
+        /** Registered children already removed by this task folder removal. */
+        readonly removedCheckouts?: ReadonlyArray<string>;
       },
     ) => Effect.Effect<void, GitCommandError>;
     readonly pruneWorktrees: (input: {

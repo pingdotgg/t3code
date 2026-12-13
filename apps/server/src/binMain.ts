@@ -19,10 +19,13 @@ export async function runCliCommand() {
   extendConnectionAttemptTimeout();
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
-    if (
-      removeWorktreeContents(process.argv[3]!, process.argv[4] === "--protect-nested") === "nested"
-    )
-      process.exitCode = 2;
+    const result = await removeWorktreeContents(process.argv[3]!, process.argv[4] === "--verify");
+    if (result === "nested") process.exitCode = 2;
+    if (result === "changed") process.exitCode = 3;
+    if (typeof result === "object") {
+      process.stderr.write(result.aside);
+      process.exitCode = 4;
+    }
   } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {
