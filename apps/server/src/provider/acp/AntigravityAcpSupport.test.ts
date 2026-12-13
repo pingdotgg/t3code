@@ -70,7 +70,7 @@ describe("antigravityServesT3Code", () => {
   });
 });
 
-describe("Antigravity system prompt append", () => {
+describe("Antigravity session _meta", () => {
   it.each([false, true])("advertised append %s", (advertisedAppend) => {
     const initialize = {
       protocolVersion: 1,
@@ -85,6 +85,36 @@ describe("Antigravity system prompt append", () => {
         ? { antigravity: { systemPrompt: { append: "<pull_request_linking/>" } } }
         : undefined,
     );
+  });
+
+  it("includes eagerMcpServers only on agy 1.5.26+", () => {
+    const withVersion = (version?: string, advertisedAppend = false) => ({
+      protocolVersion: 1,
+      ...(version === undefined ? {} : { agentInfo: { name: "Antigravity ACP Server", version } }),
+      ...(advertisedAppend
+        ? { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
+        : {}),
+    });
+
+    expect(antigravitySessionMeta(withVersion(undefined), undefined, ["t3-code"])).toBeUndefined();
+    expect(antigravitySessionMeta(withVersion("1.5.25"), undefined, ["t3-code"])).toBeUndefined();
+    expect(
+      antigravitySessionMeta(withVersion("1.5.25", true), "<pull_request_linking/>", ["t3-code"]),
+    ).toEqual({
+      antigravity: { systemPrompt: { append: "<pull_request_linking/>" } },
+    });
+    expect(antigravitySessionMeta(withVersion("1.5.26"))).toBeUndefined();
+    expect(antigravitySessionMeta(withVersion("1.5.26"), undefined, ["t3-code"])).toEqual({
+      antigravity: { eagerMcpServers: ["t3-code"] },
+    });
+    expect(
+      antigravitySessionMeta(withVersion("1.5.30", true), "<pull_request_linking/>", ["t3-code"]),
+    ).toEqual({
+      antigravity: {
+        systemPrompt: { append: "<pull_request_linking/>" },
+        eagerMcpServers: ["t3-code"],
+      },
+    });
   });
 });
 
