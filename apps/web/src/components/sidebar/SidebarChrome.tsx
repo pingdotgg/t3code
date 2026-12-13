@@ -274,7 +274,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
   return (
     // Keep room for undo and updates at the minimum sidebar width.
-    <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:w-6">
+    <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
@@ -325,8 +325,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </>
       )}
       <SidebarThreadUndoNotice />
-      <SidebarHostPressureWarning />
       <SidebarUpdatePill />
+      <SidebarHostPressureWarning />
     </SidebarMenu>
   );
 });

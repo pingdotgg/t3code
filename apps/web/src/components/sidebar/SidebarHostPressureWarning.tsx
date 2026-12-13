@@ -17,13 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, plural, part } from "gt-react";
-import {
-  CalendarClockIcon,
-  CircleCheckIcon,
-  ClockIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
 import { memo, useId } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -79,7 +73,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
-    <SidebarMenuItem className="ml-auto shrink-0 [&+li]:ml-0 @max-[14.5rem]:[&+li]:-ml-0.5">
+    <SidebarMenuItem className="ms-auto shrink-0 [[data-sidebar-update]+&]:ms-0 @max-[14.5rem]:[[data-sidebar-update]+&]:-ms-0.5">
       <Popover>
         <SharedTooltipTrigger
           render={
@@ -101,16 +95,6 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           </span>
         </SharedTooltipTrigger>
         <PopoverPopup side="top" align="end" padding="compact" width="md">
-          <div className="float-right ml-2 flex">
-            <Button
-              variant="ghost-warning"
-              size="icon-tiny"
-              aria-label={gt`Dismiss notice`}
-              onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
-            >
-              <XIcon />
-            </Button>
-          </div>
           {only === null ? (
             <MachinesDetails strained={strained} />
           ) : (

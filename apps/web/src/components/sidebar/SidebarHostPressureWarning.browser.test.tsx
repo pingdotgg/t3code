@@ -90,7 +90,7 @@ describe("SidebarHostPressureWarning", () => {
     await expect
       .element(page.getByRole("heading", { name: "cups is low on memory" }))
       .toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Dismiss notice" })).toBeVisible();
+    await expect.element(page.getByRole("group", { name: "Dismiss notice" })).toBeVisible();
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
