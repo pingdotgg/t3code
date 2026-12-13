@@ -697,7 +697,11 @@ function normalizeLoneCarriageReturns(text: string): string {
 }
 
 export function extractInlineCodeSpans(text: string): string[] {
-  if (!text.includes("`")) return [];
+  // A span needs a second backtick run; an open code fence streams with only its opener.
+  let tick = text.indexOf("`");
+  if (tick === -1) return [];
+  while (text[tick] === "`") tick += 1;
+  if (!text.includes("`", tick)) return [];
   const markdown = normalizeLoneCarriageReturns(text);
   // Code in a link or image label never becomes a file chip, so mask the whole link.
   // An enclosing image is visited after the links in its label and replaces their ranges.
@@ -1062,6 +1066,7 @@ function visitLinkTails(
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
+  if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
     if (image) {
