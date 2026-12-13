@@ -651,6 +651,7 @@ extension ChatController {
         let live = liveCommands != nil
         if live { composer.updateQueuedRuns(detail.queuedRuns, items: detail.queuedItems) }
         let resume = detail.queuedRuns.isEmpty ? resumeAction() : nil
+        if !live || !canCompose || resumingRunID != nil { button.contextMenuInteraction?.dismissMenu() }
         button.isHidden = !canCompose || (detail.queuedRuns.isEmpty && resume == nil)
         button.isEnabled = live && resumingRunID == nil
         guard !button.isHidden else { return }
@@ -709,7 +710,7 @@ extension ChatController {
             let names = files.prefix(2).compactMap { $0["name"].string }.joined(separator: ", ")
             let subtitle = [byline, names.isEmpty || names == title ? nil : names].compactMap { $0 }.joined(separator: " · ")
             func menu(_ actions: [UIMenuElement]) -> UIMenu {
-                let menu = UIMenu(title: title, children: actions)
+                let menu = UIMenu(title: title, options: detail.queuedRuns.count == 1 ? .displayInline : [], children: actions)
                 if !subtitle.isEmpty { menu.subtitle = subtitle }
                 return menu
             }
@@ -720,7 +721,7 @@ extension ChatController {
                 continue
             }
             let editing = composer.editingQueuedRunID == runID
-            // A menu can stay open while another client edits or removes the message.
+            // An action can arrive just as a remote edit dismisses the menu.
             let current = { [weak self] () throws -> ChatController in
                 guard let self, self.canCompose, self.threadID == id, self.activeSubscription == commands.subscription,
                       self.workspace?.catalogReady == true, self.workspace?.catalog?.supportsQueuePreconditions == true,

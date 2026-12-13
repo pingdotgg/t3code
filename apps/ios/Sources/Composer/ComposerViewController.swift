@@ -2069,8 +2069,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
     }
 
-    func cancelStopTracking() {
+    func cancelTurnTracking() {
+        // A queued turn can replace the current one without changing either button.
         if stop.isTracking { stop.cancelTracking(with: nil) }
+        if send.isTracking { send.cancelTracking(with: nil) }
+        send.contextMenuInteraction?.dismissMenu()
     }
 
     private func interrupt() {

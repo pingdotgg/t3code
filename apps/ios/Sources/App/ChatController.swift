@@ -1004,9 +1004,18 @@ final class ChatController: UIViewController {
         let subscriptionChanged = old?.subscription != next.subscription
         if moved || subscriptionChanged || old?.isCached != next.isCached { updateBanner() }
         let runningChanged = old?.thread.isRunning != next.thread.isRunning
-        if old?.thread.isRunning == true, runningChanged || old?.thread.activeRunId != next.thread.activeRunId {
-            composer.cancelStopTracking()
-            expireTurnActions()
+        let turnChanged = old?.thread.activeRunId != next.thread.activeRunId
+        let queuedRunsChanged = old?.queuedRuns != next.queuedRuns
+        let queueChanged = queuedRunsChanged || old?.queuedItems != next.queuedItems ||
+            old?.resumableRunID != next.resumableRunID || old?.pendingRequests.isEmpty != next.pendingRequests.isEmpty ||
+            turnChanged
+        if queueChanged || checkoutChanged || subscriptionChanged {
+            queue.contextMenuInteraction?.dismissMenu()
+            if queue.isTracking { queue.cancelTracking(with: nil) }
+        }
+        if old != nil, turnChanged || runningChanged || subscriptionChanged {
+            composer.cancelTurnTracking()
+            if old?.thread.isRunning == true { expireTurnActions() }
         }
         if moved || subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
             updateHeading()
@@ -1019,18 +1028,13 @@ final class ChatController: UIViewController {
             refreshComposer()
         } else {
             agents.update(detail: next, canOperate: canOperate, catalog: workspace?.catalog)
-            if old?.thread.status != next.thread.status || old?.thread.activeRunId != next.thread.activeRunId ||
-                old?.queuedRuns != next.queuedRuns || old?.items.count != next.items.count {
+            if old?.thread.status != next.thread.status || turnChanged || queuedRunsChanged || old?.items.count != next.items.count {
                 worktreeSetup.update()
             }
-            if old?.queuedRuns != next.queuedRuns || old?.queuedItems != next.queuedItems ||
-                old?.resumableRunID != next.resumableRunID || old?.pendingRequests.isEmpty != next.pendingRequests.isEmpty ||
-                old?.thread.activeRunId != next.thread.activeRunId {
-                updateQueue(queue, detail: next)
-            }
+            if queueChanged { updateQueue(queue, detail: next) }
         }
         if subscriptionChanged || (old?.thread.isRunning == true && !next.thread.isRunning) { markVisited() }
-        if checkoutChanged || subscriptionChanged || runningChanged || old?.thread.activeRunId != next.thread.activeRunId {
+        if checkoutChanged || subscriptionChanged || runningChanged || turnChanged {
             threadTools?.refreshAgentActivity()
         }
         if old?.checkpoints != next.checkpoints { git?.update(checkpoints: next.checkpoints) }
@@ -1041,7 +1045,7 @@ final class ChatController: UIViewController {
         prompts.display(next)
         if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
         displayTimeline()
-        if old?.thread.activeRunId != next.thread.activeRunId, prompts.isHidden {
+        if turnChanged, prompts.isHidden {
             announceActivity(next.activityAnnouncement(after: old))
         }
         if composer.preferences.streamingHaptics, canGiveFeedback,
