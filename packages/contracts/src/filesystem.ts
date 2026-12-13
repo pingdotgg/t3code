@@ -71,7 +71,7 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
-  // @effect-diagnostics-next-line overriddenSchemaConstructor:off
+  // oxlint-disable-next-line effecttsgo/overridden-schema-constructor -- derives `message` from the other fields so callers do not pass it
   constructor(props: {
     readonly partialPath: string;
     readonly cwd?: string | undefined;

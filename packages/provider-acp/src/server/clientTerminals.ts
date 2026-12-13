@@ -289,11 +289,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
                   ),
                 ),
               ),
-          ).pipe(
-            Effect.onExit((exit) =>
-              Exit.isFailure(exit) ? Scope.close(terminalScope, Exit.void) : Effect.void,
-            ),
-          );
+          ).pipe(Effect.onError(() => Scope.close(terminalScope, Exit.void)));
 
           const terminalId = `t3-term-${nextTerminalNumber}`;
           nextTerminalNumber += 1;
