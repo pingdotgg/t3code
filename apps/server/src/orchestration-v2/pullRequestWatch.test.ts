@@ -713,6 +713,18 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(repeat.changes, []);
     assert.equal(repeat.next.remarksThrough, edited.editedAt);
     assert.equal(repeat.next.wakes, 0);
+    const skipped = {
+      ...check("deploy", "skipped"),
+      url: `${run(1)}/job/102`,
+      attemptId: "job-102",
+    };
+    const mixed = { ...green, checks: [job, skipped] };
+    const beforeEdit = evaluatePullRequestWatch(watch(), mixed, [status]);
+    assert.deepEqual(evaluatePullRequestWatch(beforeEdit.next, mixed, [edited]).changes, []);
+    const retried = { ...green, checks: [job, { ...skipped, attemptId: "job-103" }] };
+    assert.deepEqual(evaluatePullRequestWatch(beforeEdit.next, retried, [edited]).changes, [
+      { kind: "remarks", remarks: [edited] },
+    ]);
     const another = { ...edited, editedAt: "2026-10-02T12:07:00Z" };
     for (const variation of [
       { ...green, headSha: "bbbbbbbbbb" },
@@ -733,11 +745,17 @@ describe("evaluatePullRequestWatch", () => {
       const recovered = evaluatePullRequestWatch(gap.next, green, [another]);
       assert.isTrue(recovered.changes.some((change) => change.kind === "remarks"));
     }
-    const unknown = { ...green, checks: [{ ...job, attemptId: undefined }] };
-    const unverified = evaluatePullRequestWatch(watch(), unknown, [status]);
-    assert.deepEqual(evaluatePullRequestWatch(unverified.next, unknown, [edited]).changes, [
-      { kind: "remarks", remarks: [edited] },
-    ]);
+    for (const checks of [
+      [{ ...job, attemptId: undefined }],
+      [job, { ...skipped, attemptId: undefined }],
+      [skipped],
+    ]) {
+      const unknown = { ...green, checks };
+      const unverified = evaluatePullRequestWatch(watch(), unknown, [status]);
+      assert.deepEqual(evaluatePullRequestWatch(unverified.next, unknown, [edited]).changes, [
+        { kind: "remarks", remarks: [edited] },
+      ]);
+    }
     const human = remark("reviewer", "2026-10-02T12:07:00Z");
     assert.deepEqual(evaluatePullRequestWatch(repeat.next, green, [another, human]).changes, [
       { kind: "remarks", remarks: [another, human] },

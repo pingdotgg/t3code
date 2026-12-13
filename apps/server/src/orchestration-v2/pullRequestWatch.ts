@@ -244,8 +244,8 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  // A run URL can stay the same across retries. Only compare successful GitHub
-  // jobs with attempt-specific IDs, and forget the comparison on incomplete reads.
+  // A run URL can stay the same across retries. Even skipped jobs need an
+  // attempt ID, and a set of skips alone provides no evidence of success.
   const bot = fresh.length === 1 ? fresh[0] : undefined;
   let botUpdate: ThreadPullRequestWatch["botUpdate"];
   if (
@@ -256,8 +256,11 @@ export function evaluatePullRequestWatch(
     detail.mergeability === "mergeable" &&
     !detail.rebaseRequired &&
     !unread &&
-    checks.length > 0 &&
-    checks.every((check) => check.status === "success" && check.attemptId !== undefined)
+    checks.some((check) => check.status === "success") &&
+    checks.every(
+      (check) =>
+        (check.status === "success" || check.status === "skipped") && check.attemptId !== undefined,
+    )
   ) {
     const evidence = sha256Hex(
       JSON.stringify([detail.headSha, detail.reviewDecision, checks, detail.mergeQueueRemoval]),
