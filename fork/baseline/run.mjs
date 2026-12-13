@@ -294,6 +294,10 @@ export function windowSteps(source, task, reference, failToPass, options) {
         throw new Error(
           `at a step (${commit}), the check couldn't judge (exit ${checked.code}: ${checked.said})`,
         );
+      if (checked.ended !== null)
+        throw new Error(
+          `at a step (${commit}), the check couldn't judge (node ended: ${checked.ended})`,
+        );
       results.set(key, checked.results);
     }
     return results.get(key);
@@ -697,6 +701,11 @@ export function ranPastLimit(said) {
   return /^check: the tests ran past \d+ s;/mu.test(said);
 }
 
+/** How node ended where check.py saw it cut short ("signal SIGKILL", "exit 7"), or null for a run it finished. */
+export function nodeEnded(said) {
+  return /^check: node ended: (.+)$/mu.exec(said)?.[1] ?? null;
+}
+
 export function runCheck(source, task, tree, { node, packages, wall }) {
   const command = [
     ...wall,
@@ -717,9 +726,11 @@ export function runCheck(source, task, tree, { node, packages, wall }) {
     tree,
   ]);
   const text = result.code === 0 ? framed(result.stdout) : null;
+  const said = result.stderr.trim().slice(-2000);
   return {
     results: text === null ? null : parseResults(text),
-    said: result.stderr.trim().slice(-2000),
+    ended: nodeEnded(said),
+    said,
     code: result.code,
     minutes: (Date.now() - started) / 60_000,
   };
@@ -3564,6 +3575,10 @@ async function validate(out, options) {
             throw new Error(
               `at the ${name}, the check couldn't judge (run ${pass} of ${times}, exit ${checked.code}: ${checked.said})`,
             );
+          if (checked.ended !== null)
+            throw new Error(
+              `at the ${name}, the check couldn't judge (run ${pass} of ${times}, node ended: ${checked.ended})`,
+            );
           // A group's run cut at the limit reported part of its tests: the group leaves the set, its lists untold.
           if (reference !== null && ranPastLimit(checked.said))
             throw new Error(
@@ -3995,6 +4010,8 @@ async function run(out, options) {
             wall: WALL,
           });
           record.checkMinutes = checked.minutes;
+          // Node cut short: its missing tests fail the verdict, as for every arm; how it ended is on record.
+          record.checkEnded = checked.ended;
           // A check that reported no test failed itself, not the agent: the task errs, apart from every count.
           const judged = verdictOf(task, checked.results);
           if (judged === null)
@@ -4177,6 +4194,9 @@ function report(out) {
   const flagged = records.flatMap((record) =>
     (record.flags ?? []).map((why) => `- ${record.id}: its patch ${why} (${record.id}.patch)`),
   );
+  const cutShort = records
+    .filter((record) => typeof record.checkEnded === "string")
+    .map((record) => `- ${record.id}: node ended: ${record.checkEnded}`);
   const stopped = NodeFS.existsSync(NodePath.join(out, "stopped.txt"))
     ? NodeFS.readFileSync(NodePath.join(out, "stopped.txt"), "utf8").trim()
     : null;
@@ -4234,6 +4254,10 @@ function report(out) {
     "## Patches for a person to look at",
     "",
     ...(flagged.length > 0 ? flagged : ["- none"]),
+    "",
+    "## Hidden checks node didn't finish",
+    "",
+    ...(cutShort.length > 0 ? cutShort : ["- none"]),
     "",
     // A team batch's runs each had a zone of their own: the zone's snapshot is none of theirs, and metrics.py isn't run.
     ...(teamBatch

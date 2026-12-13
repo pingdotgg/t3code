@@ -511,6 +511,62 @@ NodeTest.test(
   },
 );
 
+// A run node didn't finish (killed by a signal, say by the wall's memory cap) reported part of its tests: its missing
+// results would read as "not passing before" and credit the next PR.
+NodeTest.test(
+  "a check whose test runner was killed couldn't judge, so a step credits nothing from its missing results",
+  (t) => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "baseline-killed-"));
+    t.after(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+    const work = NodePath.join(root, "work");
+    NodeFS.mkdirSync(NodePath.join(work, "lib"), { recursive: true });
+    sh(work, "git", "init", "--quiet", "--initial-branch=main");
+    const commit = (files, message) => {
+      for (const [file, text] of Object.entries(files))
+        NodeFS.writeFileSync(NodePath.join(work, file), text);
+      sh(work, "git", "add", "-A");
+      sh(work, "git", "commit", "--quiet", "-m", message);
+      return sh(work, "git", "rev-parse", "HEAD");
+    };
+    // Before #1, the module its test imports kills node's test runner, as a memory cap would.
+    const parent = commit(
+      {
+        "lib/add.mjs": `process.kill(process.ppid, "SIGKILL");\n${ADD_BROKEN}`,
+        "lib/add.test.mjs": TEST_BEFORE,
+      },
+      "parent",
+    );
+    const first = commit({ "lib/add.mjs": ADD_FIXED, "lib/add.test.mjs": TEST_AFTER }, "#1");
+    const source = NodePath.join(root, "source.git");
+    sh(root, "git", "clone", "--quiet", "--bare", work, source);
+    const task = {
+      id: "ho-killed",
+      repo: "invincible-agent",
+      window: true,
+      parent,
+      prs: [{ pr: 1, merge: first }],
+      tests: { files: ["lib/add.test.mjs"], failToPass: [], passToPass: [] },
+    };
+    const options = { node: NODE, packages: null, wall: [] };
+    const view = { ...task, merge: first };
+    const killed = runCheck(
+      source,
+      view,
+      checkTree(source, view, Buffer.alloc(0), NodePath.join(root, "killed.index")),
+      options,
+    );
+    NodeAssert.equal(killed.ended, "signal SIGKILL", killed.said);
+    NodeAssert.throws(
+      () =>
+        windowSteps(source, task, referenceOf(source, task), ["lib/add.test.mjs > adds"], {
+          ...options,
+          index: NodePath.join(root, "steps.index"),
+        }),
+      /the check couldn't judge \(node ended: signal SIGKILL\)/u,
+    );
+  },
+);
+
 // ADR-team-benchmark.md, amendment 1: a PR's own test file passes after it, but the window's last version imports what
 // a later PR adds, so that version can't load at the first PR's step; each PR is judged by its own versions.
 NodeTest.test(

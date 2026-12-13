@@ -87,6 +87,11 @@ def main():
         )
         try:
             said, _ = tests.communicate(timeout=RUN_LIMIT)
+            # node --test exits 0 or 1 when it finished; anything else (a signal, the wall's memory cap) cut it short.
+            if tests.returncode < 0:
+                print(f"check: node ended: signal {signal.Signals(-tests.returncode).name}", file=sys.stderr)
+            elif tests.returncode not in (0, 1):
+                print(f"check: node ended: exit {tests.returncode}", file=sys.stderr)
         except subprocess.TimeoutExpired:
             print(f"check: the tests ran past {RUN_LIMIT} s; what they reported by then counts", file=sys.stderr)
             stop(tests.pid)
