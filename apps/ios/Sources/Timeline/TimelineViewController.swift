@@ -62,6 +62,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private let layout = TimelineLayout()
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private lazy var listTop = list.topAnchor.constraint(equalTo: view.topAnchor)
+    private lazy var listBottom = list.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
     private weak var messageIndex: MessageIndexController?
     private var findSession: TimelineFindSession?
     private var lastQuery: String?
@@ -300,7 +301,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         NSLayoutConstraint.activate([
             list.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             list.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            listTop, list.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
+            listTop, listBottom
         ])
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.view.setNeedsLayout()
@@ -325,44 +326,38 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         onReadingStopped?()
     }
 
-    // Keep the reader's line fixed as new text arrives. The shortcut stays
-    // with the conversation, including when the keyboard is out of view.
+    // Grow from the bottom to keep the top line still. A floating button
+    // can hide a link or the sender of the message under the reader's finger.
     private func updateLatest() {
         guard !followsEnd, !rows.isEmpty, findSession == nil, restoring == nil,
               bottom - list.contentOffset.y > 4, liveReply || latest != nil else {
-            latest?.removeFromSuperview()
-            latest = nil
+            guard let latest else { return }
+            latest.removeFromSuperview()
+            self.latest = nil
+            listBottom.isActive = true
             return
         }
-        let moving = list.isDragging || list.isDecelerating
-        if let latest {
-            if latest.isHidden != moving { latest.isHidden = moving }
-            return
-        }
-        guard !moving else { return }
-        var config = UIButton.Configuration.filled()
-        config.title = String(localized: "Latest")
-        config.image = UIImage(systemName: "chevron.down")
-        config.imagePlacement = .trailing
-        config.preferredSymbolConfigurationForImage = .init(textStyle: .caption1, scale: .small)
-        config.imagePadding = 4
-        config.buttonSize = .small
-        config.baseBackgroundColor = .appPanel
+        guard latest == nil, !list.isDragging, !list.isDecelerating else { return }
+        var config = UIButton.Configuration.plain()
+        config.title = String(localized: "Jump to latest message")
         config.baseForegroundColor = .appAccent
-        config.background.backgroundInsets = .init(top: 5, leading: 0, bottom: 5, trailing: 0)
+        config.buttonSize = .small
         let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             self?.scrollToBottom()
         })
-        button.accessibilityLabel = String(localized: "Jump to latest message")
         button.accessibilityIdentifier = "thread.latest"
         button.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(button)
-        let safe = view.safeAreaLayoutGuide
+        listBottom.isActive = false
+        let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        height.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            button.topAnchor.constraint(equalTo: safe.topAnchor),
-            button.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
-            button.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -24),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            button.topAnchor.constraint(equalTo: list.bottomAnchor),
+            button.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            button.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            button.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.5),
+            height,
         ])
         latest = button
     }
@@ -502,7 +497,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let top = hasEarlier ? (cursor ?? items.first?.id ?? "") : nil
         let samePrefix = order != nil && self.order == order && pages.top == top && pages.gaps == gaps &&
             previousCount > 0 && previousCount <= items.count
-        defer { if speech != nil || ReadAloud.currentReply != nil { syncReadingAloud() } }
+        defer {
+            if !followsEnd { updateLatest() }
+            if speech != nil || ReadAloud.currentReply != nil { syncReadingAloud() }
+        }
         if let output, let index = indices[output.row] {
             let before = rows[index].body(in: self.items)
             let after = samePrefix ? rows[index].body(in: items) : items.first { $0.id == before?.id }
@@ -900,8 +898,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     func scrollToBottom(animated: Bool = true) {
         beginReading()
         followsEnd = true
-        updateLatest()
         jumping = animated && !UIAccessibility.isReduceMotionEnabled && bottom - list.contentOffset.y > 1
+        if latest != nil {
+            // Resolve the taller page first. The old scroll height would overshoot the last line.
+            updateLatest()
+            view.layoutIfNeeded()
+            if bottom - list.contentOffset.y <= 1 { jumping = false }
+        }
         if jumping && bottom - list.contentOffset.y > viewport.height * 2 {
             list.contentOffset.y = bottom - viewport.height
         }

@@ -173,6 +173,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var line: Int?
     private var pendingScroll: SourceScroll?
     private var column: DiagnosticColumn?
+    private var unmatchedDiagnostic: String?
     let text = InlineSourceTextView()
     private lazy var columns = TextColumns(text)
     private lazy var search = ToolFindBar(text: text)
@@ -185,6 +186,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var copyLanguage: String?
     private var document: WorkspaceDocument? {
         didSet {
+            unmatchedDiagnostic = nil
             if let document, !document.truncated, let edit, document.writes.matches(edit) {
                 self.edit?.hasBOM = document.writes.hasBOM
             }
@@ -959,6 +961,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if edit != nil { readingStatus.text = nil }
         else if document?.truncated == true { readingStatus.text = String(localized: "Partial file. Open the full file from the menu.") }
         else if table?.limited == true { readingStatus.text = String(localized: "Partial table. Choose Show Source to see more.") }
+        else if let unmatchedDiagnostic { readingStatus.text = unmatchedDiagnostic }
         else { readingStatus.text = editable == nil && copyLanguage == nil ? String(localized: "Read only") : nil }
     }
 
@@ -1125,6 +1128,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         files.open(path: target, line: link.line, from: self)
     }
 
+    private func revealLine(_ number: Int) {
+        text.revealLine(number: number, column: column, countsBytes: ext != "rs")
+        // Relative compiler paths can refer to a different file after the shell changes folders.
+        guard edit == nil else { return }
+        if let column, column.identifier != nil, text.selectedRange.length == 0 {
+            unmatchedDiagnostic = String(localized: "No match at \(number):\(column.number). Check the file path.")
+            UIAccessibility.post(notification: .announcement, argument: unmatchedDiagnostic)
+        } else if unmatchedDiagnostic != nil {
+            unmatchedDiagnostic = nil
+        } else { return }
+        updateFileStatus()
+    }
+
     func follow(_ target: String, line: Int?, column: DiagnosticColumn?, in workspace: WorkspaceFiles) -> Bool {
         guard !serverCopy, !resumeEdit, !openingEditor, !saving, text.markedTextRange == nil,
               workspace.rpc === files.rpc, workspace.environment.id == files.environment.id,
@@ -1144,7 +1160,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         } else {
             self.line = nil
             text.stopScrollingAndZooming()
-            text.revealLine(number: line, column: column, countsBytes: ext != "rs")
+            revealLine(line)
             (navigationController as? ThreadTools)?.activeSource?.workspace?.rememberTool()
         }
         return true
@@ -1300,7 +1316,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             line = nil
         } else if let line, document != nil {
             self.line = nil
-            text.revealLine(number: line, column: column, countsBytes: ext != "rs")
+            revealLine(line)
         }
     }
 

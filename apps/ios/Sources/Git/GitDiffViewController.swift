@@ -204,6 +204,11 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         observe()
     }
 
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        updateFonts()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         restoreText()
@@ -296,6 +301,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     @objc private func updateFonts() {
+        // Changing Wrap in a different pane must not lay out a detached table.
+        guard tableView.window != nil else { return }
         let next = GitLineCell.Fonts(traitCollection.preferredContentSizeCategory)
         guard next != fonts || columns.wraps != ReadingPreferences().wrapsCode else { return }
         highlights?.cancel()

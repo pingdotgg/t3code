@@ -337,7 +337,7 @@ final class PromptBar: UIView {
                 try await commands.savePlan(markdown, in: cwd, path: path)
             }
         }
-        let navigation = UINavigationController(rootViewController: content)
+        let navigation = HorizontalNavigation(rootViewController: content)
         navigation.modalPresentationStyle = .pageSheet
         if let presentation = navigation.sheetPresentationController {
             presentation.detents = [.medium(), .large()]
