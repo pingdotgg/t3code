@@ -1164,13 +1164,16 @@ function unwrapT3ToolCallProxy(
   if (!/^t3[-_ ]?code$/i.test(identity.server) || identity.tool !== T3_MCP_TOOL_CALL_PROXY) {
     return identity;
   }
-  // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
+  // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under
+  // `arguments`, and Grok's `use_tool` under `tool_input`.
   const innerRaw =
     typeof rawInput?.name === "string"
       ? rawInput
       : isRecord(rawInput?.arguments)
         ? rawInput.arguments
-        : undefined;
+        : isRecord(rawInput?.tool_input)
+          ? rawInput.tool_input
+          : undefined;
   const delegated = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
   if (
     delegated.length === 0 ||
