@@ -73,10 +73,10 @@ const describeHosts = (hosts: ReadonlyArray<ExternalHost>) =>
 const useBuiltin = `pass browserHostId="${BUILTIN_BROWSER_HOST_ID}" to preview_open for T3's built-in preview`;
 
 /**
- * Whether this call may reach the user's own browser, with their signed-in sessions. Only a turn
- * a person started in a thread of this environment may: not an outside client, a thread a linked
- * environment started, a workflow, a scheduled run, or a turn another agent's message started.
- * Anything unreadable counts as not allowed.
+ * Whether this call may reach the user's own browser, with their signed-in sessions. A turn in a
+ * thread of this environment may, including one an agent started: not an outside client, a thread
+ * a linked environment started, a workflow, or a scheduled run. Anything unreadable counts as not
+ * allowed.
  */
 export const externalBrowserAccess = Effect.fn("PreviewToolkit.externalBrowserAccess")(
   function* (scope: McpInvocationContext.McpThreadInvocationScope) {
@@ -89,7 +89,7 @@ export const externalBrowserAccess = Effect.fn("PreviewToolkit.externalBrowserAc
       shell.activeRunId === null ||
       shell.workflowRun !== undefined ||
       (shell.linkOrigin !== undefined && shell.linkOrigin.adopted !== true) ||
-      (yield* runPromptOrigin(threadId, shell.activeRunId)) !== "person"
+      ((yield* runPromptOrigin(threadId, shell.activeRunId)) ?? "scheduled") === "scheduled"
     ) {
       return undefined;
     }

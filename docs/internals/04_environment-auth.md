@@ -139,12 +139,12 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
-- **The user's own browser serves only the user's own turns.** A paired browser carries the user's
-  signed-in sessions and may run on another machine, so full access to this environment's OS user
-  does not imply it. A preview call reaches one only from a turn a person started in a thread of
-  this environment: never from an outside MCP client, a thread a linked environment started
-  (unless adopted), a workflow, a scheduled run, or a turn another agent's message started, and
-  never when that cannot be read. Such a turn in a thread bound to the user's browser is refused
+- **The user's own browser serves only this environment's threads.** A paired browser carries the
+  user's signed-in sessions and may run on another machine, so full access to this environment's
+  OS user does not imply it. A preview call reaches one only from a turn in a thread of this
+  environment, including subagents and turns another agent started: never from an outside MCP
+  client, a thread a linked environment started (unless adopted), a workflow, or a scheduled run,
+  and never when that cannot be read. Such a turn in a thread bound to the user's browser is refused
   rather than moved to the built-in preview without saying so, and it cannot change where the
   thread's later calls go. The check runs on every call in
   [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes
