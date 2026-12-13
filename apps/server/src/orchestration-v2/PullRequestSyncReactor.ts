@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { routineSpan } from "@t3tools/shared/observability";
 import {
   threadPullRequestKeyOf,
   normalizeThreadPullRequestKey,
@@ -914,37 +915,39 @@ export const make = Effect.gen(function* () {
   );
 
   // An agent that opens a pull request from a shell gets it linked as link_pull_request would.
-  const linkCreatedChangeRequests = Effect.fn("PullRequestSyncReactor.linkCreatedChangeRequests")(
-    function* (threadId: ThreadId, item: CommandExecution) {
-      if (isOrchestrationV2WorkActive(item.status)) return;
-      yield* Effect.forEach(
-        changeRequestsCreatedBy(item.input, item.output ?? ""),
-        (created) =>
-          engine
-            .dispatch({
-              type: "thread.pull-request.link",
-              // Stable per command, so a repeated settlement cannot relink one the user unlinked.
-              commandId: CommandId.make(
-                `server:pr-created-link:${threadId}:${item.id}:${threadPullRequestKeyOf(created)}`,
-              ),
-              threadId,
-              ...created,
-              source: "created",
-            })
-            .pipe(
-              Effect.catchCause(
-                logSkipped("linking a pull request a command created failed", { threadId }),
-              ),
+  const linkCreatedChangeRequests = Effect.fn("PullRequestSyncReactor.linkCreatedChangeRequests", {
+    attributes: routineSpan,
+  })(function* (threadId: ThreadId, item: CommandExecution) {
+    if (isOrchestrationV2WorkActive(item.status)) return;
+    yield* Effect.forEach(
+      changeRequestsCreatedBy(item.input, item.output ?? ""),
+      (created) =>
+        engine
+          .dispatch({
+            type: "thread.pull-request.link",
+            // Stable per command, so a repeated settlement cannot relink one the user unlinked.
+            commandId: CommandId.make(
+              `server:pr-created-link:${threadId}:${item.id}:${threadPullRequestKeyOf(created)}`,
             ),
-        { discard: true },
-      );
-    },
-  );
+            threadId,
+            ...created,
+            source: "created",
+          })
+          .pipe(
+            Effect.catchCause(
+              logSkipped("linking a pull request a command created failed", { threadId }),
+            ),
+          ),
+      { discard: true },
+    );
+  });
 
   // A push can start new checks, so the thread's watches forget whether checks were running and
   // hold the thread until they read the pull request again. The run is still going, so the
   // thread never shows as done in between.
-  const reopenWatchedChecks = Effect.fn("PullRequestSyncReactor.reopenWatchedChecks")(
+  const reopenWatchedChecks = Effect.fn("PullRequestSyncReactor.reopenWatchedChecks", {
+    attributes: routineSpan,
+  })(
     function* (threadId: ThreadId, item: CommandExecution) {
       if (isOrchestrationV2WorkActive(item.status) || !isPushCommand(item.input)) return;
       const threads = yield* projections.getThreadsWithPullRequests(threadId);
