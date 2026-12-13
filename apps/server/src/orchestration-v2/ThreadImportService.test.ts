@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  isThreadMoveMessage,
   threadMoveMessageId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -148,6 +149,17 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.notEqual(again.threadId, first.threadId);
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
+      // It still records the move, after the history, as the entry clients draw as the move.
+      const idle = (yield* projections.getThreadProjection(again.threadId)).messages;
+      assert.equal(idle.length, history.length + 1);
+      const entry = idle.at(-1)!;
+      assert.isTrue(isThreadMoveMessage(entry));
+      assert.isNull(entry.runId);
+      assert.deepEqual(entry.linkedSender, {
+        environmentId: source.environmentId,
+        threadId: source.threadId,
+        title: request.title,
+      });
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

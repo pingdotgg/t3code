@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   EventId,
   NodeId,
+  isThreadMoveMessage,
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
@@ -2257,7 +2258,7 @@ it.live("a queue stopped while its thread waits to move arrives held", () =>
 );
 
 it.live(
-  "moving a thread after its latest turn was interrupted transfers and displays the interrupted work",
+  "a thread moved after its turn was stopped lands with the move recorded and no synthetic reply",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2346,19 +2347,10 @@ it.live(
         if (moved.state !== "departed") return;
 
         const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
-        const summaryItem = there.turnItems.find(
-          (item) => item.type === "assistant_message" && item.text.includes("Turn interrupted"),
-        );
-        expect(summaryItem).toMatchObject({
-          type: "assistant_message",
-          phase: "final_answer",
-        });
-        expect(summaryItem?.type === "assistant_message" ? summaryItem.text : "").toContain(
-          "git commit -m 'partial work'",
-        );
-        expect(summaryItem?.type === "assistant_message" ? summaryItem.text : "").toContain(
-          "hosts/david-mb/misc/screen-studio.nix (+45/-0)",
-        );
+        expect(there.runs).toEqual([]);
+        expect(there.messages.some((message) => message.text.includes("partial work"))).toBe(false);
+        expect(there.messages.at(-1)).toMatchObject({ role: "user", runId: null });
+        expect(isThreadMoveMessage(there.messages.at(-1)!)).toBe(true);
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
