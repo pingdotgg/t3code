@@ -312,7 +312,7 @@ describe("DesktopClerk", () => {
     const mainWindow = { id: 1 };
     const relaunched = Promise.withResolvers<string>();
     const relaunch = vi.fn((_reason: string, execPath: string) =>
-      Effect.sync(() => relaunched.resolve(execPath)),
+      Effect.sync(() => relaunched.resolve(execPath)).pipe(Effect.as(true)),
     );
     const messages: Array<[Electron.MessageBoxOptions, unknown]> = [];
     const responses = [1, 0, 0];

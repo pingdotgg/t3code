@@ -464,6 +464,14 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           if (recovery === "keep backup") {
             const fs = yield* FileSystem.FileSystem;
             expect(yield* fs.readFileString(error.backupPath!)).toBe("agent edit");
+            // A disconnected client may have missed the conflict response.
+            const retry = yield* files
+              .writeFile({ ...target, contents: "draft", expectedRevision: revision })
+              .pipe(Effect.flip);
+            expect(retry).toMatchObject({
+              _tag: "WorkspaceFileChangedError",
+              backupPath: error.backupPath,
+            });
           } else {
             expect(error.backupPath).toBeUndefined();
             expect((yield* files.readFile(target)).contents).toBe("agent edit");

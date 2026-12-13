@@ -45,6 +45,7 @@ function layerLifecycle(relaunchReasons: Array<string>) {
       relaunch: (reason) =>
         Effect.sync(() => {
           relaunchReasons.push(reason);
+          return true;
         }),
       register: Effect.void,
     }),

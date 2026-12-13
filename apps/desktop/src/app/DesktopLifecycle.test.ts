@@ -233,6 +233,7 @@ describe("DesktopLifecycle", () => {
             },
           });
           assert.isTrue(cancelled);
+          assert.isFalse(yield* lifecycle.relaunch("settings changed"));
           assert.deepEqual(events, []);
           assert.isFalse(yield* Ref.get((yield* DesktopState.DesktopState).quitting));
           discardDrafts = true;

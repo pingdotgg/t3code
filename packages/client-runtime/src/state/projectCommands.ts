@@ -28,7 +28,12 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
-import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
+import {
+  createProject,
+  deleteProject,
+  resendAfterSocketLoss,
+  updateProject,
+} from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
@@ -261,12 +266,15 @@ export function createProjectEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.cwd, input.relativePath]),
       },
-      execute: (input) =>
-        requestGuarded(WS_METHODS.projectsWriteFile, input).pipe(
+      execute: (input) => {
+        const write = requestGuarded(WS_METHODS.projectsWriteFile, input);
+        // A lost reply is safe to retry only with the same revision guard.
+        return (input.expectedRevision === undefined ? write : resendAfterSocketLoss(write)).pipe(
           Effect.tap((result) =>
             Effect.forEach(writtenFilePaths(input, result), fileMetadata.invalidate),
           ),
-        ),
+        );
+      },
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
           for (const path of writtenFilePaths(input, result))

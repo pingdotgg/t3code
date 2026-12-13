@@ -64,7 +64,7 @@ export class DesktopClerk extends Context.Service<
         reason: string,
         execPath: string,
         reportFailure: Effect.Effect<void>,
-      ) => Effect.Effect<void>;
+      ) => Effect.Effect<boolean>;
       readonly awaitLanguageReady?: Effect.Effect<void>;
     }) => Effect.Effect<
       void,
@@ -243,8 +243,7 @@ export const make = Effect.gen(function* () {
                 m(msg("Check that the app is still installed and you have permission to open it.")),
               );
             }
-            switching = true;
-            yield* options.relaunch(
+            switching = yield* options.relaunch(
               `switch channel to ${requestedApp}`,
               targetExecPath,
               electronDialog.showErrorBox(

@@ -428,8 +428,17 @@ describe("DesktopUpdates", () => {
         yield* flushCallbacks;
 
         published = "1.2.4";
+        const state = yield* DesktopState.DesktopState;
+        yield* Ref.set(state.fileDraftPending, true);
+        const paused = yield* updates.installPrepared("1.2.5");
+        assert.isTrue(paused.failed);
+        assert.deepEqual(harness.installSteps, []);
+        assert.isFalse(yield* Ref.get(state.quitting));
+
+        yield* Ref.set(state.fileDraftPending, false);
         const result = yield* updates.installPrepared("1.2.5");
         assert.isTrue(result.accepted);
+        assert.isNull(result.state.message);
         assert.equal(harness.downloadCount(), 1);
         assert.equal(installedVersion, "1.2.5");
       }),

@@ -996,6 +996,12 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // The updater destroys the renderer. Once Electron starts installing it is too late to cancel.
+  const pauseForFileDrafts = Effect.gen(function* () {
+    yield* recoverFailedInstall(m(msg("Save or discard your file edits before updating.")));
+    return { accepted: true, completed: false, failed: true };
+  });
+
   const installDownloadedUpdate = (expectedVersion?: string) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1033,14 +1039,22 @@ export const make = Effect.gen(function* () {
           return { accepted: false, completed: false, failed: false };
         }
 
+        if (yield* Ref.get(desktopState.fileDraftPending)) return yield* pauseForFileDrafts;
         yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
-          const { downloadedVersion } = yield* Ref.get(updateStateRef);
-          if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
+          const state = yield* Ref.get(updateStateRef);
+          if (state.downloadedVersion !== null) {
+            if (state.errorContext === "install") {
+              yield* setState(
+                reduceDesktopUpdateStateOnDownloadComplete(state, state.downloadedVersion),
+              );
+            }
+            yield* writeInstallRecord(state.downloadedVersion);
+          }
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
           // stop clears desiredRunning, so retain the recovery set beforehand.
@@ -1060,6 +1074,8 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: "unbounded" },
           );
+          // The user can start editing while the backends stop.
+          if (yield* Ref.get(desktopState.fileDraftPending)) return yield* pauseForFileDrafts;
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,

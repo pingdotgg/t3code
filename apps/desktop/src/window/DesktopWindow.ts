@@ -431,6 +431,7 @@ export const make = Effect.gen(function* () {
   const splashWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
+  const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
@@ -438,10 +439,10 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
-  let hasFileDrafts = false;
+  const { fileDraftPending } = desktopState;
   function confirmDiscardFileDrafts() {
-    if (!hasFileDrafts) return true;
-    return Effect.runSyncWith(context)(
+    if (!Ref.getUnsafe(fileDraftPending)) return true;
+    return runSync(
       dialog
         .showMessageBoxSync({
           type: "question",
@@ -917,7 +918,7 @@ export const make = Effect.gen(function* () {
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
       concealWindow: () => {
-        if (!hasFileDrafts) concealPendingQuitWindow(window);
+        if (!Ref.getUnsafe(fileDraftPending)) concealPendingQuitWindow(window);
       },
       quit: () => {
         void runPromise(electronApp.quit);
@@ -972,15 +973,15 @@ export const make = Effect.gen(function* () {
     };
     window.webContents.ipc.on(FILE_DRAFT_PENDING_CHANNEL, (event, pending: unknown) => {
       if (event.senderFrame === window.webContents.mainFrame && typeof pending === "boolean") {
-        hasFileDrafts = pending;
+        runSync(Ref.set(fileDraftPending, pending));
       }
     });
     window.webContents.on("will-prevent-unload", (event) => {
-      if (hasFileDrafts && confirmDiscardFileDrafts()) event.preventDefault();
+      if (Ref.getUnsafe(fileDraftPending) && confirmDiscardFileDrafts()) event.preventDefault();
     });
     // A committed load replaces the page. A cancelled navigation keeps the drafts.
     window.webContents.on("did-navigate", () => {
-      hasFileDrafts = false;
+      runSync(Ref.set(fileDraftPending, false));
       closeThreadPopouts();
     });
     const altMenuTap =
@@ -1256,7 +1257,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
-      hasFileDrafts = false;
+      runSync(Ref.set(fileDraftPending, false));
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();

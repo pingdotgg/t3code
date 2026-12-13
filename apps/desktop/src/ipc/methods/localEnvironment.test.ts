@@ -38,6 +38,7 @@ describe("local environment IPC", () => {
         relaunch: (reason) =>
           Effect.sync(() => {
             relaunchReasons.push(reason);
+            return true;
           }),
       }),
       layerUnusedLifecycleRuntime,

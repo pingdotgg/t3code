@@ -205,21 +205,25 @@ async function readVersion(
       stat.nlink === 1n && (stat.mode & 0o7000n) === 0n
         ? await attributes(filePath, handle.fd, buffer)
         : null;
-    const now = await NodeFSP.lstat(filePath, { bigint: true }).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      },
-    );
-    if (
-      !now ||
-      stat.dev !== now.dev ||
-      stat.ino !== now.ino ||
-      stat.ctimeNs !== now.ctimeNs ||
-      stat.mtimeNs !== now.mtimeNs
-    )
-      return null;
+    const unchanged = async () => {
+      const now = await NodeFSP.lstat(filePath, { bigint: true }).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        },
+      );
+      return (
+        now !== null &&
+        stat.dev === now.dev &&
+        stat.ino === now.ino &&
+        stat.ctimeNs === now.ctimeNs &&
+        stat.mtimeNs === now.mtimeNs &&
+        stat.size === now.size
+      );
+    };
+    if (!(await unchanged())) return null;
     return {
+      unchanged,
       revision: hash.digest("base64url"),
       bom,
       mode: Number(stat.mode & 0o777n),
@@ -745,9 +749,41 @@ export const make = Effect.gen(function* () {
     throw new Error("Could not replace the workspace file.");
   }
 
+  // A retry may be the first request after an interrupted exchange or a lost conflict
+  // reply. Only report the retained copy. Never install or remove a file found by name.
+  async function findEditorBackup(parent: string, prefix: string) {
+    const entries = await NodeFSP.opendir(parent).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+      throw error;
+    });
+    if (!entries) return null;
+    for await (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+      const draft = path.join(parent, entry.name, "draft");
+      for (const backupPath of [draft + ".previous", draft + ".previous.previous", draft]) {
+        if (
+          await NodeFSP.lstat(backupPath).then(
+            (file) => file.isFile(),
+            () => false,
+          )
+        ) {
+          return { backupPath };
+        }
+      }
+    }
+    return null;
+  }
+
   async function saveEditorDraft(filePath: string, contents: string, expectedRevision: string) {
     const current = await readEditorVersion(filePath, true);
-    if (!current) return null;
+    const parent = path.dirname(filePath);
+    const name = path.basename(filePath);
+    const key = NodeCrypto.hash("sha256", name + "\0" + expectedRevision, "hex").slice(0, 20);
+    const prefix = `.t3-save-${Array.from(name).slice(0, 48).join("")}-${key}-`;
+    if (current?.revision !== expectedRevision) {
+      const backup = await findEditorBackup(parent, prefix);
+      if (backup || !current || !(await current.unchanged())) return backup;
+    }
     const bytes = Buffer.from(
       current.bom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents,
     );
@@ -763,11 +799,15 @@ export const make = Effect.gen(function* () {
       file.gid === current.gid &&
       file.metadata === current.metadata;
 
-    const directory = await NodeFSP.mkdtemp(path.join(path.dirname(filePath), ".t3-save-"));
+    const directory = await NodeFSP.mkdtemp(path.join(parent, prefix));
     const temporary = path.join(directory, "draft");
-    let disposable: string | undefined = temporary;
+    const ignore = path.join(directory, ".gitignore");
+    let disposable: string | undefined;
     try {
+      // Even an ignored file such as .env would otherwise be staged by git add -A.
+      await NodeFSP.writeFile(ignore, "*\n", { flag: "wx" });
       const staged = await NodeFSP.open(temporary, "wx", 0o600);
+      disposable = temporary;
       try {
         await staged.writeFile(bytes);
         await staged.chmod(current.mode);
@@ -782,19 +822,30 @@ export const make = Effect.gen(function* () {
       if (!matches(await readEditorVersion(filePath, true), expectedRevision)) return null;
 
       const previous = await exchange(filePath, temporary);
-      if (typeof previous !== "string") return previous;
       disposable = undefined;
+      if (typeof previous !== "string") return previous;
       // Once published, an unverifiable result must stay pending as a conflict.
       // A normal write failure can be retried and incorrectly confirm our own bytes.
-      const displaced = await readEditorVersion(previous).catch(() => null);
-      const installed = await readEditorVersion(filePath).catch(() => null);
-      if (matches(displaced, expectedRevision)) {
+      const [displaced, installed] = await Promise.all([
+        readEditorVersion(previous).catch(() => null),
+        readEditorVersion(filePath).catch(() => null),
+      ]);
+      // A writer can still hold the original open during the installed-file read.
+      const draftInstalled =
+        installed &&
+        matches(installed, revision) &&
+        (await installed.unchanged().catch(() => false));
+      if (
+        displaced &&
+        matches(displaced, expectedRevision) &&
+        (await displaced.unchanged().catch(() => false))
+      ) {
         disposable = previous;
-        return matches(installed, revision) ? revision : null;
+        return draftInstalled ? revision : null;
       }
 
       // Another writer won the race. Restore their edit only over our own draft.
-      if (!matches(installed, revision)) return { backupPath: previous };
+      if (!draftInstalled) return { backupPath: previous };
       const removed = await exchange(filePath, previous).catch(() => null);
       if (typeof removed !== "string") return { backupPath: previous };
       if (!matches(await readEditorVersion(removed).catch(() => null), revision)) {
@@ -805,6 +856,10 @@ export const make = Effect.gen(function* () {
     } finally {
       // Never recursively remove an unverified file displaced by a concurrent writer.
       if (disposable) await NodeFSP.unlink(disposable).catch(() => {});
+      const remaining = await NodeFSP.readdir(directory).catch(() => null);
+      if (remaining?.length === 1 && remaining[0] === ".gitignore") {
+        await NodeFSP.unlink(ignore).catch(() => {});
+      }
       await NodeFSP.rmdir(directory).catch(() => {});
     }
   }
