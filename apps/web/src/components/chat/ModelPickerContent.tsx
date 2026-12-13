@@ -366,10 +366,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
-  /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
+  /** Sits beside an options column: fills the shared row, and stacks above it on narrow screens. */
   docked?: boolean;
-  /** Right at the end of the search text moves into the popup's effort column. */
-  onFocusEffort?: () => void;
+  /** Right at the end of the search text moves into the popup's options column. */
+  onFocusOptions?: () => void;
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
   onAddProvider?: () => void;
@@ -1095,7 +1095,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   return;
                 }
                 if (
-                  props.onFocusEffort &&
+                  props.onFocusOptions &&
                   e.key === "ArrowRight" &&
                   !e.altKey &&
                   !e.ctrlKey &&
@@ -1105,16 +1105,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 ) {
                   e.preventDefault();
                   e.stopPropagation();
-                  // The column shows the selected model's effort, so a highlighted model is picked
-                  // first; the owning popup then moves focus to that model's levels.
-                  const highlighted = highlightedModelKeyRef.current
-                    ? parseModelPickerModelKey(highlightedModelKeyRef.current)
-                    : null;
-                  const pickedNew =
-                    highlighted !== null &&
-                    highlightedModelKeyRef.current !== activeModelKey &&
-                    handleModelSelect(highlighted.slug, highlighted.instanceId) !== null;
-                  if (!pickedNew) props.onFocusEffort();
+                  props.onFocusOptions();
                   return;
                 }
                 if (e.key === "Enter" && highlightedModelKeyRef.current) {

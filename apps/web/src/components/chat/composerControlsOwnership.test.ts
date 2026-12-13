@@ -3,18 +3,28 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 
 const base = {
-  matchesDefault: true,
+  permissionsShownInStrip: false,
   collapsed: false,
   measuredHiddenBlockCount: 0,
 };
 
 describe("resolveComposerControlsOwnership", () => {
-  it("shows a labelled chip that owns composer.mode when the mode differs", () => {
-    const result = resolveComposerControlsOwnership({ ...base, matchesDefault: false });
+  it("shows a labelled chip that owns composer.mode in an existing thread", () => {
+    const result = resolveComposerControlsOwnership(base);
     expect(result).toMatchObject({
       accessDisplay: "label",
       showModeBlock: true,
-      pickerOwnsModeShortcut: false,
+      overflowShowsPermissions: false,
+    });
+    expect(
+      resolveComposerControlsOwnership({ ...base, measuredHiddenBlockCount: 1 })
+        .overflowShowsPermissions,
+    ).toBe(true);
+    expect(
+      resolveComposerControlsOwnership({ ...base, permissionsShownInStrip: true }),
+    ).toMatchObject({
+      showModeBlock: false,
+      overflowShowsPermissions: false,
     });
   });
 });

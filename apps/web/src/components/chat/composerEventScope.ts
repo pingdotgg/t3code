@@ -63,35 +63,24 @@ export function markOpenToPermissions(trigger: HTMLElement): void {
 export function focusRequestedPermission(open: boolean, trigger: HTMLElement | null): void {
   if (!trigger?.dataset.openToPermissions) return;
   delete trigger.dataset.openToPermissions;
-  if (open) focusCheckedPermission(trigger);
+  if (open) focusCheckedOption(trigger);
 }
 
-/** Focuses the checked permission in the menu this trigger opened. */
-export function focusCheckedPermission(trigger: HTMLElement | null): void {
-  const popupId = trigger?.getAttribute("aria-controls");
-  const popup = popupId ? document.getElementById(popupId) : null;
-  popup
-    ?.querySelector<HTMLElement>("[data-composer-permissions] [aria-checked='true']")
-    ?.focus({ preventScroll: true });
-}
-
-/**
- * composer.effort marks the model picker trigger it opens; the picker then moves focus to the
- * selected effort level once its popup is open.
- */
 export function markOpenToEffort(trigger: HTMLElement): void {
   trigger.dataset.openToEffort = "true";
 }
 
-/** Reads and clears an open-to mark: effort from composer.effort, permissions from composer.mode. */
-export function takeOpenTarget(trigger: HTMLElement | null): "effort" | "permissions" | null {
-  if (trigger?.dataset.openToEffort) {
-    delete trigger.dataset.openToEffort;
-    return "effort";
-  }
-  if (trigger?.dataset.openToPermissions) {
-    delete trigger.dataset.openToPermissions;
-    return "permissions";
-  }
-  return null;
+export function focusRequestedEffort(open: boolean, trigger: HTMLElement | null): void {
+  if (!trigger?.dataset.openToEffort) return;
+  delete trigger.dataset.openToEffort;
+  if (open) focusCheckedOption(trigger);
+}
+
+function focusCheckedOption(trigger: HTMLElement): void {
+  const popupId = trigger.getAttribute("aria-controls");
+  if (!popupId) return;
+  trigger.ownerDocument
+    .getElementById(popupId)
+    ?.querySelector<HTMLElement>('[aria-checked="true"]:not([aria-disabled="true"])')
+    ?.focus({ preventScroll: true });
 }

@@ -4986,7 +4986,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <div className="h-8">
                 <div
                   ref={setInlineRestingControlsHost}
-                  className="absolute bottom-2 inset-x-4 min-w-0"
+                  className="@container/composer-controls absolute bottom-2 inset-x-4 min-w-0"
                 >
                   <div
                     ref={attachRestingComposerControls}
@@ -5015,7 +5015,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ref={attachExpandedComposerControls}
                 data-chat-composer-controls="footer"
                 data-chat-composer-footer-controls="true"
-                className="relative flex min-w-22 flex-1 items-center justify-end gap-0.5"
+                className="@container/composer-controls relative flex min-w-22 flex-1 items-center justify-end gap-0.5"
               >
                 {composerControls}
               </div>

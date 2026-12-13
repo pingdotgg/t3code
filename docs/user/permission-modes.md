@@ -1,6 +1,6 @@
 # Permission modes
 
-Permission modes control when an agent must ask for your approval before running commands or editing files. Set the mode per thread from the composer (`mod+shift+a` or the model picker's **Permissions** menu).
+Permission modes control when an agent must ask for your approval before running commands or editing files. To change the mode for a thread, select the current permission mode in the composer or press `mod+shift+a`.
 
 Configure the default for new threads in **Settings → Threads → New threads → Permissions** (default: **Full access**; projects can override). Administrators can cap available modes with a [managed policy](./managed-policy.md#permission-modes).
 

@@ -4,6 +4,7 @@ import {
   getTraitSelectChange,
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
+  isReasoningControl,
   isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
 import {
@@ -31,6 +32,7 @@ import {
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuRadioItemIndicator,
   MenuSeparator as MenuDivider,
   MenuTrigger,
 } from "../ui/menu";
@@ -384,26 +386,29 @@ export function useTraitsSelection({
   };
 }
 
-export const ULTRATHINK_IN_BODY_NOTE = msg(
+const ULTRATHINK_IN_BODY_NOTE = msg(
   'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
 );
 
-const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
+export function isReasoningMenuOption(descriptor: ProviderOptionDescriptor) {
+  return (
+    isReasoningControl(descriptor) ||
+    descriptor.id === "serviceTier" ||
+    descriptor.id === "speed" ||
+    descriptor.id === "fastMode" ||
+    descriptor.id === "ultracode"
+  );
+}
+
+export function TraitsMenuContent(props: TraitsSelectionInput & { reasoningOnly?: boolean }) {
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
-  const {
-    descriptors,
-    selectDescriptors,
-    booleanDescriptors,
-    primarySelectDescriptor,
-    ultrathinkInBodyText,
-    hasAnyControls,
-    modelIsUnavailable,
-  } = traits;
-
-  if (!hasAnyControls) {
-    return null;
-  }
+  const { primarySelectDescriptor, ultrathinkInBodyText, modelIsUnavailable } = traits;
+  const descriptors = props.reasoningOnly
+    ? traits.descriptors.filter(isReasoningMenuOption)
+    : traits.descriptors;
+  const selectDescriptors = descriptors.filter((descriptor) => descriptor.type === "select");
+  const booleanDescriptors = descriptors.filter((descriptor) => descriptor.type === "boolean");
 
   if (modelIsUnavailable) {
     return (
@@ -454,9 +459,12 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                   disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
                 >
                   <span className="flex w-full min-w-0 flex-col">
-                    <span className="flex min-w-0 items-center gap-1">
-                      <span className="min-w-0 truncate">{option.label}</span>
-                      {option.isDefault ? <DefaultBadge /> : null}
+                    <span className="flex w-full min-w-0 items-center justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-1">
+                        <span className="min-w-0 truncate">{option.label}</span>
+                        {option.isDefault ? <DefaultBadge /> : null}
+                      </span>
+                      {props.reasoningOnly ? <MenuRadioItemIndicator /> : null}
                     </span>
                     {option.description ? (
                       <span className="max-w-56 text-pretty text-muted-foreground/80 text-xs">
@@ -491,6 +499,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                         <T context="toggle state">Off</T>
                       )}
                     </span>
+                    {props.reasoningOnly ? <MenuRadioItemIndicator /> : null}
                   </span>
                 </MenuRadioItem>
               ))}
@@ -500,7 +509,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
       ))}
     </>
   );
-});
+}
 
 export const TraitsPicker = memo(function TraitsPicker({
   size = "sm",
