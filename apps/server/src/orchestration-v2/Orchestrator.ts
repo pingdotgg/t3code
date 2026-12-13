@@ -120,6 +120,7 @@ import {
   hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -18836,11 +18837,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* requeueUnreadSteers(command.threadId).pipe(
         Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to start the queue after a pull request watch change", {
-            threadId: command.threadId,
-            cause,
-          }),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to start the queue after a pull request watch change", {
+                threadId: command.threadId,
+                cause,
+              }),
         ),
       );
     }
