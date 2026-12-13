@@ -82,9 +82,12 @@ const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
 const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
 const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
 
+function hasProvisionalCatalog(provider: ServerProvider): boolean {
+  return provider.models.filter((model) => !model.isCustom).length <= 1;
+}
+
 export function acpRegistryProbeTtlMs(provider: ServerProvider, provisionalProbes = 0): number {
-  const discoveredModels = provider.models.filter((model) => !model.isCustom);
-  if (discoveredModels.length > 1) return PROBE_SUCCESS_TTL_MS;
+  if (!hasProvisionalCatalog(provider)) return PROBE_SUCCESS_TTL_MS;
   const streak = Math.max(1, provisionalProbes);
   return Math.min(
     PROBE_PROVISIONAL_TTL_MS * 2 ** Math.min(streak - 1, 10),
@@ -138,10 +141,9 @@ export function updateAcpRegistryEnrichmentCache(input: {
     cache.entry.provider.models.filter((model) => !model.isCustom).map((model) => model.slug),
     provider.models.filter((model) => !model.isCustom).map((model) => model.slug),
   );
-  const provisionalProbes =
-    provider.models.filter((model) => !model.isCustom).length <= 1
-      ? (cache.entry.provisionalProbes ?? 0)
-      : 0;
+  const provisionalProbes = hasProvisionalCatalog(provider)
+    ? (cache.entry.provisionalProbes ?? 0)
+    : 0;
   return {
     ...cache,
     // Advance the epoch and renew TTL only when the live session actually changed the model catalog.
@@ -956,10 +958,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         }
         if (enriched.status === "ready") {
           const completedAt = yield* Clock.currentTimeMillis;
-          const provisionalProbes =
-            enriched.models.filter((model) => !model.isCustom).length <= 1
-              ? (cached?.provisionalProbes ?? 0) + 1
-              : 0;
+          // A new version or launch identity starts its own backoff.
+          const provisionalProbes = hasProvisionalCatalog(enriched)
+            ? (runtimeChanged ? 0 : (cached?.provisionalProbes ?? 0)) + 1
+            : 0;
           yield* Ref.update(enrichmentCache, (current) =>
             current.generation === cacheState.generation
               ? {
