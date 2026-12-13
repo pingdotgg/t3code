@@ -14,6 +14,7 @@ const harness = vi.hoisted(() => ({
   pressable: {} as HandlerProps,
   gestures: {} as Record<string, GestureHandlers>,
   contentStyle: () => ({}) as { transform?: Transform },
+  presentationSources: [] as string[],
 }));
 
 vi.mock("react-native", () => {
@@ -86,11 +87,21 @@ vi.mock("../../components/ui/AppText", () => ({
 }));
 vi.mock("../../components/MediaActionsMenu", () => ({ MediaActionsMenu: harness.Passthrough }));
 vi.mock("../../components/ui/NativePresentation", () => ({
-  PresentationSource: harness.Passthrough,
+  PresentationSource: ({ identifier, children }: { identifier: string; children?: unknown }) => {
+    harness.presentationSources.push(identifier);
+    return children;
+  },
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
-import { MarkdownImageAvailableWidthContext, ThreadMarkdownImageView } from "./ThreadMarkdownImage";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+
+import { useAssetUrlState } from "../../state/assets";
+import {
+  MarkdownImageAvailableWidthContext,
+  ThreadMarkdownImage,
+  ThreadMarkdownImageView,
+} from "./ThreadMarkdownImage";
 
 it("keeps the frame size when the same image reports a different decoded width", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -293,6 +304,45 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
       await act(async () => harness.gestures.pan!.onUpdate!({ translationX: 20, translationY: 0 }));
       expect(zoom()).toEqual({ scale: 3, x: 10, y: 0 });
     }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("gives each occurrence of a repeated image its own presentation source", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(useAssetUrlState).mockReturnValue({
+    _tag: "Success",
+    url: "https://example.test/photo.png",
+  } as ReturnType<typeof useAssetUrlState>);
+  harness.presentationSources = [];
+  const root = createRoot(document.createElement("div"));
+  const onPressPreview = vi.fn();
+  const occurrence = (alt: string) => (
+    <ThreadMarkdownImage
+      environmentId={"env" as EnvironmentId}
+      resource={{ _tag: "media-file", threadId: "thread" as ThreadId, path: "photo.png" }}
+      alt={alt}
+      onPressPreview={onPressPreview}
+    />
+  );
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          {occurrence("First copy")}
+          {occurrence("Second copy")}
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    const [first, second] = harness.presentationSources;
+    // The native viewer animates from whichever registered view has the identifier it is given.
+    expect(second).not.toBe(first);
+
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(onPressPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceIdentifier: second }),
+    );
   } finally {
     await act(async () => root.unmount());
   }
