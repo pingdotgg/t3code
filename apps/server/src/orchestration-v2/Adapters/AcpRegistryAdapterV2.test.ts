@@ -3086,9 +3086,9 @@ describe("AcpRegistryAdapterV2", () => {
           ? [event.turnItem.output]
           : [],
       );
+      // Running output that changes within the store interval is not stored per update.
       assert.deepEqual(outputs, [
         text("one"),
-        text("onetwo"),
         text("replacement"),
         text("replacement-more"),
         { type: "Text", text: "replacement-morePATCH" },

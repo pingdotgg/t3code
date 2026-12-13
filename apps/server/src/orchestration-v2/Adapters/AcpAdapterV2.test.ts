@@ -3605,6 +3605,51 @@ describe("AcpAdapterV2", () => {
                         (_, tick) => `tick ${tick + 1}\n`,
                       ).join(""),
                     })),
+                    // The command arrives with the first output; it is stored at once.
+                    {
+                      sessionUpdate: "tool_call",
+                      toolCallId: "late-command",
+                      title: "Shell",
+                      kind: "execute",
+                      status: "in_progress",
+                    },
+                    {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: "late-command",
+                      title: "Shell",
+                      kind: "execute",
+                      status: "in_progress",
+                      rawInput: { command: "npm test" },
+                      rawOutput: "Starting tests",
+                    },
+                    // Output between checkpoints of unchanged updates is stored once per interval.
+                    ...[1, 2, 3].flatMap((chunk) => [
+                      {
+                        sessionUpdate: "tool_call_update" as const,
+                        toolCallId: "alternating",
+                        title: "Watch ticks",
+                        kind: "execute" as const,
+                        status: "in_progress" as const,
+                        rawOutput: Array.from({ length: chunk }, (_, n) => `chunk ${n + 1}\n`).join(
+                          "",
+                        ),
+                      },
+                      ...Array.from({ length: 10 }, (_, index) => ({
+                        sessionUpdate: "tool_call_update" as const,
+                        toolCallId: "alternating",
+                        status: "in_progress" as const,
+                        _meta: { progress: chunk * 10 + index },
+                      })),
+                    ]),
+                    // Tools other than commands have no live stream; their output is coalesced too.
+                    ...Array.from({ length: 30 }, (_, index) => ({
+                      sessionUpdate: "tool_call_update" as const,
+                      toolCallId: "powershell",
+                      title: "powershell",
+                      kind: "other" as const,
+                      status: "in_progress" as const,
+                      rawOutput: { output: `${"x".repeat(index)}line ${index + 1}` },
+                    })),
                     // Output T3 does not show, such as an agent's own _meta, changes nothing stored.
                     ...Array.from({ length: 25 }, (_, index) => ({
                       sessionUpdate: "tool_call_update" as const,
@@ -3637,6 +3682,8 @@ describe("AcpAdapterV2", () => {
                   ] satisfies Array<EffectAcpSchema.SessionUpdate>;
                   for (const update of updates)
                     yield* handler!({ sessionId: "mock-session-1", update });
+                  // Output still waiting is stored once the interval passes.
+                  yield* TestClock.adjust("3 seconds");
                   return { stopReason: "end_turn" as const };
                 }),
             }),
@@ -3686,7 +3733,7 @@ describe("AcpAdapterV2", () => {
         assert.equal(writes.at(-1)?.status, "completed", toolCallId);
         assert.include(JSON.stringify(writes.at(-1)), "END_OF_FILE", toolCallId);
       }
-      // Running command output streams live; only the first and settled rows are stored.
+      // Running output streams live and is stored once per interval, then settled.
       const liveOutput = (toolCallId: string) => {
         const itemId = items.find((item) => item.nativeItemRef?.nativeId === toolCallId)?.id;
         return events.flatMap((event) =>
@@ -3695,29 +3742,50 @@ describe("AcpAdapterV2", () => {
             : [],
         );
       };
-      for (const [toolCallId, output] of [
-        ["ticker", "tick 1\ntick 2\ntick 3\ntick 4\ntick 5\n"],
-        ["text-ticker", "tock 5"],
-        ["meta-ticker", undefined],
+      const stored = (toolCallId: string) =>
+        items.filter((item) => item.nativeItemRef?.nativeId === toolCallId);
+      for (const [toolCallId, output, flushed] of [
+        ["ticker", "tick 1\ntick 2\ntick 3\ntick 4\ntick 5\n", true],
+        ["text-ticker", "tock 5", true],
+        ["alternating", "chunk 1\nchunk 2\nchunk 3\n", true],
+        ["meta-ticker", undefined, false],
       ] as const) {
-        const stored = items.filter((item) => item.nativeItemRef?.nativeId === toolCallId);
+        const rows = stored(toolCallId);
         assert.deepEqual(
-          stored.map((item) => item.status),
-          ["running", "completed"],
+          rows.map((item) => item.status),
+          flushed ? ["running", "running", "completed"] : ["running", "completed"],
           toolCallId,
         );
-        const settled = stored.at(-1);
-        assert.equal(settled?.type === "command_execution" ? settled.output : undefined, output);
+        for (const row of flushed ? rows.slice(1) : rows.slice(-1)) {
+          assert.equal(row.type === "command_execution" ? row.output : undefined, output);
+        }
       }
+      const lateCommand = stored("late-command");
+      assert.deepEqual(
+        lateCommand.map((item) =>
+          item.type === "command_execution" ? [item.status, item.input, item.output] : [],
+        ),
+        [
+          ["running", "", undefined],
+          ["running", "npm test", "Starting tests"],
+          ["completed", "npm test", "Starting tests"],
+        ],
+      );
+      const powershell = stored("powershell");
+      assert.deepEqual(
+        powershell.map((item) => item.status),
+        ["running", "running", "completed"],
+      );
+      assert.include(JSON.stringify(powershell[1]), "line 30");
       assert.deepEqual(liveOutput("ticker"), [
-        { chunk: "tick 1\ntick 2\n", replace: true },
+        { chunk: "tick 1\ntick 2\n", replace: false },
         { chunk: "tick 3\n", replace: false },
         { chunk: "tick 4\n", replace: false },
         { chunk: "tick 5\n", replace: false },
       ]);
       assert.deepEqual(
         liveOutput("text-ticker").map(({ chunk, replace }) => `${replace}:${chunk}`),
-        ["true:tock 2", "true:tock 3", "true:tock 4", "true:tock 5"],
+        ["false:tock 2", "true:tock 3", "true:tock 4", "true:tock 5"],
       );
     }).pipe(Effect.provide(layerTest)),
   );

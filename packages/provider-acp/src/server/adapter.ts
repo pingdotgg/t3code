@@ -2140,8 +2140,10 @@ interface ActiveAcpTurn {
   readonly toolUpdatesSkipped: Map<string, number>;
   /** Output of running commands sent live but not stored, by tool call id. */
   readonly liveCommandOutput: Map<string, string>;
-  /** Last stored item of each running tool, by tool call id. */
-  readonly storedRunningTools: Map<string, OrchestrationV2TurnItem>;
+  /** Last stored item of each running tool and when it was stored, by tool call id. */
+  readonly storedRunningTools: Map<string, { readonly item: OrchestrationV2TurnItem; at: number }>;
+  /** Running tools' newer output waiting for the trailing store (null: nothing left), by tool call id. */
+  readonly pendingToolOutput: Map<string, OrchestrationV2TurnItem | null>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
@@ -2717,7 +2719,22 @@ const emptySnapshotState = (): SnapshotMessageState => ({
 /** How long a Stop waits for the agent to confirm before the user is offered Force stop. */
 const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
+const TOOL_OUTPUT_STORE_INTERVAL_MS = 2_000;
 const sameTurnItem = Schema.toEquivalence(OrchestrationV2TurnItem);
+
+/** `item` with `source`'s output and `updatedAt`, to compare everything but those. */
+function withOutputOf(
+  item: OrchestrationV2TurnItem,
+  source: OrchestrationV2TurnItem,
+): OrchestrationV2TurnItem {
+  const { output: _output, ...rest } = item as OrchestrationV2TurnItem & { output?: unknown };
+  const output = (source as { output?: unknown }).output;
+  return {
+    ...rest,
+    updatedAt: source.updatedAt,
+    ...(output === undefined ? {} : { output }),
+  } as OrchestrationV2TurnItem;
+}
 
 // Agents can resend whole calls while streaming arguments.
 // "output" means only the visible output changed; running commands stream it live instead.
@@ -6775,6 +6792,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* rearmDeferredFinalize(context);
             return;
           }
+          // Any later row supersedes a pending trailing store, so it can never land after it.
+          if (context.pendingToolOutput.has(toolCall.toolCallId))
+            context.pendingToolOutput.set(toolCall.toolCallId, null);
           const status =
             stoppedStatus ??
             (flavor.isCancelledToolCall === undefined
@@ -7078,40 +7098,72 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inputVariant,
             });
           }
-          // Storing a snapshot per output update grows storage with chunks times output.
-          if (
-            persistence === "output" &&
-            turnItem.type === "command_execution" &&
-            status === "running"
-          ) {
-            const output = turnItem.output ?? "";
-            const sent = context.liveCommandOutput.get(toolCall.toolCallId);
-            const appends = sent !== undefined && output.startsWith(sent);
-            context.liveCommandOutput.set(toolCall.toolCallId, output);
-            yield* emitProviderEvent({
-              type: "command_output.delta",
-              driver,
-              threadId: context.input.threadId,
-              itemId: turnItemId,
-              chunk: appends ? output.slice(sent.length) : output,
-              ...(appends ? {} : { replace: true }),
+          if (status === "running" && persistence !== "persist") {
+            if (turnItem.type === "command_execution") {
+              const output = turnItem.output ?? "";
+              const sent = context.liveCommandOutput.get(toolCall.toolCallId) ?? "";
+              if (output !== sent) {
+                const appends = output.startsWith(sent);
+                context.liveCommandOutput.set(toolCall.toolCallId, output);
+                yield* emitProviderEvent({
+                  type: "command_output.delta",
+                  driver,
+                  threadId: context.input.threadId,
+                  itemId: turnItemId,
+                  chunk: appends ? output.slice(sent.length) : output,
+                  ...(appends ? {} : { replace: true }),
+                });
+              }
+            }
+            // Storing a snapshot per output update grows storage with updates times output, so
+            // output-only changes are stored at most once per interval and then once trailing.
+            const stored = context.storedRunningTools.get(toolCall.toolCallId);
+            if (
+              stored !== undefined &&
+              sameTurnItem(stored.item, withOutputOf(turnItem, stored.item))
+            ) {
+              if (!sameTurnItem(stored.item, { ...turnItem, updatedAt: stored.item.updatedAt })) {
+                const wait =
+                  stored.at + TOOL_OUTPUT_STORE_INTERVAL_MS - (yield* Clock.currentTimeMillis);
+                if (wait > 0) {
+                  const toolCallId = toolCall.toolCallId;
+                  if (!context.pendingToolOutput.has(toolCallId)) {
+                    yield* Effect.sleep(wait).pipe(
+                      Effect.andThen(Clock.currentTimeMillis),
+                      // Synchronous, so no settled row can be queued between the check and the offer.
+                      Effect.map((at) => {
+                        const pending = context.pendingToolOutput.get(toolCallId);
+                        context.pendingToolOutput.delete(toolCallId);
+                        if (pending === undefined || pending === null || context.finalized) return;
+                        context.storedRunningTools.set(toolCallId, { item: pending, at });
+                        Queue.offerUnsafe(events, {
+                          type: "turn_item.updated",
+                          driver,
+                          turnItem: pending,
+                        });
+                      }),
+                      Effect.forkIn(sessionScope),
+                    );
+                  }
+                  context.pendingToolOutput.set(toolCallId, turnItem);
+                  yield* rearmDeferredFinalize(context);
+                  return;
+                }
+              } else {
+                yield* rearmDeferredFinalize(context);
+                return;
+              }
+            }
+          }
+          if (status === "running") {
+            context.storedRunningTools.set(toolCall.toolCallId, {
+              item: turnItem,
+              at: yield* Clock.currentTimeMillis,
             });
-            yield* rearmDeferredFinalize(context);
-            return;
+          } else {
+            context.storedRunningTools.delete(toolCall.toolCallId);
+            context.liveCommandOutput.delete(toolCall.toolCallId);
           }
-          // A checkpoint flushes skipped updates; when they changed nothing shown, there is nothing to store.
-          const stored = context.storedRunningTools.get(toolCall.toolCallId);
-          if (
-            persistence === "checkpoint" &&
-            stored !== undefined &&
-            sameTurnItem(stored, { ...turnItem, updatedAt: stored.updatedAt })
-          ) {
-            yield* rearmDeferredFinalize(context);
-            return;
-          }
-          if (status === "running") context.storedRunningTools.set(toolCall.toolCallId, turnItem);
-          else context.storedRunningTools.delete(toolCall.toolCallId);
-          context.liveCommandOutput.delete(toolCall.toolCallId);
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
             projectedStatus === undefined &&
@@ -12473,6 +12525,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               toolUpdatesSkipped: new Map(),
               liveCommandOutput: new Map(),
               storedRunningTools: new Map(),
+              pendingToolOutput: new Map(),
               toolStartedAt: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
