@@ -1844,6 +1844,40 @@ it.effect("fills in the line counts for the rows it is given", () =>
   }),
 );
 
+it.effect("reads projects once per line count request, however many rows it has", () =>
+  Effect.gen(function* () {
+    let projectReads = 0;
+    const service = yield* makeService({
+      onProjectRead: () => {
+        projectReads += 1;
+      },
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequestStats: ({ changeRequests }) =>
+            Effect.succeed(
+              changeRequests.map(({ repository, number }) => ({
+                repository,
+                number,
+                additions: 1,
+                deletions: 0,
+              })),
+            ),
+        }),
+      ],
+    });
+    const refs = (numbers: ReadonlyArray<number>) =>
+      numbers.map((number) => ({ projectId: "p1" as ProjectId, repository: "acme/web", number }));
+
+    yield* service.listStats({ refs: refs([1]) });
+    const readsForOneRow = projectReads;
+    const { stats } = yield* service.listStats({ refs: refs([2, 3, 4, 5]) });
+
+    assert.strictEqual(stats.length, 4);
+    assert.strictEqual(projectReads - readsForOneRow, readsForOneRow);
+  }),
+);
+
 it.effect("reads the fresh diff when detail or summary discovers a changed revision", () =>
   Effect.gen(function* () {
     const summaryStarted = yield* Deferred.make<void>();
