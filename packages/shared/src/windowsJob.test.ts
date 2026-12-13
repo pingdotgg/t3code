@@ -395,61 +395,75 @@ class Fixture {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("releases every pipe writer while other threads open and close handles", () =>
+    Effect.gen(function* () {
+      const { home, spawner } = yield* fixture;
+      const source = yield* nativeSource();
+      const executable = yield* compileFixture(
+        home,
+        source.replace(
+          "public static int Main(",
+          `
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool CreatePipe(out IntPtr read,out IntPtr write,IntPtr attributes,int size);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool DuplicateHandle(IntPtr process,IntPtr handle,IntPtr target,out IntPtr copy,uint access,bool inherit,uint options);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool PeekNamedPipe(IntPtr pipe,IntPtr data,int size,IntPtr read,IntPtr available,IntPtr left);
+ static volatile bool done;
+ static int Main() {
+  var churn=new Thread(()=>{
+   var events=new ManualResetEvent[64];
+   while(!done) {
+    for(int i=0;i<events.Length;i++) events[i]=new ManualResetEvent(false);
+    foreach(var e in events) e.Dispose();
+   }
+  });
+  churn.Start();
+  try {
+   IntPtr self=new IntPtr(-1), zero=IntPtr.Zero;
+   for(int round=0;round<128;round++) {
+    IntPtr reader,writer,copy;
+    Check(CreatePipe(out reader,out writer,zero,0));
+    try {
+     // Only the original is in STARTUPINFO. Any surviving duplicate keeps the pipe connected.
+     for(int i=0;i<64;i++) Check(DuplicateHandle(self,writer,self,out copy,0,false,2));
+     ReleaseStreams(new Startup { output=writer },zero,zero);
+     if(PeekNamedPipe(reader,zero,0,zero,zero,zero)) return 1;
+     if(Marshal.GetLastWin32Error()!=109) throw new Win32Exception();
+    } finally { CloseHandle(reader); }
+   }
+   return 0;
+  } finally { done=true; churn.Join(); }
+ }
+ public static int Run(`,
+        ),
+      );
+      const child = yield* spawner.spawn(ChildProcess.make(executable));
+      assert.equal(yield* child.exitCode, 0, "a duplicate pipe writer survived stream release");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live.each(["owned", "owned-raw", "run", "run-raw", "git-path"] as const)(
     "releases stdout before a child exits or receives stdin EOF, %s",
     (mode) =>
       Effect.gen(function* () {
         const { host, home, path, fs, name } = yield* fixture;
+        const source = yield* nativeSource();
         const executable = yield* compileFixture(
           home,
-          `using System;
-using System.Runtime.InteropServices;
-class Fixture {
- [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int number);
- [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
- [DllImport("kernelbase.dll")] static extern bool CompareObjectHandles(IntPtr first,IntPtr second);
- [DllImport("kernel32.dll")] static extern uint PssCaptureSnapshot(IntPtr process,uint flags,uint context,out IntPtr snapshot);
- [DllImport("kernel32.dll")] static extern uint PssFreeSnapshot(IntPtr process,IntPtr snapshot);
- [DllImport("kernel32.dll")] static extern uint PssWalkMarkerCreate(IntPtr allocator,out IntPtr marker);
- [DllImport("kernel32.dll")] static extern uint PssWalkMarkerFree(IntPtr marker);
- [DllImport("kernel32.dll")] static extern uint PssWalkSnapshot(IntPtr snapshot,int kind,IntPtr marker,IntPtr buffer,uint size);
- static void Check(uint result) { if(result!=0) throw new System.ComponentModel.Win32Exception((int)result); }
+          source.replace(
+            "public static int Main(",
+            `
  static void Main() {
-  uint entrySize=IntPtr.Size==8 ? 136u : 104u;
-  IntPtr snapshot,marker,entry=Marshal.AllocHGlobal((int)entrySize),output=GetStdHandle(-11);
-  var handles=new System.Collections.Generic.HashSet<IntPtr> { output };
-  Check(PssCaptureSnapshot(new IntPtr(-1),4,0,out snapshot));
-  Check(PssWalkMarkerCreate(IntPtr.Zero,out marker));
-  for(;;) {
-   uint status=PssWalkSnapshot(snapshot,2,marker,entry,entrySize);
-   if(status==259)break;
-   Check(status);
-   IntPtr handle=Marshal.ReadIntPtr(entry);
-   // Replay the owned-raw stall where the snapshot yielded a duplicate but missed stdout itself.
-   if(handle==output) continue;
-   if(CompareObjectHandles(handle,output)) handles.Add(handle);
-  }
-  PssWalkMarkerFree(marker); PssFreeSnapshot(new IntPtr(-1),snapshot); Marshal.FreeHGlobal(entry);
-  foreach(var handle in handles) CloseHandle(handle);
+  ReleaseStreams(new Startup { output=GetStdHandle(-11) },IntPtr.Zero,IntPtr.Zero);
   Console.OpenStandardInput().ReadByte();
  }
-}`,
+ public static int Run(`,
+          ),
         );
         let mergedHost = host;
         const owned = mode === "owned" || mode === "owned-raw";
         if (!owned) {
           const mergeHome = path.join(home, "merged-host");
           yield* fs.makeDirectory(mergeHome);
-          let source = yield* nativeSource();
-          if (mode === "run-raw") {
-            // The host must release inherited stdout even when only its runtime copies are listed.
-            const candidate = "IntPtr candidate=Marshal.ReadIntPtr(entry);";
-            assert.include(source, candidate);
-            source = source.replace(
-              candidate,
-              candidate + " if(candidate==startup.output) continue;",
-            );
-          }
           // Set the actual inherited standard handles to the same pipe before entering the host.
           mergedHost = yield* compileFixture(
             mergeHome,

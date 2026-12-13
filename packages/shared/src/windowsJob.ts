@@ -45,11 +45,6 @@ public static class CodeShipJobHost {
  [DllImport("kernel32.dll", SetLastError=true)] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool member);
  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
  [DllImport("kernelbase.dll")] static extern bool CompareObjectHandles(IntPtr first, IntPtr second);
- [DllImport("kernel32.dll")] static extern uint PssCaptureSnapshot(IntPtr process, uint flags, uint context, out IntPtr snapshot);
- [DllImport("kernel32.dll")] static extern uint PssFreeSnapshot(IntPtr process, IntPtr snapshot);
- [DllImport("kernel32.dll")] static extern uint PssWalkMarkerCreate(IntPtr allocator, out IntPtr marker);
- [DllImport("kernel32.dll")] static extern uint PssWalkMarkerFree(IntPtr marker);
- [DllImport("kernel32.dll")] static extern uint PssWalkSnapshot(IntPtr snapshot, int kind, IntPtr marker, IntPtr buffer, uint size);
  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcess(string app, StringBuilder command, IntPtr processAttributes, IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string cwd, ref StartupEx startup, out ProcessInfo process);
  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern void GetStartupInfo(out Startup startup);
  [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int number);
@@ -153,27 +148,27 @@ public static class CodeShipJobHost {
  static void ReleaseStreams(Startup startup, IntPtr control, IntPtr reply) {
   var handles=StreamHandles(startup);
   handles.Remove(control); handles.Remove(reply);
-  // The snapshot can miss an inherited writer. Use it only to find additional runtime copies.
+  // PssWalkSnapshot can omit stable writers while other threads change the handle table.
+  // ProcessHandleInformation lists the runtime's duplicates alongside the inherited streams.
   var toClose=new HashSet<IntPtr>(handles);
-  uint entrySize=IntPtr.Size==8 ? 136u : 104u;
-  IntPtr snapshot=IntPtr.Zero, marker=IntPtr.Zero, entry=Marshal.AllocHGlobal((int)entrySize);
-  try {
-   uint status=PssCaptureSnapshot(new IntPtr(-1),4,0,out snapshot);
-   if(status!=0) throw new Win32Exception((int)status);
-   status=PssWalkMarkerCreate(IntPtr.Zero,out marker);
-   if(status!=0) throw new Win32Exception((int)status);
-   for(;;) {
-    status=PssWalkSnapshot(snapshot,2,marker,entry,entrySize);
-    if(status==259) break;
-    if(status!=0) throw new Win32Exception((int)status);
-    IntPtr candidate=Marshal.ReadIntPtr(entry);
-    if(CompareObjectHandles(candidate,control) || CompareObjectHandles(candidate,reply)) continue;
-    foreach(var handle in handles) if(CompareObjectHandles(candidate,handle)) { toClose.Add(candidate); break; }
-   }
-  } finally {
-   Marshal.FreeHGlobal(entry);
-   if(marker!=IntPtr.Zero) PssWalkMarkerFree(marker);
-   if(snapshot!=IntPtr.Zero) PssFreeSnapshot(new IntPtr(-1),snapshot);
+  // PROCESS_HANDLE_SNAPSHOT_INFORMATION has two pointer-sized fields before its entries.
+  int header=2*IntPtr.Size, stride=3*IntPtr.Size+4*sizeof(uint);
+  for(int size=65536;;) {
+   IntPtr table=Marshal.AllocHGlobal(size);
+   try {
+    int needed;
+    int status=NtQueryInformationProcess(new IntPtr(-1),51,table,size,out needed);
+    if(status==unchecked((int)0xC0000004)) { size=checked(Math.Max(size*2,needed)); continue; }
+    if(status<0) throw new Win32Exception(RtlNtStatusToDosError(status));
+    long count=Marshal.ReadIntPtr(table).ToInt64();
+    if(count<0 || count>(size-header)/stride) throw new IOException("Invalid process handle count.");
+    for(int i=0;i<count;i++) {
+     IntPtr candidate=Marshal.ReadIntPtr(table,header+i*stride);
+     if(handles.Contains(candidate) || CompareObjectHandles(candidate,control) || CompareObjectHandles(candidate,reply)) continue;
+     foreach(var handle in handles) if(CompareObjectHandles(candidate,handle)) { toClose.Add(candidate); break; }
+    }
+    break;
+   } finally { Marshal.FreeHGlobal(table); }
   }
   foreach(var handle in toClose) CloseHandle(handle);
  }
