@@ -62,6 +62,9 @@ it("searches raw-text HTML tags in prose as the chat shows them", () => {
   expect(
     assistantSegments("Use a <script> tag at the end of body, and put CSS in a <style> block."),
   ).toEqual(["Use a <script> tag at the end of body, and put CSS in a <style> block."]);
+  expect(assistantSegments("Add a <script> tag to /tmp/app/index.html.")).toEqual([
+    "Add a <script> tag to index.html.",
+  ]);
 });
 
 it("searches displayed prose and file-chip labels without hidden paths", () => {

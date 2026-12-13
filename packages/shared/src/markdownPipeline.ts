@@ -59,32 +59,14 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
       if (outer < 0) return;
       for (const anchor of anchors.splice(outer)) if (anchor) bare.add(anchor);
     };
-    let rawTextTag: string | undefined;
     const visit = (node: MarkdownImageHastNode) => {
       if (node.type === rawType && typeof node.value === "string") {
-        const tags = new RegExp(RAW_HTML_TAG_PATTERN);
-        let offset = 0;
-        while (rawTextTag !== "plaintext") {
-          // Raw text ends at its closing tag even inside comment-looking text.
-          const matcher = rawTextTag ? new RegExp(`</${rawTextTag}\\s*>`, "gi") : tags;
-          matcher.lastIndex = offset;
-          const match = matcher.exec(node.value);
-          if (!match) break;
-          const [tag] = match;
-          offset = matcher.lastIndex;
-          if (rawTextTag) {
-            rawTextTag = undefined;
-            continue;
-          }
+        // GFM's tagfilter shows raw-text tags like `<script>` as text, so none of them hide what follows.
+        for (const [tag] of node.value.matchAll(RAW_HTML_TAG_PATTERN)) {
           if (tag.startsWith("<!--")) continue;
           const closing = /^<\/([a-z]+)\s*>$/i.exec(tag)?.[1]?.toLowerCase();
           const opening = /^<([a-z]+)(?:\s|\/?>)/i.exec(tag)?.[1]?.toLowerCase();
-          if (
-            opening &&
-            /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/.test(opening)
-          ) {
-            rawTextTag = opening;
-          } else if (opening === "a") {
+          if (opening === "a") {
             const isBare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
             if (!isBare) closeAttributed();
             else if (anchors.at(-1) === null) nested.add(node);
@@ -94,8 +76,8 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
             if (anchor && nested.has(anchor)) anchors.pop();
           }
         }
-      } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
-        anchorAt.set(node, rawTextTag || anchors.includes(null) ? null : anchors.at(-1)!);
+      } else if (rawType === "html" && node.type === "text" && anchors.length > 0) {
+        anchorAt.set(node, anchors.includes(null) ? null : anchors.at(-1)!);
       }
       // Markdown links render as anchors: they close raw ones, including any opened in their label.
       // The linker skips their labels.
@@ -104,10 +86,10 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
         node.type === "linkReference" ||
         node.type === "footnoteReference" ||
         node.tagName === "a";
-      if (link && !rawTextTag) closeAttributed();
+      if (link) closeAttributed();
       if (link && rawType === "html") return;
       node.children?.forEach(visit);
-      if (link && !rawTextTag) closeAttributed();
+      if (link) closeAttributed();
     };
 
     visit(tree);
@@ -124,14 +106,17 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
 const GFM_DISALLOWED_TAG =
   /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\f\r />]|$))/gi;
 
+function rehypeGfmTagFilter() {
+  const escape = (node: MarkdownImageHastNode) => {
+    if (node.type === "raw" && node.value)
+      node.value = node.value.replace(GFM_DISALLOWED_TAG, "&lt;");
+    node.children?.forEach(escape);
+  };
+  return escape;
+}
+
 function rehypePreserveBareAnchorPlaceholders() {
   return (tree: MarkdownImageHastNode) => {
-    const escape = (node: MarkdownImageHastNode) => {
-      if (node.type === "raw" && node.value)
-        node.value = node.value.replace(GFM_DISALLOWED_TAG, "&lt;");
-      node.children?.forEach(escape);
-    };
-    escape(tree);
     for (const anchor of scanRawHtmlAnchors("raw")(tree).bare) anchor.type = "text";
   };
 }
@@ -254,6 +239,7 @@ function rehypeRawWhenPresent(this: Processor) {
 }
 
 export const CHAT_MARKDOWN_REHYPE_PLUGINS: PluggableList = [
+  rehypeGfmTagFilter,
   rehypePreserveBareAnchorPlaceholders,
   rehypeRawWhenPresent,
   rehypePreserveImageSourceMeta,
