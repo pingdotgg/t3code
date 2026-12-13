@@ -661,7 +661,7 @@ describe("AntigravityAdapterV2 client file system", () => {
       );
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
       // effect-acp keeps the last handler registered per method; so does this.
-      let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+      let registeredReadTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
       const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-log-" });
       const requestLog = path.join(logs, "requests.ndjson");
@@ -686,7 +686,7 @@ describe("AntigravityAdapterV2 client file system", () => {
               ...runtime,
               handleReadTextFile: (handler) =>
                 Effect.sync(() => {
-                  readTextFile = handler;
+                  registeredReadTextFile = handler;
                 }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
               handleWriteTextFile: (handler) =>
                 Effect.sync(() => {
@@ -748,6 +748,7 @@ describe("AntigravityAdapterV2 client file system", () => {
       });
       assert.equal(initialize?.params?.clientInfo?.name, "t3-code");
       assert.isUndefined(writeTextFile);
+      const readTextFile = registeredReadTextFile;
       if (readTextFile === undefined) {
         return yield* Effect.die("Antigravity sessions must serve client file reads");
       }
@@ -767,6 +768,26 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       );
       assert.equal(sliced.content, "é中🙂");
+      yield* fileSystem.writeFileString(insidePath, "one\r\ntwo\r\nthree");
+      const crlfReads = yield* Effect.forEach(
+        [{}, { line: 2, limit: 1 }, { line: 1, limit: 2 }],
+        (range) =>
+          readTextFile(
+            { sessionId: "mock-session-1", path: insidePath, ...range },
+            context("fs/read_text_file"),
+          ),
+      );
+      assert.deepEqual(crlfReads, [
+        { content: "one\r\ntwo\r\nthree" },
+        { content: "two" },
+        { content: "one\r\ntwo" },
+      ]);
+      yield* fileSystem.writeFileString(insidePath, "one\r\ntwo\r");
+      const throughEof = yield* readTextFile(
+        { sessionId: "mock-session-1", path: insidePath, line: 2, limit: 1 },
+        context("fs/read_text_file"),
+      );
+      assert.deepEqual(throughEof, { content: "two\r" });
       yield* fileSystem.writeFileString(insidePath, "inside");
       for (const [name, bytes] of [
         ["image.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
