@@ -15563,25 +15563,14 @@
   ],
   "3979ff2f2d666a00": "Sprawdź, czy gałąź nadal istnieje i nie jest objęta checkoutem w innym miejscu, a następnie spróbuj ponownie.",
   "3b15f9504d621ef8": "Nie udało się przesłać przeglądu",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " zatwierdzony"
-  ],
+  "c92c71007261fb79": "Przesłano przegląd",
   "ea920c951eb5d3d8": "Rozwiąż konflikty",
   "d5c847f276c0b2f0": [["label"], ": host scali to sam, gdy jego wymagania zostaną spełnione"],
   "4e4c2216dece760d": "Włączanie...",
   "5bfd2fec5d870931": "Zatwierdzanie...",
   "b581e95321046024": "Potwierdzić zatwierdzenie?",
   "4126e9ffcc03ecca": "Zatwierdź uruchomienie przepływów pracy",
-  "444097f14feb63c5": "Zatwierdzono",
+  "f398801cdffd7c63": "Zatwierdzono przez Ciebie",
   "1549a5d96bbb3b25": "Zatwierdź",
   "249c643b02ef3ea5": [
     "Wykonaj checkout tego",
@@ -16250,6 +16239,7 @@
   "573791b020560b33": "Wszystkie sprawdzenia zakończyły się powodzeniem",
   "0e5132973ebc16b0": "Niektóre sprawdzenia nie zakończyły się powodzeniem",
   "9aac6b5a4c32e535": "Niektóre sprawdzenia jeszcze się nie zakończyły",
+  "444097f14feb63c5": "Zatwierdzono",
   "1c995f89461b6918": "Zatwierdził wcześniejsze zmiany",
   "359dba03e38fe003": "Zażądał zmian we wcześniejszych zmianach",
   "b834492b2dc4da77": "Odrzucono przegląd",
@@ -16338,6 +16328,7 @@
   ],
   "3067f0998a85baff": ["Otwórz profil użytkownika ", ["login"]],
   "e8f34134e0717d84": "Otwórz profil",
+  "7a05b13179a956f4": "Bez uprawnień do zapisu Twoje zatwierdzenie jest widoczne, ale nie liczy się do wymaganych przeglądów.",
   "b6ab66822bbf16ae": "Nie udało się zapisać reakcji",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Dodaj reakcję",
@@ -16385,7 +16376,6 @@
   "5b111d965d62ac52": "Nie udało się odczytać osób z dostępem.",
   "6f3a7b3922cc79e5": "Już poproszono",
   "0bfeccb3889fefd7": "Skomentuj",
-  "c92c71007261fb79": "Przesłano przegląd",
   "0521b5748d7f17ca": "Zażądaj zmian",
   "796008d45d7ae861": "Host odrzucił przegląd. Twoja wersja robocza jest nadal tutaj, aby spróbować ponownie.",
   "58b486c702e22919": "Podsumuj swój przegląd (opcjonalne)",

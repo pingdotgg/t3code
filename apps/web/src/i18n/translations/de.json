@@ -14493,17 +14493,7 @@
   ],
   "3979ff2f2d666a00": "Prüfe, ob der Branch noch existiert und nicht anderswo ausgecheckt ist, und versuche es dann erneut.",
   "3b15f9504d621ef8": "Das Review konnte nicht abgeschickt werden",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Änderungsanfrage genehmigt",
-        "mr": "Merge Request genehmigt",
-        "other": "Pull Request genehmigt"
-      }
-    ]
-  ],
+  "c92c71007261fb79": "Review abgeschickt",
   "ea920c951eb5d3d8": "Konflikte auflösen",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -14513,7 +14503,7 @@
   "5bfd2fec5d870931": "Wird genehmigt...",
   "b581e95321046024": "Genehmigung bestätigen?",
   "4126e9ffcc03ecca": "Ausführung der Workflows genehmigen",
-  "444097f14feb63c5": "Genehmigt",
+  "f398801cdffd7c63": "Von dir genehmigt",
   "1549a5d96bbb3b25": "Genehmigen",
   "249c643b02ef3ea5": [
     {
@@ -15140,6 +15130,7 @@
   "573791b020560b33": "Alle Checks wurden bestanden",
   "0e5132973ebc16b0": "Einige Checks waren nicht erfolgreich",
   "9aac6b5a4c32e535": "Einige Checks sind noch nicht abgeschlossen",
+  "444097f14feb63c5": "Genehmigt",
   "1c995f89461b6918": "Frühere Änderungen genehmigt",
   "359dba03e38fe003": "Änderungen an früherem Stand angefordert",
   "b834492b2dc4da77": "Review verworfen",
@@ -15216,6 +15207,7 @@
   ],
   "3067f0998a85baff": ["Profil von ", ["login"], " öffnen"],
   "e8f34134e0717d84": "Profil öffnen",
+  "7a05b13179a956f4": "Ohne Schreibzugriff ist deine Genehmigung sichtbar, zählt aber nicht zu den erforderlichen Reviews.",
   "b6ab66822bbf16ae": "Die Reaktion konnte nicht gespeichert werden",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Reaktion hinzufügen",
@@ -15260,7 +15252,6 @@
   "5b111d965d62ac52": "Die Personen mit Zugriff konnten nicht gelesen werden.",
   "6f3a7b3922cc79e5": "Bereits angefragt",
   "0bfeccb3889fefd7": "Kommentieren",
-  "c92c71007261fb79": "Review abgeschickt",
   "0521b5748d7f17ca": "Änderungen anfordern",
   "796008d45d7ae861": "Der Host hat das Review abgelehnt. Dein Entwurf ist noch da, um es erneut zu versuchen.",
   "58b486c702e22919": "Fasse dein Review zusammen (optional)",

@@ -18,6 +18,7 @@ import {
 } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
 import {
@@ -208,7 +209,9 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
                       <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{g.name}</span>
+                      <span className="truncate" dir={textDirection(g.name)}>
+                        {g.name}
+                      </span>
                     </button>
                   ))}
               </div>

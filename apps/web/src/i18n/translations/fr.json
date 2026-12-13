@@ -14452,17 +14452,7 @@
   ],
   "3979ff2f2d666a00": "Vérifiez que la branche existe toujours et qu’elle n’est pas utilisée ailleurs, puis réessayez.",
   "3b15f9504d621ef8": "Impossible de soumettre la revue",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Demande de modification approuvée",
-        "mr": "Merge request approuvée",
-        "other": "Pull request approuvée"
-      }
-    ]
-  ],
+  "c92c71007261fb79": "Revue soumise",
   "ea920c951eb5d3d8": "Résoudre les conflits",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -14472,7 +14462,7 @@
   "5bfd2fec5d870931": "Approbation...",
   "b581e95321046024": "Confirmer l’approbation ?",
   "4126e9ffcc03ecca": "Autoriser l’exécution des workflows",
-  "444097f14feb63c5": "Approuvée",
+  "f398801cdffd7c63": "Vous avez approuvé",
   "1549a5d96bbb3b25": "Approuver",
   "249c643b02ef3ea5": [
     "Extraire cette",
@@ -15127,6 +15117,7 @@
   "573791b020560b33": "Tous les checks sont passés",
   "0e5132973ebc16b0": "Certains checks ont échoué",
   "9aac6b5a4c32e535": "Certains checks ne sont pas encore terminés",
+  "444097f14feb63c5": "Approuvée",
   "1c995f89461b6918": "Approbation de modifications antérieures",
   "359dba03e38fe003": "Modifications demandées sur des changements antérieurs",
   "b834492b2dc4da77": "Revue rejetée",
@@ -15203,6 +15194,7 @@
   ],
   "3067f0998a85baff": ["Ouvrir le profil de ", ["login"]],
   "e8f34134e0717d84": "Ouvrir le profil",
+  "7a05b13179a956f4": "Sans accès en écriture, votre approbation est visible mais ne compte pas pour les revues requises.",
   "b6ab66822bbf16ae": "Impossible d’enregistrer la réaction",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Ajouter une réaction",
@@ -15247,7 +15239,6 @@
   "5b111d965d62ac52": "Impossible de lire la liste des personnes ayant accès.",
   "6f3a7b3922cc79e5": "Déjà sollicité",
   "0bfeccb3889fefd7": "Commenter",
-  "c92c71007261fb79": "Revue soumise",
   "0521b5748d7f17ca": "Demander des modifications",
   "796008d45d7ae861": "L’hôte a refusé la revue. Votre brouillon est toujours là pour réessayer.",
   "58b486c702e22919": "Résumez votre revue (facultatif)",

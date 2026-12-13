@@ -14382,18 +14382,7 @@
   ],
   "3979ff2f2d666a00": "Comprueba que la rama sigue existiendo y que no tiene checkout en otro sitio, y vuelve a intentarlo.",
   "3b15f9504d621ef8": "No se pudo enviar la revisión",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitud de cambios",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " aprobada"
-  ],
+  "c92c71007261fb79": "Revisión enviada",
   "ea920c951eb5d3d8": "Resolver conflictos",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -14403,7 +14392,7 @@
   "5bfd2fec5d870931": "Aprobando...",
   "b581e95321046024": "¿Confirmar la aprobación?",
   "4126e9ffcc03ecca": "Aprobar la ejecución de los flujos de trabajo",
-  "444097f14feb63c5": "Aprobada",
+  "f398801cdffd7c63": "Aprobaste",
   "1549a5d96bbb3b25": "Aprobar",
   "249c643b02ef3ea5": [
     "Hacer checkout de esta",
@@ -15059,6 +15048,7 @@
   "573791b020560b33": "Todas las comprobaciones se superaron",
   "0e5132973ebc16b0": "Algunas comprobaciones no se superaron",
   "9aac6b5a4c32e535": "Algunas comprobaciones aún no han terminado",
+  "444097f14feb63c5": "Aprobada",
   "1c995f89461b6918": "Aprobó cambios anteriores",
   "359dba03e38fe003": "Solicitó cambios en una versión anterior",
   "b834492b2dc4da77": "Revisión descartada",
@@ -15135,6 +15125,7 @@
   ],
   "3067f0998a85baff": ["Abrir el perfil de ", ["login"]],
   "e8f34134e0717d84": "Abrir perfil",
+  "7a05b13179a956f4": "Sin acceso de escritura, tu aprobación es visible, pero no cuenta para las revisiones requeridas.",
   "b6ab66822bbf16ae": "No se pudo guardar la reacción",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Añadir una reacción",
@@ -15179,7 +15170,6 @@
   "5b111d965d62ac52": "No se pudo leer quién tiene acceso.",
   "6f3a7b3922cc79e5": "Ya se ha pedido",
   "0bfeccb3889fefd7": "Comentar",
-  "c92c71007261fb79": "Revisión enviada",
   "0521b5748d7f17ca": "Solicitar cambios",
   "796008d45d7ae861": "El host rechazó la revisión. Tu borrador sigue aquí para volver a intentarlo.",
   "58b486c702e22919": "Resume tu revisión (opcional)",

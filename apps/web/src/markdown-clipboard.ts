@@ -823,8 +823,11 @@ const TABLE_SECTION_TAGS = new Set(["THEAD", "TBODY", "TFOOT"]);
 const HTML_CELL_BLOCK_TAGS = new Set([
   "ARTICLE",
   "BLOCKQUOTE",
+  "DD",
   "DETAILS",
   "DIV",
+  "DL",
+  "DT",
   "H1",
   "H2",
   "H3",
