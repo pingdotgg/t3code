@@ -284,7 +284,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               label: "ChatGPT",
               ...(Option.isSome(current) &&
               current.value.scopes.includes("chatgpt.tokens.use.direct")
-                ? { subscriptionSharing: true, profileId: current.value.clientId }
+                ? { type: "chatgpt", subscriptionSharing: true, profileId: current.value.clientId }
                 : {}),
               ...(Option.isSome(current) && current.value.email?.trim()
                 ? { email: current.value.email.trim() }
@@ -293,10 +293,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             ...(Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
               ? { usageLimits }
               : {}),
-            message:
-              error._tag === "ProviderSetupError" && isSqliteConflict(error.cause)
-                ? error.cause.message
-                : "Could not check Codex right now. Retry, or reconnect in provider settings.",
+            ...(error._tag === "ProviderSetupError" && isSqliteConflict(error.cause)
+              ? { status: "error" as const, modelsIncomplete: false, message: error.cause.message }
+              : {
+                  message:
+                    "Could not check Codex right now. Retry, or reconnect in provider settings.",
+                }),
           })),
         ),
       ),

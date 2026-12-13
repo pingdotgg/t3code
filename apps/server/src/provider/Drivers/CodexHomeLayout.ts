@@ -248,7 +248,7 @@ export const inspectCodexShadowHome = Effect.fn("CodexHomeLayout.inspectCodexSha
     const homes = { sharedHomePath, effectiveHomePath };
     // A provider terminal can precede setup, and SQLite can remove sidecars at any time.
     const inspect = <A>(
-      operation: "readDirectory" | "lstat" | "realPath",
+      operation: "readDirectory" | "lstat" | "realPath" | "readLink",
       filePath: string,
       read: Effect.Effect<A, PlatformError.PlatformError>,
     ) =>
@@ -287,13 +287,17 @@ export const inspectCodexShadowHome = Effect.fn("CodexHomeLayout.inspectCodexSha
           sharedHomePath,
           fileSystem.realPath(sharedHomePath),
         );
-        const target = yield* inspect("realPath", entryPath, fileSystem.realPath(entryPath));
-        if (
-          !sharedDirectory ||
-          (target === undefined
-            ? database === entryName
-            : target !== path.join(sharedDirectory, entryName))
-        ) {
+        let target = yield* inspect("realPath", entryPath, fileSystem.realPath(entryPath));
+        if (target === undefined && database !== entryName) {
+          // A checkpoint can remove the WAL while its link remains. Verify where it would reappear.
+          const link = yield* inspect("readLink", entryPath, fileSystem.readLink(entryPath));
+          if (link === undefined) continue;
+          const destination = path.resolve(effectiveHomePath, link);
+          const parent = path.dirname(destination);
+          const directory = yield* inspect("realPath", parent, fileSystem.realPath(parent));
+          if (directory) target = path.join(directory, path.basename(destination));
+        }
+        if (!sharedDirectory || target !== path.join(sharedDirectory, entryName)) {
           return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
         }
       }

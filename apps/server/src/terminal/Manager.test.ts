@@ -2226,6 +2226,7 @@ it.layer(
       const path = yield* Path.Path;
       const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped();
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
         resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
@@ -2233,6 +2234,7 @@ it.layer(
             deriveProviderInstanceConfigMap,
             serverSettings,
             fileSystem,
+            stateDir,
             path,
             rawProviderInstanceId,
             env,
@@ -2297,6 +2299,13 @@ it.layer(
       expectedHome: "/configured/codex",
     },
     {
+      name: "managed Codex account home",
+      driver: "codex",
+      variable: "CODEX_HOME",
+      config: { setupMode: "managed" },
+      expectedHome: "providers/codex/configured_home/shadow",
+    },
+    {
       name: "Claude home",
       driver: "claudeAgent",
       variable: "CLAUDE_CONFIG_DIR",
@@ -2306,17 +2315,20 @@ it.layer(
   ])("prefers $name over the instance environment", ({ driver, variable, config, expectedHome }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped();
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
         deriveProviderInstanceConfigMap,
         serverSettings,
-        fileSystem: yield* FileSystem.FileSystem,
+        fileSystem,
+        stateDir,
         path,
         rawProviderInstanceId: "configured_home",
         env: undefined,
       });
 
-      expect(environment.env[variable]).toBe(path.resolve(expectedHome));
+      expect(environment.env[variable]).toBe(path.resolve(stateDir, expectedHome));
     }).pipe(
       Effect.provide(
         ServerSettings.layerTest({

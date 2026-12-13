@@ -83,6 +83,7 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import { resolveManagedCodexHomeLayout } from "../provider/CodexManagedHome.ts";
 import {
   inspectCodexShadowHome,
   resolveCodexHomeLayout,
@@ -2070,6 +2071,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   readonly deriveProviderInstanceConfigMap: typeof deriveProviderInstanceConfigMap;
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly fileSystem: FileSystem.FileSystem;
+  readonly stateDir: string;
   readonly path: Path.Path;
   readonly rawProviderInstanceId: string;
   readonly env: Record<string, string> | undefined;
@@ -2096,8 +2098,14 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
               yield* HostProcess.Environment,
             )).CODEX_HOME
           : undefined;
-      const layout = yield* resolveCodexHomeLayout(
-        environmentHome?.trim() ? { ...config.value, homePath: environmentHome } : config.value,
+      const layout = yield* (
+        vendorCli
+          ? resolveCodexHomeLayout(
+              environmentHome?.trim()
+                ? { ...config.value, homePath: environmentHome }
+                : config.value,
+            )
+          : resolveManagedCodexHomeLayout(input.stateDir, providerInstanceId, config.value)
       ).pipe(
         Effect.tap(inspectCodexShadowHome),
         Effect.provideService(Path.Path, input.path),
@@ -2147,7 +2155,8 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
 export const make = Effect.fn("TerminalManager.make")(function* (
   deriveConfigMap: typeof deriveProviderInstanceConfigMap,
 ) {
-  const { terminalLogsDir, providerStatusCacheDir, baseDir } = yield* ServerConfig.ServerConfig;
+  const { terminalLogsDir, providerStatusCacheDir, baseDir, stateDir } =
+    yield* ServerConfig.ServerConfig;
   const ptyAdapter = yield* PtyAdapter.PtyAdapter;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
@@ -2161,6 +2170,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
       deriveProviderInstanceConfigMap: deriveConfigMap,
       serverSettings,
       fileSystem,
+      stateDir,
       path,
       rawProviderInstanceId,
       env,

@@ -327,6 +327,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     if (
       options?.deferFailure === true &&
       probedSnapshot.status === "error" &&
+      probedSnapshot.modelsIncomplete !== false &&
       probedSnapshot.auth.status !== "unauthenticated"
     ) {
       const { snapshot } = yield* Ref.get(snapshotStateRef);
