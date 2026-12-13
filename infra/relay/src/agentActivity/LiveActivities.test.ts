@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
-import { relayLiveActivities } from "../persistence/schema.ts";
+import { relayLiveActivities, relayMobileDevices } from "../persistence/schema.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 
 const aggregate: RelayAgentActivityAggregateState = {
@@ -34,43 +34,81 @@ const aggregate: RelayAgentActivityAggregateState = {
 };
 
 describe("LiveActivities", () => {
-  it.effect("ignores APNs responses for a replaced Live Activity", () =>
+  it.effect("keeps delivery history on refresh and ignores responses for a replaced token", () =>
     Effect.gen(function* () {
       const { db, layer } = yield* makePgliteRelayDb;
       const liveActivities = yield* Effect.service(LiveActivities.LiveActivities).pipe(
         Effect.provide(LiveActivities.layer.pipe(Layer.provide(layer))),
       );
+      yield* TestClock.setTime(Date.parse(aggregate.updatedAt));
       const device = { userId: "user-1", deviceId: "phone" };
       yield* Effect.promise(() =>
-        db.insert(relayLiveActivities).values({
+        db.insert(relayMobileDevices).values({
           ...device,
-          activityPushToken: "new",
+          platform: "ios",
+          preferencesJson: {
+            liveActivitiesEnabled: true,
+            notificationsEnabled: true,
+            notifyOnApproval: true,
+            notifyOnInput: true,
+            notifyOnCompletion: true,
+            notifyOnFailure: true,
+          },
           createdAt: aggregate.updatedAt,
           updatedAt: aggregate.updatedAt,
         }),
       );
 
+      const register = (activityPushToken: string) =>
+        liveActivities.register({
+          userId: device.userId,
+          registration: { deviceId: device.deviceId, activityPushToken },
+        });
+      const read = Effect.promise(() => db.select().from(relayLiveActivities));
+      yield* register("old");
+      yield* TestClock.adjust("1 second");
       const delivery = {
         ...device,
         kind: "live_activity_update" as const,
         aggregate,
-        deliveredAt: aggregate.updatedAt,
+        deliveredAt: DateTime.formatIso(yield* DateTime.now),
       };
+      yield* liveActivities.markDelivery({ ...delivery, activityPushToken: "old" });
+      yield* TestClock.adjust("10 seconds");
+      yield* register("old");
+      expect(yield* read).toMatchObject([
+        {
+          remoteStartedAt: aggregate.updatedAt,
+          lastLiveActivityDeliveryAt: delivery.deliveredAt,
+          lastAggregateJson: null,
+        },
+      ]);
+
+      yield* register("new");
+      const replacedAt = DateTime.formatIso(yield* DateTime.now);
       yield* liveActivities.markDelivery({ ...delivery, activityPushToken: "old" });
       yield* liveActivities.invalidateDeliveryToken({
         ...device,
         kind: "live_activity_update",
         token: "old",
-        invalidatedAt: aggregate.updatedAt,
+        invalidatedAt: replacedAt,
       });
-      const read = Effect.promise(() => db.select().from(relayLiveActivities));
       expect(yield* read).toMatchObject([
-        { activityPushToken: "new", lastLiveActivityDeliveryAt: null, lastAggregateJson: null },
+        {
+          activityPushToken: "new",
+          remoteStartedAt: replacedAt,
+          lastLiveActivityDeliveryAt: null,
+          lastAggregateJson: null,
+        },
       ]);
 
-      yield* liveActivities.markDelivery({ ...delivery, activityPushToken: "new" });
+      yield* liveActivities.markDelivery({
+        ...delivery,
+        activityPushToken: "new",
+        deliveredAt: replacedAt,
+      });
       expect(yield* read).toMatchObject([
-        { lastLiveActivityDeliveryAt: delivery.deliveredAt, lastAggregateJson: aggregate },
+        { lastLiveActivityDeliveryAt: replacedAt, lastAggregateJson: aggregate },
       ]);
     }),
   );

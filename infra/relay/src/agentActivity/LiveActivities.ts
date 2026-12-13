@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, gte, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
@@ -282,21 +282,9 @@ const make = Effect.gen(function* () {
       const registered = yield* Effect.gen(function* () {
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
         const registration = input.registration;
-        const [current] = yield* db
-          .select({
-            activityPushToken: relayLiveActivities.activityPushToken,
-            remoteStartedAt: relayLiveActivities.remoteStartedAt,
-          })
-          .from(relayLiveActivities)
-          .where(
-            and(
-              eq(relayLiveActivities.userId, input.userId),
-              eq(relayLiveActivities.deviceId, registration.deviceId),
-            ),
-          );
-        const sameActivity = current?.activityPushToken === registration.activityPushToken;
-        const armedAt = (sameActivity ? current.remoteStartedAt : null) ?? updatedAt;
+        const sameToken = eq(relayLiveActivities.activityPushToken, registration.activityPushToken);
 
+        // Only release a previous owner. Clearing our own token would drop in-flight APNs results.
         yield* db
           .update(relayLiveActivities)
           .set({
@@ -306,7 +294,15 @@ const make = Effect.gen(function* () {
             endedAt: updatedAt,
             updatedAt,
           })
-          .where(eq(relayLiveActivities.activityPushToken, registration.activityPushToken));
+          .where(
+            and(
+              sameToken,
+              or(
+                ne(relayLiveActivities.userId, input.userId),
+                ne(relayLiveActivities.deviceId, registration.deviceId),
+              ),
+            ),
+          );
 
         yield* db
           .insert(relayLiveActivities)
@@ -315,7 +311,7 @@ const make = Effect.gen(function* () {
             deviceId: registration.deviceId,
             activityPushToken: registration.activityPushToken,
             remoteStartQueuedAt: null,
-            remoteStartedAt: armedAt,
+            remoteStartedAt: updatedAt,
             endedAt: null,
             lastAggregateJson: null,
             lastLiveActivityDeliveryAt: null,
@@ -327,11 +323,15 @@ const make = Effect.gen(function* () {
             set: {
               activityPushToken: registration.activityPushToken,
               remoteStartQueuedAt: null,
-              remoteStartedAt: armedAt,
+              // Compare at write time so overlapping refreshes keep the original grace window
+              // and any delivery that just completed, while still forcing a repaint.
+              remoteStartedAt: sql`coalesce(
+                case when ${sameToken} then ${relayLiveActivities.remoteStartedAt} end,
+                excluded.remote_started_at
+              )`,
               endedAt: null,
-              // Force a repaint on refresh without restarting the grace period for a delivered card.
               lastAggregateJson: null,
-              ...(sameActivity ? {} : { lastLiveActivityDeliveryAt: null }),
+              lastLiveActivityDeliveryAt: sql`case when ${sameToken} then ${relayLiveActivities.lastLiveActivityDeliveryAt} end`,
               updatedAt,
             },
           });
