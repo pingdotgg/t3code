@@ -1,9 +1,6 @@
-import {
-  BOT_ROUTER_INBOX_KIND_LABELS,
-  hasQueueDockContent,
-} from "@t3tools/client-runtime/bot-inbox";
+import { hasQueueDockContent } from "@t3tools/client-runtime/bot-inbox";
 import type { BotRouterInboxItem, BotSupervisionLaneSummary, ThreadId } from "@t3tools/contracts";
-import { part, plural, useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { use, useState } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
 
@@ -13,7 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { ComposerKeyboardVisibleContext } from "../threads/composerKeyboardContext";
-import { BotSettledReceiptRow } from "./BotInboxCard";
+import { BotInboxCard, BotSettledReceiptRow } from "./BotInboxCard";
 import type { MobileBotInboxActions } from "./useMobileBotInboxActions";
 
 function inboxPriority(item: BotRouterInboxItem): number {
@@ -27,51 +24,69 @@ function lanePriority(lane: BotSupervisionLaneSummary): number {
 }
 
 /**
- * Compact one-line queue above the composer on the Bot tab. Yields space while the keyboard is
- * open when only background lanes are running, and opens into a native Sheet with prioritized
- * sections and a pinned Supervision shortcut.
+ * Compact one-line queue above the composer on the Bot tab. Keeps the conversation feed uncluttered
+ * by hosting grouped decisions, per-thread deduplicated updates, running lanes, and settled
+ * receipts inside a native Sheet.
  */
 export function BotQueueDock({
   inbox,
   onOpenThread,
   onOpenSupervision,
+  onOpenLedger,
 }: {
   readonly inbox: MobileBotInboxActions;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenSupervision: () => void;
+  readonly onOpenLedger?: () => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const keyboardVisible = use(ComposerKeyboardVisibleContext);
   const [expanded, setExpanded] = useState(false);
-  const items = inbox.items;
+  const { needsYou, updates } = inbox.buckets;
   const lanes = inbox.lanes;
   const settledReceipts = inbox.settledReceipts;
-  // Settled receipts already render in place in the feed, so the dock only exists for pending
-  // decisions or running lanes; otherwise it would leave an idle row above the composer.
-  if (!hasQueueDockContent({ items: items.length, lanes: lanes.length })) return null;
+  const totalInboxCount = needsYou.length + updates.length;
+  const dockHasContent = hasQueueDockContent({
+    items: totalInboxCount,
+    lanes: lanes.length,
+    receipts: settledReceipts.length,
+  });
+  if (!expanded && !dockHasContent) {
+    return null;
+  }
   // While typing, give vertical room back to the conversation unless a decision needs attention.
-  if (keyboardVisible && items.length === 0 && !expanded) return null;
+  if (keyboardVisible && needsYou.length === 0 && !expanded) return null;
 
-  const sortedItems = [...items].sort((a, b) => inboxPriority(a) - inboxPriority(b));
+  const sortedNeeds = [...needsYou].sort((a, b) => inboxPriority(a) - inboxPriority(b));
   const sortedLanes = [...lanes].sort((a, b) => lanePriority(a) - lanePriority(b));
 
-  const hasCircuit = sortedItems.some((item) => item.kind === "watchdog_circuit_open");
+  const hasCircuit = sortedNeeds.some((item) => item.kind === "watchdog_circuit_open");
   const dotClass =
-    sortedItems.length > 0
+    sortedNeeds.length > 0
       ? hasCircuit
         ? "bg-danger-foreground"
         : "bg-warning-foreground"
       : sortedLanes.some((lane) => lane.laneStatus === "failed")
         ? "bg-danger-foreground"
-        : "bg-adaptive-emerald-600-400";
+        : sortedLanes.length > 0
+          ? "bg-adaptive-emerald-600-400"
+          : "bg-foreground-muted";
   const parts = [
-    sortedItems.length > 0
+    sortedNeeds.length > 0
       ? gt`${plural(
-          { count: sortedItems.length },
+          { count: sortedNeeds.length },
           {
-            one: part`${{ count: sortedItems.length }} needing a decision`,
-            other: part`${{ count: sortedItems.length }} needing a decision`,
+            one: part`${{ count: sortedNeeds.length }} needing a decision`,
+            other: part`${{ count: sortedNeeds.length }} needing a decision`,
+          },
+        )}`
+      : null,
+    sortedNeeds.length === 0 && updates.length > 0
+      ? gt`${plural(
+          { count: updates.length },
+          {
+            one: part`${{ count: updates.length }} update`,
+            other: part`${{ count: updates.length }} updates`,
           },
         )}`
       : null,
@@ -85,48 +100,71 @@ export function BotQueueDock({
         )}`
       : null,
   ].filter((value): value is string => value !== null);
-  const summary = sortedItems[0]?.targetTitle ?? sortedLanes[0]?.targetTitle ?? "";
-  const titleLabel = parts.length > 0 ? parts.join(" · ") : (settledReceipts[0]?.actionLabel ?? "");
+  const summary =
+    sortedNeeds[0]?.targetTitle ??
+    updates[0]?.targetTitle ??
+    sortedLanes[0]?.targetTitle ??
+    settledReceipts[0]?.subject ??
+    "";
+  const titleLabel =
+    parts.length > 0
+      ? parts.join(" · ")
+      : settledReceipts.length > 0
+        ? gt`${plural(
+            { count: settledReceipts.length },
+            {
+              one: part`${{ count: settledReceipts.length }} handled`,
+              other: part`${{ count: settledReceipts.length }} handled`,
+            },
+          )}`
+        : "";
   const barSummary = parts.length > 0 ? parts.join(" · ") : summary !== "" ? summary : titleLabel;
-  const showSectionHeaders =
-    [sortedItems.length > 0, sortedLanes.length > 0, settledReceipts.length > 0].filter(Boolean)
-      .length > 1;
+  const openLedger = () => {
+    setExpanded(false);
+    if (onOpenLedger !== undefined) {
+      onOpenLedger();
+      return;
+    }
+    onOpenSupervision();
+  };
 
   return (
     <View className="px-3 pb-2">
-      <View className="overflow-hidden rounded-xl border border-input-border bg-card">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          onPress={() => {
-            Keyboard.dismiss();
-            setExpanded((value) => !value);
-          }}
-          className="min-h-9 flex-row items-center justify-between gap-2.5 px-3 py-1.5 active:bg-subtle"
-        >
-          <View className="min-w-0 flex-1 flex-row items-center gap-2">
-            <View className={cn("size-2 shrink-0 rounded-full", dotClass)} />
-            <Text className="shrink-0 text-xs font-t3-semibold text-foreground tabular-nums">
-              {titleLabel}
-            </Text>
-            {summary !== "" ? (
-              <Text
-                data-privacy="title"
-                className="min-w-0 flex-1 text-xs text-foreground-muted"
-                numberOfLines={1}
-              >
-                {summary}
+      {dockHasContent ? (
+        <View className="overflow-hidden rounded-xl border border-input-border bg-card">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded }}
+            onPress={() => {
+              Keyboard.dismiss();
+              setExpanded((value) => !value);
+            }}
+            className="min-h-9 flex-row items-center justify-between gap-2.5 px-3 py-1.5 active:bg-subtle"
+          >
+            <View className="min-w-0 flex-1 flex-row items-center gap-2">
+              <View className={cn("size-2 shrink-0 rounded-full", dotClass)} />
+              <Text className="shrink-0 text-xs font-t3-semibold text-foreground tabular-nums">
+                {titleLabel}
               </Text>
-            ) : null}
-          </View>
-          <SymbolView
-            name={expanded ? "chevron.down" : "chevron.up"}
-            size={12}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-        </Pressable>
-      </View>
+              {summary !== "" ? (
+                <Text
+                  data-privacy="title"
+                  className="min-w-0 flex-1 text-xs text-foreground-muted"
+                  numberOfLines={1}
+                >
+                  {summary}
+                </Text>
+              ) : null}
+            </View>
+            <SymbolView
+              name={expanded ? "chevron.down" : "chevron.up"}
+              size={12}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          </Pressable>
+        </View>
+      ) : null}
 
       {expanded ? (
         <Sheet title={titleLabel || gt`Bot queue`} onClose={() => setExpanded(false)}>
@@ -166,32 +204,80 @@ export function BotQueueDock({
                 }}
               />
             </View>
-            {sortedItems.length > 0 ? (
+
+            {sortedNeeds.length > 0 ? (
+              <View className="gap-3">
+                <Text className="px-1 text-xs font-t3-semibold text-foreground-muted">
+                  {gt`Needs you`}
+                </Text>
+                {sortedNeeds.map((item) => (
+                  <BotInboxCard
+                    key={item.id}
+                    item={item}
+                    inbox={inbox}
+                    onOpenThread={(threadId) => {
+                      setExpanded(false);
+                      onOpenThread(threadId);
+                    }}
+                    onOpenLedger={openLedger}
+                  />
+                ))}
+              </View>
+            ) : null}
+
+            {updates.length > 0 ? (
               <View className="gap-1">
-                {showSectionHeaders ? (
-                  <Text className="px-1 pb-1 text-xs font-t3-semibold text-foreground-muted">
-                    {gt`Needs decision`}
+                <View className="flex-row items-center justify-between gap-2 px-1 pb-1">
+                  <Text className="text-xs font-t3-semibold text-foreground-muted">
+                    {gt({ context: "bot inbox low-priority notifications bucket" })`Updates`}
                   </Text>
-                ) : null}
-                {sortedItems.map((item) => {
-                  const primary = inbox.resolvePrimaryAction(item);
+                  {inbox.permissions.canDismiss ? (
+                    <Button
+                      label={gt`Clear all`}
+                      size="compact"
+                      tone="text"
+                      loading={inbox.clearingAllUpdates}
+                      disabled={inbox.clearingAllUpdates}
+                      onPress={() => void inbox.dismissAllUpdates()}
+                    />
+                  ) : null}
+                </View>
+                {updates.map((group) => {
+                  const busy = inbox.busyGroupKeys.has(group.key) || inbox.clearingAllUpdates;
                   const laneExists =
-                    item.laneThreadId !== null &&
-                    inbox.existingLaneIds.has(String(item.laneThreadId));
-                  // The prompt lives on the target thread for approvals and questions; only fall
-                  // back to an existing lane when there is no target. Never push a lane the
-                  // server never created.
-                  const openId = item.targetThreadId ?? (laneExists ? item.laneThreadId : null);
+                    group.laneThreadId !== null &&
+                    inbox.existingLaneIds.has(String(group.laneThreadId));
+                  const openId = group.targetThreadId ?? (laneExists ? group.laneThreadId : null);
+                  const subtitle = [
+                    group.milestoneCount > 0
+                      ? gt`${plural(
+                          { count: group.milestoneCount },
+                          {
+                            "=1": "Milestone ready",
+                            other: part`${{ count: group.milestoneCount }} milestones ready`,
+                          },
+                        )}`
+                      : null,
+                    group.mentionCount > 0
+                      ? gt`${plural(
+                          { count: group.mentionCount },
+                          {
+                            "=1": "Mentioned",
+                            other: part`${{ count: group.mentionCount }} mentions`,
+                          },
+                        )}`
+                      : null,
+                  ]
+                    .filter((entry): entry is string => entry !== null)
+                    .join(" · ");
+
                   return (
                     <View
-                      key={item.id}
+                      key={group.key}
                       className="min-h-11 flex-row items-center gap-2.5 border-b border-border/50 py-2"
                     >
-                      <Text className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-2xs font-t3-medium text-foreground-muted">
-                        {m(BOT_ROUTER_INBOX_KIND_LABELS[item.kind])}
-                      </Text>
                       <Pressable
-                        className="min-w-0 flex-1"
+                        className="min-w-0 flex-1 gap-0.5"
                         disabled={openId === null}
                         onPress={() => {
                           if (openId === null) return;
@@ -199,22 +285,32 @@ export function BotQueueDock({
                           onOpenThread(openId);
                         }}
                       >
-                        <Text
-                          data-privacy="title"
-                          className="text-sm text-foreground"
-                          numberOfLines={1}
-                        >
-                          {item.targetTitle}
+                        <View className="flex-row items-center gap-1.5">
+                          <Text
+                            data-privacy="title"
+                            className="min-w-0 shrink text-sm font-t3-medium text-foreground"
+                            numberOfLines={1}
+                          >
+                            {group.targetTitle}
+                          </Text>
+                          {group.items.length > 1 ? (
+                            <Text className="shrink-0 rounded-full bg-secondary px-1.5 py-0.5 text-2xs font-t3-semibold text-foreground tabular-nums">
+                              ×{group.items.length}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                          {subtitle}
                         </Text>
                       </Pressable>
-                      {primary !== null ? (
+                      {inbox.permissions.canDismiss ? (
                         <Button
-                          label={primary.label}
+                          label={gt`Dismiss`}
                           size="compact"
-                          tone="secondary"
-                          loading={primary.busy}
-                          disabled={primary.disabled}
-                          onPress={primary.run}
+                          tone="text"
+                          loading={busy}
+                          disabled={busy}
+                          onPress={() => void inbox.dismissGroup(group)}
                         />
                       ) : null}
                     </View>
@@ -225,11 +321,9 @@ export function BotQueueDock({
 
             {sortedLanes.length > 0 ? (
               <View className="gap-1">
-                {showSectionHeaders ? (
-                  <Text className="px-1 pb-1 text-xs font-t3-semibold text-foreground-muted">
-                    {gt`Running tasks`}
-                  </Text>
-                ) : null}
+                <Text className="px-1 pb-1 text-xs font-t3-semibold text-foreground-muted">
+                  {gt`Running tasks`}
+                </Text>
                 {sortedLanes.map((lane) => (
                   <View
                     key={String(lane.targetThreadId)}
@@ -266,11 +360,9 @@ export function BotQueueDock({
 
             {settledReceipts.length > 0 ? (
               <View className="gap-1">
-                {showSectionHeaders ? (
-                  <Text className="px-1 pb-1 text-xs font-t3-semibold text-foreground-muted">
-                    {gt`Recent`}
-                  </Text>
-                ) : null}
+                <Text className="px-1 pb-1 text-xs font-t3-semibold text-foreground-muted">
+                  {gt`Handled`}
+                </Text>
                 {settledReceipts.map((receipt) => (
                   <BotSettledReceiptRow key={receipt.id} receipt={receipt} />
                 ))}

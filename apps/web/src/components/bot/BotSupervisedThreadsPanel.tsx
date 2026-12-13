@@ -5,28 +5,38 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   effectiveBotName,
+  type BotSupervisionLaneSummary,
   type BotWatchdogHealthStatus,
   type EnvironmentId,
+  type OrchestrationV2PendingBackgroundTask,
   type ThreadId,
 } from "@t3tools/contracts";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useNavigate } from "@tanstack/react-router";
+import * as DateTime from "effect/DateTime";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   ChevronDownIcon,
+  CircleDashedIcon,
   EyeIcon,
   EyeOffIcon,
   LayersIcon,
   MessageSquareIcon,
   PlusIcon,
   ShieldAlertIcon,
+  TerminalIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { buildBotSupervisionPatch, selectBotSupervisedThreads } from "../../lib/bot";
+import { tickTextContent } from "../../lib/tickTextContent";
 import { cn } from "../../lib/utils";
 import {
   applyProviderInstanceSettings,
@@ -45,6 +55,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ProjectLabel } from "../ProjectLabel";
+import { BackgroundWorkDetails } from "../chat/BackgroundWorkDetails";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import {
@@ -57,6 +68,7 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
   THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
 } from "../chat/threadDetailsPanelStyles";
+import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -143,10 +155,110 @@ function SupervisedThreadsList(props: {
   );
 }
 
-export function BotSupervisedThreadsPanel({
+export interface BotPanelBackgroundWork {
+  readonly threadId: ThreadId;
+  readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  readonly turnItems: ThreadStructure["turnItems"];
+  readonly stopDisabled: boolean;
+  readonly stopping: boolean;
+  readonly onStop: () => Promise<void>;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
+}
+
+function BotBackgroundWorkCard({
   environmentId,
+  work,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly work: BotPanelBackgroundWork;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const t = useUiTranslation();
+  const presentation = presentPendingBackgroundWork(work.tasks, t);
+  if (presentation === null) return null;
+
+  const rows = presentation.items.map((task) => {
+    const itemKey =
+      work.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;
+    const item = work.turnItems.findLast(
+      (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
+    );
+    return {
+      task,
+      startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
+    };
+  });
+  const [only] = rows.length === 1 ? rows : [];
+  const allCommands = rows.every((row) => row.task.kind !== "subagent");
+  const startedAtMs = only?.startedAtMs ?? null;
+  const heading = only?.task.label ?? presentation.title;
+
+  return (
+    <div
+      data-bot-background-work-card
+      className="mx-1.5 mb-1.5 flex items-start gap-2 rounded-lg border border-info/25 bg-info/8 px-2.5 py-2"
+    >
+      <span
+        aria-hidden
+        className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center text-info-foreground"
+      >
+        {allCommands ? (
+          <TerminalIcon className="size-3.5" />
+        ) : (
+          <CircleDashedIcon className="size-3.5" />
+        )}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span data-privacy="title" className="min-w-0 truncate text-xs font-medium text-foreground">
+          {heading}
+        </span>
+        <div className="flex min-w-0 items-center justify-between gap-2 text-2xs text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1 truncate tabular-nums">
+            <span>{presentation.waiting ? gt`Waiting` : gt`Running`}</span>
+            {startedAtMs !== null ? (
+              <>
+                <span aria-hidden>·</span>
+                <span
+                  ref={tickTextContent(
+                    (nowMs) => formatDuration(Math.max(1_000, nowMs - startedAtMs), m),
+                    true,
+                  )}
+                />
+              </>
+            ) : null}
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
+            <BackgroundWorkDetails
+              environmentId={environmentId}
+              threadId={work.threadId}
+              tasks={work.tasks}
+              turnItems={work.turnItems}
+              onOpenThread={work.onOpenThread}
+              lineLabel={only?.task.label}
+            />
+            <InlineButton disabled={work.stopDisabled} onClick={() => void work.onStop()}>
+              {work.stopping ? gt`Stopping...` : gt`Stop`}
+            </InlineButton>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function BotSupervisedThreadsPanel({
+  environmentId,
+  lanes,
+  backgroundWork,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly lanes?: ReadonlyArray<BotSupervisionLaneSummary> | undefined;
+  readonly backgroundWork?: BotPanelBackgroundWork | null | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -167,8 +279,10 @@ export function BotSupervisedThreadsPanel({
     serverEnvironment.botWatchdogSnapshot({ environmentId, input: {} }),
   );
   const overviewQuery = useEnvironmentQuery(
-    serverEnvironment.botRouterOverview({ environmentId, input: {} }),
+    lanes === undefined ? serverEnvironment.botRouterOverview({ environmentId, input: {} }) : null,
   );
+  const resolvedLanes =
+    lanes ?? (Array.isArray(overviewQuery.data?.lanes) ? overviewQuery.data.lanes : []);
   const watchdogTargets = watchdogQuery.data?.targets ?? [];
   const botTarget = watchdogQuery.data?.botTarget ?? null;
   const allWatchdogTargets = withBotTarget(botTarget, watchdogTargets);
@@ -177,9 +291,7 @@ export function BotSupervisedThreadsPanel({
   const watchdogByThread = new Map(
     watchdogTargets.map((target) => [String(target.threadId), target]),
   );
-  const laneByTarget = new Map(
-    (overviewQuery.data?.lanes ?? []).map((lane) => [String(lane.targetThreadId), lane]),
-  );
+  const laneByTarget = new Map(resolvedLanes.map((lane) => [String(lane.targetThreadId), lane]));
 
   if (settings === undefined) return null;
 
@@ -214,7 +326,8 @@ export function BotSupervisedThreadsPanel({
   const openWatchdog = () => {
     void navigate({ to: "/bot", search: { env: environmentId, view: "watchdog" } });
   };
-  const supervisedCount = supervised.length + (botTarget !== null ? 1 : 0);
+  const backgroundWorkCount = backgroundWork?.tasks.length ?? 0;
+  const supervisedCount = supervised.length + (botTarget !== null ? 1 : 0) + backgroundWorkCount;
 
   const toggleSupervision = async (threadId: ThreadId, action: "pause" | "resume") => {
     if (!canManage || busyThreadId !== null) return;
@@ -480,6 +593,11 @@ export function BotSupervisedThreadsPanel({
           </div>
         }
       >
+        {backgroundWork !== undefined &&
+        backgroundWork !== null &&
+        backgroundWork.tasks.length > 0 ? (
+          <BotBackgroundWorkCard environmentId={environmentId} work={backgroundWork} />
+        ) : null}
         {botRow !== null || supervised.length > 0 ? (
           <SupervisedThreadsList
             ariaLabel={gt`Supervised threads`}
@@ -488,7 +606,7 @@ export function BotSupervisedThreadsPanel({
             renderRow={(thread) => renderRow(thread, "pause")}
           />
         ) : null}
-        {supervised.length === 0 ? (
+        {supervised.length === 0 && backgroundWorkCount === 0 ? (
           <p className="px-2.5 py-1 text-xs text-muted-foreground">
             {settings.botGlobalSupervision
               ? gt`No active threads to supervise.`

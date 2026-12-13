@@ -102,8 +102,11 @@ describe("bot details items", () => {
   it("resolves visibility and stores only non-default overrides", () => {
     const defaults = resolveBotDetailsVisibility({ botDetailsItems: {} });
     expect(defaults).toEqual({
-      lineage: true,
+      instructions: true,
+      inbox: true,
       supervisedThreads: true,
+      lineage: true,
+      memory: true,
       tasks: true,
       machineLoad: true,
     });
@@ -120,11 +123,27 @@ describe("bot details items", () => {
       resolveBotDetailsOrder({
         botDetailsOrder: ["machineLoad", "retired", "lineage", "machineLoad"],
       }),
-    ).toEqual(["machineLoad", "lineage", "supervisedThreads", "tasks"]);
+    ).toEqual([
+      "instructions",
+      "inbox",
+      "supervisedThreads",
+      "machineLoad",
+      "lineage",
+      "memory",
+      "tasks",
+    ]);
 
     const order = resolveBotDetailsOrder({ botDetailsOrder: [] });
-    const moved = moveBotDetailsBlock(order, "machineLoad", "lineage");
-    expect(moved).toEqual(["machineLoad", "lineage", "supervisedThreads", "tasks"]);
+    const moved = moveBotDetailsBlock(order, "machineLoad", "instructions");
+    expect(moved).toEqual([
+      "machineLoad",
+      "instructions",
+      "inbox",
+      "supervisedThreads",
+      "lineage",
+      "memory",
+      "tasks",
+    ]);
     expect(
       moveBotDetailsBlock(
         resolveBotDetailsOrder({ botDetailsOrder: moved }),

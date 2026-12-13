@@ -51,6 +51,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botWatchdogGetSnapshot]: AuthOrchestrationReadScope,
   [WS_METHODS.botLaneRead]: AuthOrchestrationReadScope,
   [WS_METHODS.botRouterGetOverview]: AuthOrchestrationReadScope,
+  [WS_METHODS.botMemoryRead]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,

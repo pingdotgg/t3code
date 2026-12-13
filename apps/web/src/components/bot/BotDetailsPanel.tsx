@@ -1,4 +1,10 @@
-import { DEFAULT_BOT_ACTIVITY_WINDOW, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_BOT_ACTIVITY_WINDOW,
+  type BotRouterOverviewSnapshot,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
@@ -7,6 +13,8 @@ import { updateClientSettings, useClientSettings } from "../../hooks/useSettings
 import { cn } from "../../lib/utils";
 import type { TaskListPlan } from "../../session-logic";
 import { useServerConfigs } from "../../state/entities";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { ThreadDetailsBlocks } from "../chat/ThreadDetailsBlocks";
 import { ThreadDetailsCard } from "../chat/ThreadDetailsCard";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
@@ -19,7 +27,13 @@ import {
 } from "../chat/threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
 import { BotDetailsItemsMenuItems } from "./BotDetailsItemsMenu";
-import { BotSupervisedThreadsPanel } from "./BotSupervisedThreadsPanel";
+import { BotInboxPanel } from "./BotInboxPanel";
+import { BotInstructionsPanel } from "./BotInstructionsPanel";
+import { BotMemoryPanel } from "./BotMemoryPanel";
+import {
+  BotSupervisedThreadsPanel,
+  type BotPanelBackgroundWork,
+} from "./BotSupervisedThreadsPanel";
 import {
   BOT_DETAILS_BLOCKS,
   BOT_DETAILS_ITEMS,
@@ -28,6 +42,15 @@ import {
   resolveBotDetailsVisibility,
   type BotDetailsItemId,
 } from "./botDetailsItems";
+import { useBotInboxActions, type BotInboxActions } from "./useBotInboxActions";
+
+export interface BotDetailsPanelRuntime {
+  readonly overview: BotRouterOverviewSnapshot | null;
+  readonly inbox: BotInboxActions;
+  readonly highlightedItemId?: string | null | undefined;
+  readonly onOpenLane: (laneThreadId: ThreadId) => void;
+  readonly onOpenLedger: () => void;
+}
 
 interface BotDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -36,6 +59,36 @@ interface BotDetailsPanelProps extends Pick<
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly taskList: TaskListPlan | null;
+  readonly botRuntime?: BotDetailsPanelRuntime | undefined;
+  readonly backgroundWork?: BotPanelBackgroundWork | null | undefined;
+}
+
+/** Mounted only when a Bot thread opens outside `/bot`, so `/bot` never duplicates its overview query. */
+function StandaloneBotInboxSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const navigate = useNavigate();
+  const overviewQuery = useEnvironmentQuery(
+    serverEnvironment.botRouterOverview({ environmentId, input: {} }),
+  );
+  const inbox = useBotInboxActions({
+    environmentId,
+    overview: overviewQuery.data,
+    onRefresh: () => overviewQuery.refresh(),
+  });
+  return (
+    <BotInboxPanel
+      environmentId={environmentId}
+      inbox={inbox}
+      onOpenLane={(laneThreadId) =>
+        void navigate({
+          to: "/bot",
+          search: { env: environmentId, view: "lanes", lane: laneThreadId },
+        })
+      }
+      onOpenLedger={() =>
+        void navigate({ to: "/bot", search: { env: environmentId, view: "ledger" } })
+      }
+    />
+  );
 }
 
 export function BotDetailsPanel(props: BotDetailsPanelProps) {
@@ -50,6 +103,7 @@ export function BotDetailsPanel(props: BotDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
+      wide
       contentKey={`bot:${order.join()}:${BOT_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
         .join()}`}
@@ -73,6 +127,29 @@ export function BotDetailsPanel(props: BotDetailsPanelProps) {
     >
       {(density) => {
         const blocks: Record<BotDetailsItemId, ReactNode> = {
+          instructions: visible.instructions ? (
+            <BotInstructionsPanel environmentId={props.environmentId} />
+          ) : null,
+          inbox: visible.inbox ? (
+            props.botRuntime !== undefined ? (
+              <BotInboxPanel
+                environmentId={props.environmentId}
+                inbox={props.botRuntime.inbox}
+                highlightedItemId={props.botRuntime.highlightedItemId}
+                onOpenLane={props.botRuntime.onOpenLane}
+                onOpenLedger={props.botRuntime.onOpenLedger}
+              />
+            ) : (
+              <StandaloneBotInboxSection environmentId={props.environmentId} />
+            )
+          ) : null,
+          supervisedThreads: visible.supervisedThreads ? (
+            <BotSupervisedThreadsPanel
+              environmentId={props.environmentId}
+              {...(props.botRuntime !== undefined ? { lanes: props.botRuntime.inbox.lanes } : {})}
+              backgroundWork={props.backgroundWork}
+            />
+          ) : null,
           lineage: visible.lineage ? (
             <ThreadRelationshipsPanel
               environmentId={props.environmentId}
@@ -85,9 +162,7 @@ export function BotDetailsPanel(props: BotDetailsPanelProps) {
               }
             />
           ) : null,
-          supervisedThreads: visible.supervisedThreads ? (
-            <BotSupervisedThreadsPanel environmentId={props.environmentId} />
-          ) : null,
+          memory: visible.memory ? <BotMemoryPanel environmentId={props.environmentId} /> : null,
           tasks:
             visible.tasks && props.taskList ? (
               <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />

@@ -1,8 +1,13 @@
 import {
+  BOT_MEMORY_MAX_CHARS,
   BotEnsureError,
   type BotEnsureInput,
   type BotEnsureResult,
+  BotMemoryError,
+  type BotMemorySnapshot,
+  type BotMemoryUpdateInput,
   CommandId,
+  IsoDateTime,
   MessageId,
   type ModelSelection,
   ProjectId,
@@ -18,13 +23,17 @@ import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
@@ -40,6 +49,10 @@ export class BotService extends Context.Service<
   BotService,
   {
     readonly ensure: (input: BotEnsureInput) => Effect.Effect<BotEnsureResult, BotEnsureError>;
+    readonly readMemory: () => Effect.Effect<BotMemorySnapshot, BotMemoryError>;
+    readonly updateMemory: (
+      input: BotMemoryUpdateInput,
+    ) => Effect.Effect<BotMemorySnapshot, BotMemoryError>;
   }
 >()("t3/assistant/BotService") {}
 
@@ -154,6 +167,16 @@ export function resolveRuntimeModeForProvider(
   return supported[0]!;
 }
 
+const MEMORY_APPEND_MAX_ATTEMPTS = 3;
+
+const isAlreadyExistsPlatformError = (error: unknown): boolean =>
+  Predicate.isTagged(error, "PlatformError") &&
+  (error as PlatformError.PlatformError).reason._tag === "AlreadyExists";
+
+const isNotFoundPlatformError = (error: unknown): boolean =>
+  Predicate.isTagged(error, "PlatformError") &&
+  (error as PlatformError.PlatformError).reason._tag === "NotFound";
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
@@ -164,13 +187,41 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const mutex = yield* Semaphore.make(1);
+
+  const computeMemoryRevision = (exists: boolean, content: string) =>
+    exists
+      ? digest
+          .digest(Digest.sha256, new TextEncoder().encode(content))
+          .pipe(Effect.map(Hex.encode), Effect.orDie)
+      : Effect.succeed("missing");
 
   const uuid = () =>
     random
       .uuidV4()
       .pipe(Effect.mapError((cause) => new BotEnsureError({ reason: "launch_failed", cause })));
+
+  const writeMemoryExclusively = Effect.fn("BotService.writeMemoryExclusively")(function* (
+    botWorkspaceDir: string,
+    memoryPath: string,
+    content: string,
+  ) {
+    const suffix = yield* random.uuidV4().pipe(Effect.orElseSucceed(() => "tmp"));
+    const tempPath = path.join(botWorkspaceDir, `.MEMORY.md.${suffix}.tmp`);
+    const bytes = new TextEncoder().encode(content);
+    yield* Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* fileSystem.open(tempPath, { flag: "wx" });
+          yield* file.writeAll(bytes);
+          yield* file.sync;
+        }),
+      );
+      yield* fileSystem.link(tempPath, memoryPath);
+    }).pipe(Effect.ensuring(fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)));
+  });
 
   const ensureWorkspace = Effect.fn("BotService.ensureWorkspace")(function* (
     botWorkspaceDir: string,
@@ -191,9 +242,11 @@ const make = Effect.gen(function* () {
       }),
     );
 
-    if (!(yield* fileSystem.exists(memoryPath))) {
-      yield* fileSystem.writeFileString(memoryPath, buildBotStarterMemoryMd(settings.botName));
-    }
+    yield* writeMemoryExclusively(
+      botWorkspaceDir,
+      memoryPath,
+      buildBotStarterMemoryMd(settings.botName),
+    ).pipe(Effect.catchIf(isAlreadyExistsPlatformError, () => Effect.void));
   });
 
   const ensureFallbackProject = Effect.fn("BotService.ensureFallbackProject")(function* (
@@ -438,7 +491,219 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return BotService.of({ ensure });
+  const readMemoryState = Effect.fn("BotService.readMemoryState")(function* (memoryPath: string) {
+    const content = yield* fileSystem.readFileString(memoryPath).pipe(
+      Effect.map((value): string | null => value),
+      Effect.catchIf(isNotFoundPlatformError, () => Effect.succeed(null)),
+      Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+    );
+    if (content === null) {
+      return {
+        exists: false,
+        content: "",
+        revision: yield* computeMemoryRevision(false, ""),
+      } as const;
+    }
+    return {
+      exists: true,
+      content,
+      revision: yield* computeMemoryRevision(true, content),
+    } as const;
+  });
+
+  // POSIX has no atomic compare-and-rename against uncooperative external CLI editors.
+  // Staging to a temp file and re-verifying revision immediately before atomic rename narrows the
+  // overwrite window to the single rename syscall while preventing torn reads.
+  const writeMemoryAtomicallyWithCheck = Effect.fn("BotService.writeMemoryAtomicallyWithCheck")(
+    function* (
+      botWorkspaceDir: string,
+      memoryPath: string,
+      content: string,
+      expectedRevision: string | undefined,
+    ) {
+      const suffix = yield* random.uuidV4().pipe(Effect.orElseSucceed(() => "tmp"));
+      const tempPath = path.join(botWorkspaceDir, `.MEMORY.md.${suffix}.tmp`);
+      yield* Effect.gen(function* () {
+        yield* fileSystem
+          .writeFileString(tempPath, content)
+          .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+        if (expectedRevision !== undefined) {
+          const current = yield* readMemoryState(memoryPath);
+          if (current.revision !== expectedRevision) {
+            return yield* new BotMemoryError({ reason: "conflict" });
+          }
+        }
+        yield* fileSystem
+          .rename(tempPath, memoryPath)
+          .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+      }).pipe(Effect.ensuring(fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)));
+    },
+  );
+
+  const resolveMemoryWorkspaceDir = Effect.fn("BotService.resolveMemoryWorkspaceDir")(function* (
+    settings: ServerSettings,
+  ) {
+    if (settings.botThreadId !== null) {
+      const existing = yield* threadManagement
+        .getThreadShell(settings.botThreadId)
+        .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+      if (existing?.worktreePath != null) {
+        return existing.worktreePath;
+      }
+    }
+    const scratchRoot = yield* managedFolders.scratchRoot;
+    return Option.isSome(scratchRoot)
+      ? path.join(scratchRoot.value, BOT_FOLDER)
+      : path.resolve(config.baseDir, BOT_FOLDER);
+  });
+
+  const readMemory: BotService["Service"]["readMemory"] = Effect.fn("BotService.readMemory")(
+    function* () {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+      );
+      if (!settings.botEnabled) {
+        return yield* new BotMemoryError({ reason: "disabled" });
+      }
+      const botWorkspaceDir = yield* resolveMemoryWorkspaceDir(settings);
+      const memoryPath = path.join(botWorkspaceDir, "MEMORY.md");
+      const current = yield* readMemoryState(memoryPath);
+      if (!current.exists) {
+        return {
+          exists: false,
+          content: "",
+          updatedAt: null,
+          revision: current.revision,
+        } satisfies BotMemorySnapshot;
+      }
+      const stat = yield* fileSystem.stat(memoryPath).pipe(Effect.orElseSucceed(() => null));
+      const updatedAt =
+        stat !== null && Option.isSome(stat.mtime)
+          ? IsoDateTime.make(stat.mtime.value.toISOString())
+          : null;
+      return {
+        exists: true,
+        content: current.content,
+        updatedAt,
+        revision: current.revision,
+      } satisfies BotMemorySnapshot;
+    },
+  );
+
+  const updateMemory: BotService["Service"]["updateMemory"] = Effect.fn("BotService.updateMemory")(
+    function* (input) {
+      return yield* mutex.withPermit(
+        Effect.gen(function* () {
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+          );
+          if (!settings.botEnabled) {
+            return yield* new BotMemoryError({ reason: "disabled" });
+          }
+          const botWorkspaceDir = yield* resolveMemoryWorkspaceDir(settings);
+          const memoryPath = path.join(botWorkspaceDir, "MEMORY.md");
+          yield* fileSystem
+            .makeDirectory(botWorkspaceDir, { recursive: true })
+            .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+
+          let nextContent: string;
+          if (input.mode === "replace") {
+            nextContent = input.content.replaceAll("\r\n", "\n");
+            if (nextContent.length > BOT_MEMORY_MAX_CHARS) {
+              return yield* new BotMemoryError({ reason: "too_large" });
+            }
+            if (input.expectedRevision === "missing") {
+              yield* writeMemoryExclusively(botWorkspaceDir, memoryPath, nextContent).pipe(
+                Effect.mapError((cause) =>
+                  isAlreadyExistsPlatformError(cause)
+                    ? new BotMemoryError({ reason: "conflict" })
+                    : new BotMemoryError({ reason: "io_failed", cause }),
+                ),
+              );
+            } else {
+              if (input.expectedRevision !== undefined) {
+                const current = yield* readMemoryState(memoryPath);
+                if (current.revision !== input.expectedRevision) {
+                  return yield* new BotMemoryError({ reason: "conflict" });
+                }
+              }
+              yield* writeMemoryAtomicallyWithCheck(
+                botWorkspaceDir,
+                memoryPath,
+                nextContent,
+                input.expectedRevision,
+              );
+            }
+          } else {
+            const normalizedEntry = input.entry.replaceAll("\r\n", "\n").trim();
+            const line =
+              !normalizedEntry.includes("\n") && !/^(?:[-*+]\s+|\d+\.\s+|#)/.test(normalizedEntry)
+                ? `- ${normalizedEntry}`
+                : normalizedEntry;
+            let written: string | null = null;
+            for (let attempt = 0; attempt < MEMORY_APPEND_MAX_ATTEMPTS; attempt += 1) {
+              const before = yield* readMemoryState(memoryPath);
+              const base = before.exists
+                ? before.content
+                : buildBotStarterMemoryMd(settings.botName);
+              const trimmedCurrent = base.replaceAll("\r\n", "\n").trimEnd();
+              const candidate =
+                trimmedCurrent.length > 0 ? `${trimmedCurrent}\n${line}\n` : `${line}\n`;
+              if (candidate.length > BOT_MEMORY_MAX_CHARS) {
+                return yield* new BotMemoryError({ reason: "too_large" });
+              }
+              if (!before.exists) {
+                const created = yield* writeMemoryExclusively(
+                  botWorkspaceDir,
+                  memoryPath,
+                  candidate,
+                ).pipe(
+                  Effect.as(true),
+                  Effect.catchIf(isAlreadyExistsPlatformError, () => Effect.succeed(false)),
+                  Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+                );
+                if (created) {
+                  written = candidate;
+                  break;
+                }
+                continue;
+              }
+              const replaced = yield* writeMemoryAtomicallyWithCheck(
+                botWorkspaceDir,
+                memoryPath,
+                candidate,
+                before.revision,
+              ).pipe(
+                Effect.as(true),
+                Effect.catchIf(
+                  (error) => error.reason === "conflict",
+                  () => Effect.succeed(false),
+                ),
+              );
+              if (replaced) {
+                written = candidate;
+                break;
+              }
+            }
+            if (written === null) {
+              return yield* new BotMemoryError({ reason: "conflict" });
+            }
+            nextContent = written;
+          }
+
+          const now = yield* DateTime.now;
+          return {
+            exists: true,
+            content: nextContent,
+            updatedAt: IsoDateTime.make(DateTime.formatIso(now)),
+            revision: yield* computeMemoryRevision(true, nextContent),
+          } satisfies BotMemorySnapshot;
+        }),
+      );
+    },
+  );
+
+  return BotService.of({ ensure, readMemory, updateMemory });
 });
 
 export const layer = Layer.effect(BotService, make);

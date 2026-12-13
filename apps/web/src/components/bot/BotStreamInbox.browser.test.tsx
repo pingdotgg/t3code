@@ -9,10 +9,10 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { BotInboxPanel } from "./BotInboxPanel";
 import { DraftBotSupervisionToggle } from "./DraftBotSupervisionToggle";
 import { BotQueueDock } from "./BotQueueDock";
 import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
-import { BotStreamInbox } from "./BotStreamInbox";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useBotInboxActions } from "./useBotInboxActions";
 
@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   overview: null as unknown,
   commands: {} as Record<string, ReturnType<typeof vi.fn>>,
   onOpenLane: vi.fn(),
+  onOpenLedger: vi.fn(),
+  onOpenPanel: vi.fn(),
   onFocusItem: vi.fn(),
   navigate: vi.fn(),
   canUpdateBotSettings: true,
@@ -37,6 +39,15 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal()),
   useNavigate: () => state.navigate,
 }));
+vi.mock(import("../../state/query"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useEnvironmentQuery: (() => ({
+    data: null,
+    isPending: false,
+    error: null,
+    refresh: () => {},
+  })) as never,
+}));
 vi.mock(import("../../state/server"), async (importOriginal) => {
   const serverToken = (kind: string) => ({ kind, permissionAtom: () => ({ kind }) });
   return {
@@ -44,11 +55,13 @@ vi.mock(import("../../state/server"), async (importOriginal) => {
     serverEnvironment: {
       botWatchdogAction: serverToken("watchdogAction"),
       botRouterDismissInboxItem: serverToken("dismissInboxItem"),
+      botRouterDismissInboxItems: serverToken("dismissInboxItems"),
       mutateWorkItem: serverToken("mutateWorkItem"),
       refreshWorkItemDelivery: serverToken("refreshWorkItemDelivery"),
       botRouterConfirmIssueCreate: serverToken("confirmIssueCreate"),
       botRouterActOnTriage: serverToken("actOnTriage"),
       updateSettings: serverToken("updateSettings"),
+      workItemsLive: () => serverToken("workItemsLive"),
     } as never,
   };
 });
@@ -145,7 +158,13 @@ const overview = (
     totalBypassedEventCount: 7,
   }) as unknown as BotRouterOverviewSnapshot;
 
-function Harness({ overview }: { readonly overview: BotRouterOverviewSnapshot | null }) {
+function Harness({
+  overview,
+  directOpenDock = false,
+}: {
+  readonly overview: BotRouterOverviewSnapshot | null;
+  readonly directOpenDock?: boolean;
+}) {
   const inbox = useBotInboxActions({
     environmentId: ENV,
     overview,
@@ -153,13 +172,16 @@ function Harness({ overview }: { readonly overview: BotRouterOverviewSnapshot | 
   });
   return (
     <>
-      <BotStreamInbox
+      <BotInboxPanel
+        environmentId={ENV}
         inbox={inbox}
         highlightedItemId={null}
         onOpenLane={(laneThreadId) => state.onOpenLane(laneThreadId)}
+        onOpenLedger={() => state.onOpenLedger()}
       />
       <BotQueueDock
         inbox={inbox}
+        {...(directOpenDock ? { onOpenPanel: () => state.onOpenPanel() } : {})}
         onFocusItem={(itemId) => state.onFocusItem(itemId)}
         onOpenLane={(laneThreadId) => state.onOpenLane(laneThreadId)}
       />
@@ -167,10 +189,8 @@ function Harness({ overview }: { readonly overview: BotRouterOverviewSnapshot | 
         lanes={inbox.lanes}
         environmentSelector={null}
         onOpenLane={(laneThreadId) => state.onOpenLane(laneThreadId)}
-        bypassedCount={overview?.totalBypassedEventCount ?? 0}
-        pendingCount={inbox.items.length}
       />
-      <BotRouterHeaderTrailing onOpenLedger={() => {}} />
+      <BotRouterHeaderTrailing onOpenLedger={() => state.onOpenLedger()} />
     </>
   );
 }
@@ -200,6 +220,8 @@ function reset() {
   state.overview = null;
   state.commands = {};
   state.onOpenLane.mockClear();
+  state.onOpenLedger.mockClear();
+  state.onOpenPanel.mockClear();
   state.onFocusItem.mockClear();
   state.navigate.mockClear();
   state.canUpdateBotSettings = true;
@@ -227,13 +249,8 @@ it("shows one primary decision per card and reveals a receipt only after the ite
     ),
   ).toHaveLength(1);
 
-  await act(async () => {
-    const add = [...card.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "Add to Todo",
-    )!;
-    add.click();
-    await Promise.resolve();
-  });
+  await userEvent.click(page.getByRole("button", { name: "More actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Add to Todo" }));
 
   // The item is still pending, so its receipt stays hidden.
   expect(screen.container.textContent).not.toContain("Added to the Todo list ·");
@@ -241,6 +258,7 @@ it("shows one primary decision per card and reveals a receipt only after the ite
   state.overview = overview([]);
   await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
 
+  await userEvent.click(page.getByRole("button", { name: /Handled/ }));
   expect(screen.container.textContent).toContain(
     "Added to the Todo list · ONES #2048001 · Fix the narrow card",
   );
@@ -255,6 +273,7 @@ it("omits the Missing row when a triage has nothing missing", async () => {
     { router: false },
   );
 
+  await userEvent.click(page.getByRole("button", { name: "Details" }));
   expect(screen.container.textContent).toContain("Problem");
   expect(screen.container.textContent).not.toContain("Missing");
 });
@@ -368,7 +387,111 @@ it("offers the imperative recovery action and settles to the past-tense receipt"
 
   state.overview = overview([]);
   await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
+  await userEvent.click(page.getByRole("button", { name: /Handled/ }));
   expect(screen.container.textContent).toContain("Confirmed recovery · Attention");
+});
+
+it("groups repeated mentions and milestones for one thread and clears them in one batch", async () => {
+  reset();
+  const threadId = ThreadId.make("thread:sync");
+  state.commands.dismissInboxItems = vi.fn(async () => ({
+    _tag: "Success",
+    value: { ok: true, dismissedCount: 3, dismissedIds: ["ms:1", "m:2", "m:1"] },
+  }));
+  state.overview = overview([
+    {
+      id: "ms:1",
+      kind: "milestone_ready",
+      targetThreadId: threadId,
+      targetTitle: "Sync upstream",
+      laneThreadId: null,
+      summary: "Run completed",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T01:00:00Z",
+      resolvedAt: null,
+    },
+    {
+      id: "m:1",
+      kind: "mention",
+      targetThreadId: threadId,
+      targetTitle: "Sync upstream",
+      laneThreadId: null,
+      summary: "Mentioned",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T02:00:00Z",
+      resolvedAt: null,
+    },
+    {
+      id: "m:2",
+      kind: "mention",
+      targetThreadId: threadId,
+      targetTitle: "Sync upstream",
+      laneThreadId: null,
+      summary: "Mentioned",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T03:00:00Z",
+      resolvedAt: null,
+    },
+  ]);
+
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} directOpenDock />,
+    { router: false },
+  );
+
+  expect(screen.container.querySelectorAll("[data-bot-update-group-key]")).toHaveLength(1);
+  expect(screen.container.textContent).toContain("×3");
+  expect(screen.container.textContent).toContain("Milestone ready · 2 mentions");
+
+  await userEvent.click(page.getByRole("button", { name: /Open panel/ }));
+  expect(state.onOpenPanel).toHaveBeenCalledTimes(1);
+
+  await userEvent.click(page.getByRole("button", { name: "Clear all" }));
+  expect(state.commands.dismissInboxItems).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: { itemIds: ["ms:1", "m:2", "m:1"] },
+  });
+
+  state.overview = overview([]);
+  await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
+  await userEvent.click(page.getByRole("button", { name: /Handled/ }));
+  expect(screen.container.textContent).toContain("Dismissed · Sync upstream");
+});
+
+it("does not record handled receipts when batch dismiss confirms zero dismissed items", async () => {
+  reset();
+  const threadId = ThreadId.make("thread:stale");
+  state.commands.dismissInboxItems = vi.fn(async () => ({
+    _tag: "Success",
+    value: { ok: false, dismissedCount: 0, dismissedIds: [] },
+  }));
+  state.overview = overview([
+    {
+      id: "m:stale",
+      kind: "mention",
+      targetThreadId: threadId,
+      targetTitle: "Stale update",
+      laneThreadId: null,
+      summary: "Mentioned",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T02:00:00Z",
+      resolvedAt: null,
+    },
+  ]);
+
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Clear all" }));
+  state.overview = overview([]);
+  await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
+  expect(page.getByRole("button", { name: /Handled/ }).query()).toBeNull();
 });
 
 function setupDraft(botEnabled: boolean, botGlobalSupervision: boolean) {
@@ -454,7 +577,7 @@ it("disables the draft supervision switch without settings permission", async ()
   expect(useComposerDraftStore.getState().getDraftSession(draftId)?.botSupervision).toBeUndefined();
 });
 
-it("shows lane count with bypassed/pending metrics and only the icon Ledger action", async () => {
+it("shows active lane pill and Ledger action without redundant topbar counters", async () => {
   reset();
   state.overview = overview([approvalItem], [lane]);
   await using screen = await render(
@@ -464,11 +587,10 @@ it("shows lane count with bypassed/pending metrics and only the icon Ledger acti
 
   const narrowCount = screen.container.querySelector('[class*="max-sm:inline"]');
   expect(narrowCount?.textContent).toBe("1");
-  expect(screen.container.textContent).toContain("Bypassed");
-  expect(screen.container.textContent).toContain("Needs a person");
-  expect(screen.container.textContent).toContain("7");
+  expect(screen.container.textContent).not.toContain("Bypassed");
+  expect(screen.container.textContent).not.toContain("Needs a person");
 
-  await expect.element(page.getByRole("button", { name: "Ledger" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Ledger" }).first()).toBeVisible();
   expect(page.getByRole("button", { name: "Watchdog" }).query()).toBeNull();
   expect(page.getByRole("button", { name: "More Bot actions" }).query()).toBeNull();
 });

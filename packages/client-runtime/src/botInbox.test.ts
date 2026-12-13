@@ -11,7 +11,11 @@ import {
   BOT_SUPERVISION_VIEWS,
   formatBotInboxSubject,
   hasQueueDockContent,
+  parseBotInstructionBullets,
+  parseBotMemoryEntries,
+  partitionBotRouterInboxItems,
   rankBotRouterInboxItems,
+  resolveBotHeaderBadgeState,
   resolveBotInboxPrimaryKind,
   upsertSettledReceipt,
   visibleSettledReceipts,
@@ -215,9 +219,80 @@ describe("settled receipts", () => {
     ]);
   });
 
-  it("draws the queue dock only when there is a decision or a lane", () => {
+  it("draws the queue dock only when there is a decision, lane, or handled receipt", () => {
     expect(hasQueueDockContent({ items: 0, lanes: 0 })).toBe(false);
+    expect(hasQueueDockContent({ items: 0, lanes: 0, receipts: 0 })).toBe(false);
     expect(hasQueueDockContent({ items: 1, lanes: 0 })).toBe(true);
     expect(hasQueueDockContent({ items: 0, lanes: 1 })).toBe(true);
+    expect(hasQueueDockContent({ items: 0, lanes: 0, receipts: 1 })).toBe(true);
+  });
+});
+
+describe("bot inbox partitioning, dedupe, and memory parsing", () => {
+  it("groups milestone and repeated mentions per thread separately from needsYou decisions", () => {
+    const threadA = ThreadId.make("thread:a");
+    const threadB = ThreadId.make("thread:b");
+    const buckets = partitionBotRouterInboxItems([
+      {
+        ...item("m1", "milestone_ready"),
+        targetThreadId: threadA,
+        targetTitle: "Sync upstream",
+        createdAt: "2026-08-20T01:00:00.000Z" as IsoDateTime,
+      },
+      {
+        ...item("men1", "mention"),
+        targetThreadId: threadA,
+        targetTitle: "Sync upstream",
+        createdAt: "2026-08-20T02:00:00.000Z" as IsoDateTime,
+      },
+      {
+        ...item("men2", "mention"),
+        targetThreadId: threadA,
+        targetTitle: "Sync upstream",
+        createdAt: "2026-08-20T03:00:00.000Z" as IsoDateTime,
+      },
+      {
+        ...item("app1", "approval"),
+        targetThreadId: threadB,
+        targetTitle: "Approve command",
+      },
+    ]);
+
+    expect(buckets.needsYou.map((entry) => entry.id)).toEqual(["app1"]);
+    expect(buckets.updates).toHaveLength(1);
+    expect(buckets.updates[0]).toMatchObject({
+      targetThreadId: threadA,
+      targetTitle: "Sync upstream",
+      milestoneCount: 1,
+      mentionCount: 2,
+      itemIds: ["m1", "men2", "men1"],
+    });
+
+    expect(resolveBotHeaderBadgeState(buckets)).toEqual({
+      count: 2,
+      urgent: true,
+      danger: false,
+    });
+  });
+
+  it("extracts memory entries without starter boilerplate and parses instruction bullets", () => {
+    expect(
+      parseBotMemoryEntries(`# Bot Memory
+
+Persistent coordination notes, user preferences, and active fleet context.
+
+## Preferences
+- (Record user communication preferences, default repositories, and conventions here.)
+- Always use HTML mockups for UI designs.
+2. Keep PR descriptions in Simplified Chinese.
+`),
+    ).toEqual([
+      "Always use HTML mockups for UI designs.",
+      "Keep PR descriptions in Simplified Chinese.",
+    ]);
+
+    expect(
+      parseBotInstructionBullets("- Escalate blockers immediately.\n\n* Never edit app repos."),
+    ).toEqual(["Escalate blockers immediately.", "Never edit app repos."]);
   });
 });

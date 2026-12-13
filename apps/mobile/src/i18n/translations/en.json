@@ -6391,6 +6391,16 @@
       }
     ]
   ],
+  "88ccbecdba23e145": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " update"],
+        "other": [["count"], " updates"]
+      }
+    ]
+  ],
   "467a470376925695": [
     [
       "count",
@@ -6401,12 +6411,44 @@
       }
     ]
   ],
+  "5544246d63871f4c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " handled"],
+        "other": [["count"], " handled"]
+      }
+    ]
+  ],
   "4154f5c8bf043bb9": "Bot queue",
   "b98ce3351e212423": "Open supervision",
-  "2105740b46cddc71": "Needs decision",
+  "4b4347a583a51a97": "Needs you",
+  "32feae8ee4fd81eb": "Updates",
+  "cdaab21b8bdf92d7": "Clear all",
+  "e58c4920ef5cdd40": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Milestone ready",
+        "other": [["count"], " milestones ready"]
+      }
+    ]
+  ],
+  "e20157b6019c8555": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Mentioned",
+        "other": [["count"], " mentions"]
+      }
+    ]
+  ],
   "94e28c48e3ca85f0": "Running tasks",
   "869e07928ed8d357": "View",
-  "ac29b0467dc525e8": "Recent",
+  "f24ca5c9523b4aa0": "Handled",
   "7d4593286ecf3e9f": "Router",
   "5d43dbd3c3bc4903": "Lanes",
   "f33394d811e7d388": "Watchdog",
@@ -6491,6 +6533,8 @@
   "d87189f4efe88d9a": "Try again in a moment.",
   "1599751736a9273d": ["Starting ", ["name"], "…"],
   "18f7f54dec798575": "Could not dismiss",
+  "6ab739d0cf2da4f0": "Could not dismiss all items",
+  "3ed5fd8f21977301": "Some items could not be dismissed. Try again.",
   "e1f56be642be4aaa": "Could not create the issue",
   "a7fabf0986e6fa4a": "Issue creation started",
   "9b7232250e2cee98": "The issue creation session was started.",

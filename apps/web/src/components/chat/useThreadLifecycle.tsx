@@ -771,6 +771,19 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       });
     },
   } satisfies ChatShortcutCommands;
+  const backgroundWork =
+    activeThread && activeBackgroundTasks.length > 0
+      ? {
+          threadId: activeThread.id,
+          tasks: activeBackgroundTasks,
+          turnItems,
+          stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,
+          stopping: isStoppingBackgroundWork,
+          onStop: handleStopBackgroundWorkStable,
+          onOpenThread: onOpenRelatedThreadStable,
+        }
+      : null;
+
   return {
     shortcuts,
     acknowledgeActiveThreadWoke,
@@ -778,6 +791,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     // A Stop that went unanswered needs the user; one in progress is the thread's work.
     attentionNow: runStop?.state === "unresponsive" ? runStopNow : childInputNow,
     workNow: runStop?.state === "stopping" ? runStopNow : backgroundWorkNow,
+    backgroundWork,
+    runStopping: runStop?.state === "stopping",
     childInputNow,
     goalNow,
     handleSwitchCheckoutToThread,

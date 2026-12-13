@@ -39,7 +39,6 @@ import { ThreadSelectionOverrideContext } from "../../state/use-thread-selection
 import { useQuietThreadShell } from "../../state/entities";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadRouteScreen, type BotTabChromeProps } from "../threads/ThreadRouteScreen";
-import { BotInboxCard, BotSettledReceiptRow } from "./BotInboxCard";
 import { BotQueueDock } from "./BotQueueDock";
 import {
   mobileWechatHeader,
@@ -598,34 +597,24 @@ export function BotTabThreadScreen({
     onOpenThread: openThread,
     currentThreadId: threadId,
   });
-  const hasFeedContent = inbox.items.length > 0 || inbox.settledReceipts.length > 0;
-  const feedFooter = hasFeedContent ? (
-    <View className="gap-5 py-4">
-      {inbox.items.map((item) => (
-        <BotInboxCard
-          key={item.id}
-          item={item}
-          inbox={inbox}
-          onOpenThread={openThread}
-          onOpenLedger={() => openSupervision("ledger")}
-        />
-      ))}
-      {inbox.settledReceipts.map((receipt) => (
-        <BotSettledReceiptRow key={receipt.id} receipt={receipt} />
-      ))}
-    </View>
-  ) : null;
+  const totalInboxCount = inbox.buckets.needsYou.length + inbox.buckets.updates.length;
   // An empty dock must not mount its composer wrapper (ThreadDetailScreen adds padding for it) and
   // a stable null keeps ThreadScreenHost's sameProps optimization working.
   const composerAccessory = hasQueueDockContent({
-    items: inbox.items.length,
+    items: totalInboxCount,
     lanes: inbox.lanes.length,
+    receipts: inbox.settledReceipts.length,
   }) ? (
-    <BotQueueDock inbox={inbox} onOpenThread={openThread} onOpenSupervision={openSupervision} />
+    <BotQueueDock
+      inbox={inbox}
+      onOpenThread={openThread}
+      onOpenSupervision={openSupervision}
+      onOpenLedger={() => openSupervision("ledger")}
+    />
   ) : null;
   return (
     <ThreadRouteScreen
-      botTab={{ ...botChrome, feedFooter, composerAccessory }}
+      botTab={{ ...botChrome, feedFooter: null, composerAccessory }}
       route={{ params: routeParams }}
     />
   );

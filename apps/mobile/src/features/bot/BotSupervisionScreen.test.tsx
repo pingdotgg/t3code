@@ -102,6 +102,7 @@ vi.mock("../../state/server", () => {
     serverEnvironment: {
       botWatchdogAction: token("watchdogAction"),
       botRouterDismissInboxItem: token("dismiss"),
+      botRouterDismissInboxItems: token("dismissMany"),
       mutateWorkItem: token("mutateWorkItem"),
       refreshWorkItemDelivery: token("refreshDelivery"),
       botRouterConfirmIssueCreate: token("confirmIssueCreate"),

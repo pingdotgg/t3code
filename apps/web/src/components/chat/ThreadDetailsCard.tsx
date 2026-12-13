@@ -25,6 +25,7 @@ export function ThreadDetailsCard({
   anchor,
   handle,
   contentKey,
+  wide = false,
   onContextMenu,
   children,
   supplementary,
@@ -34,6 +35,7 @@ export function ThreadDetailsCard({
   handle: ReturnType<typeof PopoverCreateHandle>;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
+  wide?: boolean;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   children: (density: "full" | "compact" | "essential") => ReactNode;
   supplementary?: ReactNode;
@@ -88,7 +90,7 @@ export function ThreadDetailsCard({
       // PR and issue lists, servers, repositories, tasks, lineage, side chats and automations scroll as they grow.
       // Counting them toward density would hide the section and workspace controls when the user asks to see more.
       const lists = element.querySelectorAll<HTMLElement>(
-        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-workspace-repository-content], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list], [data-bot-supervised-threads-panel]",
+        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-workspace-repository-content], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list], [data-bot-supervised-threads-panel], [data-bot-inbox-panel], [data-bot-instructions-panel], [data-bot-memory-panel]",
       );
       const fittingHeight =
         next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
@@ -215,6 +217,7 @@ export function ThreadDetailsCard({
         side="bottom"
         sideOffset={topInset}
         variant="panel"
+        panelWidth={wide ? "wide" : "default"}
         padding="none"
       >
         {mode === "popover" ? (

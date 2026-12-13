@@ -3837,9 +3837,13 @@ export const layerWsRpc = (
         [WS_METHODS.botLaneEnsure]: (input) => botSupervision.ensureLane(input),
         [WS_METHODS.botRouterDismissInboxItem]: (input) =>
           botSupervision.dismissInboxItem(input.itemId),
+        [WS_METHODS.botRouterDismissInboxItems]: (input) =>
+          botSupervision.dismissInboxItems(input.itemIds),
         [WS_METHODS.botRouterConfirmIssueCreate]: (input) =>
           botSupervision.confirmIssueCreate(input.itemId),
         [WS_METHODS.botRouterActOnTriage]: (input) => botSupervision.actOnTriageProposal(input),
+        [WS_METHODS.botMemoryRead]: () => bot.readMemory(),
+        [WS_METHODS.botMemoryUpdate]: (input) => bot.updateMemory(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
         [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
           Ref.update(rpcClientIds, (clientIds) => {

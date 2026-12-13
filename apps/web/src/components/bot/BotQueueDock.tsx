@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/bot-inbox";
 import type { BotRouterInboxItem, BotSupervisionLaneSummary, ThreadId } from "@t3tools/contracts";
 import { part, plural, useGT, useMessages } from "gt-react";
+import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -23,47 +24,61 @@ function lanePriority(lane: BotSupervisionLaneSummary): number {
 }
 
 /**
- * One-line queue seamlessly attached to the top of the Bot composer via `ComposerBanner`.
- * Collapsed by default; expands into prioritized pending decisions and running lanes without
- * leaving the conversation.
+ * One-line fallback queue attached to the top of the Bot composer when the right panel is
+ * collapsed or narrow. Clicking opens the full Bot right panel (or expands inline when used
+ * standalone without `onOpenPanel`).
  */
 export function BotQueueDock({
   inbox,
+  onOpenPanel,
   onFocusItem,
   onOpenLane,
 }: {
   readonly inbox: BotInboxActions;
-  readonly onFocusItem: (itemId: string) => void;
+  readonly onOpenPanel?: () => void;
+  readonly onFocusItem?: (itemId: string) => void;
   readonly onOpenLane: (laneThreadId: ThreadId) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
-  const items = inbox.items;
+  const { needsYou, updates } = inbox.buckets;
   const lanes = inbox.lanes;
-  if (!hasQueueDockContent({ items: items.length, lanes: lanes.length })) return null;
+  const totalInboxCount = needsYou.length + updates.length;
+  if (!hasQueueDockContent({ items: totalInboxCount, lanes: lanes.length })) return null;
 
-  const sortedItems = [...items].toSorted((a, b) => inboxPriority(a) - inboxPriority(b));
+  const sortedNeeds = [...needsYou].toSorted((a, b) => inboxPriority(a) - inboxPriority(b));
   const sortedLanes = [...lanes].toSorted((a, b) => lanePriority(a) - lanePriority(b));
 
-  const hasCircuit = sortedItems.some((item) => item.kind === "watchdog_circuit_open");
-  const bannerVariant = sortedItems.length > 0 ? (hasCircuit ? "error" : "warning") : "default";
+  const hasCircuit = sortedNeeds.some((item) => item.kind === "watchdog_circuit_open");
+  const bannerVariant = sortedNeeds.length > 0 ? (hasCircuit ? "error" : "warning") : "default";
   const dotClass =
-    sortedItems.length > 0
+    sortedNeeds.length > 0
       ? hasCircuit
         ? "text-destructive"
         : "text-warning"
       : sortedLanes.some((lane) => lane.laneStatus === "failed")
         ? "text-destructive"
-        : "text-success";
+        : sortedLanes.length > 0
+          ? "text-success"
+          : "text-muted-foreground";
 
   const parts = [
-    sortedItems.length > 0
+    sortedNeeds.length > 0
       ? gt`${plural(
-          { count: sortedItems.length },
+          { count: sortedNeeds.length },
           {
-            one: part`${{ count: sortedItems.length }} needing a decision`,
-            other: part`${{ count: sortedItems.length }} needing a decision`,
+            one: part`${{ count: sortedNeeds.length }} needing a decision`,
+            other: part`${{ count: sortedNeeds.length }} needing a decision`,
+          },
+        )}`
+      : null,
+    sortedNeeds.length === 0 && updates.length > 0
+      ? gt`${plural(
+          { count: updates.length },
+          {
+            one: part`${{ count: updates.length }} update`,
+            other: part`${{ count: updates.length }} updates`,
           },
         )}`
       : null,
@@ -77,17 +92,27 @@ export function BotQueueDock({
         )}`
       : null,
   ].filter((value): value is string => value !== null);
-  const summary = sortedItems[0]?.targetTitle ?? sortedLanes[0]?.targetTitle ?? "";
-  const showSectionHeaders = sortedItems.length > 0 && sortedLanes.length > 0;
+
+  const summary =
+    sortedNeeds[0]?.targetTitle ?? updates[0]?.targetTitle ?? sortedLanes[0]?.targetTitle ?? "";
+  const directOpenMode = onOpenPanel !== undefined;
+  const showSectionHeaders =
+    [sortedNeeds.length > 0, updates.length > 0, sortedLanes.length > 0].filter(Boolean).length > 1;
 
   return (
     <ComposerBanner.Attachment>
       <ComposerBanner.Root data-bot-queue-dock="true" variant={bannerVariant} density="comfortable">
         <ComposerBanner.Row
           render={<button type="button" />}
-          aria-expanded={expanded}
+          aria-expanded={directOpenMode ? undefined : expanded}
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={() => {
+            if (directOpenMode) {
+              onOpenPanel();
+              return;
+            }
+            setExpanded((value) => !value);
+          }}
         >
           <ComposerBanner.Icon>
             <ComposerBanner.Dot className={dotClass} />
@@ -106,18 +131,25 @@ export function BotQueueDock({
             ) : null}
           </ComposerBanner.Content>
           <ComposerBanner.Actions>
-            <ComposerBanner.ToggleIcon expanded={expanded} />
+            {directOpenMode ? (
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-foreground/80">
+                {gt`Open panel`}
+                <ArrowUpRightIcon className="size-3.5" aria-hidden />
+              </span>
+            ) : (
+              <ComposerBanner.ToggleIcon expanded={expanded} />
+            )}
           </ComposerBanner.Actions>
         </ComposerBanner.Row>
-        {expanded ? (
+        {!directOpenMode && expanded ? (
           <ComposerBanner.Scroll className="mt-1 max-h-[min(16rem,36dvh)] border-t border-border/50 pt-1">
             <div className="flex flex-col gap-0.5 px-1 pb-0.5">
-              {showSectionHeaders ? (
+              {showSectionHeaders && sortedNeeds.length > 0 ? (
                 <div className="px-1.5 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
                   {gt`Needs decision`}
                 </div>
               ) : null}
-              {sortedItems.map((item) => {
+              {sortedNeeds.map((item) => {
                 const primary = inbox.resolvePrimaryAction(item);
                 return (
                   <div
@@ -132,7 +164,7 @@ export function BotQueueDock({
                       data-privacy="title"
                       onClick={() => {
                         setExpanded(false);
-                        onFocusItem(item.id);
+                        onFocusItem?.(item.id);
                       }}
                       className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs text-foreground"
                     >
@@ -152,7 +184,42 @@ export function BotQueueDock({
                   </div>
                 );
               })}
-              {showSectionHeaders ? (
+              {showSectionHeaders && updates.length > 0 ? (
+                <div className="px-1.5 pt-1.5 pb-0.5 text-2xs font-medium text-muted-foreground">
+                  {gt({ context: "bot inbox low-priority notifications bucket" })`Updates`}
+                </div>
+              ) : null}
+              {updates.map((group) => (
+                <div
+                  key={group.key}
+                  className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-foreground/5"
+                >
+                  <span
+                    data-privacy="title"
+                    className="min-w-0 flex-1 truncate text-xs text-foreground"
+                  >
+                    {group.targetTitle}
+                  </span>
+                  {group.items.length > 1 ? (
+                    <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
+                      ×{group.items.length}
+                    </span>
+                  ) : null}
+                  {group.targetThreadId !== null ? (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setExpanded(false);
+                        inbox.openThread(group.targetThreadId!);
+                      }}
+                    >
+                      {gt`Open thread`}
+                    </Button>
+                  ) : null}
+                </div>
+              ))}
+              {showSectionHeaders && sortedLanes.length > 0 ? (
                 <div className="px-1.5 pt-1.5 pb-0.5 text-2xs font-medium text-muted-foreground">
                   {gt`Running tasks`}
                 </div>

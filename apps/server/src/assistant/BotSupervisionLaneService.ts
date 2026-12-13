@@ -7,6 +7,7 @@ import {
   type BotRouterActOnTriageResult,
   type BotRouterConfirmIssueCreateResult,
   type BotRouterDismissInboxItemResult,
+  type BotRouterDismissInboxItemsResult,
   type BotRouterInboxDeliveryPayload,
   type BotRouterInboxIssueCreatePayload,
   type BotRouterInboxItem,
@@ -28,6 +29,7 @@ import {
   MessageId,
   NonNegativeInt,
   PositiveInt,
+  TrimmedNonEmptyString,
   botLaneTargetThreadId,
   botLaneThreadIdFor,
   isBotLaneThreadId,
@@ -139,6 +141,9 @@ export class BotSupervisionLaneService extends Context.Service<
     readonly recordEscalation: (input: BotSupervisionRecordEscalationInput) => Effect.Effect<void>;
     readonly resolveInboxItems: (input: BotSupervisionResolveInboxInput) => Effect.Effect<void>;
     readonly dismissInboxItem: (itemId: string) => Effect.Effect<BotRouterDismissInboxItemResult>;
+    readonly dismissInboxItems: (
+      itemIds: ReadonlyArray<string>,
+    ) => Effect.Effect<BotRouterDismissInboxItemsResult>;
     readonly getRouterOverview: () => Effect.Effect<BotRouterOverviewSnapshot>;
     /** Put a proposed external issue in the Router inbox for explicit confirmation. */
     readonly proposeIssueCreate: (
@@ -1151,6 +1156,49 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const dismissInboxItems: BotSupervisionLaneService["Service"]["dismissInboxItems"] = Effect.fn(
+    "BotSupervisionLaneService.dismissInboxItems",
+  )(function* (itemIds) {
+    const uniqueIds = [...new Set(itemIds)];
+    const dismissedIds: Array<typeof TrimmedNonEmptyString.Type> = [];
+    const failedIds: Array<typeof TrimmedNonEmptyString.Type> = [];
+    const atMs = yield* nowMs();
+    for (const itemId of uniqueIds) {
+      if (itemId.startsWith("triage:")) {
+        if (Option.isSome(triage)) {
+          const outcome = yield* triage.value.ignoreProposal(itemId).pipe(
+            Effect.map((result) => ({ ok: result.ok, failed: false })),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Bot batch dismiss failed for triage proposal", {
+                    itemId,
+                    cause,
+                  }).pipe(Effect.as({ ok: false, failed: true })),
+            ),
+          );
+          if (outcome.ok) {
+            dismissedIds.push(TrimmedNonEmptyString.make(itemId));
+          } else if (outcome.failed) {
+            failedIds.push(TrimmedNonEmptyString.make(itemId));
+          }
+        }
+        continue;
+      }
+      const entry = inbox.find((candidate) => candidate.id === itemId);
+      if (entry !== undefined && entry.resolvedAtMs === null) {
+        entry.resolvedAtMs = atMs;
+        dismissedIds.push(TrimmedNonEmptyString.make(itemId));
+      }
+    }
+    return {
+      ok: dismissedIds.length > 0 && failedIds.length === 0,
+      dismissedCount: NonNegativeInt.make(dismissedIds.length),
+      dismissedIds,
+      ...(failedIds.length > 0 ? { failedIds } : {}),
+    } satisfies BotRouterDismissInboxItemsResult;
+  });
+
   const actOnTriageProposal: BotSupervisionLaneService["Service"]["actOnTriageProposal"] =
     Effect.fn("BotSupervisionLaneService.actOnTriageProposal")(function* (input) {
       if (Option.isNone(triage)) {
@@ -1400,6 +1448,7 @@ const make = Effect.gen(function* () {
     recordEscalation,
     resolveInboxItems,
     dismissInboxItem,
+    dismissInboxItems,
     getRouterOverview,
     proposeIssueCreate,
     confirmIssueCreate,

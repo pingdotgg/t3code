@@ -1,11 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatBotInboxSubject,
+  partitionBotRouterInboxItems,
+  resolveBotHeaderBadgeState,
   resolveBotInboxPrimaryKind,
   upsertSettledReceipt,
   visibleSettledReceipts,
   type BotInboxActionKind,
   type BotInboxPrimaryActionKind,
+  type BotRouterUpdateGroup,
 } from "@t3tools/client-runtime/bot-inbox";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -147,6 +150,9 @@ export function useMobileBotInboxActions({
   const dismissItem = useAtomCommand(serverEnvironment.botRouterDismissInboxItem, {
     reportFailure: false,
   });
+  const dismissItems = useAtomCommand(serverEnvironment.botRouterDismissInboxItems, {
+    reportFailure: false,
+  });
   const mutateWorkItem = useAtomCommand(serverEnvironment.mutateWorkItem, {
     reportFailure: false,
   });
@@ -163,7 +169,11 @@ export function useMobileBotInboxActions({
   // A synchronous guard stops same-tick duplicate RPCs (a stream card and the queue dock both
   // tapped), while the state map drives spinners and per-card disabling.
   const inFlightByItemId = useRef<Set<string>>(new Set());
+  const inFlightGroups = useRef<Set<string>>(new Set());
+  const clearingAllRef = useRef(false);
   const [busyByItemId, setBusyByItemId] = useState<Record<string, BotInboxActionKind>>({});
+  const [busyGroupKeys, setBusyGroupKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [clearingAllUpdates, setClearingAllUpdates] = useState(false);
   const [receiptState, setReceiptState] = useState<ReceiptState>(() => ({
     environmentId,
     receipts: [],
@@ -172,8 +182,11 @@ export function useMobileBotInboxActions({
     setReceiptState({ environmentId, receipts: [] });
   }
 
-  const items =
-    overview === null || overview === undefined ? [] : rankMobileInboxItems(overview.inboxItems);
+  const items = Array.isArray(overview?.inboxItems)
+    ? rankMobileInboxItems(overview.inboxItems)
+    : [];
+  const buckets = partitionBotRouterInboxItems(items);
+  const badge = resolveBotHeaderBadgeState(buckets);
   const activeItemIds = new Set(items.map((item) => item.id));
   const rawReceipts = receiptState.environmentId === environmentId ? receiptState.receipts : [];
   const settledReceipts = visibleSettledReceipts(rawReceipts, activeItemIds);
@@ -245,7 +258,69 @@ export function useMobileBotInboxActions({
     const result = await dismissItem({ environmentId, input: { itemId: item.id } });
     end(item.id);
     if (result._tag === "Success") {
-      recordReceipt(item, "dismiss");
+      if (result.value.ok) recordReceipt(item, "dismiss");
+      onRefresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result))
+      fail(gt`Could not dismiss`, squashAtomCommandFailure(result));
+  };
+
+  const dismissGroup = async (group: BotRouterUpdateGroup) => {
+    if (!canDismiss || group.itemIds.length === 0 || inFlightGroups.current.has(group.key)) return;
+    inFlightGroups.current.add(group.key);
+    setBusyGroupKeys((current) => new Set([...current, group.key]));
+    const result = await dismissItems({
+      environmentId,
+      input: { itemIds: [...group.itemIds] },
+    });
+    inFlightGroups.current.delete(group.key);
+    setBusyGroupKeys((current) => {
+      const next = new Set(current);
+      next.delete(group.key);
+      return next;
+    });
+    if (result._tag === "Success") {
+      const dismissedSet = new Set(result.value.dismissedIds);
+      const dismissedItem = group.items.find((entry) => dismissedSet.has(entry.id));
+      if (dismissedItem !== undefined) recordReceipt(dismissedItem, "dismiss");
+      if ((result.value.failedIds?.length ?? 0) > 0) {
+        Dialog.alert(
+          gt`Could not dismiss all items`,
+          gt`Some items could not be dismissed. Try again.`,
+        );
+      }
+      onRefresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result))
+      fail(gt`Could not dismiss`, squashAtomCommandFailure(result));
+  };
+
+  const dismissAllUpdates = async () => {
+    const targetGroups = buckets.updates;
+    const allIds = targetGroups.flatMap((group) => group.itemIds);
+    if (!canDismiss || allIds.length === 0 || clearingAllRef.current) return;
+    clearingAllRef.current = true;
+    setClearingAllUpdates(true);
+    const result = await dismissItems({
+      environmentId,
+      input: { itemIds: allIds },
+    });
+    clearingAllRef.current = false;
+    setClearingAllUpdates(false);
+    if (result._tag === "Success") {
+      const dismissedSet = new Set(result.value.dismissedIds);
+      for (const group of targetGroups) {
+        const dismissedItem = group.items.find((entry) => dismissedSet.has(entry.id));
+        if (dismissedItem !== undefined) recordReceipt(dismissedItem, "dismiss");
+      }
+      if ((result.value.failedIds?.length ?? 0) > 0) {
+        Dialog.alert(
+          gt`Could not dismiss all items`,
+          gt`Some items could not be dismissed. Try again.`,
+        );
+      }
       onRefresh();
       return;
     }
@@ -426,20 +501,26 @@ export function useMobileBotInboxActions({
     };
   };
 
-  const lanes = overview?.lanes ?? [];
+  const lanes = Array.isArray(overview?.lanes) ? overview.lanes : [];
   const existingLaneIds = new Set(
     lanes.filter((lane) => lane.laneExists).map((lane) => String(lane.laneThreadId)),
   );
 
   return {
     items,
+    buckets,
+    badge,
     lanes,
     existingLaneIds,
     settledReceipts,
     busyByItemId,
+    busyGroupKeys,
+    clearingAllUpdates,
     permissions,
     performWatchdogAction,
     dismiss,
+    dismissGroup,
+    dismissAllUpdates,
     confirmScope,
     refreshDeliveryStatus,
     confirmCreate,

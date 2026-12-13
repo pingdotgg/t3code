@@ -91,6 +91,10 @@ export interface PanelLayoutControlsProps {
   threadPanelPresentation: ThreadPanelPresentation;
   threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
   threadPanelShortcutLabel: string | null;
+  threadPanelBadge?: {
+    readonly count: number;
+    readonly tone: "default" | "warning" | "danger";
+  } | null;
   rightPanelAvailable: boolean;
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
@@ -120,6 +124,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   threadPanelPresentation,
   threadPanelPopoverHandle,
   threadPanelShortcutLabel,
+  threadPanelBadge,
   rightPanelAvailable,
   rightPanelOpen,
   rightPanelShortcutLabel,
@@ -158,6 +163,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     action.onClick();
   };
   const rightPanelUnavailable = rightPanelUnavailableLabel ?? t("Right panel is unavailable");
+  const showThreadPanelBadge =
+    !threadPanelOpen && threadPanelBadge != null && threadPanelBadge.count > 0;
   const threadPanelToggle = (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"
@@ -168,6 +175,22 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       size="sm"
     >
       <SquareMenuIcon className="size-4" />
+      {showThreadPanelBadge ? (
+        <span
+          aria-hidden
+          data-thread-panel-badge={threadPanelBadge.tone}
+          className={cn(
+            "pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-3xs font-semibold leading-none tabular-nums ring-1 ring-background",
+            threadPanelBadge.tone === "danger"
+              ? "bg-destructive text-destructive-foreground"
+              : threadPanelBadge.tone === "warning"
+                ? "bg-warning text-background"
+                : "bg-secondary text-foreground border border-border",
+          )}
+        >
+          {threadPanelBadge.count > 99 ? "99+" : threadPanelBadge.count}
+        </span>
+      ) : null}
     </Toggle>
   );
   const threadPanelControl = (

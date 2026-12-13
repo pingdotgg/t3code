@@ -8383,6 +8383,75 @@
   "08ef1a7f3bc1e938": "Show in Bot details",
   "1ae0f59f32d82ff4": "Reset to default",
   "db60450b1e45f4ff": "Choose what to show",
+  "e6720d8d5c524542": "ONES",
+  "0438e13b334d9ae7": "GitHub",
+  "2e56ba8fc428aa2e": "PR",
+  "846d65b7edc5677a": "Services",
+  "85f2afb9966fef6f": "Problem",
+  "bf2ea6863629db33": "Files",
+  "b803ef611bdcd5e1": "No files inferred yet",
+  "7b46fbb06437d0c4": "Missing",
+  "88520f583bd9918c": "Hide details",
+  "c1e424b1544bf550": "Details",
+  "b9c9d152dd18f43c": "View requirement",
+  "10d89b46c78c18c8": "Open lane",
+  "3d7bbc303ccd2dd1": "More actions",
+  "28e0e3d419861582": "Clarify",
+  "e89de5d7ac34cb37": "Add to Todo",
+  "0ad4b4b2e27c9320": "Ignore",
+  "10f964b2a88b228d": "Refresh delivery",
+  "e58c4920ef5cdd40": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Milestone ready",
+        "other": [["count"], " milestones ready"]
+      }
+    ]
+  ],
+  "e20157b6019c8555": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Mentioned",
+        "other": [["count"], " mentions"]
+      }
+    ]
+  ],
+  "dab4344d7a6c0f1d": ["Dismiss ", ["title"]],
+  "5f6a8fbd7bfbf8c9": "Inbox & work items",
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
+  ],
+  "e52a431527801341": "Ledger",
+  "4b4347a583a51a97": "Needs you",
+  "32feae8ee4fd81eb": "Updates",
+  "cdaab21b8bdf92d7": "Clear all",
+  "6a3cc10368d86ce0": "Active work",
+  "429a1fa5dbfcad11": "Todo",
+  "389152d70c71e1f9": "View all in Ledger",
+  "f24ca5c9523b4aa0": "Handled",
+  "11e52d73a99ef9b6": "All caught up.",
+  "bb95a1eddd717384": "Could not save standing instructions",
+  "873218f592f8558a": "Standing instructions",
+  "27dd210566cf50d3": "Edit standing instructions",
+  "38a26b02c27c4984": "Global supervision",
+  "a4996c0280007123": "Mention supervision",
+  "751b75e18218e6c0": "Auto-remediate on",
+  "1eebe6d4278c0299": "Ask before fixing",
+  "ff2e239bd64ffa08": "Add standing rules for how Bot coordinates threads and deliveries…",
+  "97979066245a093e": ["Show ", ["count"], " more"],
+  "5d5b2941d2d6dddf": "No custom instructions yet.",
+  "eb6aab952f268fc4": "Add",
   "5eb63eb0fb44e6b6": "Prompt ready for Bot",
   "0fc9f820a2412829": "Review it in the Bot thread before sending.",
   "9844e55232bf9e81": "Hand to Bot",
@@ -8412,13 +8481,9 @@
   "77c0f975e83753fb": "Issues",
   "2cf53413dd70e157": ["Include history (", ["count"], ")"],
   "7239f580049cef8d": "Include history",
-  "e6720d8d5c524542": "ONES",
-  "0438e13b334d9ae7": "GitHub",
   "c58b93a7d1fc5b54": "Issue",
   "703f8a045112e432": "Confirm scope",
   "91d4bb5c268624f3": "Refresh",
-  "2e56ba8fc428aa2e": "PR",
-  "846d65b7edc5677a": "Services",
   "e327ecc8b1eb9cfb": "Needs refresh",
   "3da73251e71a30f9": "Archive",
   "ea7d90463b05ea0c": "Active deliveries",
@@ -8431,6 +8496,20 @@
   "bb0d67d8a5ab1fad": "Closed & archived",
   "3a3b9f418d1cb3b9": "Nothing closed yet.",
   "980cddc08be28c48": [["count"], " older items hidden. Include history."],
+  "14b7df4c939f4784": "Could not save memory note",
+  "6878cea65f1d7cbd": "Could not update Bot memory",
+  "11bb353b70461541": "Memory",
+  "114765cb2e0986c8": "Add memory note",
+  "c926a2c4934610fb": "Edit MEMORY.md",
+  "46e81ea785a740b7": "Remember a preference, convention, or constraint…",
+  "55577e4e9a4e0694": "New memory note",
+  "67c703301167df00": "Add",
+  "73ccfb64b1106c0d": "No memory notes yet.",
+  "c3f88f524b3248ce": "Bot memory",
+  "f4011b5a369c0608": "Persistent notes saved in MEMORY.md for Bot to recall across conversations.",
+  "6e8294ec17f2012d": "MEMORY.md changed while you were editing. Reload the latest version before saving.",
+  "00c8022eef45ee69": "Reload latest",
+  "1db0b8e8906c0ac3": "MEMORY.md contents",
   "8a0bcfd0b4616b9f": "Bot is turned off",
   "24a55cd14f407625": "Open Labs settings",
   "0dfc25fc2a030910": "No supervision lanes",
@@ -8463,6 +8542,16 @@
       }
     ]
   ],
+  "88ccbecdba23e145": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " update"],
+        "other": [["count"], " updates"]
+      }
+    ]
+  ],
   "467a470376925695": [
     [
       "count",
@@ -8473,6 +8562,7 @@
       }
     ]
   ],
+  "1ccab6a38e41dea0": "Open panel",
   "2105740b46cddc71": "Needs decision",
   "94e28c48e3ca85f0": "Running tasks",
   "869e07928ed8d357": "View",
@@ -8486,26 +8576,14 @@
       }
     ]
   ],
-  "3576091d5c4ec528": "Bypassed",
-  "d7d396668c425971": "Needs a person",
-  "e52a431527801341": "Ledger",
-  "85f2afb9966fef6f": "Problem",
-  "bf2ea6863629db33": "Files",
-  "b803ef611bdcd5e1": "No files inferred yet",
-  "7b46fbb06437d0c4": "Missing",
-  "28e0e3d419861582": "Clarify",
-  "e89de5d7ac34cb37": "Add to Todo",
-  "0ad4b4b2e27c9320": "Ignore",
-  "b9c9d152dd18f43c": "View requirement",
-  "10f964b2a88b228d": "Refresh delivery",
-  "10d89b46c78c18c8": "Open lane",
   "e2564071fd4217cc": "Healthy",
   "6310c1ab1a2e49df": "Awaiting input",
   "983b2b056cdc3088": "Degraded",
   "5a06944b3cd8eb05": "Stalled",
   "7463f235e8461310": "Needs confirmation",
   "6b9dd889a95fe705": "Muted",
-  "97979066245a093e": ["Show ", ["count"], " more"],
+  "88f29e56d5447e8d": "Stopping...",
+  "d7d74ac6a9f96f6a": "Stop",
   "47e1eb6a256b000a": ["Pause ", ["name"], " supervision"],
   "70249ee06d111daf": ["Resume ", ["name"], " supervision"],
   "2c40da806a5376e4": "Open supervision lane",
@@ -8573,11 +8651,15 @@
   "c7aa6b713c58215c": [["name"], " supervision"],
   "96196c3ed6a2d1ba": [["name"], " will supervise this thread"],
   "bebf3ae780747bac": [["name"], " will not supervise this thread"],
-  "bc3eb65b3b8e1dd9": "Lineage",
+  "b097efe411bc02e6": "Standing instructions",
+  "fecbd729b2d9938b": "Inbox & work items",
   "f85a87721d38e03d": "Supervised threads",
+  "bc3eb65b3b8e1dd9": "Lineage",
   "ae019410a77801db": "Agent tasks",
   "8adb8d5bf0dd8021": "Machine load",
   "18f7f54dec798575": "Could not dismiss",
+  "6ab739d0cf2da4f0": "Could not dismiss all items",
+  "3ed5fd8f21977301": "Some items could not be dismissed. Try again.",
   "e1f56be642be4aaa": "Could not create the issue",
   "a7fabf0986e6fa4a": "Issue creation started",
   "d571aa91aca8f59f": "Issue created",
@@ -9112,8 +9194,6 @@
   "201d23b39a70d0df": "Resume",
   "7fd704ecd22e0262": "Failed to clear goal.",
   "3ec5fb24a1d31358": "Clear",
-  "88f29e56d5447e8d": "Stopping...",
-  "d7d74ac6a9f96f6a": "Stop",
   "50348d78bbb2f853": [
     "This thread last ran on ",
     ["branch"],
@@ -10763,7 +10843,6 @@
   "0275eb1124b6ad4a": "Up next",
   "8eacea665a81477b": "Not set up",
   "2fd5c6bab62300f4": "Update",
-  "c1e424b1544bf550": "Details",
   "5104a3fd52b9baa2": ["Set up ", ["agent"]],
   "bb13948928f4ce11": "Installing…",
   "263bbf1f89b24081": ["Installing · ", ["downloaded"], " of ", ["total"], " MB"],
@@ -16197,7 +16276,6 @@
   "5405ebf5286bcdb1": "Failed to copy error-message to the clipboard.",
   "413f7381578f8980": "Copied error",
   "97040363f1f62ee7": "Show details",
-  "88520f583bd9918c": "Hide details",
   "69c48a5d233ba2e0": "Notifications",
   "d714369829c86fd6": "Dismiss notification",
   "8d802467f2a7f93b": "Show agent usage?",

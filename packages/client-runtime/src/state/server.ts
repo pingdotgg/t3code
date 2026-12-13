@@ -2033,6 +2033,20 @@ export function createServerEnvironmentAtoms<R, E>(
       const atom = botRouterRefreshVersion(environmentId);
       registry.set(atom, registry.get(atom) + 1);
     });
+  const botMemoryRefreshVersion = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:bot:memory-refresh-version:${environmentId}`),
+    ),
+  );
+  const bumpBotMemoryRefresh = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) =>
+    Effect.sync(() => {
+      const atom = botMemoryRefreshVersion(environmentId);
+      registry.set(atom, registry.get(atom) + 1);
+    });
   // A compact fingerprint of the live task list, so a new or changed item re-derives delivery
   // blockers; skipped entirely unless this server advertises the work-items feature.
   const botRouterRefreshInputs = Atom.family((environmentId: EnvironmentId) =>
@@ -2213,6 +2227,26 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:bot:router-dismiss-inbox-item",
       tag: WS_METHODS.botRouterDismissInboxItem,
       onSuccess: ({ environmentId }, registry) => bumpBotRouterRefresh(registry, environmentId),
+    }),
+    /** Dismiss multiple Router inbox items in one round-trip (grouped updates or Clear all). */
+    botRouterDismissInboxItems: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bot:router-dismiss-inbox-items",
+      tag: WS_METHODS.botRouterDismissInboxItems,
+      onSuccess: ({ environmentId }, registry) => bumpBotRouterRefresh(registry, environmentId),
+    }),
+    /** Persistent Bot workspace `MEMORY.md` snapshot. */
+    botMemory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:bot:memory",
+      tag: WS_METHODS.botMemoryRead,
+      refreshTrigger: ({ environmentId }) => botMemoryRefreshVersion(environmentId),
+      refreshIntervalMs: 30_000,
+    }),
+    /** Replace or append to Bot workspace `MEMORY.md`. */
+    botMemoryUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bot:memory-update",
+      tag: WS_METHODS.botMemoryUpdate,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+      onSuccess: ({ environmentId }, registry) => bumpBotMemoryRefresh(registry, environmentId),
     }),
     /** Confirm one proposed external issue from the Router inbox. */
     botRouterConfirmIssueCreate: createEnvironmentRpcCommand(runtime, {
