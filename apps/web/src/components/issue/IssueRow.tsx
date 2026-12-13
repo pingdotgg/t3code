@@ -5,6 +5,7 @@ import { memo } from "react";
 import { cn } from "~/lib/utils";
 
 import {
+  PULL_REQUEST_PAGE_ROW_CLASS,
   PULL_REQUEST_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowAuthor,
@@ -29,6 +30,7 @@ function IssueRowImpl({
   showTracker,
   environmentLabel,
   onSelect,
+  onIntent,
 }: {
   entry: EnvironmentIssueEntry;
   selected: boolean;
@@ -39,6 +41,7 @@ function IssueRowImpl({
   /** Names the server this row was read from, where the list spans more than one. */
   environmentLabel?: string | undefined;
   onSelect: (entry: IssueRowTarget) => void;
+  onIntent?: (entry: IssueRowTarget | null) => void;
 }) {
   const tracker = issueTrackerPresentation(entry.tracker);
   return (
@@ -47,14 +50,28 @@ function IssueRowImpl({
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         // The browser anchors scrolling on the selected row; a write that moves it to the top
         // would drag the list there with it.
-        selected ? "bg-accent [overflow-anchor:none]" : "hover:bg-accent/60",
+        selected
+          ? "bg-accent [overflow-anchor:none] forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+          : "hover:bg-accent/60",
       )}
     >
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(entry)}
-        className={cn(PULL_REQUEST_ROW_CLASS, "@container/issue-row-meta px-3 py-2.5")}
+        onPointerEnter={() => onIntent?.(entry)}
+        onPointerLeave={(event) => {
+          if (event.currentTarget !== document.activeElement) onIntent?.(null);
+        }}
+        onFocus={() => onIntent?.(entry)}
+        onBlur={(event) => {
+          if (!event.currentTarget.matches(":hover")) onIntent?.(null);
+        }}
+        className={cn(
+          PULL_REQUEST_ROW_CLASS,
+          PULL_REQUEST_PAGE_ROW_CLASS,
+          "@container/issue-row-meta",
+        )}
       >
         <IssueStateGlyph state={entry.state} />
         <PullRequestRowLines

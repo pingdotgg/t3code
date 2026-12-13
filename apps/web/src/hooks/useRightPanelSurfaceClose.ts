@@ -4,13 +4,14 @@ import {
   AuthTerminalOperateScope,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
 import { m } from "../i18n/messages";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
@@ -38,6 +39,7 @@ export function useRightPanelSurfaceClose(input: {
   readonly terminalLabelsById: ReadonlyMap<string, string>;
 }) {
   const { threadRef, terminalLabelsById } = input;
+  const view = useOwnerWindow();
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
   const deleteThread = useAtomCommand(threadEnvironment.delete, "side chat delete");
   const canOperatePreview = useEnvironmentScope(
@@ -86,16 +88,7 @@ export function useRightPanelSurfaceClose(input: {
         input: { threadId: surface.threadId, onlyIfUnused: true },
       }).then(async (result) => {
         if (result._tag !== "Success" || !(await waitForThreadShellRemoval(sideChatRef))) return;
-        const closedViews = useClosedViewStore.getState();
-        for (const entry of closedViews.entries) {
-          if (
-            entry.kind === "panel-tab" &&
-            entry.surface.id === surface.id &&
-            scopedThreadKey(entry.threadRef) === scopedThreadKey(ref)
-          ) {
-            closedViews.remove(entry.id);
-          }
-        }
+        useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: ref, surface });
       });
     }
   };
@@ -160,7 +153,7 @@ export function useRightPanelSurfaceClose(input: {
         finishClose(toClose);
         return;
       }
-      void confirmTerminalClose([first, ...rest]).then((confirmed) => {
+      void confirmTerminalClose([first, ...rest], view).then((confirmed) => {
         if (confirmed) finishClose(toClose);
       });
     });
@@ -182,7 +175,7 @@ export function useRightPanelSurfaceClose(input: {
     const otherLabels = surface.terminalIds
       .filter((terminalId) => terminalId !== surface.activeTerminalId)
       .map(labelFor);
-    void confirmTerminalClose([labelFor(surface.activeTerminalId), ...otherLabels]).then(
+    void confirmTerminalClose([labelFor(surface.activeTerminalId), ...otherLabels], view).then(
       (confirmed) => {
         if (confirmed) finishClose([surface]);
       },

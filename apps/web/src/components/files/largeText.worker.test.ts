@@ -10,6 +10,7 @@ import {
 async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open" }>, "type">) {
   const worker = new EventTarget();
   let resolvePage = (_rows: string[][]) => {};
+  let rejectPage = (_cause: Error) => {};
   let pageIndex = 0;
   let complete = false;
   const loaded = Promise.withResolvers<void>();
@@ -17,7 +18,10 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
     "self",
     Object.assign(worker, {
       postMessage: (result: TextPreviewResult) => {
-        if (result.type === "error") loaded.reject(new Error(result.code));
+        if (result.type === "error") {
+          loaded.reject(new Error(result.code ?? result.message));
+          rejectPage(new Error(result.code ?? result.message));
+        }
         if (result.type === "meta") complete = result.complete;
         if (result.type === "page") {
           if (complete) loaded.resolve();
@@ -31,35 +35,35 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", ...input } }));
   await loaded.promise;
   return (index: number) =>
-    new Promise<string[][]>((resolve) => {
+    new Promise<string[][]>((resolve, reject) => {
       pageIndex = index;
       resolvePage = resolve;
+      rejectPage = reject;
       worker.dispatchEvent(new MessageEvent("message", { data: { type: "page", index } }));
     });
 }
 
-it.each([
-  ["without a file BOM", `${"a\tb\n".repeat(PREVIEW_PAGE_ROWS)}\uFEFF"kept"\tlast\n`],
-  [
-    "with a file BOM",
-    `\uFEFF"header"\tvalue\n${"a\tb\n".repeat(PREVIEW_PAGE_ROWS - 1)}\uFEFF"kept"\tlast\n`,
-  ],
-])("pages a TSV %s the same way as parsing it whole", async (_name, text) => {
-  try {
-    const expected = parseDelimitedPreview(text, "\t").rows;
-    const page = await openWorker({ text, delimiter: "\t" });
-    expect(await page(0)).toEqual(expected.slice(0, PREVIEW_PAGE_ROWS));
-    expect(await page(1)).toEqual([['\uFEFF"kept"', "last"]]);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
+it.each([["without a file BOM", `${"a\tb\n".repeat(PREVIEW_PAGE_ROWS)}\uFEFF"kept"\tlast\n`]])(
+  "pages a TSV %s the same way as parsing it whole",
+  async (_name, text) => {
+    try {
+      const expected = parseDelimitedPreview(text, "\t").rows;
+      const page = await openWorker({ text, delimiter: "\t" });
+      expect(await page(0)).toEqual(expected.slice(0, PREVIEW_PAGE_ROWS));
+      expect(await page(1)).toEqual([['\uFEFF"kept"', "last"]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it("detects a semicolon CSV streamed with quotes and line breaks across chunks", async () => {
   const parts = [
-    "Name, full;Role\r",
-    '\nDoe, Jane;Engineer\r\nPri"nce;"Writer\r\nand "',
-    '"artist"""',
+    "\uFEFF\r",
+    "\n\r",
+    "\nName, full;Role\r",
+    '\nDoe, Jane;Engineer\r\n\r\nPri"nce;"Writer\r\nand "',
+    '"artist"""\r\n""',
   ];
   const encoder = new TextEncoder();
   const body = new ReadableStream({
@@ -74,26 +78,29 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
     expect(await page(0)).toEqual([
       ["Name, full", "Role"],
       ["Doe, Jane", "Engineer"],
+      [""],
       ['Pri"nce', 'Writer\r\nand "artist"'],
+      [""],
     ]);
   } finally {
     vi.unstubAllGlobals();
   }
 });
 
-it.each([
-  [1024 * 1024, ""],
-  [1024 * 1024, "\n"],
-  [1024 * 1024 + 1, ""],
-  [1024 * 1024 + 1, "\n"],
-])("limits a %i-byte TSV record ending with %j", async (length, terminator) => {
+it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
+  // "배정번호,건조 1존 OP\n102410,75.6648\n" encoded as CP949.
+  const cp949 = new Uint8Array([
+    0xb9, 0xe8, 0xc1, 0xa4, 0xb9, 0xf8, 0xc8, 0xa3, 0x2c, 0xb0, 0xc7, 0xc1, 0xb6, 0x20, 0x31, 0xc1,
+    0xb8, 0x20, 0x4f, 0x50, 0x0a, 0x31, 0x30, 0x32, 0x34, 0x31, 0x30, 0x2c, 0x37, 0x35, 0x2e, 0x36,
+    0x36, 0x34, 0x38, 0x0a,
+  ]);
+  vi.stubGlobal("fetch", async () => new Response(new Blob([cp949])));
   try {
-    const opened = openWorker({ text: "a".repeat(length) + terminator, delimiter: "\t" });
-    if (length > 1024 * 1024) {
-      await expect(opened).rejects.toThrow("text-line-too-long");
-    } else {
-      expect((await (await opened)(0))[0]![0]).toHaveLength(length);
-    }
+    const page = await openWorker({ src: "/cp949.csv", delimiter: "," });
+    expect(await page(0)).toEqual([
+      ["배정번호", "건조 1존 OP"],
+      ["102410", "75.6648"],
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }

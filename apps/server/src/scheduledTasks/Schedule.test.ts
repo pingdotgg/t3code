@@ -26,6 +26,27 @@ describe("scheduled task schedule calculation", () => {
     expect(parts?.minute).toBe(0);
   });
 
+  it("does not lose a Saturday run when a clock change skips the starting wall hour", () => {
+    const next = nextScheduledRunAt(
+      { type: "fixed_time", timeOfDay: "09:00", weekdays: [6] },
+      // Friday at 23:30. The following Saturday has no 23:30 because the clock jumps to Sunday.
+      DateTime.makeZonedUnsafe("2026-03-28T01:30:00.000Z", { timeZone: "America/Nuuk" }),
+    );
+    expect(next ? DateTime.formatIso(next) : null).toBe("2026-03-28T11:00:00.000Z");
+  });
+
+  it.each([
+    { from: "2026-11-01T05:00:00.000Z", expected: "2026-11-01T05:30:00.000Z" },
+    { from: "2026-11-01T05:31:00.000Z", expected: "2026-11-08T06:30:00.000Z" },
+    { from: "2026-11-01T06:00:00.000Z", expected: "2026-11-08T06:30:00.000Z" },
+  ])("schedules a repeated fall-back time once from $from", ({ from, expected }) => {
+    const next = nextScheduledRunAt(
+      { type: "fixed_time", timeOfDay: "01:30", weekdays: [0] },
+      DateTime.makeZonedUnsafe(from, { timeZone: "America/New_York" }),
+    );
+    expect(next ? DateTime.formatIso(next) : null).toBe(expected);
+  });
+
   it("compares schedules structurally", () => {
     expect(
       isSameSchedule(
@@ -38,6 +59,9 @@ describe("scheduled task schedule calculation", () => {
     ).toBe(true);
     expect(
       isSameSchedule({ type: "interval", everyMs: 60_000 }, { type: "interval", everyMs: 30_000 }),
+    ).toBe(true);
+    expect(
+      isSameSchedule({ type: "interval", everyMs: 60_000 }, { type: "interval", everyMs: 120_000 }),
     ).toBe(false);
     expect(
       isSameSchedule(

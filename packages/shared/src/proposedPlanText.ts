@@ -1,3 +1,4 @@
+import type { PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -10,7 +11,21 @@ function headingText(line: string): string | null {
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
-function findPlanTitle(lines: readonly string[]) {
+function decodedHeading(node: PhrasingContent, source: string): string {
+  if (node.type === "text") return node.value;
+  const start = node.position?.start.offset ?? 0;
+  const end = node.position?.end.offset ?? start;
+  const original = source.slice(start, end);
+  return "children" in node
+    ? node.children.reduceRight((text, child) => {
+        const childStart = (child.position?.start.offset ?? start) - start;
+        const childEnd = (child.position?.end.offset ?? start) - start;
+        return text.slice(0, childStart) + decodedHeading(child, source) + text.slice(childEnd);
+      }, original)
+    : original;
+}
+
+function* planHeadings(lines: readonly string[]) {
   for (const node of planParser.parse(lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
@@ -23,13 +38,31 @@ function findPlanTitle(lines: readonly string[]) {
             .filter(Boolean)
             .join(" ")
         : headingText(lines[index] ?? "");
-    if (heading) return { index, end, text: heading };
+    if (heading) yield { index, end, text: heading, node };
   }
-  return null;
 }
 
+function firstPlanHeading(planMarkdown: string) {
+  const source = planMarkdown.replace(/^\uFEFF/, "").replace(/\r\n?|\n/g, "\n");
+  const [title] = planHeadings(source.split("\n"));
+  return title && { ...title, source };
+}
+
+/** Plain-text title with Markdown escapes and character references decoded. */
 export function proposedPlanTitle(planMarkdown: string): string | null {
-  return findPlanTitle(planMarkdown.replace(/^\uFEFF/, "").split(/\r\n?|\n/))?.text ?? null;
+  const title = firstPlanHeading(planMarkdown);
+  return (
+    title?.node.children
+      .map((node) => decodedHeading(node, title.source))
+      .join("")
+      .replace(/\s*\n\s*/g, " ")
+      .trim() || null
+  );
+}
+
+/** The title as authored, for rendering as Markdown. */
+export function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
+  return firstPlanHeading(planMarkdown)?.text ?? null;
 }
 
 /** The separator line is a zero-based index into the returned Markdown. */
@@ -39,7 +72,7 @@ export function displayedPlanMarkdown(planMarkdown: string): {
 } {
   const source = planMarkdown.replace(/^\uFEFF/, "");
   const lines = source.trimEnd().split(/\r\n?|\n/);
-  const title = findPlanTitle(source.split(/\r\n?|\n/));
+  const [title, nextHeading] = planHeadings(source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
@@ -66,16 +99,17 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-    while (lines[start]?.trim().length === 0) {
-      start += 1;
-    }
+  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
+    start = nextHeading.end + 1;
+  }
+  while (lines[start]?.trim().length === 0) {
+    start += 1;
   }
   const body = lines.slice(start).join("\n");
   if (title && title.index > contentStart) {
-    const before = lines
-      .slice(firstPreambleBlock?.start ?? contentStart, title.index)
-      .join("\n")
-      .trimEnd();
+    const beforeLines = lines.slice(firstPreambleBlock?.start ?? contentStart, title.index);
+    while (beforeLines.at(-1)?.trim() === "") beforeLines.pop();
+    const before = beforeLines.join("\n");
     if (!body) return { markdown: before };
     // A link definition keeps adjacent lists separate even when mobile strips HTML comments.
     // Use a label absent from the plan so the definition cannot resolve an authored reference.

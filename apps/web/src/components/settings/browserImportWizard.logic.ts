@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { BrowserImportFailureReason, BrowserImportSource } from "@t3tools/contracts";
@@ -153,15 +153,15 @@ export function formatSkippedDomains(
   if (domains.length === 1) return domains[0]!;
   if (domains.length <= 3)
     return resolve(
-      msg("{domains} and {last}", {
-        domains: domains.slice(0, -1).join(", "),
-        last: domains.at(-1),
-      }),
+      msg`${{ domains: domains.slice(0, -1).join(", ") }} and ${{ last: domains.at(-1) }}`,
     );
   return resolve(
-    msg("{count, plural, one {{domains} and {count} more} other {{domains} and {count} more}}", {
-      domains: domains.slice(0, 3).join(", "),
-      count: domains.length - 3,
-    }),
+    msg`${plural(
+      { count: domains.length - 3 },
+      {
+        one: part`${{ domains: domains.slice(0, 3).join(", ") }} and ${{ count: domains.length - 3 }} more`,
+        other: part`${{ domains: domains.slice(0, 3).join(", ") }} and ${{ count: domains.length - 3 }} more`,
+      },
+    )}`,
   );
 }

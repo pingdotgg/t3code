@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- unit names and RAM size come from the host.
+// oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
@@ -20,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
+import { windowsKillJob } from "./windowsJob.ts";
 
 const AGENT_SLICE = "app-t3code-agents.slice";
 // Owns every agent slice and competes with the server's unit or scope under app.slice.
@@ -52,12 +53,13 @@ export interface ScopeState {
   readonly loadState: string;
   readonly activeState: string;
   readonly result: string;
+  readonly oomPolicy: string;
   readonly oomKills: number | undefined;
   readonly populated: boolean | undefined;
 }
 
 /** Pipes can close before systemd records oom-kill; stopping, empty or OOM-counted scopes remain pending. */
-export function classifyScope(state: ScopeState): "oom-killed" | "gone" | "running" | "stopping" {
+function classifyScope(state: ScopeState): "oom-killed" | "gone" | "running" | "stopping" {
   if (state.result === "oom-kill") return "oom-killed";
   if (
     state.loadState !== "loaded" ||
@@ -99,8 +101,34 @@ const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
 
+const unitName = (name: string, suffix: string) =>
+  `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
+
+// A job is created only once the agent runs, so a unit that is never held costs nothing.
+function makeWindows(): AgentScopeShape {
+  const endJobByUnit = new Map<string, () => void>();
+  return {
+    ...AgentScope.defaultValue(),
+    wrap: ({ command, args, name }) =>
+      Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
+    hold: (unit, pid) =>
+      Effect.sync(() => {
+        if (endJobByUnit.has(unit)) return;
+        const endJob = windowsKillJob(pid);
+        if (endJob !== undefined) endJobByUnit.set(unit, endJob);
+      }),
+    stop: (unit) =>
+      Effect.sync(() => {
+        const endJob = endJobByUnit.get(unit);
+        endJobByUnit.delete(unit);
+        endJob?.();
+      }),
+  };
+}
+
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+  if (platform === "win32") return makeWindows();
   if (platform !== "linux") return AgentScope.defaultValue();
 
   const runner = yield* ProcessRunner.ProcessRunner;
@@ -119,10 +147,16 @@ export const make = Effect.gen(function* () {
       Effect.provideService(HostProcess.Platform, platform),
     );
 
-  // Termux and similar hosts have no /bin/sh, only an `sh` on PATH.
+  // systemd-run does not search the caller's cwd, so anchor a relative path to it. Keep ".."
+  // as spelled: collapsing it would skip a symlinked parent directory.
+  const anchor = (resolved: string) =>
+    path.isAbsolute(resolved) ? resolved : `${process.cwd()}${path.sep}${resolved}`;
+
+  // Termux and similar hosts have no /bin/sh, only an `sh` on PATH. Launcher
+  // scripts put it in a shebang, which needs an absolute path.
   const shell = (yield* fileSystem.exists("/bin/sh").pipe(Effect.orElseSucceed(() => false)))
     ? "/bin/sh"
-    : ((yield* resolve("sh", hostEnvironment)) ?? "/bin/sh");
+    : anchor((yield* resolve("sh", hostEnvironment)) ?? "/bin/sh");
 
   const run = (command: string, args: ReadonlyArray<string>) =>
     runner.run({ command, args, timeout: "5 seconds" }).pipe(Effect.option);
@@ -166,10 +200,16 @@ export const make = Effect.gen(function* () {
   const systemd = yield* Effect.cached(
     Effect.gen(function* () {
       const runtimeDir = hostEnvironment.XDG_RUNTIME_DIR;
-      if (runtimeDir === undefined || runtimeDir.length === 0) return undefined;
+      if (runtimeDir === undefined || runtimeDir.length === 0) {
+        yield* Effect.logInfo("Agent scopes are off: XDG_RUNTIME_DIR is not set");
+        return undefined;
+      }
       const systemdRun = yield* resolve("systemd-run", hostEnvironment);
       const systemctl = yield* resolve("systemctl", hostEnvironment);
-      if (systemdRun === null || systemctl === null) return undefined;
+      if (systemdRun === null || systemctl === null) {
+        yield* Effect.logInfo("Agent scopes are off: systemd-run or systemctl not found");
+        return undefined;
+      }
       yield* stopLeftoverAgents(systemctl);
       const probe = (options: ReadonlyArray<string>) =>
         run(systemdRun, [
@@ -269,7 +309,7 @@ export const make = Effect.gen(function* () {
       "--user",
       "show",
       unit,
-      "--property=LoadState,ActiveState,Result,ControlGroup",
+      "--property=LoadState,ActiveState,Result,OOMPolicy,ControlGroup",
     ]);
     if (shown._tag === "None" || shown.value.code !== 0) return undefined;
     const values = parseKeyValues(shown.value.stdout);
@@ -281,6 +321,7 @@ export const make = Effect.gen(function* () {
       loadState: values.get("LoadState") ?? "",
       activeState: values.get("ActiveState") ?? "",
       result: values.get("Result") ?? "",
+      oomPolicy: values.get("OOMPolicy") ?? "",
       oomKills: parseCgroupCounter(memoryEvents, "oom_kill"),
       populated: populated === undefined ? undefined : populated === 1,
     } satisfies ScopeState;
@@ -377,8 +418,14 @@ export const make = Effect.gen(function* () {
       return;
     // The kernel counts OOM kills before signaling the victim. Let OOMPolicy
     // record the result before a manual stop can overwrite it; an unreadable
-    // counter cannot rule out that race. Older managers need us to stop it.
-    if (scope.supportsOomPolicy && (state.oomKills === undefined || state.oomKills > 0)) return;
+    // counter cannot rule out that race. Older managers need us to stop it, and
+    // a continuing shared scope records no OOM result: a tool's past kill stays counted.
+    if (
+      scope.supportsOomPolicy &&
+      state.oomPolicy !== "continue" &&
+      (state.oomKills === undefined || state.oomKills > 0)
+    )
+      return;
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
     if (stopped._tag === "None" || stopped.value.code !== 0) {
       yield* Effect.logWarning("Could not stop an exited agent's scope", {
@@ -480,7 +527,7 @@ export const make = Effect.gen(function* () {
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
       yield* scope.applyMemoryLimits;
-      const unit = `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.scope`;
+      const unit = unitName(name, "scope");
       // A continuing shared scope cannot attribute a tool's OOM to one thread.
       // Clear the launch thread's previous scope instead.
       const continuing = shared === true && scope.supportsOomPolicy;
@@ -502,18 +549,14 @@ export const make = Effect.gen(function* () {
           ...(owned ? [] : ["--collect"]),
         ],
       };
-      // systemd-run does not search the caller's cwd, so anchor a relative path to it. Keep ".."
-      // as spelled: collapsing it would skip a symlinked parent directory.
-      const executable = path.isAbsolute(resolved)
-        ? resolved
-        : `${process.cwd()}${path.sep}${resolved}`;
       return {
-        ...agentScopeCommand({ command: executable, args, scope: systemdScope, shell }),
+        ...agentScopeCommand({ command: anchor(resolved), args, scope: systemdScope, shell }),
         unit,
       };
     }),
     oomKilled,
     stop,
+    hold: () => Effect.void,
     kill,
     controlGroups,
     clear,

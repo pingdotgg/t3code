@@ -1,5 +1,5 @@
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg, T, Var } from "gt-react";
+import { msg, T, Var, plural, part } from "gt-react";
 
 import { useClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
@@ -13,10 +13,13 @@ function describeSlowRequests(requests: ReadonlyArray<SlowRpcAckRequest>): strin
   );
 
   return m(
-    msg(
-      "{count, plural, one {{count} request} other {{count} requests}} waiting longer than {thresholdSeconds}s.",
-      { count, thresholdSeconds },
-    ),
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ count }} request`,
+        other: part`${{ count }} requests`,
+      },
+    )} waiting longer than ${{ thresholdSeconds }}s.`,
   );
 }
 

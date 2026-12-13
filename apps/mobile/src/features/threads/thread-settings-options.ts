@@ -86,6 +86,23 @@ export function withProviderRuntimeModeLimits(
 }
 
 /**
+ * The modes a staged model offers that the applied model also takes. Runtime applies at once, to
+ * the applied model, so a choice made before the pick is cancelled must still suit it.
+ */
+export function runtimeModeChoicesForBoth(
+  staged: ReadonlyArray<RuntimeModeChoice>,
+  applied: ReadonlyArray<RuntimeModeChoice>,
+): ReadonlyArray<RuntimeModeChoice> {
+  return staged.flatMap((choice) => {
+    const appliedChoice = applied.find((entry) => entry.mode === choice.mode);
+    if (!appliedChoice) return [];
+    return choice.disabledReason === undefined && appliedChoice.disabledReason !== undefined
+      ? [{ ...choice, disabledReason: appliedChoice.disabledReason }]
+      : [choice];
+  });
+}
+
+/**
  * A new thread's mode: the draft's choice unless the managed ceiling refuses it, then the
  * default, which the server already reads back at or below the ceiling.
  */

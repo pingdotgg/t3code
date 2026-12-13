@@ -366,7 +366,8 @@ export const make = Effect.gen(function* () {
     );
     const all = [...repo.items, ...org.items];
     const items = all.filter((label, i) => all.findIndex((x) => x.name === label.name) === i);
-    return { items, all, truncated: repo.truncated || org.truncated };
+    const orgIds = new Set(org.items.map((label) => label.id));
+    return { items, all, orgIds, truncated: repo.truncated || org.truncated };
   });
   const unsupported = (operation: string) =>
     Effect.fail(failure(operation, `Forgejo does not expose ${operation} through its API.`));
@@ -758,10 +759,9 @@ export const make = Effect.gen(function* () {
       }),
     listLabelCandidates: Effect.fn("ForgejoPullRequestProvider.listLabelCandidates")(
       function* (input) {
-        const [pr, labels] = yield* Effect.all(
-          [getPull(input), page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel)],
-          { concurrency: 2 },
-        );
+        const [pr, labels] = yield* Effect.all([getPull(input), readLabels(input)], {
+          concurrency: 2,
+        });
         return {
           candidates: labels.items.map((label) => ({
             name: label.name,
@@ -815,24 +815,45 @@ export const make = Effect.gen(function* () {
       },
     ),
     setLabels: Effect.fn("ForgejoPullRequestProvider.setLabels")(function* (input) {
-      const labels = yield* page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel);
-      const selected = labels.items.filter((label) => input.labels.includes(label.name));
-      if (selected.length !== input.labels.length)
-        return yield* failure("setLabels", "One or more requested labels could not be found.");
-      if (input.applied)
-        yield* write({
-          ...input,
-          path: `${issuePath(input)}/labels`,
-          method: "POST",
-          body: { labels: selected.map((label) => label.id) },
+      if (!input.applied) {
+        const [pr, labels] = yield* Effect.all([getPull(input), readLabels(input)], {
+          concurrency: 2,
         });
-      else
+        const removed = (pr.labels ?? []).filter((label) => input.labels.includes(label.name));
         yield* Effect.forEach(
-          selected,
+          removed.filter((label) => !labels.orgIds.has(label.id)),
           (label) =>
             write({ ...input, path: `${issuePath(input)}/labels/${label.id}`, method: "DELETE" }),
           { concurrency: 1 },
         );
+        const orgIds = new Set(
+          removed.filter((label) => labels.orgIds.has(label.id)).map((label) => label.id),
+        );
+        if (orgIds.size === 0) return;
+        // Forgejo 17 answers 422 to deleting an organization label by id, so only those replace
+        // the set, re-read right before the write to keep a concurrent edit's window small.
+        const current = yield* getPull(input);
+        return yield* write({
+          ...input,
+          path: `${issuePath(input)}/labels`,
+          method: "PUT",
+          body: {
+            labels: (current.labels ?? [])
+              .filter((label) => !orgIds.has(label.id))
+              .map((label) => label.id),
+          },
+        });
+      }
+      const labels = yield* readLabels(input);
+      const selected = labels.items.filter((label) => input.labels.includes(label.name));
+      if (selected.length !== input.labels.length)
+        return yield* failure("setLabels", "One or more requested labels could not be found.");
+      yield* write({
+        ...input,
+        path: `${issuePath(input)}/labels`,
+        method: "POST",
+        body: { labels: selected.map((label) => label.id) },
+      });
     }),
     setReaction: Effect.fn("ForgejoPullRequestProvider.setReaction")(function* (input) {
       let commentId = input.subjectId;

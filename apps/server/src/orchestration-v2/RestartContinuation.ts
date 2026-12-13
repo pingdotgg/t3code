@@ -104,6 +104,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
     const { turnItems } = yield* getThreadRecords(thread.id, ["turnItems"], {
       turnItemRunIds: [source.id],
       turnItemTypes: ["run_interrupt_request"],
+      turnItemStatuses: ["completed"],
     });
     if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
       return true;
@@ -130,6 +131,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
     return (
       (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
         turnItemTypes: ["run_interrupt_request"],
+        turnItemStatuses: ["completed"],
         turnItemRunIds: [task.runId],
       })).turnItems.length > 0
     );

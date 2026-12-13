@@ -23,6 +23,7 @@ import type {
   PullRequestMergeCapabilities,
   PullRequestMergeMethod,
   PullRequestMergeQueueRemoval,
+  PullRequestMergeQueueEntry,
   PullRequestMergeability,
   PullRequestOmittedFileStat,
   PullRequestReaction,
@@ -138,6 +139,7 @@ export interface ProviderChangeRequestSummary {
   /** Absent means the read did not report auto-merge state, not that it is off. */
   readonly autoMergeEnabled?: boolean | undefined;
   readonly autoMergeMethod?: PullRequestMergeMethod | undefined;
+  readonly mergeQueue?: PullRequestMergeQueueEntry | undefined;
 }
 
 export interface ProviderChangeRequestStackLayer {
@@ -252,9 +254,10 @@ export function tailLogLines(
 ): { readonly log: string; readonly truncated: boolean } {
   const all = text.replace(/\n$/, "").split("\n");
   const log = all.slice(-lines).join("\n");
-  return log.length > LOG_TAIL_MAX_CHARS
-    ? { log: log.slice(-LOG_TAIL_MAX_CHARS), truncated: true }
-    : { log, truncated: all.length > lines };
+  if (log.length <= LOG_TAIL_MAX_CHARS) return { log, truncated: all.length > lines };
+  const start = log.length - LOG_TAIL_MAX_CHARS;
+  const splitsPair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(log.slice(start - 1, start + 1));
+  return { log: log.slice(splitsPair ? start + 1 : start), truncated: true };
 }
 
 export interface ProviderChangeRequestStat {
@@ -281,6 +284,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly behindBy?: number;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
+  readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
 }

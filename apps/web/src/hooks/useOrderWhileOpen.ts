@@ -15,7 +15,7 @@ export function keepOrder<T>(
 }
 
 /** `order` with keys it has not seen added at the end, or `order` itself when nothing is new. */
-export function withArrivedKeys(
+function withArrivedKeys(
   order: ReadonlyArray<string> | null,
   keys: ReadonlyArray<string>,
 ): ReadonlyArray<string> | null {

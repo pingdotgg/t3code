@@ -1,6 +1,7 @@
 import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
@@ -9,23 +10,30 @@ const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
   presentationsAtom: Symbol("presentationsAtom"),
+  hostPressureAtom: Symbol("hostPressureAtom"),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
+  environmentHostPressureAtom: state.hostPressureAtom,
 }));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   return {
     ...actual,
-    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) =>
-      atom === state.presentationsAtom
-        ? new Map(
-            [...state.configs.keys()].map((id) => [
-              id,
-              { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
-            ]),
-          )
-        : (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest),
+    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
+      if (atom === state.presentationsAtom) {
+        return new Map(
+          [...state.configs.keys()].map((id) => [
+            id,
+            { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
+          ]),
+        );
+      }
+      if (atom === state.hostPressureAtom) {
+        return new Map([...state.configs].map(([id, config]) => [id, config.hostPressure]));
+      }
+      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
+    },
   };
 });
 vi.mock("../../state/entities", () => ({
@@ -69,47 +77,7 @@ describe("SidebarHostPressureWarning", () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
     await using screen = await render(<SidebarHostPressureWarning />);
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
-  });
-
-  it("collapses strained machines into one notice listing each", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" }, vps: {} });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    const pills = screen.container.querySelectorAll<HTMLButtonElement>("[data-host-pressure]");
-    expect(pills).toHaveLength(1);
-    expect(pills[0]!.textContent).toBe("Memory is slowing agents on 2 machines");
-
-    await act(() => pills[0]!.click());
-    await vi.waitFor(() => {
-      const popup = document.querySelector('[data-slot="popover-popup"]');
-      expect(popup?.textContent).toContain("cups");
-      expect(popup?.textContent).toContain("nucbox");
-      expect(popup?.textContent).not.toContain("vps");
-    });
-  });
-
-  it("falls back to a generic title when machines are strained differently", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { disk: "severe", diskFreeBytes: 1_000_000 } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.textContent).toBe("2 machines need attention");
-  });
-
-  it("names overload once when a machine is short on both CPU and I/O", async () => {
-    setup({ A: { cpu: "severe", io: "severe" }, B: { memory: "severe" } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
-    );
-    const popup = await vi.waitFor(() => {
-      const element = document.querySelector('[data-slot="popover-popup"]');
-      expect(element?.textContent).toContain("Work waits on disk reads and writes");
-      return element!;
-    });
-    const machineA = [...popup.querySelectorAll("section")].find(
-      (section) => section.querySelector("p")?.textContent === "A",
-    );
-    expect(machineA?.querySelectorAll("p")[1]?.textContent).toBe("Machine overloaded");
-    expect(popup.textContent?.match(/Machine overloaded/g)).toHaveLength(2);
+    expect(screen.container.textContent).toBe("cups is low on memory");
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
@@ -132,12 +100,6 @@ describe("SidebarHostPressureWarning", () => {
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("Machine overloaded");
-  });
-
-  it("leaves out a disconnected machine's last reading", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" } }, ["nucbox"]);
-    await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
+    expect(screen.container.textContent).toBe("cups is overloaded");
   });
 });

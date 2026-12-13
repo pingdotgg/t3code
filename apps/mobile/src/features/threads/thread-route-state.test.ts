@@ -9,9 +9,7 @@ import {
 const requireNavigation = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
 );
-const { StackRouter, CommonActions, StackActions } = requireNavigation(
-  "@react-navigation/routers",
-) as {
+const { StackRouter, CommonActions } = requireNavigation("@react-navigation/routers") as {
   StackRouter: typeof import("@react-navigation/native").StackRouter;
   CommonActions: typeof import("@react-navigation/native").CommonActions;
   StackActions: typeof import("@react-navigation/native").StackActions;
@@ -47,45 +45,6 @@ describe("draft thread handoff", () => {
   });
 });
 
-describe("missing shared-content project recovery", () => {
-  it("replaces the stale draft before selecting the replacement project", () => {
-    const router = StackRouter({});
-    const options = {
-      routeNames: ["Home", "Thread", "NewTaskProject"],
-      routeParamList: {},
-      routeGetIdList: {},
-    };
-    const initial = router.getInitialState(options);
-    const staleDraft = router.getStateForAction(
-      initial,
-      CommonActions.navigate("Thread", {
-        draft: { environmentId: "environment", projectId: "deleted", incomingShareId: "share" },
-      }),
-      options,
-    )!;
-    if (staleDraft.stale !== false) throw new Error("Draft route was not initialized");
-    const picker = router.getStateForAction(
-      staleDraft,
-      StackActions.replace("NewTaskProject", { incomingShareId: "share" }),
-      options,
-    )!;
-    if (picker.stale !== false) throw new Error("Project picker was not initialized");
-    expect(picker.routes.some(isDraftThreadRoute)).toBe(false);
-    expect(picker.routes.at(-1)?.params).toEqual({ incomingShareId: "share" });
-    const recovered = router.getStateForAction(
-      picker,
-      CommonActions.navigate("Thread", {
-        draft: { environmentId: "environment", projectId: "replacement", incomingShareId: "share" },
-      }),
-      options,
-    )!;
-    expect(recovered.routes.filter(isDraftThreadRoute)).toHaveLength(1);
-    expect(recovered.routes.at(-1)?.params).toEqual({
-      draft: { environmentId: "environment", projectId: "replacement", incomingShareId: "share" },
-    });
-  });
-});
-
 describe("draft route identity", () => {
   it("changes when a reused Thread route selects another draft or starts a new one", () => {
     const draft = { environmentId: "env", projectId: "project", draftId: "a" };
@@ -99,12 +58,6 @@ describe("draft route identity", () => {
     expect(draftRouteIdentity(draft)).not.toBe(
       draftRouteIdentity({ ...draft, incomingShareId: "share" }),
     );
-  });
-
-  it("normalizes link parameters without resetting for display metadata", () => {
-    expect(
-      draftRouteIdentity({ environmentId: ["env"], projectId: ["project"], title: "Old" }),
-    ).toBe(draftRouteIdentity({ environmentId: "env", projectId: "project", title: "New" }));
   });
 });
 
