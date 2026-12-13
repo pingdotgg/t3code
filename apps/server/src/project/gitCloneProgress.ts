@@ -53,9 +53,9 @@ export function gitLfsDownloadProgressLine(
   partialBytes: number,
   percent: number | null,
 ): GitCloneProgressLine {
+  // Pick the unit after rounding, so a size just under 1 GiB reads "1.00 GiB", not "1024.0 MiB".
+  const mebibytes = (partialBytes / 1024 ** 2).toFixed(1);
   const size =
-    partialBytes >= 1024 ** 3
-      ? `${(partialBytes / 1024 ** 3).toFixed(2)} GiB`
-      : `${(partialBytes / 1024 ** 2).toFixed(1)} MiB`;
+    Number(mebibytes) >= 1024 ? `${(partialBytes / 1024 ** 3).toFixed(2)} GiB` : `${mebibytes} MiB`;
   return { stage: "checkout", percent, detail: `Downloading Git LFS objects: ${size} in progress` };
 }
