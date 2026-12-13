@@ -4138,15 +4138,12 @@ export const layerWsRpc = (
               }
               // Clone projects precede their files; clients retry asset URLs after clone completion.
               const clone = yield* projectCloneTracker.get(project.value.projectId);
-              const archivedWithoutKnownIcon =
-                project.value.archivedAt !== null &&
-                !project.value.faviconPath &&
-                (yield* (yield* ProjectEnrichmentService.ProjectEnrichmentService).peek(
-                  project.value.workspaceRoot,
-                )).faviconPath === null;
               return yield* issueAssetUrl({
                 resource: input.resource,
-                ...(archivedWithoutKnownIcon ? { projectFaviconDiscovery: "skip" as const } : {}),
+                // An icon found before archiving is only a path: serving it would read the folder.
+                ...(project.value.archivedAt !== null && !project.value.faviconPath
+                  ? { projectFaviconDiscovery: "skip" as const }
+                  : {}),
                 ...(project.value.faviconPath
                   ? { projectFaviconPath: project.value.faviconPath }
                   : {}),

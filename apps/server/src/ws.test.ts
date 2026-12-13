@@ -78,6 +78,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
+import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -7032,5 +7033,75 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
       { cwd: "/repo", localOnly: false },
       { cwd: "/repo", localOnly: true },
     ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+const assetsCreateUrlRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof WS_METHODS.assetsCreateUrl
+    > => tag !== WS_METHODS.assetsCreateUrl,
+  ),
+);
+
+it.effect("an archived project's icon request never reads its folder, even with one cached", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope];
+    const workspaceRoot = "/work/moved-away";
+    // The mocked WorkspacePaths and ProjectFaviconResolver fail on any call.
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ProjectStore.ProjectStoreV2)({
+        findActiveByWorkspaceRoot: () =>
+          Effect.succeedSome({
+            projectId: ProjectId.make("project:archived"),
+            workspaceRoot,
+            faviconPath: null,
+            archivedAt: "2026-10-02T00:00:00.000Z",
+          } as ProjectStore.ProjectRow),
+      }),
+      Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({
+        peek: () =>
+          Effect.succeed({
+            repositoryIdentity: null,
+            faviconPath: `${workspaceRoot}/public/favicon.ico`,
+            repositoryIdentityResolved: true,
+          }),
+      }),
+      Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const client = yield* RpcTest.makeClient(assetsCreateUrlRpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("archived-favicon-test"),
+            subject: "archived-favicon-test",
+            method: "browser-session-cookie",
+            scopes,
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      ),
+    );
+
+    const result = yield* client[WS_METHODS.assetsCreateUrl]({
+      resource: { _tag: "project-favicon", cwd: workspaceRoot },
+    });
+    assert.isTrue(result.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`));
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
