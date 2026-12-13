@@ -34,21 +34,23 @@ export const PI_ANTHROPIC_FAST_MODE_MODELS = [
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
 
-// Pi serializes just the first 2,000 characters of a tool result. Keep both ends
-// for the summarizer without changing messages in the actual conversation.
+// Pi serializes the first 2,000 characters of a tool result. Keep that prefix intact
+// and show a bounded continuation only to the summarizer on the copy.
 export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
 import * as Pi from "@earendil-works/pi-coding-agent";
 
 function preserveToolOutput(preparation) {
-  const keepEnds = (message) => {
-    if (message.role !== "toolResult" || !message.content.every((part) => part.type === "text")) return message;
+  const withTail = (message) => {
+    if (message.role !== "toolResult" || !Array.isArray(message.content) ||
+        !message.content.every((part) => part?.type === "text" && typeof part.text === "string")) return [message];
     const output = message.content.map((part) => part.text).join("");
-    if (output.length <= 2000 || Pi.serializeConversation?.([message]).includes(output)) return message;
-    const text = output.slice(0, 1200) + "\\n[... truncated ...]\\n" + output.slice(-750);
-    return { ...message, content: [{ type: "text", text: text.toWellFormed() }] };
+    if (output.length <= 2000 || Pi.serializeConversation?.([message])?.includes(output)) return [message];
+    const tail = output.slice(Math.max(2000, output.length - 750)).toWellFormed();
+    const text = "[end of preceding tool result]\\n" + tail;
+    return [message, { ...message, content: [{ type: "text", text }] }];
   };
-  preparation.messagesToSummarize = preparation.messagesToSummarize.map(keepEnds);
-  preparation.turnPrefixMessages = preparation.turnPrefixMessages.map(keepEnds);
+  preparation.messagesToSummarize = preparation.messagesToSummarize.flatMap(withTail);
+  preparation.turnPrefixMessages = preparation.turnPrefixMessages.flatMap(withTail);
 }
 
 export default function t3Compaction(pi: Pi.ExtensionAPI) {

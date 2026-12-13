@@ -838,7 +838,8 @@ describe("Pi background compaction", () => {
     });
     const hook = handlers.get("session_before_compact")!;
     const result = (text: string) => ({ role: "toolResult", content: [{ type: "text", text }] });
-    const original = result("start" + "x".repeat(12_000) + "done");
+    const output = "start" + "x".repeat(1_500) + "required flag" + "y".repeat(11_000) + "done";
+    const original = result(output);
     const preparation = {
       settings: { keepRecentTokens: 3000 },
       tokensBefore: 30_000,
@@ -848,10 +849,13 @@ describe("Pi background compaction", () => {
     assert.deepEqual(hook({ preparation }, {}), { cancel: true });
     preparation.turnPrefixMessages.push(original);
     assert.isUndefined(hook({ preparation }, {}));
-    const text = preparation.turnPrefixMessages[0]!.content[0]!.text;
-    assert.isAtMost(text.length, 2000);
-    assert.match(text, /^start.*done$/s);
-    assert.equal(original.content[0]!.text.length, 12009);
+    // Pi serializes only the first 2,000 characters of each tool result.
+    const visible = preparation.turnPrefixMessages
+      .map((message) => message.content[0]!.text.slice(0, 2000))
+      .join("\n");
+    assert.match(visible, /^start.*required flag.*done$/s);
+    assert.isAtMost(visible.length, 2800);
+    assert.equal(original.content[0]!.text, output);
     assert.deepEqual(preparation.messagesToSummarize, [result("short")]);
   });
 

@@ -3369,8 +3369,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (thinkingLevel !== undefined) {
               yield* copy.request({ type: "set_thinking_level", level: thinkingLevel });
             }
+            // Pi appends this focus to its own summary prompt, including for split turns.
             const result = yield* copy
-              .request({ type: "compact" }, PI_BACKGROUND_COMPACTION_TIMEOUT_MS)
+              .request(
+                {
+                  type: "compact",
+                  customInstructions:
+                    "Use terse bullets. State each fact once. Preserve user corrections, exact observed values and key function names with their conditions.",
+                },
+                PI_BACKGROUND_COMPACTION_TIMEOUT_MS,
+              )
               .pipe(
                 Effect.catchIf(
                   (error) =>
