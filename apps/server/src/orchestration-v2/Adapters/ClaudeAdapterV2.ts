@@ -6068,6 +6068,7 @@ interface ActiveClaudeTurnContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly autoCompactWindow: string;
+  readonly canPrepareCompaction: Deferred.Deferred<boolean>;
   nativeThreadId: string;
   readonly nativeTurnId: string;
   nativeMessageCursor: string | null;
@@ -11687,6 +11688,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           yield* Ref.update(activeTurn, (current) =>
             current?.providerTurnId === input.context.providerTurnId ? null : current,
           );
+          yield* Deferred.succeed(input.context.canPrepareCompaction, input.status === "completed");
           const providerThreadId = input.context.input.providerThread.id;
           if (
             runningTurnSkills.get(providerThreadId)?.providerTurnId === input.context.providerTurnId
@@ -13216,6 +13218,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (message.subtype === "status" && message.status === "compacting"))
           ) {
             if (message.subtype === "status" && context.compaction?.status === "running") return;
+            // Native compaction owns this turn, even if it finishes before the watcher catches up.
+            yield* Deferred.succeed(context.canPrepareCompaction, false);
             const now = yield* DateTime.now;
             const nativeItemId = message.uuid;
             const compaction =
@@ -16084,6 +16088,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       ),
                     },
               autoCompactWindow,
+              canPrepareCompaction: yield* Deferred.make<boolean>(),
               queryPolicy: querySession.queryPolicy,
               nativeThreadId: querySession.nativeThreadId,
               nativeTurnId,
@@ -16988,6 +16993,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return yield* backgroundCompactionError(
                 "Claude is not running this session, so it cannot compact a copy of it",
               );
+            }
+            // The SDK cannot adopt a fork during a tool loop. Reserve early, but run /compact
+            // only once the turn settles without compacting, using Claude's latest complete cut.
+            const turn = live.lastTurn;
+            if (
+              turn === null ||
+              !(yield* Deferred.await(turn.canPrepareCompaction).pipe(
+                Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
+              )) ||
+              live.lastTurn !== turn ||
+              live.stopping ||
+              (yield* Ref.get(queryContext)) !== live
+            ) {
+              return null;
             }
             const selection = compileClaudeModelSelection(
               prepareInput.modelSelection,
