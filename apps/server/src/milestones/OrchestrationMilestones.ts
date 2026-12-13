@@ -1,6 +1,7 @@
 import {
   type GuestMessageId,
   type GuestShareId,
+  guestShareAccess,
   type MilestoneActor,
   type MilestoneEvent,
   MilestoneId,
@@ -101,7 +102,9 @@ const make = Effect.gen(function* () {
         id: share.id,
         ...(share.guestName === null ? {} : { label: share.guestName }),
       };
-      for (const message of share.messages) {
+      // A full-access guest's message is sent as it arrives; it never waits on the owner.
+      const waiting = guestShareAccess(share) === "full" ? [] : share.messages;
+      for (const message of waiting) {
         if (message.status !== "pending") {
           if (before.has(message.id)) resolved(share.id, message.id, message.status);
           continue;
