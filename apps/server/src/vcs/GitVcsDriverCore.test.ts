@@ -545,6 +545,88 @@ it.effect.each(["origin"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+const makeDriverCountingPathReads = Effect.gen(function* () {
+  const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+  let pathReads = 0;
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (ChildProcess.isStandardCommand(command) && command.args.includes("--show-toplevel")) {
+      pathReads++;
+    }
+    return delegate.spawn(command);
+  });
+  const driver = yield* makeGitVcsDriverCore().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+  );
+  return { driver, pathReads: () => pathReads };
+});
+
+it.effect("repeat status polls reuse a checkout's paths until the checkout is replaced", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { driver, pathReads } = yield* makeDriverCountingPathReads;
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    const nested = NodePath.join(cwd, "nested");
+    yield* fileSystem.makeDirectory(nested);
+
+    yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+    yield* fileSystem.writeFileString(NodePath.join(nested, "new.txt"), "new\n");
+    const second = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+    assert.equal(pathReads(), 1);
+    assert.deepEqual(
+      second.workingTree.files.map((file) => file.path),
+      ["nested/"],
+    );
+
+    // A linked worktree replaced at the same path keeps its `.git` file but not its index.
+    const active = NodePath.join(yield* makeTmpDir(), "active");
+    yield* git(cwd, ["worktree", "add", "-b", "first", active]);
+    yield* driver.statusDetailsLocal(active, { includeDivergence: false });
+    yield* git(cwd, ["worktree", "move", active, `${active}-moved`]);
+    yield* git(cwd, ["worktree", "add", "-b", "second", active]);
+    yield* fileSystem.writeFileString(NodePath.join(cwd, ".git/worktrees/active/index.lock"), "");
+    const replaced = yield* driver.statusDetailsLocal(active, { includeDivergence: false });
+    assert.equal(pathReads(), 3);
+    assert.equal(replaced.branch, "second");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["no", "an empty", "an unfinished"] as const)(
+  "status follows a repository initialized over %s nested .git between polls",
+  (nestedGit) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { driver } = yield* makeDriverCountingPathReads;
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const nested = NodePath.join(cwd, "nested");
+      yield* fileSystem.makeDirectory(nestedGit === "no" ? nested : NodePath.join(nested, ".git"), {
+        recursive: true,
+      });
+      if (nestedGit === "an unfinished") {
+        yield* fileSystem.writeFileString(
+          NodePath.join(nested, ".git", "HEAD"),
+          "ref: refs/heads/inner\n",
+        );
+      }
+
+      const outer = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      assert.equal(outer.workingTree.rootPath, NodeFS.realpathSync.native(cwd));
+
+      yield* git(nested, ["init", "-b", "inner"]);
+      yield* fileSystem.writeFileString(NodePath.join(nested, "new.txt"), "new\n");
+      // Paths kept from the outer repository would report its lock for the inner one.
+      yield* fileSystem.writeFileString(NodePath.join(cwd, ".git", "index.lock"), "");
+      const inner = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      assert.equal(inner.branch, "inner");
+      assert.equal(inner.workingTree.rootPath, NodeFS.realpathSync.native(nested));
+      assert.deepEqual(
+        inner.workingTree.files.map((file) => file.path),
+        ["new.txt"],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([{ hookExitCode: 0, commonDirFailure: "none" }])(
   "invalidates sibling worktree refs and status after checkout hook exit $hookExitCode with common-dir failure $commonDirFailure",
   ({ hookExitCode, commonDirFailure }) =>
