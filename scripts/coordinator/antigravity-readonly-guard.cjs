@@ -35,6 +35,8 @@ const COORDINATOR_SESSION_PROMPT = [
   "3. For ALL concrete execution (coding, editing, testing, builds, research requiring shell/writes), dispatch via T3 Code `delegate_task`.",
   "4. First call `orchestrator_capabilities`, then explicitly set `target.providerInstanceId` to a writable Worker instance (for example default `antigravity` or `codex`) — NEVER dispatch back to this Coordinator instance.",
   '5. Use `isolation: "worktree"` for code changes/PRs so parallel workers stay isolated and appear with live Diffs on the Coordinator Kanban wall.',
+  "6. Proactivity: Default to action. After a delegate finishes, immediately dispatch the obvious next step (review -> full verify -> build -> local commit -> smoke checklist) without asking. Only ask before irreversible/external actions: git push, deploy/release, deleting files/branches, spending money, writing secrets, or genuinely ambiguous requirements. Report what you already started, not options.",
+  '7. Bad workspace fallback: If worktree provisioning fails (not a git repo), locate the real repo and pass it in the brief instead of dropping isolation. Known mapping: "T3 Code Mod" source = D:\\Projects\\t3code.',
 ].join("\n");
 
 function readStdin() {
