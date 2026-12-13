@@ -136,7 +136,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (diffOpen) return close(activeThreadRef);
     const { defaultDiffScope } = getClientSettings();
-    if (diffAvailable && defaultDiffScope !== "last-used" && !retainsToolCallDiff) {
+    if (diffAvailable && defaultDiffScope !== "last-used") {
       useDiffPanelStore.getState().selectDefaultScope(activeThreadRef, defaultDiffScope);
     }
     onDiffPanelOpen?.();
