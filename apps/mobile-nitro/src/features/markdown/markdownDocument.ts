@@ -837,24 +837,35 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
 ) {
   const targets = new Map<string, { href: string; video: T }>();
   const links = new Map<string, { name: string; destination: string }>();
+  // A reference definition can supply both the video and a browser link with one URL.
+  const references = markdown.includes("]:")
+    ? new Set(collectReferenceDefinitions(markdown.split(/\r?\n/)).values())
+    : null;
+  const aliases: string[] = [];
   for (const [href, video] of videos) {
     const encoded = mediaDestination(href);
     let destination = encoded;
     // A browser link can already use this spelling, including a literal %7C.
     const shared =
       encoded === href
-        ? /^(?:https?:)?\/\//i.test(href) && markdown.indexOf(href) !== markdown.lastIndexOf(href)
+        ? /^(?:https?:)?\/\//i.test(href) &&
+          (references?.has(href) || markdown.indexOf(href) !== markdown.lastIndexOf(href))
         : markdown.includes(encoded);
     if (shared || targets.has(encoded)) {
       let suffix = 0;
       do {
         destination = `${encoded}#t3-video-${suffix++}`;
       } while (markdown.includes(destination) || targets.has(destination));
+      aliases.push(destination);
     }
     targets.set(destination, { href, video });
     links.set(href, { name: video.name, destination });
   }
-  return { text: rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS, links), targets };
+  return {
+    text: rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS, links),
+    targets,
+    aliases,
+  };
 }
 
 /** The document with its inline HTML `<img>` tags as Markdown images. */

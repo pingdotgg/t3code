@@ -201,6 +201,15 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(mixed.text).toBe(`- [Demo](<${first}>) [Second](<${second}>) ${browser}`);
     expect([...mixed.targets.values()].map((target) => target.href)).toEqual([raw, escaped]);
     expect(mixed.targets.has(escaped)).toBe(false);
+
+    const reference = inlineVideoLinks(
+      `- ![Demo][clip]\n\n[Browser][clip]\n\n[clip]: ${escaped}`,
+      new Map([[escaped, { name: "Demo" }]]),
+    );
+    const [alias] = reference.aliases;
+    expect(reference.targets.has(escaped)).toBe(false);
+    expect(reference.targets.get(alias!)?.href).toBe(escaped);
+    expect(reference.text).toBe(`- [Demo](<${alias}>)\n\n[Browser][clip]\n\n[clip]: ${escaped}`);
   });
 
   it("keeps fenced images literal after a fence line with trailing text", () => {

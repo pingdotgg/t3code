@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
@@ -705,16 +706,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [mentionTarget, openLink, navigation, threadRef],
   );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
-  // A streaming message keeps the default menus until it settles, so a tick does not rescan it.
-  const linkMenusJson = useMemo(
-    () =>
-      props.streaming ? "" : threadLinkMenusJson(text, threadRef, directory, workspaceRoot, m),
-    [props.streaming, text, threadRef, directory, workspaceRoot, m],
-  );
-  const onLinkMenuAction = useCallback(
-    (url: string, id: string) => runLinkMenuAction(id, url, threadRef, directory, onLinkPress),
-    [threadRef, directory, onLinkPress],
-  );
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
@@ -786,6 +777,32 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       onLinkPress(target?.href ?? href);
     },
     [navigation, onLinkPress, videoLinks],
+  );
+
+  const linkMenusJson = useMemo(() => {
+    const links = props.streaming
+      ? ""
+      : threadLinkMenusJson(text, threadRef, directory, workspaceRoot, m);
+    if (!videoLinks?.aliases.length) return links;
+    // Default menus copy the rendered destination, even during streaming.
+    const items = [
+      { id: "open-video", label: m(msg("Open link")), icon: "arrow.up.right.square" },
+      { id: "copy-video", label: m(msg("Copy link")), icon: "doc.on.doc" },
+    ];
+    if (Platform.OS === "ios") {
+      items.push({ id: "share-video", label: m(msg("Share link")), icon: "square.and.arrow.up" });
+    }
+    return joinLinksJson(JSON.stringify(videoLinks.aliases.map((url) => ({ url, items }))), links);
+  }, [props.streaming, text, videoLinks, threadRef, directory, workspaceRoot, m]);
+  const onLinkMenuAction = useCallback(
+    (url: string, id: string) => {
+      const target = videoLinks?.targets.get(url);
+      if (id === "open-video") return openInlineLink(url);
+      if (id === "copy-video" && target) return copyText(target.href);
+      if (id === "share-video" && target) return shareUrl(target.href);
+      runLinkMenuAction(id, url, threadRef, directory, onLinkPress);
+    },
+    [videoLinks, openInlineLink, threadRef, directory, onLinkPress],
   );
 
   const onImagePress = useCallback(
