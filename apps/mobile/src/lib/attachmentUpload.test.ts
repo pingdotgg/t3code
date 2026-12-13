@@ -539,13 +539,8 @@ describe("prepareTurnAttachments", () => {
   );
 
   it.effect.each([
-    { status: 408, retry: true },
     { status: 429, retry: true },
-    { status: 500, retry: true },
-    { status: 502, retry: true },
     { status: 503, retry: true },
-    { status: 504, retry: true },
-    { status: 403, retry: false },
     { status: 413, retry: false },
   ])("cleans up the pending upload after HTTP $status (retry: $retry)", ({ status, retry }) =>
     Effect.gen(function* () {

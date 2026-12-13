@@ -239,7 +239,6 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
-    const contentType = composerAttachmentWireMimeType(attachment);
     // Native uploads to an origin that stopped accepting connections can hang without rejecting.
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     const armStallCheck = () => {
@@ -255,7 +254,7 @@ async function uploadFileBytes(
       result = await file.upload(url, {
         httpMethod: "POST",
         uploadType: UploadType.BINARY_CONTENT,
-        headers: { "Content-Type": contentType },
+        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
         signal,
         // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
         onProgress: ({ bytesSent, totalBytes }) => {
