@@ -57,6 +57,7 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { queuedRunsInDeliveryOrder } from "../../orchestration-v2/QueuedRunOrder.ts";
 import { forkParked } from "../../serverActivation.ts";
+import { ThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
@@ -269,6 +270,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const worktreeRestore = yield* ThreadWorktreeRestore;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1013,6 +1015,17 @@ const make = Effect.gen(function* () {
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
       );
+      // Storage cleanup keeps a removed worktree's path and branch so it can come back; a move
+      // brings it back too, so the branch's commits travel with the thread.
+      if (scratch === null && handoff.confirmingImport !== true) {
+        yield* worktreeRestore
+          .restore(thread)
+          .pipe(
+            Effect.mapError(
+              (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+            ),
+          );
+      }
       const cwd = scratch !== null ? undefined : (thread.worktreePath ?? project?.workspaceRoot);
       // The other repositories the thread works in: its task folder's worktrees, or the
       // project's folders when it runs in the project folder itself. A retry confirming an
@@ -1368,6 +1381,15 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  // A worktree storage cleanup removed: the move restores it before packing.
+  const restorableWorktree = (thread: OrchestrationV2AppThread) =>
+    thread.worktreePath === null || thread.branch === null
+      ? Effect.succeed(false)
+      : fileSystem.exists(thread.worktreePath).pipe(
+          Effect.map((exists) => !exists),
+          Effect.orElseSucceed(() => false),
+        );
+
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
       const records = yield* threads
@@ -1398,7 +1420,11 @@ const make = Effect.gen(function* () {
             ? undefined
             : null;
       // The move would refuse it once accepted, so no destination is offered.
-      const notGit = scratchReason === undefined && cwd !== undefined && !(yield* git.canPack(cwd));
+      const notGit =
+        scratchReason === undefined &&
+        cwd !== undefined &&
+        !(yield* git.canPack(cwd)) &&
+        !(yield* restorableWorktree(records.thread));
       return yield* Effect.forEach(
         listed,
         (link) =>
