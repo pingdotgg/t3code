@@ -2,22 +2,10 @@ import { DesktopForkReleaseSchema, DesktopForkUpdateStateSchema } from "@t3tools
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ForkUpdate from "../../updates/ForkUpdate.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
-
-const forkUpdateHost = Effect.gen(function* () {
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  return {
-    dir: environment.path.join(environment.stateDir, "fork-update"),
-    platform: environment.platform,
-    arch: environment.processArch,
-    execPath: process.execPath,
-    pid: process.pid,
-  } satisfies ForkUpdate.ForkUpdateHost;
-});
 
 export const checkLatestForkRelease = makeIpcMethod({
   channel: IpcChannels.FORK_UPDATE_CHECK_LATEST_CHANNEL,
@@ -31,7 +19,7 @@ export const getForkUpdateState = makeIpcMethod({
   payload: Schema.Void,
   result: DesktopForkUpdateStateSchema,
   handler: Effect.fn("desktop.ipc.forkUpdate.getState")(function* () {
-    const host = yield* forkUpdateHost;
+    const host = yield* ForkUpdate.forkUpdateHost;
     return yield* ForkUpdate.getForkUpdateState(host);
   }),
 });
@@ -41,7 +29,7 @@ export const downloadForkUpdate = makeIpcMethod({
   payload: Schema.Struct({ repository: Schema.String, tag: Schema.String }),
   result: DesktopForkUpdateStateSchema,
   handler: Effect.fn("desktop.ipc.forkUpdate.download")(function* ({ repository, tag }) {
-    const host = yield* forkUpdateHost;
+    const host = yield* ForkUpdate.forkUpdateHost;
     return yield* ForkUpdate.downloadForkUpdate(host, repository, tag);
   }),
 });
@@ -51,7 +39,7 @@ export const installForkUpdate = makeIpcMethod({
   payload: Schema.String,
   result: DesktopForkUpdateStateSchema,
   handler: Effect.fn("desktop.ipc.forkUpdate.install")(function* (tag) {
-    const host = yield* forkUpdateHost;
+    const host = yield* ForkUpdate.forkUpdateHost;
     const result = yield* ForkUpdate.startForkUpdateInstall(host, tag);
     if (result.status === "installing") {
       // Quit after replying so the renderer sees the state; the helper waits for this pid to exit.
@@ -67,7 +55,7 @@ export const discardForkUpdate = makeIpcMethod({
   payload: Schema.Void,
   result: DesktopForkUpdateStateSchema,
   handler: Effect.fn("desktop.ipc.forkUpdate.discard")(function* () {
-    const host = yield* forkUpdateHost;
+    const host = yield* ForkUpdate.forkUpdateHost;
     return yield* ForkUpdate.discardForkUpdate(host);
   }),
 });

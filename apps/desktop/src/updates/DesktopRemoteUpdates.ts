@@ -20,6 +20,11 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import {
+  remoteForkUpdate,
+  type PreparedForkUpdate,
+  type RemoteForkUpdate,
+} from "./RemoteForkUpdate.ts";
+import {
   nextRemoteDesktopUpdateStep,
   offersNotAppliedVersion,
   normalizeRemoteUpdateReason,
@@ -36,6 +41,7 @@ interface PreparedUpdate {
   readonly channel: DesktopTelemetryRequestDesktopUpdate["channel"];
   readonly targetVersion: DesktopTelemetryRequestDesktopUpdate["targetVersion"];
   readonly downloadedVersion: string;
+  readonly fork?: PreparedForkUpdate;
   readonly status: "prepared" | "committing" | "failed";
   readonly failureReason?: string;
   readonly expiresAt: number;
@@ -47,14 +53,9 @@ type CommitClaim =
   | { readonly _tag: "committing" }
   | { readonly _tag: "claimed"; readonly prepared: PreparedUpdate };
 
-export const listen: Effect.Effect<
-  void,
-  never,
-  | DesktopUpdates.DesktopUpdates
-  | DesktopTelemetryPublisher.DesktopTelemetryPublisher
-  | DesktopBackendPool.DesktopBackendPool
-  | Scope.Scope
-> = Effect.gen(function* () {
+export const listenForUpdates = Effect.fn("DesktopRemoteUpdates.listen")(function* (
+  fork?: RemoteForkUpdate,
+) {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const backends = yield* DesktopBackendPool.DesktopBackendPool;
   const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
@@ -171,7 +172,12 @@ export const listen: Effect.Effect<
         const now = yield* Clock.currentTimeMillis;
         // One snapshot decides both clearing and reuse, so a replacement download landing between
         // two reads cannot report a stale preparation as busy.
-        const state = yield* updates.getState;
+        const desktop = yield* updates.getState;
+        const existing = yield* Ref.get(preparedUpdateRef);
+        const staged = Option.isSome(existing) ? existing.value.fork : undefined;
+        const state = staged
+          ? { ...desktop, downloadedVersion: (yield* staged.ready) ? staged.version : null }
+          : desktop;
         const prepared = yield* Ref.modify(preparedUpdateRef, (current) =>
           Option.isSome(current) &&
           current.value.status === "prepared" &&
@@ -258,8 +264,70 @@ export const listen: Effect.Effect<
             return;
           }
         }
+        const markPrepared = Effect.fn("DesktopRemoteUpdates.markPrepared")(function* (
+          state: DesktopUpdateState,
+          downloadedVersion: string,
+          update?: PreparedForkUpdate,
+        ) {
+          yield* Ref.set(
+            preparedUpdateRef,
+            Option.some({
+              requestId: request.requestId,
+              channel: request.channel,
+              targetVersion: request.targetVersion,
+              downloadedVersion,
+              ...(update ? { fork: update } : {}),
+              status: "prepared",
+              expiresAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL),
+            }),
+          );
+          yield* publishReport(
+            update
+              ? {
+                  ...state,
+                  status: "downloaded",
+                  availableVersion: downloadedVersion,
+                  downloadedVersion,
+                }
+              : state,
+            { outcome: "ready-to-install" },
+            request.requestId,
+          );
+          yield* logInfo("remote update prepared", { requestId: request.requestId });
+        });
         const { latest, changes } = yield* updates.subscribe;
         const disabledReason = Option.getOrNull(yield* updates.disabledReason);
+        if (
+          fork &&
+          !updates.usesCustomFeed &&
+          latest.enabled &&
+          !disabledReason &&
+          latest.channel === "latest" &&
+          request.channel === undefined
+        ) {
+          yield* publishReport({ ...latest, status: "downloading" });
+          yield* Effect.raceFirst(
+            Effect.gen(function* () {
+              const result = yield* Effect.result(fork(latest));
+              if (result._tag === "Failure") {
+                yield* publishReport(
+                  latest,
+                  { outcome: "failed", reason: result.failure },
+                  request.requestId,
+                );
+                return;
+              }
+              const update = result.success;
+              if (!update) {
+                yield* publishReport(latest, { outcome: "up-to-date" }, request.requestId);
+                return;
+              }
+              yield* markPrepared(latest, update.version, update);
+            }),
+            Deferred.await(cancellation),
+          );
+          return;
+        }
         let attempts: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
         // State events can precede reservation release; re-enqueue refused actions so they retry after release.
         const retries = yield* Queue.unbounded<DesktopUpdateState>();
@@ -329,20 +397,7 @@ export const listen: Effect.Effect<
                 );
                 return true;
               }
-              yield* Ref.set(
-                preparedUpdateRef,
-                Option.some({
-                  requestId: request.requestId,
-                  channel: request.channel,
-                  targetVersion: request.targetVersion,
-                  downloadedVersion: state.downloadedVersion,
-                  status: "prepared",
-                  expiresAt:
-                    (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL),
-                }),
-              );
-              yield* publishReport(state, { outcome: "ready-to-install" }, request.requestId);
-              yield* logInfo("remote update prepared", { requestId: request.requestId });
+              yield* markPrepared(state, state.downloadedVersion);
               return true;
             }
             case "done": {
@@ -511,15 +566,21 @@ export const listen: Effect.Effect<
         return;
       }
       yield* Ref.set(activeRequestIdRef, Option.some(commit.requestId));
-      if (current.downloadedVersion !== claim.prepared.downloadedVersion) {
+      const { fork: preparedFork, downloadedVersion } = claim.prepared;
+      if (
+        preparedFork
+          ? !(yield* preparedFork.ready)
+          : current.downloadedVersion !== downloadedVersion
+      ) {
         const reason = "This desktop update is no longer prepared.";
         if (yield* recordPreparedFailure(commit.requestId, reason)) {
           yield* publishReport(current, { outcome: "failed", reason }, commit.requestId);
         }
         return;
       }
-      const result = yield* updates.installPrepared(claim.prepared.downloadedVersion);
+      const result = yield* updates.installPrepared(downloadedVersion, preparedFork);
       if (
+        !preparedFork &&
         !result.accepted &&
         result.state.downloadedVersion === claim.prepared.downloadedVersion &&
         (yield* updates.isInstallActive)
@@ -549,3 +610,5 @@ export const listen: Effect.Effect<
     ),
   ).pipe(Effect.forkScoped);
 });
+
+export const listen = remoteForkUpdate.pipe(Effect.flatMap(listenForUpdates));

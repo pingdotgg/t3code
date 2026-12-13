@@ -18,6 +18,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { launchWindowsForkUpdateHelper } from "./windowsForkUpdateHelper.ts";
 
 // The fork ships unsigned builds whose version matches upstream's, so electron-updater can
@@ -48,6 +49,17 @@ export interface ForkUpdateHost {
   readonly execPath: string;
   readonly pid: number;
 }
+
+export const forkUpdateHost = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  return {
+    dir: environment.path.join(environment.stateDir, "fork-update"),
+    platform: environment.platform,
+    arch: environment.processArch,
+    execPath: process.execPath,
+    pid: process.pid,
+  } satisfies ForkUpdateHost;
+});
 
 class ForkUpdateError extends Schema.TaggedError<ForkUpdateError>()("ForkUpdateError", {
   message: Schema.String,
@@ -237,6 +249,7 @@ export const downloadForkUpdate = Effect.fn("ForkUpdate.download")(function* (
   repository: string,
   tag: string,
 ) {
+  if (installing !== null) return state("installing", { tag: installing });
   let done = inFlight?.done;
   if (done === undefined) {
     if (!REPOSITORY_NAME.test(repository)) {
@@ -372,9 +385,12 @@ export const startForkUpdateInstall = Effect.fn("ForkUpdate.install")(function* 
 ) {
   const path = yield* Path.Path;
   const manifest = yield* readManifest(host.dir);
-  if (manifest === null || manifest.tag !== tag || inFlight !== null || installing !== null) {
+  if (installing !== null)
+    return state("failed", { tag, message: "A fork install is in progress." });
+  if (manifest === null || manifest.tag !== tag || inFlight !== null) {
     return yield* getForkUpdateState(host);
   }
+  installing = tag;
   const file = path.join(host.dir, manifest.file);
   const log = path.join(host.dir, INSTALL_LOG);
   const started = yield* Effect.gen(function* () {
@@ -419,10 +435,10 @@ export const startForkUpdateInstall = Effect.fn("ForkUpdate.install")(function* 
     ),
   );
   if (!started) {
+    installing = null;
     return failure === null
       ? state("unsupported")
       : state("failed", { tag, message: failure.message });
   }
-  installing = tag;
   return state("installing", { tag });
 });

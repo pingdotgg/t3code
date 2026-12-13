@@ -18,6 +18,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRemoteUpdates from "./DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import type { RemoteForkUpdate } from "./RemoteForkUpdate.ts";
 import { makeHarness } from "./updatesTestHarness.ts";
 
 // Updater runPromise handlers need real microtasks between test-runtime fiber yields.
@@ -43,6 +44,7 @@ function runRemoteUpdatesTest(
     readonly commits: Queue.Queue<DesktopTelemetryCommitDesktopUpdate>;
     readonly cancellations: Queue.Queue<DesktopTelemetryCancelDesktopUpdate>;
   }) => Effect.Effect<void, never, DesktopUpdates.DesktopUpdates | DesktopState.DesktopState>,
+  fork?: RemoteForkUpdate,
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -73,7 +75,7 @@ function runRemoteUpdatesTest(
 
       const updates = yield* DesktopUpdates.DesktopUpdates;
       yield* updates.configure;
-      yield* DesktopRemoteUpdates.listen.pipe(
+      yield* DesktopRemoteUpdates.listenForUpdates(fork).pipe(
         Effect.provideService(DesktopTelemetryPublisher.DesktopTelemetryPublisher, publisher),
       );
       yield* settle;
@@ -93,6 +95,113 @@ function terminalReports(reports: DesktopUpdateStatusReport[]): DesktopUpdateSta
 }
 
 describe("DesktopRemoteUpdates", () => {
+  it.effect("commits the prepared fork installer once without asking Electron to update", () => {
+    const harness = makeHarness();
+    let installs = 0;
+    return runRemoteUpdatesTest(
+      harness,
+      ({ requests, takeTerminalReport, commits }) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(requests, request("fork"));
+          const report = yield* takeTerminalReport;
+          assert.equal(report.outcome, "ready-to-install");
+          assert.equal(report.state.downloadedVersion, "1.2.4");
+          assert.equal(installs, 0);
+          yield* Queue.offer(requests, request("repeat"));
+          assert.equal((yield* takeTerminalReport).preparedRequestId, "fork");
+          const commit = { version: 1, type: "commitDesktopUpdate", requestId: "fork" } as const;
+          yield* Queue.offer(commits, commit);
+          yield* Queue.offer(commits, commit);
+          yield* settle;
+          assert.equal(installs, 1);
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.downloadCount(), 0);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.equal(harness.updateRestartMarkers.size, 1);
+        }),
+      () =>
+        Effect.succeed({
+          version: "1.2.4",
+          ready: Effect.succeed(true),
+          install: Effect.sync(() => {
+            installs++;
+            return null;
+          }),
+        }),
+    );
+  });
+
+  it.effect("refuses a discarded fork download without stopping the backend", () => {
+    const harness = makeHarness();
+    return runRemoteUpdatesTest(
+      harness,
+      ({ requests, takeTerminalReport, commits }) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(requests, request("fork"));
+          assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
+          yield* Queue.offer(commits, {
+            version: 1,
+            type: "commitDesktopUpdate",
+            requestId: "fork",
+          });
+          assert.equal((yield* takeTerminalReport).outcome, "failed");
+          assert.deepEqual(harness.installSteps, []);
+        }),
+      () =>
+        Effect.succeed({
+          version: "1.2.4",
+          ready: Effect.succeed(false),
+          install: Effect.die("discarded release installed"),
+        }),
+    );
+  });
+
+  it.effect("reports a failed fork check without falling back to the normal updater", () => {
+    const harness = makeHarness();
+    return runRemoteUpdatesTest(
+      harness,
+      ({ requests, takeTerminalReport }) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(requests, request("fork"));
+          const result = yield* takeTerminalReport;
+          assert.equal(result.outcome, "failed");
+          assert.equal(result.reason, "Checksum mismatch");
+          assert.equal(harness.checkCount(), 0);
+          assert.deepEqual(harness.installSteps, []);
+        }),
+      () => Effect.fail("Checksum mismatch"),
+    );
+  });
+
+  it.effect("recovers the backend if the fork helper cannot start", () => {
+    const harness = makeHarness();
+    return runRemoteUpdatesTest(
+      harness,
+      ({ requests, commits, takeTerminalReport }) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(requests, request("fork"));
+          assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
+          yield* Queue.offer(commits, {
+            version: 1,
+            type: "commitDesktopUpdate",
+            requestId: "fork",
+          });
+          const result = yield* takeTerminalReport;
+          assert.equal(result.outcome, "failed");
+          assert.equal(result.reason, "Could not unpack app");
+          assert.include(harness.installSteps, "startBackend");
+          assert.equal(harness.updateRestartMarkers.size, 0);
+          assert.equal(harness.quitAndInstalls(), 0);
+        }),
+      () =>
+        Effect.succeed({
+          version: "1.2.4",
+          ready: Effect.succeed(true),
+          install: Effect.succeed("Could not unpack app"),
+        }),
+    );
+  });
+
   it.effect("drives check, download, and install with no local confirmation", () => {
     const harness = makeHarness();
 
