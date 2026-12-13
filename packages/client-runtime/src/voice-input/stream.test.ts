@@ -22,6 +22,7 @@ function connect(
   bufferedAudio?: Float32Array,
   canSend = () => true,
   wire: { readonly audioEncoding?: "pcm16"; readonly partialText?: boolean } = {},
+  options: { readonly maxQueuedBytes?: number } = {},
 ) {
   const socket = new TestSocket();
   const abort = new AbortController();
@@ -31,6 +32,7 @@ function connect(
     url: "wss://environment.test/ws/voice",
     options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
     ...wire,
+    ...options,
     signal: abort.signal,
     canSend,
     onText,
@@ -144,4 +146,29 @@ it("sends negotiated PCM16 in merged frames and accepts acknowledgements without
   socket.receive({ type: "finished", text: "hello" });
   await expect(final).resolves.toBe("hello");
   expect(onText).not.toHaveBeenCalled();
+});
+
+it("fails and closes the socket when unacknowledged queued audio exceeds maxQueuedBytes", async () => {
+  const { socket, stream, onError } = connect(undefined, undefined, {}, { maxQueuedBytes: 16 });
+  // Fill the two-frame in-flight window so subsequent feeds remain queued.
+  stream.feed(new Float32Array([0.1]));
+  stream.feed(new Float32Array([0.2]));
+  expect(socket.sent).toHaveLength(2);
+
+  stream.feed(new Float32Array([0.3, 0.4, 0.5, 0.6]));
+  expect(onError).not.toHaveBeenCalled();
+  // Draining one frame frees queue space so new audio within budget still succeeds.
+  socket.receive({ type: "update", revision: 1, text: null });
+  expect(socket.sent).toHaveLength(3);
+  stream.feed(new Float32Array([0.7, 0.8, 0.9, 1.0]));
+  expect(onError).not.toHaveBeenCalled();
+  expect(socket.closed).toBe(false);
+
+  // Next feed pushes queued bytes over the 16-byte cap.
+  stream.feed(new Float32Array([0.5]));
+  expect(onError).toHaveBeenCalledOnce();
+  expect(onError.mock.calls[0]?.[0]?.message).toContain("Live transcription fell behind");
+  expect(socket.closed).toBe(true);
+  expect(socket.sent).toHaveLength(3);
+  await expect(stream.finish()).rejects.toThrow("Live transcription fell behind");
 });

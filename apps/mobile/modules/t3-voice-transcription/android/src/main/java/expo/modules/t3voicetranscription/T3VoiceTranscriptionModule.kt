@@ -20,6 +20,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val MAX_DECODE_RECORDING_BYTES = 64L * 1024 * 1024
+
 class T3VoiceTranscriptionModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val lock = Any()
@@ -111,7 +113,15 @@ class T3VoiceTranscriptionModule : Module() {
       val context = requireNotNull(appContext.reactContext)
       withContext(Dispatchers.IO) {
         require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
-        withRecordedPcm(context, uri) { pcm -> pcm.readBytes() }
+        withRecordedPcm(context, uri) { pcm ->
+          if (pcm.length() > MAX_DECODE_RECORDING_BYTES) {
+            throw VoiceTranscriptionException(
+              "recording-too-long",
+              "This recording is too long to upload for transcription."
+            )
+          }
+          pcm.readBytes()
+        }
       }
     }
   }

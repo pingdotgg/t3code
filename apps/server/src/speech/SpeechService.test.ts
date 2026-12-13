@@ -10,7 +10,7 @@ import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_SAMPLE_RATE } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerSettings from "../serverSettings.ts";
 import { listNativeSpeechGpuDevices } from "./native.ts";
@@ -867,4 +867,110 @@ it.effect.each([true])(
       yield* speech.selectModel("fallback-model");
       expect(cpu.dispose).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "replays streamed audio on CPU up to the recovery budget and stops buffering once exceeded",
+  () =>
+    Effect.gen(function* () {
+      const twoSecondsPcm16 = new Uint8Array(SPEECH_SAMPLE_RATE * 2 * Int16Array.BYTES_PER_ELEMENT);
+      const chunksAtBudget = (5 * 60) / 2;
+
+      yield* Effect.gen(function* () {
+        const cpu = {
+          ...native,
+          backend: "CPU",
+          begin: vi.fn(async (_options?: unknown) => {}),
+          feed: vi.fn(async (_pcm: Float32Array) => ({
+            revision: 1,
+            text: { committed: "", tentative: "recovered" },
+          })),
+          finish: vi.fn(async () => "recovered"),
+          dispose: vi.fn(),
+        };
+        const gpu = {
+          ...native,
+          begin: vi.fn(async (_options?: unknown) => {}),
+          feed: vi.fn(async (_pcm: Float32Array) => ({
+            revision: 1,
+            text: { committed: "", tentative: "partial" },
+          })),
+          finish: vi.fn(async () => {
+            throw new Error("GPU finish failed");
+          }),
+          dispose: vi.fn(),
+        };
+        loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
+        const speech = yield* SpeechService.SpeechService;
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+          audioEncoding: "pcm16",
+          partialText: true,
+        });
+        for (let i = 0; i < chunksAtBudget; i++) {
+          yield* stream.feed(twoSecondsPcm16);
+        }
+        expect(yield* stream.finish).toBe("recovered");
+        expect(cpu.feed).toHaveBeenCalledTimes(chunksAtBudget);
+        expect(loadNative).toHaveBeenCalledTimes(2);
+      }).pipe(Effect.scoped, Effect.provide(layer));
+
+      loadNative.mockReset();
+
+      yield* Effect.gen(function* () {
+        const gpu = {
+          ...native,
+          begin: vi.fn(async (_options?: unknown) => {}),
+          feed: vi.fn(async (_pcm: Float32Array) => ({
+            revision: 1,
+            text: { committed: "", tentative: "partial" },
+          })),
+          finish: vi.fn(async () => {
+            throw new Error("GPU finish failed");
+          }),
+          dispose: vi.fn(),
+        };
+        loadNative.mockResolvedValueOnce(gpu);
+        const speech = yield* SpeechService.SpeechService;
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+          audioEncoding: "pcm16",
+          partialText: true,
+        });
+        for (let i = 0; i < chunksAtBudget; i++) {
+          yield* stream.feed(twoSecondsPcm16);
+        }
+        // One extra sample crosses the 5-minute CPU recovery budget.
+        yield* stream.feed(new Uint8Array(2));
+        const finishError = yield* Effect.flip(stream.finish);
+        expect(finishError._tag).toBe("SpeechOperationError");
+        expect(loadNative).toHaveBeenCalledOnce();
+      }).pipe(Effect.scoped, Effect.provide(layer));
+
+      loadNative.mockReset();
+
+      yield* Effect.gen(function* () {
+        const gpu = {
+          ...native,
+          begin: vi.fn(async (_options?: unknown) => {}),
+          feed: vi.fn(async (_pcm: Float32Array) => ({
+            revision: 1,
+            text: { committed: "", tentative: "partial" },
+          })),
+          finish: vi.fn(async () => "ok"),
+          dispose: vi.fn(),
+        };
+        loadNative.mockResolvedValueOnce(gpu);
+        const speech = yield* SpeechService.SpeechService;
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+          audioEncoding: "pcm16",
+          partialText: true,
+        });
+        for (let i = 0; i < chunksAtBudget; i++) {
+          yield* stream.feed(twoSecondsPcm16);
+        }
+        gpu.feed.mockRejectedValueOnce(new Error("GPU feed failed"));
+        const feedError = yield* Effect.flip(stream.feed(new Uint8Array(2)));
+        expect(feedError._tag).toBe("SpeechOperationError");
+        expect(loadNative).toHaveBeenCalledOnce();
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    }),
 );

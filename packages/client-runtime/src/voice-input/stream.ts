@@ -11,6 +11,8 @@ import {
 import * as Schema from "effect/Schema";
 import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
 
+const SPEECH_STREAM_MAX_QUEUED_BYTES = 32 * 1024 * 1024;
+
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
 /** Audio stays bounded while the environment acknowledges a small send window. */
@@ -21,6 +23,7 @@ export function openSpeechStream(input: {
   readonly audioEncoding?: SpeechAudioEncoding;
   /** False asks the environment to acknowledge audio without transcript text. */
   readonly partialText?: boolean;
+  readonly maxQueuedBytes?: number;
   readonly signal: AbortSignal;
   readonly canSend: () => boolean;
   readonly onText: (text: SpeechStreamText) => void;
@@ -37,7 +40,9 @@ export function openSpeechStream(input: {
   });
   // A capture failure can precede stop(), when nobody is awaiting the final result yet.
   void final.catch(() => undefined);
+  const maxQueuedBytes = input.maxQueuedBytes ?? SPEECH_STREAM_MAX_QUEUED_BYTES;
   let queue: Uint8Array<ArrayBuffer>[] = [];
+  let queuedBytes = 0;
   const inFlight: number[] = [];
   let finishing = false;
   let finishSent = false;
@@ -49,6 +54,7 @@ export function openSpeechStream(input: {
     clearTimeout(timer);
     input.signal.removeEventListener("abort", abort);
     queue = [];
+    queuedBytes = 0;
   };
   const fail = (error: Error, notify = true) => {
     if (closed) return;
@@ -71,6 +77,7 @@ export function openSpeechStream(input: {
     if (!input.canSend()) return fail(translatableError(msg("Voice consent was revoked.")));
     while (inFlight.length < 2 && queue.length) {
       const chunk = queue.shift()!;
+      queuedBytes -= chunk.byteLength;
       inFlight.push(chunk.byteLength);
       socket.send(chunk);
       armTimeout();
@@ -149,6 +156,16 @@ export function openSpeechStream(input: {
         input.audioEncoding === "pcm16"
           ? encodeSpeechPcm16(pcm)
           : new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+      if (queuedBytes + bytes.byteLength > maxQueuedBytes) {
+        fail(
+          translatableError(
+            msg(
+              "Live transcription fell behind. Stop and try again, or turn off streaming transcription.",
+            ),
+          ),
+        );
+        return;
+      }
       let offset = 0;
       while (offset < bytes.length) {
         const tail = queue.at(-1);
@@ -159,11 +176,13 @@ export function openSpeechStream(input: {
           merged.set(tail);
           merged.set(bytes.subarray(offset, offset + appended), tail.byteLength);
           queue[queue.length - 1] = merged;
+          queuedBytes += appended;
           offset += appended;
           continue;
         }
         const chunk = bytes.slice(offset, offset + SPEECH_STREAM_MAX_CHUNK_BYTES);
         queue.push(chunk);
+        queuedBytes += chunk.byteLength;
         offset += chunk.byteLength;
       }
       try {

@@ -1,4 +1,5 @@
 import {
+  SPEECH_SAMPLE_RATE,
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechModelDownload,
@@ -871,12 +872,15 @@ const make = Effect.gen(function* () {
       correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
       started = true;
     };
-    // Audio already fed is kept so a CPU restart can replay it; the limit caps it at one recording.
+    const MAX_CPU_RECOVERY_SAMPLES = SPEECH_SAMPLE_RATE * 5 * 60;
+    // Audio already fed is kept up to the CPU recovery budget so an early Auto restart can replay it.
     const received: Float32Array[] = [];
+    let receivedSamples = 0;
+    let canReplayOnCpu = canRetryOnCpu(settings.speechAcceleration, streamModel);
     let retriedOnCpu = false;
     const recoverOnCpu = async (cause: unknown) => {
       started = false;
-      if (closed || signal.aborted || retriedOnCpu) throw cause;
+      if (closed || signal.aborted || retriedOnCpu || !canReplayOnCpu) throw cause;
       if (!canRetryOnCpu(settings.speechAcceleration, streamModel)) throw cause;
       retriedOnCpu = true;
       forgetModel(streamModel);
@@ -887,9 +891,14 @@ const make = Effect.gen(function* () {
       loaded = streamModel;
       await beginStream();
       let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
-      for (const chunk of received) {
-        if (closed || signal.aborted) throw new Error("Speech stream is closed.");
-        update = await streamModel.feed(chunk);
+      try {
+        for (const chunk of received) {
+          if (closed || signal.aborted) throw new Error("Speech stream is closed.");
+          update = await streamModel.feed(chunk);
+        }
+      } finally {
+        received.length = 0;
+        receivedSamples = 0;
       }
       return update;
     };
@@ -924,7 +933,16 @@ const make = Effect.gen(function* () {
               message: "Speech stream audio limit exceeded.",
             });
           const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
-          received.push(pcm);
+          if (canReplayOnCpu && !retriedOnCpu) {
+            if (receivedSamples + pcm.length > MAX_CPU_RECOVERY_SAMPLES) {
+              received.length = 0;
+              receivedSamples = 0;
+              canReplayOnCpu = false;
+            } else {
+              received.push(pcm);
+              receivedSamples += pcm.length;
+            }
+          }
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
           try {
             update = await streamModel.feed(pcm);
@@ -958,6 +976,8 @@ const make = Effect.gen(function* () {
           throw cause;
         }
         finished = true;
+        received.length = 0;
+        receivedSamples = 0;
         return finalizeTranscript(
           correct(text),
           options,
