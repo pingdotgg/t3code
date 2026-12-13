@@ -410,8 +410,12 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
   return lines;
 }
 
-const failedCheckLine = (check: PullRequestCheck) =>
-  `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
+function failedCheckLine(check: PullRequestCheck): string {
+  const requirement =
+    check.required === undefined ? "" : check.required ? " (required)" : " (not required)";
+  const status = check.status === "failure" ? "" : ` (${check.status})`;
+  return `  - ${check.name}${requirement}${status}${check.url ? ` ${check.url}` : ""}`;
+}
 
 function changeLines(
   change: PullRequestWatchChange,

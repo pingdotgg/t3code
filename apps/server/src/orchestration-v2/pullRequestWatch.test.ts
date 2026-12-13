@@ -663,6 +663,29 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
+  it("distinguishes failed optional checks from a successful required gate", () => {
+    const report = evaluatePullRequestWatch(
+      watch(),
+      detail({
+        checks: [
+          { ...check("build", "success"), required: true },
+          { ...check("audit", "failure"), required: false },
+        ],
+      }),
+      noRemarks,
+    );
+    const message = pullRequestWatchMessage({
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      baseBranch: "main",
+      headSha: report.next.headSha,
+      report,
+    });
+    assert.include(message.text, "1 required check passed");
+    assert.include(message.text, "audit (not required)");
+    assert.equal(message.notification.outcome, "failed");
+  });
+
   it("reports edits after the watermark once and counts them toward the wake limit", () => {
     const old = remark("greptile[bot]", "2026-10-02T11:00:00Z");
     const watching = watch({
