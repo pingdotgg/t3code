@@ -25,6 +25,7 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
+  resizeImageAttachmentsFromPreferences: () => true,
   saveMobilePreferences: {},
 }));
 vi.mock("../../state/use-atom-command", () => ({

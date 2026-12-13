@@ -30,6 +30,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -1700,11 +1701,17 @@ describe("PiAdapterV2", () => {
       const forkFake = yield* makeFakePi;
       const forkFile = "/fake/forked-into-worktree.jsonl";
       const { runtime } = yield* openRuntime(fake, "default", THREAD_ID, SESSION_ID, forkFake);
+      // A relative --session-dir makes Pi report a cwd-relative file; another cwd must not reread it.
+      fake.queueState({ sessionFile: ".pi-sessions/source.jsonl" });
       const providerThread = yield* runtime.ensureThread({
         threadId: THREAD_ID,
         modelSelection: modelSelection("default"),
         runtimePolicy,
       });
+      assert.equal(
+        providerThread.nativeThreadRef?.nativeId,
+        (yield* Path.Path).resolve(host.paths.cwd, ".pi-sessions/source.jsonl"),
+      );
       const dir = yield* fileSystem.makeTempDirectoryScoped();
       const sessionAt = (sessionCwd: string) =>
         Effect.gen(function* () {
@@ -3116,6 +3123,94 @@ describe("PiAdapterV2", () => {
         subagentItem.type === "turn_item.updated" &&
           subagentItem.turnItem.type === "subagent" &&
           subagentItem.turnItem.childThreadId === null,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("fails a subagent whose launch the provider refuses", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      // Frames as pi 1.8.0 with pi-subagents 0.90.0 sent them when OpenRouter refused the
+      // subagent's key for being over its spend limit, cut to the fields that carry state.
+      const providerError =
+        '403 {"type":"error","error":{"type":"permission_error","message":"Key limit exceeded (total limit)."}}';
+      const call = {
+        toolCallId: "tool_subagent_refused",
+        toolName: "subagent",
+        args: { agent: "main-reviewer", async: false, task: "Reply with the word ready." },
+      };
+      const member = {
+        index: 0,
+        agent: "main-reviewer",
+        task: "Reply with the word ready.",
+        model: "openrouter/anthropic/claude-opus-5.5:high",
+      };
+      yield* fake.emit({
+        type: "tool_execution_update",
+        ...call,
+        partialResult: {
+          content: [{ type: "text", text: "(running...)" }],
+          details: { mode: "single", context: "fresh", results: [{ ...member, exitCode: 0 }] },
+        },
+      });
+      const running = yield* takeEvent(
+        (event) => event.type === "subagent.updated" && event.subagent.status === "running",
+      );
+      // The member's last update carries the error without `finished`, so it still reads running.
+      yield* fake.emit({
+        type: "tool_execution_update",
+        ...call,
+        partialResult: {
+          content: [{ type: "text", text: providerError }],
+          details: {
+            mode: "single",
+            context: "fresh",
+            results: [{ ...member, exitCode: 1, error: providerError }],
+          },
+        },
+      });
+      // Pi answers a tool that throws with the message alone: `details` is empty.
+      const toolError = `Run fan-out: 1/64 used, 63 remaining\n${providerError}`;
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        isError: true,
+        durationMs: 871,
+        result: { content: [{ type: "text", text: toolError }], details: {} },
+      });
+      const failed = yield* takeEvent(
+        (event) => event.type === "subagent.updated" && event.subagent.status !== "running",
+      );
+      assert.isTrue(
+        running.type === "subagent.updated" &&
+          failed.type === "subagent.updated" &&
+          failed.subagent.id === running.subagent.id &&
+          failed.subagent.title === "main-reviewer" &&
+          failed.subagent.status === "failed" &&
+          failed.subagent.result === toolError &&
+          failed.subagent.completedAt !== null,
+      );
+      const failedItem = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "subagent" &&
+          event.turnItem.status !== "running",
+      );
+      assert.isTrue(
+        failedItem.type === "turn_item.updated" &&
+          failedItem.turnItem.type === "subagent" &&
+          failedItem.turnItem.status === "failed" &&
+          failedItem.turnItem.result === toolError,
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );

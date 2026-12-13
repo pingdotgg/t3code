@@ -56,6 +56,19 @@ const forkIds = new Map<string, number>(forkMigrationEntries.map(([id, name]) =>
 const latestForkId = Math.max(...forkIds.values());
 const isFork = (name: string) => forkIds.has(name) || droppedForkMigrations.has(name);
 
+/** The upstream ledger as `moveForkLedger` leaves it, so pre-migration validation accepts fork-era ledgers. */
+export function reconciledForkLedgerHistory(
+  recorded: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+  upstreamManifest: ReadonlyArray<readonly [number, string]>,
+): ReadonlyArray<{ readonly id: number; readonly name: string }> {
+  if (!recorded.some((row) => isFork(row.name))) return recorded;
+  const upstreamIds = new Map<string, number>(upstreamManifest.map(([id, name]) => [name, id]));
+  return recorded
+    .filter((row) => !isFork(row.name))
+    .map((row) => ({ id: upstreamIds.get(row.name) ?? row.id, name: row.name }))
+    .toSorted((a, b) => a.id - b.id);
+}
+
 const readUpstreamLedger = Effect.fnUntraced(function* () {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
