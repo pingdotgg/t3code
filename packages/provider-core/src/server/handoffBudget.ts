@@ -306,8 +306,8 @@ export function selectHistory(input: {
     selected.add(index);
     remaining -= cost;
   };
-  // Tool items also carry role "assistant", so priority goes by kind. Keep the latest
-  // file change even when a later command took the newest activity slot.
+  // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
+  // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
