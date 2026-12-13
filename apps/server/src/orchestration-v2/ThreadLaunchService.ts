@@ -1950,6 +1950,7 @@ const make = Effect.gen(function* () {
         yield* scheduleRunPreparation(
           { commandId: input.commandId, threadId, runId, workspaceSetup: accepted.workspaceSetup },
           workspaceStrategy,
+          input.projectCheckStartedAt,
         ).pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       } else if (
         setup !== undefined &&
@@ -1976,6 +1977,9 @@ const make = Effect.gen(function* () {
               commandId,
               projectId: input.projectId,
               emptyLaunchId: input.commandId,
+              ...(input.projectCheckStartedAt && {
+                projectCheckStartedAt: input.projectCheckStartedAt,
+              }),
               ...(input.createdBy === "agent" ? { askedByAgent: { threadId: undefined } } : {}),
               ...(bound?.worktreePath != null
                 ? {
@@ -2075,6 +2079,7 @@ const make = Effect.gen(function* () {
   const scheduleRunPreparation = Effect.fn("ThreadLaunchService.scheduleRunPreparation")(function* (
     input: ThreadLaunchPreparationInput,
     fallback?: ThreadLaunchWorkspaceStrategy,
+    projectCheckStartedAt?: string,
   ) {
     const { threadId, runId } = input;
     let claim = input.workspaceSetup;
@@ -2132,6 +2137,7 @@ const make = Effect.gen(function* () {
           commandId: claim.commandId,
           workspaceSetup: claim,
           projectId: thread.projectId,
+          ...(projectCheckStartedAt && { projectCheckStartedAt }),
           workspaceStrategy: reuse?.strategy ?? workspacePreparation,
           ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
           ...askedByAgent(thread, message),
