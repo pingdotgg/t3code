@@ -2337,7 +2337,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const registerTerminalProcesses = options.registerTerminalProcesses ?? (() => Effect.void);
   const unregisterTerminal = options.unregisterTerminal ?? (() => Effect.void);
 
-  yield* fileSystem.makeDirectory(logsDir, { recursive: true }).pipe(Effect.orDie);
+  yield* fileSystem.makeDirectory(logsDir, { recursive: true, mode: 0o700 }).pipe(Effect.orDie);
+  // Terminal output can hold secrets; also restrict a folder an older version created.
+  yield* fileSystem
+    .chmod(logsDir, 0o700)
+    .pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not restrict terminal history permissions.", { cause }),
+      ),
+    );
 
   const managerId = NodeCrypto.randomUUID();
   const deltaByteLimit = Math.min(historyByteLimit, DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
@@ -2880,6 +2888,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       yield* fileSystem
         .writeFileString(historyPath(threadId, terminalId), update.data, {
           flag: update.append ? "a" : "w",
+          mode: 0o600,
         })
         .pipe(
           historyWrites.withPermits(1),
@@ -3003,6 +3012,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             directory: logsDir,
             prefix: ".history-",
           });
+          yield* fileSystem.chmod(temporaryPath, 0o600);
           yield* fileSystem.writeFileString(temporaryPath, capped);
           yield* fileSystem.rename(temporaryPath, nextPath);
         }).pipe(
