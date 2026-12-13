@@ -2255,12 +2255,10 @@ function OpenCommandPaletteDialog(props: {
     input: AddProjectInput,
     closeProjectView = captureProjectViewClose(),
   ) => {
-    const rawCwd = input.rawCwd;
-
     // The trimmed path would name the folder's sibling and open or create the wrong project.
     if (
       input.pathSource === "picked" &&
-      isUnrepresentablePickedProjectPath(rawCwd, input.platform)
+      isUnrepresentablePickedProjectPath(input.rawCwd, input.platform)
     ) {
       toastManager.add(
         stackedThreadToast({
@@ -2273,7 +2271,7 @@ function OpenCommandPaletteDialog(props: {
     }
 
     const key = `${input.environmentId}\0${resolveProjectPathForDispatch(
-      rawCwd,
+      input.rawCwd,
       input.currentProjectCwd,
       input.platform,
     )}`;
