@@ -1022,6 +1022,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ? (gap?.cursor ?? null)
           : current.history.historyCursor;
     const jumping = workAnchorId === undefined && throughEntryId !== undefined;
+    const throughStart =
+      range?.throughStart === true && !jumping && !fromGap && workAnchorId === undefined;
     const reachesTarget = (item: OrchestrationV2TurnItem) =>
       item.id === throughEntryId || ("messageId" in item && item.messageId === throughEntryId);
     if (current.status === "deleted" || Option.isNone(current.data)) return { _tag: "noop" };
@@ -1173,7 +1175,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           cursor: fetchCursor,
           throughEntryId: workAnchorId ?? throughEntryId,
           view: workAnchorId === undefined ? undefined : "work",
-          detach,
+          detach: detach || throughStart,
+          throughStart: throughStart && fetchCursor === initialCursor,
           deferTurns,
           signer: dpopSigner,
           remoteAuthorization,
@@ -1255,7 +1258,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               row.item.type !== "run_interrupt_request" && row.item.ordinal <= gap.afterOrdinal,
           );
         const nextBudget =
-          workAnchorId !== undefined || jumping || closesGap
+          workAnchorId !== undefined || jumping || throughStart || closesGap
             ? null
             : nextEarlierHistoryContinuationBudget(page, continuationBudget);
         const keepPaging =
@@ -1263,7 +1266,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? page.nextCursor !== null
             : page.detached !== true &&
               page.hasMoreHistory &&
-              (jumping ? !page.items.some(({ item }) => reachesTarget(item)) : nextBudget !== null);
+              (throughStart ||
+                (jumping
+                  ? !page.items.some(({ item }) => reachesTarget(item))
+                  : nextBudget !== null));
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined
@@ -1271,7 +1277,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               : "Work history did not advance.",
           );
         held.push(page);
-        if (jumping && keepPaging && page.nextCursor !== null) {
+        if ((jumping || throughStart) && keepPaging && page.nextCursor !== null) {
           fetchCursor = page.nextCursor;
           continue;
         }
