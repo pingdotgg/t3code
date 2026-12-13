@@ -4484,6 +4484,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     if (!upstreamRefExists && !isUnbornHead) upstreamRef = null;
 
+    // Refreshes that skip totals still see the roots change, so a returning root is scanned again.
+    const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
+    if (untrackedTotalsFailures.get(totalsCwd)?.roots !== untrackedRoots.join("\0")) {
+      untrackedTotalsFailures.delete(totalsCwd);
+    }
+
     // A checkout or commit between rev-parse and status invalidates the pinned diff.
     const numstatEntries =
       pinnedHead !== undefined && pinnedHead !== headOid
@@ -4517,7 +4523,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
         options?.includeBranchChanges
-          ? readBranchChangeTotals(repositoryPaths?.worktreeRoot ?? cwd, refName, {
+          ? readBranchChangeTotals(totalsCwd, refName, {
               untrackedRoots,
               headOid,
               ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
