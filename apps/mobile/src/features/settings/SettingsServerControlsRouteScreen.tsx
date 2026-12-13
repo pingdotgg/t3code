@@ -484,7 +484,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         label={gt`Enable thread groups`}
                         subtitle={managedSubtitle(
                           "threadGroupsEnabled",
-                          gt`Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.`,
+                          gt`Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.`,
                         )}
                         value={uniform("threadGroupsEnabled")}
                         disabled={disabledFor("threadGroupsEnabled")}

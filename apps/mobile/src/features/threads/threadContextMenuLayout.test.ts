@@ -26,6 +26,7 @@ describe("threadContextMenuLayout", () => {
     expect(resolved.quick).toEqual(["pin", "rename", "copy-thread", "archive", "delete"]);
     expect(resolved.primary[0]).toBe("settle");
     expect(resolved.primary).toContain("continue-elsewhere");
+    expect(resolved.secondary).toContain("group");
     expect(resolved.hidden).toEqual(["mark-unread"]);
     const allIds = [
       ...resolved.quick,
