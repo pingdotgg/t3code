@@ -131,7 +131,14 @@ function WorkspaceRootContent() {
         ? // The column's safe area holds the Duo's search toolbar, but not the sidebar's own tab bar.
           Math.max(insets.bottom + (sidebarPicker ? 64 : 0), keyboardHeight) + 16
         : compactTabs || deviceType === "pad"
-          ? workspaceDockBottomClearance({ bottomInset: insets.bottom, keyboardHeight })
+          ? workspaceDockBottomClearance({
+              // A phone's floating tab bar keeps its Face ID height on home-button phones too.
+              bottomInset:
+                compactTabs && NATIVE_LIQUID_GLASS_SUPPORTED
+                  ? Math.max(insets.bottom, 34)
+                  : insets.bottom,
+              keyboardHeight,
+            })
           : Math.max(insets.bottom, keyboardHeight) +
             (systemTabBar || sidebarTabs || tab.searchMode !== "resting"
               ? sidebarPicker
