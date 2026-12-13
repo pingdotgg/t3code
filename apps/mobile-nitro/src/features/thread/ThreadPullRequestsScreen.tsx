@@ -296,9 +296,10 @@ export function ThreadPullRequestsScreen() {
 
   const open = (link: ThreadPullRequestLink) => {
     if (thread === null) return;
-    navigation.replace("PullRequest", {
+    navigation.push("PullRequest", {
       environmentId: thread.environmentId,
       projectId: thread.projectId,
+      fromLinkedList: true,
       host: link.host,
       repository: link.repository,
       number: link.number,

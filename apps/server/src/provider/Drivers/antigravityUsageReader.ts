@@ -854,7 +854,8 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
         let walPart = "-";
         try {
           const wal = await statFile(`${item.path}-wal`);
-          walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
+          // Our own read-only open creates an empty WAL; it holds no commits, so match a missing one.
+          if (wal.size > 0) walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
         } catch {}
         results[index] = {
           ...item,

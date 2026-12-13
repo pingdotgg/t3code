@@ -31,6 +31,8 @@ describe("Spec: Thread Stop & Held Queues", () => {
       const t1 = Thread.ref("unconfirmed-stop-wake");
       return story(
         Story.runningTurn(t1, "start dev server"),
+        Story.when(Thread.steer(t1, "progress?")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
         Story.when(Thread.queue(t1, "follow-up")),
 
         // Stop commits and reaches the provider, but has not settled yet.
@@ -53,6 +55,10 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.advance("1 millis"),
         Story.resumeQueuedRuns(),
         Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
+
+        // The provider never acknowledges the steer. A new send must still reach it.
+        Story.when(Thread.send(t1, "resume")),
+        Story.turnStarts(t1, "resume"),
       );
     },
   );
