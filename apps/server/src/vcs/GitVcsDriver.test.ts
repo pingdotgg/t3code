@@ -903,6 +903,9 @@ it.effect("a linked worktree reuses its index scan across clean-head probes", ()
     assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
     assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
     assert.strictEqual(scans, 1);
+
+    yield* git(["-C", worktree, "update-index", "--assume-unchanged", "file.txt"]);
+    assert.strictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

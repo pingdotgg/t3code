@@ -1276,7 +1276,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   };
 
   // Index files known to hold no assume-unchanged or skip-worktree entry, by their stat. Setting
-  // either flag rewrites the index, so a matching stat spares the scan that looks for them.
+  // either flag rewrites the index through a lockfile rename, so the inode changes even when size
+  // and mtime tick do not, and a matching stat spares the scan that looks for them.
   const unflaggedIndexes = new Map<string, string>();
 
   // A linked worktree keeps `.git` as a file naming its git directory; its index is there, not
@@ -1296,7 +1297,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }
     return yield* fileSystem.stat(indexPath).pipe(
       Effect.map((info) =>
-        Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
+        Option.isSome(info.mtime) && Option.isSome(info.ino)
+          ? `${info.ino.value}:${info.mtime.value.getTime()}:${info.size}`
+          : null,
       ),
       Effect.orElseSucceed(() => null),
     );
