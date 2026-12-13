@@ -56,6 +56,7 @@ export type RunSetup = typeof RunSetup.Type;
 const RunSetupJson = Schema.fromJsonString(RunSetup);
 const decodeRunSetup = Schema.decodeUnknownEffect(RunSetupJson);
 const encodeRunSetup = Schema.encodeEffect(RunSetupJson);
+const unclaimedSetup = JSON.stringify({ setupOwner: null });
 
 export type LaunchDraft = Pick<
   OrchestrationV2AppThread,
@@ -1640,11 +1641,12 @@ const layerBase: Layer.Layer<
           Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
         ),
       // Older launches recorded even a root binding as a metadata command.
-      // Recover only a proven empty create with no subsequent workspace decision.
+      // A concurrent first prompt can mark setup pending before the promptless
+      // retry gets here. Both can see it pending. Only one can claim ownership.
       recoverUnboundLaunch: (commandId, threadId, projectId) =>
         sql`
-          UPDATE orchestration_command_receipts SET launch_result = ${JSON.stringify({ setupOwner: null })}
-          WHERE command_id = ${commandId} AND launch_result = '' AND command_type = 'thread.create'
+          UPDATE orchestration_command_receipts SET launch_result = ${unclaimedSetup}
+          WHERE command_id = ${commandId} AND launch_result IN ('', ${unclaimedSetup}) AND command_type = 'thread.create'
             AND aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
             AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_threads
