@@ -170,12 +170,15 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
+  mergeChanged?: (value: V, previous: V, stored: V | undefined) => V,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
     const value = local[key];
     if (value === undefined) delete merged[key];
+    else if (mergeChanged && baseline[key] !== undefined)
+      merged[key] = mergeChanged(value, baseline[key], stored?.[key]);
     else merged[key] = value;
   }
   return merged;
@@ -196,6 +199,11 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
+      // A prompt edit must not restore an image another tab replaced or removed.
+      (draft, previous, saved) =>
+        draft.attachments.length > 0 && Equal.equals(draft.attachments, previous.attachments)
+          ? { ...draft, attachments: saved?.attachments ?? [] }
+          : draft,
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
@@ -217,9 +225,9 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   if (!("capturedState" in value.state)) {
     return JSON.stringify({ state: value.state, version: value.version });
   }
-  const local = partializeComposerDraftStoreState(value.state.capturedState);
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
   const stored = baseline ? readStoredComposerDraftState() : null;
+  const local = partializeComposerDraftStoreState(value.state.capturedState, stored && baseline);
   const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = { text, local, merged };
@@ -2454,6 +2462,7 @@ function migratePersistedComposerDraftStoreState(
 
 export function partializeComposerDraftStoreState(
   state: ComposerDraftStoreState,
+  baseline?: PersistedComposerDraftStoreState | null,
 ): PersistedComposerDraftStoreState {
   const mappedDraftKeys = new Set(
     Object.values(state.logicalProjectDraftThreadKeyByLogicalProjectKey),
@@ -2479,11 +2488,27 @@ export function partializeComposerDraftStoreState(
     if (state.draftThreadsByThreadKey[threadKey] !== undefined && !keptSessionKeys.has(threadKey)) {
       continue;
     }
+    // Keep the last save while an edit is encoding or failed. Only the write may
+    // use these bytes: the live cache reuses data URLs by id on the next attempt.
+    let attachments = draft.persistedAttachments;
+    if (baseline && attachments.length < draft.images.length) {
+      let previous = baseline.draftsByThreadKey[threadKey]?.attachments;
+      if (!previous) {
+        const promoted = Object.entries(state.promotedDraftRedirects).find(
+          ([, ref]) => scopedThreadKey(ref) === threadKey,
+        );
+        if (promoted) previous = baseline.draftsByThreadKey[promoted[0]]?.attachments;
+      }
+      if (previous?.length) {
+        const byId = new Map([...previous, ...attachments].map((item) => [item.id, item]));
+        attachments = draft.images.flatMap(({ id }) => byId.get(id) ?? []);
+      }
+    }
     const hasModelData =
       Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
     if (
       draft.prompt.length === 0 &&
-      draft.persistedAttachments.length === 0 &&
+      attachments.length === 0 &&
       draft.files.length === 0 &&
       draft.terminalContexts.length === 0 &&
       draft.previewAnnotations.length === 0 &&
@@ -2499,7 +2524,7 @@ export function partializeComposerDraftStoreState(
     }
     const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
       prompt: draft.prompt,
-      attachments: draft.persistedAttachments,
+      attachments,
       ...(draft.files.length > 0
         ? {
             files: draft.files.map((file) => ({
@@ -2665,7 +2690,9 @@ function normalizeCurrentPersistedComposerDraftStoreState(
   };
 }
 
-function readPersistedAttachmentIdsFromStorage(threadKey: string): string[] {
+function readPersistedAttachmentsFromStorage(
+  threadKey: string,
+): ReadonlyArray<PersistedComposerImageAttachment> {
   if (threadKey.length === 0) {
     return [];
   }
@@ -2677,9 +2704,7 @@ function readPersistedAttachmentIdsFromStorage(threadKey: string): string[] {
     if (!persisted || persisted.version !== COMPOSER_DRAFT_STORAGE_VERSION) {
       return [];
     }
-    return (persisted.state.draftsByThreadKey[threadKey]?.attachments ?? []).map(
-      (attachment) => attachment.id,
-    );
+    return persisted.state.draftsByThreadKey[threadKey]?.attachments ?? [];
   } catch {
     return [];
   }
@@ -2697,12 +2722,12 @@ function verifyPersistedAttachments(
     replace?: false,
   ) => void,
 ): void {
-  let persistedIdSet = new Set<string>();
+  let saved: ReadonlyArray<PersistedComposerImageAttachment>;
   try {
     composerDebouncedStorage.flush();
-    persistedIdSet = new Set(readPersistedAttachmentIdsFromStorage(threadKey));
+    saved = readPersistedAttachmentsFromStorage(threadKey);
   } catch {
-    persistedIdSet = new Set();
+    saved = [];
   }
   set((state) => {
     const current = state.draftsByThreadKey[threadKey];
@@ -2710,9 +2735,11 @@ function verifyPersistedAttachments(
       return state;
     }
     const imageIdSet = new Set(current.images.map((image) => image.id));
+    const savedUrls = new Map(saved.map(({ id, dataUrl }) => [id, dataUrl]));
     const persistedAttachments = current.persistedAttachments.filter(
-      (attachment) => imageIdSet.has(attachment.id) && persistedIdSet.has(attachment.id),
+      ({ id, dataUrl }) => imageIdSet.has(id) && savedUrls.get(id) === dataUrl,
     );
+    const persistedIdSet = new Set(persistedAttachments.map(({ id }) => id));
     const nonPersistedImageIds: string[] = [];
     for (const image of current.images) {
       if (!persistedIdSet.has(image.id)) {
