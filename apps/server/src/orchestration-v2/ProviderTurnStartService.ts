@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
+  isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
   RunId,
@@ -48,6 +49,7 @@ import {
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -467,6 +469,9 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
+    const projectContextService = yield* Effect.serviceOption(
+      ProjectContextService.ProjectContextService,
+    );
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -3023,13 +3028,16 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
-            .filter((part) => part !== "")
-            .join("\n\n");
-          const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const startInput = noteContinuation ? promptedInput : turnInput;
-          const { resume: _resume, ...contextInput } = startInput;
-          const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
+          const isCoordinatorOrDelegatedThread = (
+            thread: OrchestrationV2ThreadProjection["thread"],
+            providerDisplayName: string | undefined,
+          ): boolean =>
+            isDelegatedAppThread(thread) ||
+            thread.title.trim().toLowerCase().startsWith("[coordinator]") ||
+            /coordinator/i.test(thread.modelSelection.instanceId) ||
+            /coordinator/i.test(providerDisplayName ?? "");
+          const hasOtherContext =
+            delivery.context !== "" || sideChatContext !== "" || restartNote !== "";
           const missedAttachments =
             compact || slashCommand
               ? []
@@ -3037,6 +3045,64 @@ export const layer: Layer.Layer<
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
+          let projectContextBlock = "";
+          if (
+            !compact &&
+            !slashCommand &&
+            Option.isSome(projectContextService) &&
+            !(
+              turnInput.resume &&
+              userText === "" &&
+              !hasOtherContext &&
+              missedAttachments.length === 0
+            ) &&
+            !userText.includes("<project_context>")
+          ) {
+            const settingsValue = yield* serverSettings.getSettings.pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
+            const providerDisplayName =
+              settingsValue?.providerInstances[projection.thread.modelSelection.instanceId]
+                ?.displayName;
+            if (isCoordinatorOrDelegatedThread(projection.thread, providerDisplayName)) {
+              const lastDeliveredTurnAt =
+                projection.providerTurns
+                  .filter(
+                    (turn) =>
+                      turn.providerThreadId === targetThread.id &&
+                      isDeliveredProviderTurn(turn) &&
+                      turn.runAttemptId !== attempt.id,
+                  )
+                  .flatMap((turn) => {
+                    const at = turn.completedAt ?? turn.startedAt;
+                    return at === null ? [] : [DateTime.formatIso(at)];
+                  })
+                  .toSorted()
+                  .at(-1) ?? null;
+              projectContextBlock = yield* projectContextService.value
+                .formatPromptContext({
+                  projectId: projection.thread.projectId,
+                  sinceIso: lastDeliveredTurnAt,
+                })
+                .pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Failed to format project context for turn", {
+                      projectId: projection.thread.projectId,
+                      threadId: projection.thread.id,
+                      cause,
+                    }),
+                  ),
+                  Effect.orElseSucceed(() => ""),
+                );
+            }
+          }
+          const context = [projectContextBlock, delivery.context, sideChatContext, restartNote]
+            .filter((part) => part !== "")
+            .join("\n\n");
+          const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
+          const startInput = noteContinuation ? promptedInput : turnInput;
+          const { resume: _resume, ...contextInput } = startInput;
+          const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.

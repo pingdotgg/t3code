@@ -1,10 +1,17 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectContextSnapshot,
+  ProjectId,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
+  BookTextIcon,
   BotIcon,
   ChevronDownIcon,
   FileDiffIcon,
@@ -32,13 +39,15 @@ import {
 } from "./coordinatorHub.logic";
 import type { CoordinatorBoardScope } from "./coordinatorHubStore";
 import { CoordinatorWorkerCard } from "./CoordinatorWorkerCard";
+import { ProjectContextPanel } from "./ProjectContextPanel";
 
 const DiffPanel = lazy(() => import("../DiffPanel"));
 
 export type CoordinatorRightPaneMode =
   | { readonly kind: "board" }
   | { readonly kind: "diff"; readonly workerRef: ScopedThreadRef }
-  | { readonly kind: "thread"; readonly workerRef: ScopedThreadRef };
+  | { readonly kind: "thread"; readonly workerRef: ScopedThreadRef }
+  | { readonly kind: "context" };
 
 const COLUMN_META: ReadonlyArray<{
   readonly key: WorkerKanbanColumn;
@@ -129,6 +138,12 @@ export interface CoordinatorKanbanWallProps {
   readonly stoppingCardId: string | null;
   readonly canOperate: boolean;
   readonly parentPanel: SideChatParentPanel | null;
+  readonly contextEnvironmentId: EnvironmentId | null;
+  readonly contextProjectId: ProjectId | null;
+  readonly projectContextSnapshot: ProjectContextSnapshot | null;
+  readonly projectContextPending: boolean;
+  readonly projectContextError: string | null;
+  readonly onRefreshProjectContext: () => void;
   readonly onScopeChange: (scope: CoordinatorBoardScope) => void;
   readonly onModeChange: (mode: CoordinatorRightPaneMode) => void;
   readonly onCollapse: () => void;
@@ -152,7 +167,8 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
     (card): card is CoordinatorWorkerCardModel & { readonly threadRef: ScopedThreadRef } =>
       card.threadRef !== null,
   );
-  const activeWorkerKey = mode.kind === "board" ? null : scopedThreadKey(mode.workerRef);
+  const activeWorkerKey =
+    mode.kind === "diff" || mode.kind === "thread" ? scopedThreadKey(mode.workerRef) : null;
   const activeCard =
     activeWorkerKey === null
       ? null
@@ -244,6 +260,8 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                   props.onModeChange({ kind: "board" });
                 } else if (next === "diff" && firstDiffable !== null) {
                   props.onModeChange({ kind: "diff", workerRef: firstDiffable.threadRef });
+                } else if (next === "context") {
+                  props.onModeChange({ kind: "context" });
                 }
               }}
             >
@@ -254,6 +272,14 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
               <Toggle value="diff" disabled={mode.kind !== "diff" && firstDiffable === null}>
                 <FileDiffIcon aria-hidden className="size-3.5" />
                 <T>Diff</T>
+              </Toggle>
+              <Toggle value="context">
+                <BookTextIcon aria-hidden className="size-3.5" />
+                <T>Context</T>
+                {props.projectContextSnapshot !== null &&
+                props.projectContextSnapshot.instructions.trim().length > 0 ? (
+                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+                ) : null}
               </Toggle>
             </ToggleGroup>
           )}
@@ -527,6 +553,16 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
             <EmbeddedWorkerDiffView threadRef={mode.workerRef} />
           </div>
         </div>
+      ) : mode.kind === "context" ? (
+        <ProjectContextPanel
+          environmentId={props.contextEnvironmentId}
+          projectId={props.contextProjectId}
+          snapshot={props.projectContextSnapshot}
+          isPending={props.projectContextPending}
+          error={props.projectContextError}
+          canOperate={props.canOperate}
+          onRefresh={props.onRefreshProjectContext}
+        />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col bg-background">
           {coordinatorRef !== null &&

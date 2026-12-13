@@ -46,6 +46,7 @@ import {
   useServerConfigs,
 } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
+import { useProjectContextSnapshot } from "~/state/projectContext";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -215,6 +216,12 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const primaryProject = projectGroup?.memberProjects[0] ?? null;
   const targetEnvironmentId =
     coordinatorThread?.environmentId ?? primaryProject?.environmentId ?? null;
+  const targetProjectId = coordinatorThread?.projectId ?? primaryProject?.id ?? null;
+  const projectContextQuery = useProjectContextSnapshot(
+    targetEnvironmentId !== null && targetProjectId !== null
+      ? { environmentId: targetEnvironmentId, projectId: targetProjectId }
+      : null,
+  );
   const canOperate = useEnvironmentScope(targetEnvironmentId, AuthOrchestrationOperateScope);
 
   const creationEnvironmentId = primaryProject?.environmentId;
@@ -1032,6 +1039,12 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               stoppingCardId={stoppingCardId}
               canOperate={canOperate}
               parentPanel={hubParentPanel}
+              contextEnvironmentId={targetEnvironmentId}
+              contextProjectId={targetProjectId}
+              projectContextSnapshot={projectContextQuery.data}
+              projectContextPending={projectContextQuery.isPending}
+              projectContextError={projectContextQuery.error}
+              onRefreshProjectContext={projectContextQuery.refresh}
               onScopeChange={(scope) =>
                 useCoordinatorHubStore.getState().setBoardScope(projectGroup.projectKey, scope)
               }

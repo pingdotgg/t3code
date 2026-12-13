@@ -515,6 +515,13 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  ProjectContextError,
+  ProjectContextGetInput,
+  ProjectContextInstructions,
+  ProjectContextSetInstructionsInput,
+  ProjectContextSnapshot,
+} from "./projectContext.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -527,6 +534,8 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
+  projectContextGet: "projectContext.get",
+  projectContextSetInstructions: "projectContext.setInstructions",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -1823,6 +1832,18 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectContextGetRpc = Rpc.make(WS_METHODS.projectContextGet, {
+  payload: ProjectContextGetInput,
+  success: ProjectContextSnapshot,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectContextSetInstructionsRpc = Rpc.make(WS_METHODS.projectContextSetInstructions, {
+  payload: ProjectContextSetInstructionsInput,
+  success: ProjectContextInstructions,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
 export const ThreadWorkspaceDestination = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
@@ -2863,6 +2884,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
+  WsProjectContextGetRpc,
+  WsProjectContextSetInstructionsRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
