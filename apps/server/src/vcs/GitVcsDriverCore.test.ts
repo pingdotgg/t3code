@@ -1327,6 +1327,59 @@ describe("pullCurrentBranch", () => {
     ).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "never publishes a fetched ref before its objects when Git cannot start the hook",
+    () =>
+      Effect.gen(function* () {
+        const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        const trackingRef = `refs/remotes/origin/${initialBranch}`;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const readableAtExit: boolean[] = [];
+        const readable = () => {
+          try {
+            NodeChildProcess.execFileSync("git", ["-C", cwd, "cat-file", "-e", trackingRef], {
+              stdio: "ignore",
+            });
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        // A noexec mount: neither a probe nor Git may execute the hook, though chmod succeeds.
+        const noexec = (hook: string) => {
+          if (NodeFS.existsSync(hook)) NodeFS.chmodSync(hook, 0o644);
+        };
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
+            if (command.command.endsWith("reference-transaction")) noexec(command.command);
+            for (const arg of command.args.map(String)) {
+              if (arg.startsWith("core.hooksPath=") && arg !== "core.hooksPath=/dev/null") {
+                noexec(`${arg.slice("core.hooksPath=".length)}/reference-transaction`);
+              }
+            }
+            const handle = yield* delegate.spawn(command);
+            if (!command.args.includes("--no-write-fetch-head")) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() => Effect.sync(() => readableAtExit.push(readable()))),
+              ),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsRemote(cwd);
+
+        assert.isNotEmpty(readableAtExit);
+        assert.notInclude(readableAtExit, false);
+        assert.equal(yield* git(cwd, ["rev-parse", trackingRef]), remoteHead);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
