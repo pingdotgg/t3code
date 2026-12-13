@@ -12,6 +12,7 @@ import {
   type ServerSettings,
   requiredScopesForServerSettingsPatch,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
@@ -397,7 +398,7 @@ describe("settings transfer", () => {
     const legacy = { ...restored };
     delete legacy.providerModels;
     expect(applicationSettingsImportPatch(legacy, target)).toEqual({
-      ...Struct.omit(restored.server, ["requireConnectDeviceApproval"]),
+      ...Struct.omit(restored.server, ["requireConnectDeviceApproval", "providerInstanceOrder"]),
       promptSuggestionPreference: null,
     });
     const custom = ProviderInstanceId.make("custom-codex");
@@ -600,13 +601,13 @@ describe("settings transfer", () => {
     expect(file.clientSettings.diffCustomColors?.conflict).toBe("#a16207");
     expect(file.keybindings).toEqual([{ key: "mod+j", command: "terminal.toggle" }]);
     expect(applicationSettingsImportPatch(file, source)).toEqual({
-      ...file.server,
+      ...Struct.omit(file.server, ["providerInstanceOrder"]),
       promptSuggestionPreference: null,
     });
     expect(applicationSettingsImportPatch(file, source).requireConnectDeviceApproval).toBe(true);
     const sameApprovalTarget = { ...source, requireConnectDeviceApproval: true };
     expect(applicationSettingsImportPatch(file, sameApprovalTarget)).toEqual({
-      ...Struct.omit(file.server, ["requireConnectDeviceApproval"]),
+      ...Struct.omit(file.server, ["requireConnectDeviceApproval", "providerInstanceOrder"]),
       promptSuggestionPreference: null,
     });
     expect(applicationSettingsImportPatch(file, sameApprovalTarget)).not.toHaveProperty(
@@ -705,9 +706,29 @@ describe("settings transfer", () => {
       keybindings: [],
     });
     expect(applicationSettingsImportPatch(implicitProviderFile, implicitProviderSettings)).toEqual({
-      ...Struct.omit(implicitProviderFile.server, ["requireConnectDeviceApproval"]),
+      ...Struct.omit(implicitProviderFile.server, [
+        "requireConnectDeviceApproval",
+        "providerInstanceOrder",
+      ]),
       promptSuggestionPreference: null,
     });
+    const orderedFile = createApplicationSettingsFile({
+      clientSettings: {},
+      server: {
+        ...source,
+        providerInstanceOrder: [
+          ProviderInstanceId.make("claudeAgent"),
+          ProviderInstanceId.make("codex"),
+        ],
+      },
+      keybindings: [],
+    });
+    const orderedPatch = applicationSettingsImportPatch(orderedFile, source);
+    expect(orderedPatch.providerInstanceOrder).toEqual([
+      ProviderInstanceId.make("claudeAgent"),
+      ProviderInstanceId.make("codex"),
+    ]);
+    expect(requiredScopesForServerSettingsPatch(orderedPatch)).toContain(AuthProvidersManageScope);
     for (const id of ["acpRegistry", "uninstalledDriver"]) {
       const driver = ProviderDriverKind.make(id);
       const instanceId = ProviderInstanceId.make(id);

@@ -1067,4 +1067,13 @@ describe("virtual model role selections", () => {
       settings.textGenerationModelSelection,
     );
   });
+
+  it("normalizes and deduplicates providerInstanceOrder in applyServerSettingsPatch", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const patched = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      providerInstanceOrder: [claude, codex, claude],
+    });
+    expect(patched.providerInstanceOrder).toEqual([claude, codex]);
+  });
 });

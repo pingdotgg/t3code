@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
+import { AuthProvidersManageScope } from "./auth.ts";
 import { type CommandId, ProjectId, WorkspaceRootId } from "./baseSchemas.ts";
 import { ProjectMutation } from "./project.ts";
 import {
@@ -22,6 +23,7 @@ import {
   idleCompactionPatch,
   isBotActivityWithinWindow,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -863,5 +865,16 @@ describe("native subagent defaults and profile routing", () => {
     expect(isBotActivityWithinWindow("2026-12-07T11:30:00.000Z", "1h", now)).toBe(true);
     expect(isBotActivityWithinWindow("2026-12-07T10:30:00.000Z", "1h", now)).toBe(false);
     expect(isBotActivityWithinWindow("2026-12-01T00:00:00.000Z", "all", now)).toBe(true);
+  });
+
+  it("defaults providerInstanceOrder to empty and authorizes order patches via providers:manage", () => {
+    expect(decodeServerSettings({}).providerInstanceOrder).toEqual([]);
+    const order = [ProviderInstanceId.make("claudeAgent"), ProviderInstanceId.make("codex")];
+    expect(decodeServerSettingsPatch({ providerInstanceOrder: order })).toEqual({
+      providerInstanceOrder: order,
+    });
+    expect(requiredScopesForServerSettingsPatch({ providerInstanceOrder: order })).toEqual([
+      AuthProvidersManageScope,
+    ]);
   });
 });

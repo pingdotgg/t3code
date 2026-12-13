@@ -260,6 +260,10 @@
       "types": "./src/serverSettings.ts",
       "import": "./src/serverSettings.ts"
     },
+    "./providerOrder": {
+      "types": "./src/providerOrder.ts",
+      "import": "./src/providerOrder.ts"
+    },
     "./agentTools": {
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"
