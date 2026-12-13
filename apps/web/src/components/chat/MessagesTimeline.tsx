@@ -776,12 +776,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
   const insetSettling = insetShrink.rows === rows;
   // An animated end follow skips Legend's visible-content anchoring on data changes, so
-  // earlier history would scroll in from above; the end follows instantly until rows change.
-  const [observedRows, setObservedRows] = useState({ rows, prepended: false });
-  if (observedRows.rows !== rows) {
-    setObservedRows({ rows, prepended: observedRows.rows[0]?.id !== rows[0]?.id });
+  // earlier history would scroll in from above; the end follows instantly until it lays out.
+  const [observedRows, setObservedRows] = useState({
+    identity: listIdentityKey,
+    rows,
+    prepended: null as ReadonlyArray<MessagesTimelineRow> | null,
+  });
+  if (observedRows.rows !== rows || observedRows.identity !== listIdentityKey) {
+    const prepended =
+      observedRows.identity === listIdentityKey &&
+      observedRows.rows.length > 0 &&
+      observedRows.rows[0]?.id !== rows[0]?.id;
+    setObservedRows({ identity: listIdentityKey, rows, prepended: prepended ? rows : null });
   }
-  const historyPrepended = observedRows.rows === rows && observedRows.prepended;
+  const historyPrepended = observedRows.prepended === rows;
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
   useEffect(
@@ -1314,6 +1322,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // frame the previous thread scheduled laid out the previous thread's rows.
     if (laidOutData === rows) {
       setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
+      setObservedRows((current) =>
+        current.prepended === null ? current : { ...current, prepended: null },
+      );
       if (historyAutoLoadRef.current.phase === "settling") {
         cancelAutoLoadSettleFrame();
         dispatchHistoryAutoLoad("layout-settled");
