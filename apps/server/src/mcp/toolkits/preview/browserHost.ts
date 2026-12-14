@@ -7,6 +7,7 @@ import {
   type PreviewTabId,
 } from "@t3tools/contracts";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -72,6 +73,47 @@ export const forExternalBrowser = <Input extends NavigationInput>(input: Input):
 const HANDED_TAB_NOTE =
   "The user handed this tab of their own to an agent. When they ask you to use it, pass its tabId; the first thread to do so keeps it.";
 
+const SAFARI_BETA_NOTE =
+  "Safari support is in beta: it reconnects about once a minute, so a call can wait up to a minute";
+// Safari unloads an idle extension after about 30 s; its one-minute alarm brings it back.
+const SAFARI_RECENTLY_SEEN_MS = 120_000;
+const SAFARI_RECONNECT_WAIT = "70 seconds";
+
+const isSafari = (browserName: string) => /^safari\b/i.test(browserName);
+
+const betaFields = (browserName: string) =>
+  isSafari(browserName) ? { beta: true, note: SAFARI_BETA_NOTE } : {};
+
+type PairedHost = PreviewAutomationBroker.PairedExternalBrowser;
+
+const offlineMessage = (host: PairedHost) =>
+  host.loopbackShared
+    ? `${host.browserName} is not running on this computer. Ask the user to open it, then retry.`
+    : `${host.label} is offline. Ask the user to open it.`;
+
+/** The paired browser `clientId` names in this environment, while it is not connected. */
+const findOffline = Effect.fnUntraced(function* (
+  environmentId: McpInvocationContext.McpThreadInvocationScope["environmentId"],
+  clientId: string,
+) {
+  const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  return (yield* broker.listPairedHosts).find(
+    (host) => host.clientId === clientId && host.environmentId === environmentId && !host.connected,
+  );
+});
+
+/** Safari asleep a moment ago comes back on its alarm; any other closed browser waits for the user. */
+const awaitReconnect = Effect.fn("PreviewToolkit.awaitReconnect")(function* (host: PairedHost) {
+  const now = yield* Clock.currentTimeMillis;
+  if (!isSafari(host.browserName) || now - Date.parse(host.lastSeenAt) > SAFARI_RECENTLY_SEEN_MS) {
+    return false;
+  }
+  yield* Effect.annotateCurrentSpan({ clientId: host.clientId, browserName: host.browserName });
+  yield* Effect.logInfo("waiting for Safari to reconnect", { clientId: host.clientId });
+  const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  return yield* broker.awaitConnected(host.clientId, SAFARI_RECONNECT_WAIT);
+});
+
 const describeHosts = (hosts: ReadonlyArray<ExternalHost>) =>
   hosts.map((host) => `${host.label} (browserHostId="${host.clientId}")`).join("; ");
 
@@ -109,13 +151,13 @@ export const externalBrowserAccess = Effect.fn("PreviewToolkit.externalBrowserAc
 
 type ExternalBrowserAccess = ReturnType<typeof externalBrowserAccess>;
 
-/** The user's connected browsers that can open a page, for a caller that may use them. */
+/** The user's connected browsers that can open a page, then the paired ones that are offline, for a caller that may use them. */
 export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsFor")(function* (
   scope: McpInvocationContext.McpThreadInvocationScope,
   access: ExternalBrowserAccess = externalBrowserAccess(scope),
 ) {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-  const hosts = (yield* broker.listExternalHosts(scope.environmentId)).flatMap(
+  const connected = (yield* broker.listExternalHosts(scope.environmentId)).flatMap(
     ({ canOpen, tabs, ...host }) => {
       if (!canOpen) return [];
       // A tab another thread has is that thread's, and is not shown to this one.
@@ -128,12 +170,31 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
       return [
         {
           ...host,
+          ...betaFields(host.browserName),
           ...(offered.length === 0 ? {} : { handedTabs: offered }),
           ...(own.length === 0 ? {} : { tabs: own }),
         },
       ];
     },
   );
+  const listed = new Set(connected.map((host) => host.clientId));
+  const offline = (yield* broker.listPairedHosts).flatMap((host) =>
+    host.environmentId === scope.environmentId && !host.connected && !listed.has(host.clientId)
+      ? [
+          {
+            clientId: host.clientId,
+            label: host.label,
+            browserName: host.browserName,
+            os: host.os,
+            loopbackShared: host.loopbackShared,
+            connected: false,
+            lastSeenAt: host.lastSeenAt,
+            ...betaFields(host.browserName),
+          },
+        ]
+      : [],
+  );
+  const hosts = [...connected, ...offline];
   return hosts.length > 0 && (yield* access) !== undefined ? hosts : [];
 });
 
@@ -216,7 +277,23 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
       : { kind: "external", clientId: able[0].clientId, ...access };
   }
 
-  const host = hosts.find((candidate) => candidate.clientId === chosen);
+  let host = hosts.find((candidate) => candidate.clientId === chosen);
+  if (host === undefined) {
+    const offline = yield* findOffline(scope.environmentId, chosen);
+    if (offline !== undefined) {
+      if (yield* awaitReconnect(offline)) {
+        host = (yield* broker.listExternalHosts(scope.environmentId)).find(
+          (candidate) => candidate.clientId === chosen,
+        );
+      }
+      if (host === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message: offlineMessage(offline),
+        });
+      }
+    }
+  }
   if (host === undefined) {
     const others = hosts.length === 0 ? "" : ` Connected: ${describeHosts(hosts)}.`;
     return yield* new OrchestratorMcpFailure({

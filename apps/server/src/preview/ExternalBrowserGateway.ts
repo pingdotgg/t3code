@@ -116,9 +116,17 @@ const toSummary = ({
 
 const toSnapshot = (
   hosts: ReadonlyMap<string, ConnectedHost>,
+  paired: ReadonlyArray<PreviewAutomationBroker.PairedExternalBrowser>,
   threadBindings: ReadonlyArray<ExternalBrowserThreadBinding>,
 ): ExternalBrowserStateSnapshot => ({
   hosts: Array.from(hosts.values(), toSummary),
+  // What the sockets here say wins, so a browser is never both connected and offline.
+  offlineHosts: paired.flatMap(
+    ({ clientId, sessionId, label, browserName, os, loopbackShared, lastSeenAt }) =>
+      hosts.has(clientId)
+        ? []
+        : [{ clientId, sessionId, label, browserName, os, loopbackShared, lastSeenAt }],
+  ),
   threadBindings,
 });
 
@@ -147,8 +155,8 @@ export class ExternalBrowserGateway extends Context.Service<
     readonly clearThread: (threadId: ThreadId) => Effect.Effect<void>;
     /**
      * Unbinds every thread from the browsers of sessions other than these, the ones still
-     * alive. Their ids came from their session, so they can never connect again; a browser
-     * that is only offline stays bound.
+     * alive, and forgets those browsers. Their ids came from their session, so they can never
+     * connect again; a browser that is only offline stays bound and listed.
      */
     readonly keepSessions: (sessionIds: ReadonlyArray<string>) => Effect.Effect<void>;
     readonly resolveOriginApproval: (
@@ -196,6 +204,7 @@ const make = Effect.gen(function* () {
     "ExternalBrowserGateway.keepSessions",
   )(
     function* (sessionIds) {
+      yield* broker.keepPairedSessions(sessionIds);
       const prefixes = yield* Effect.forEach(sessionIds, sessionHostPrefix);
       // A browser that paired and connected after the sessions were listed is connected here.
       const connected = yield* SubscriptionRef.get(hosts);
@@ -342,6 +351,7 @@ const make = Effect.gen(function* () {
         const appName =
           hello.named === true || localAppName === undefined ? undefined : yield* localAppName;
         const external = {
+          sessionId,
           label: appName === undefined ? hello.label : `${appName} on ${hello.os}`,
           browserName: appName ?? hello.browserName,
           os: hello.os,
@@ -547,20 +557,28 @@ const make = Effect.gen(function* () {
     (served) => served.pipe(Effect.scoped, Effect.ignore),
   );
 
-  const snapshot = Effect.zipWith(
+  const snapshot = Effect.all([
     SubscriptionRef.get(hosts),
+    broker.listPairedHosts,
     broker.listThreadBindings,
-    toSnapshot,
+  ]).pipe(
+    Effect.map(([connected, paired, threadBindings]) =>
+      toSnapshot(connected, paired, threadBindings),
+    ),
   );
 
   return ExternalBrowserGateway.of({
     snapshot,
     events: Stream.zipLatestWith(
-      SubscriptionRef.changes(hosts),
+      Stream.zipLatestWith(
+        SubscriptionRef.changes(hosts),
+        broker.pairedHostChanges,
+        (connected, paired) => [connected, paired] as const,
+      ),
       broker.threadBindingChanges,
-      (connected, threadBindings) => ({
+      ([connected, paired], threadBindings) => ({
         type: "snapshot" as const,
-        snapshot: toSnapshot(connected, threadBindings),
+        snapshot: toSnapshot(connected, paired, threadBindings),
       }),
     ).pipe(
       Stream.buffer({ capacity: 1, strategy: "sliding" }),

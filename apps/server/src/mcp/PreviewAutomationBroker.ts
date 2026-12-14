@@ -1,5 +1,6 @@
 import {
   BUILTIN_BROWSER_HOST_ID,
+  EnvironmentId,
   ExternalBrowserThreadBinding,
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
@@ -32,11 +33,14 @@ import {
   type PreviewAutomationResponse,
   type PreviewAutomationStreamEvent,
   type ThreadId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -54,16 +58,43 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
 const THREAD_BINDINGS_FILE = "external-browser-bindings.json";
+const PAIRED_HOSTS_FILE = "external-browser-paired.json";
 
 const ThreadBindingsJson = Schema.fromJsonString(Schema.Array(ExternalBrowserThreadBinding));
 const decodeThreadBindings = Schema.decodeUnknownEffect(ThreadBindingsJson);
 const encodeThreadBindings = Schema.encodeSync(ThreadBindingsJson);
 
+const SavedPairedHost = Schema.Struct({
+  clientId: TrimmedNonEmptyString,
+  environmentId: EnvironmentId,
+  sessionId: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  browserName: TrimmedNonEmptyString,
+  os: TrimmedNonEmptyString,
+  loopbackShared: Schema.Boolean,
+  lastSeenAt: Schema.String,
+});
+const PairedHostsJson = Schema.fromJsonString(Schema.Array(SavedPairedHost));
+const decodePairedHosts = Schema.decodeUnknownEffect(PairedHostsJson);
+const encodePairedHosts = Schema.encodeSync(PairedHostsJson);
+
 /** What a browser of the user's says about itself; the built-in preview hosts have none. */
 export type ExternalBrowserHost = Pick<
   ExternalBrowserHostSummary,
-  "label" | "browserName" | "os" | "loopbackShared"
+  "sessionId" | "label" | "browserName" | "os" | "loopbackShared"
 >;
+
+/**
+ * A browser of the user's that connected at least once while its paired session lasts, kept
+ * across restarts so a closed browser is told apart from one that was never paired.
+ */
+export interface PairedExternalBrowser extends ExternalBrowserHost {
+  readonly clientId: string;
+  readonly environmentId: EnvironmentId;
+  readonly connected: boolean;
+  /** When it last disconnected, or first connected; ISO 8601. */
+  readonly lastSeenAt: string;
+}
 
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
@@ -106,7 +137,7 @@ export class PreviewAutomationBroker extends Context.Service<
       environmentId: PreviewAutomationHost["environmentId"],
     ) => Effect.Effect<
       ReadonlyArray<
-        ExternalBrowserHost & {
+        Omit<ExternalBrowserHost, "sessionId"> & {
           readonly clientId: string;
           /** Threads' tabs there, and the user's own tabs they handed to an agent. */
           readonly tabs: ReadonlyArray<ExternalBrowserTabSummary>;
@@ -128,6 +159,17 @@ export class PreviewAutomationBroker extends Context.Service<
     /** Forgets every thread's choice of these browsers, which can never connect again. */
     readonly unbindHosts: (isGone: (clientId: string) => boolean) => Effect.Effect<void>;
     readonly getThreadBinding: (threadId: ThreadId) => Effect.Effect<string | null>;
+    /** Every browser of the user's that is paired, connected or not. */
+    readonly listPairedHosts: Effect.Effect<ReadonlyArray<PairedExternalBrowser>>;
+    /** The paired browsers, then every change to them. */
+    readonly pairedHostChanges: Stream.Stream<ReadonlyArray<PairedExternalBrowser>>;
+    /** Forgets the paired browsers of sessions other than these, which can never connect again. */
+    readonly keepPairedSessions: (sessionIds: ReadonlyArray<string>) => Effect.Effect<void>;
+    /**
+     * Waits for a paired browser to connect, up to `timeout`. False when it did not, or when it
+     * was forgotten meanwhile.
+     */
+    readonly awaitConnected: (clientId: string, timeout: Duration.Input) => Effect.Effect<boolean>;
     /** Threads bound to a browser; a thread that chose the built-in preview is not listed. */
     readonly listThreadBindings: Effect.Effect<ReadonlyArray<ExternalBrowserThreadBinding>>;
     /** The current browser bindings, then every change to them. */
@@ -511,6 +553,77 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       ),
       Effect.as(next),
     );
+  const pairedPath = path.join((yield* ServerConfig.ServerConfig).stateDir, PAIRED_HOSTS_FILE);
+  const paired = yield* SubscriptionRef.make<ReadonlyMap<string, PairedExternalBrowser>>(
+    yield* fileSystem.readFileString(pairedPath).pipe(
+      Effect.flatMap(decodePairedHosts),
+      Effect.map(
+        (saved) =>
+          new Map(saved.map((host) => [host.clientId, { ...host, connected: false }] as const)),
+      ),
+      Effect.catchIf(
+        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+        () => Effect.succeed(new Map<string, PairedExternalBrowser>()),
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("paired external browsers could not be read", { cause }).pipe(
+          Effect.as(new Map<string, PairedExternalBrowser>()),
+        ),
+      ),
+    ),
+  );
+  // Suspended, so a record that does not encode is logged instead of failing the connection.
+  const savePaired = (next: ReadonlyMap<string, PairedExternalBrowser>) =>
+    Effect.suspend(() =>
+      writeFileStringAtomically({
+        filePath: pairedPath,
+        contents: `${encodePairedHosts(Array.from(next.values(), ({ connected: _connected, ...host }) => host))}\n`,
+      }),
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("paired external browsers could not be saved", { cause }),
+      ),
+      Effect.as(next),
+    );
+  /** Records a browser of the user's connecting, or the one that was connected going away. */
+  const markPaired = Effect.fnUntraced(function* (
+    clientId: string,
+    environmentId: EnvironmentId,
+    external: ExternalBrowserHost,
+    connected: boolean,
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* SubscriptionRef.updateEffect(paired, (current) => {
+      const known = current.get(clientId);
+      // A record forgotten with its session is not brought back by the socket closing.
+      if (known === undefined && !connected) return Effect.succeed(current);
+      const record: PairedExternalBrowser = {
+        clientId,
+        environmentId,
+        sessionId: external.sessionId,
+        label: external.label,
+        browserName: external.browserName,
+        os: external.os,
+        loopbackShared: external.loopbackShared,
+        connected,
+        lastSeenAt: connected && known !== undefined ? known.lastSeenAt : now,
+      };
+      const next = new Map(current).set(clientId, record);
+      // Safari reconnects every minute; only what a restart needs is written.
+      const unchanged =
+        known !== undefined &&
+        connected &&
+        known.environmentId === record.environmentId &&
+        known.sessionId === record.sessionId &&
+        known.label === record.label &&
+        known.browserName === record.browserName &&
+        known.os === record.os &&
+        known.loopbackShared === record.loopbackShared;
+      return unchanged ? Effect.succeed(next) : savePaired(next);
+    });
+  });
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
     assignments: new Map(),
@@ -545,15 +658,19 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     queue: ClientConnection["queue"],
     completeStream = false,
   ) {
-    yield* SynchronizedRef.modifyEffect(state, (current) => {
-      if (current.clients.get(clientId)?.queue !== queue) {
+    const gone = yield* SynchronizedRef.modifyEffect(state, (current) => {
+      const connection = current.clients.get(clientId);
+      if (connection?.queue !== queue) {
         return Effect.succeed([undefined, current] as const);
       }
       const removed = removeConnectionFromState(current, clientId, queue);
       return closeConnection(queue, removed.disconnected, completeStream).pipe(
-        Effect.as([undefined, removed.state] as const),
+        Effect.as([connection, removed.state] as const),
       );
     });
+    if (gone?.external !== undefined) {
+      yield* markPaired(clientId, gone.environmentId, gone.external, false);
+    }
   });
 
   const acquireConnection = Effect.fn("PreviewAutomationBroker.acquireConnection")(function* (
@@ -597,6 +714,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     });
     if (registration.previousConnection) {
       yield* closeConnection(registration.previousConnection.queue, registration.disconnected);
+    }
+    // After the connection is routable, so a caller waiting for it can send to it at once.
+    if (options?.external !== undefined) {
+      yield* markPaired(clientId, host.environmentId, options.external, true);
     }
     return registration.registeredConnection;
   });
@@ -654,18 +775,18 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     "PreviewAutomationBroker.listExternalHosts",
   )(function* (environmentId) {
     const { clients } = yield* SynchronizedRef.get(state);
-    return Array.from(clients.values()).flatMap((host) =>
-      host.external !== undefined && host.environmentId === environmentId
-        ? [
-            {
-              clientId: host.clientId,
-              canOpen: supportsOperation(host, "open"),
-              tabs: host.tabs,
-              ...host.external,
-            },
-          ]
-        : [],
-    );
+    return Array.from(clients.values()).flatMap((host) => {
+      if (host.external === undefined || host.environmentId !== environmentId) return [];
+      const { sessionId: _sessionId, ...external } = host.external;
+      return [
+        {
+          clientId: host.clientId,
+          canOpen: supportsOperation(host, "open"),
+          tabs: host.tabs,
+          ...external,
+        },
+      ];
+    });
   });
 
   const bindThread: PreviewAutomationBroker["Service"]["bindThread"] = Effect.fn(
@@ -694,6 +815,31 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
 
   const getThreadBinding: PreviewAutomationBroker["Service"]["getThreadBinding"] = (threadId) =>
     SubscriptionRef.get(bindings).pipe(Effect.map((current) => current.get(threadId) ?? null));
+
+  const keepPairedSessions: PreviewAutomationBroker["Service"]["keepPairedSessions"] = Effect.fn(
+    "PreviewAutomationBroker.keepPairedSessions",
+  )(function* (sessionIds) {
+    const live = new Set(sessionIds);
+    yield* SubscriptionRef.updateEffect(paired, (current) => {
+      const next = new Map(Array.from(current).filter(([, host]) => live.has(host.sessionId)));
+      return next.size === current.size ? Effect.succeed(current) : savePaired(next);
+    });
+  });
+
+  const awaitConnected: PreviewAutomationBroker["Service"]["awaitConnected"] = Effect.fn(
+    "PreviewAutomationBroker.awaitConnected",
+  )(function* (clientId, timeout) {
+    yield* Effect.annotateCurrentSpan({ clientId });
+    const settled = yield* SubscriptionRef.changes(paired).pipe(
+      Stream.map((current) => current.get(clientId)?.connected),
+      Stream.filter((connected) => connected !== false),
+      Stream.runHead,
+      Effect.timeoutOption(timeout),
+    );
+    const connected = Option.flatten(settled).pipe(Option.getOrUndefined) === true;
+    yield* Effect.annotateCurrentSpan({ connected });
+    return connected;
+  });
 
   const respond: PreviewAutomationBroker["Service"]["respond"] = Effect.fn(
     "PreviewAutomationBroker.respond",
@@ -948,6 +1094,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     bindThread,
     unbindHosts,
     getThreadBinding,
+    listPairedHosts: SubscriptionRef.get(paired).pipe(
+      Effect.map((current) => Array.from(current.values())),
+    ),
+    pairedHostChanges: SubscriptionRef.changes(paired).pipe(
+      Stream.map((current) => Array.from(current.values())),
+    ),
+    keepPairedSessions,
+    awaitConnected,
     listThreadBindings: SubscriptionRef.get(bindings).pipe(Effect.map(toBrowserBindingList)),
     // A thread choosing the built-in preview changes the store but not this list.
     threadBindingChanges: SubscriptionRef.changes(bindings).pipe(

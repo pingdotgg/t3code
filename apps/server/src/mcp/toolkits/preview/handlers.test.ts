@@ -18,11 +18,15 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import { flow } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   createPendingAttachmentId,
@@ -218,10 +222,20 @@ const connectRecordingHost = Effect.fn(function* (
   return requests;
 });
 
-const externalBrowser = (label: string, browserName = "Chrome") =>
+const externalBrowser = (label: string, browserName = "Chrome", loopbackShared = false) =>
   ({
-    external: { label, browserName, os: "mac", loopbackShared: false },
+    external: { sessionId: "session-1", label, browserName, os: "mac", loopbackShared },
   }) satisfies PreviewAutomationBroker.PreviewAutomationConnectOptions;
+
+/** Connects a browser of the user's and closes it again, which leaves it paired but offline. */
+const connectThenClose = Effect.fn(function* (
+  clientId: string,
+  options: PreviewAutomationBroker.PreviewAutomationConnectOptions,
+) {
+  const session = yield* Scope.make();
+  yield* connectRecordingHost(clientId, options).pipe(Scope.provide(session));
+  yield* Scope.close(session, Exit.void);
+});
 
 const operations = (requests: ReadonlyArray<PreviewAutomationRequest>) =>
   requests.map((request) => request.operation);
@@ -354,6 +368,53 @@ it.effect(
       expect(unsupported.message).toContain("Firefox does not support resize");
       expect(unsupported.message).toContain('browserHostId="builtin"');
       expect(unsupported.message).not.toContain("reconnecting");
+    }).pipe(withThreadRun({})),
+);
+
+it.effect(
+  "a paired browser that is not running is named so, and Safari gets a minute to wake up",
+  () =>
+    Effect.gen(function* () {
+      yield* connectRecordingHost("client-1");
+      yield* connectThenClose("helium-mac", externalBrowser("Helium on mac", "Helium", true));
+      yield* connectThenClose("chrome-work", externalBrowser("Chrome on Work laptop"));
+      yield* connectThenClose("safari-mac", externalBrowser("Safari on mac", "Safari", true));
+
+      expect(yield* callTool("preview_status", {})).toMatchObject({
+        externalHosts: [
+          { clientId: "helium-mac", connected: false },
+          { clientId: "chrome-work", connected: false },
+          { clientId: "safari-mac", connected: false, beta: true },
+        ],
+      });
+      const url = "https://example.com";
+      const closed = yield* callTool("preview_open", { url, browserHostId: "helium-mac" }).pipe(
+        Effect.flip,
+      );
+      expect(closed.message).toBe(
+        "Helium is not running on this computer. Ask the user to open it, then retry.",
+      );
+      const elsewhere = yield* callTool("preview_open", { url, browserHostId: "chrome-work" }).pipe(
+        Effect.flip,
+      );
+      expect(elsewhere.message).toBe("Chrome on Work laptop is offline. Ask the user to open it.");
+
+      // Safari unloads its extension when idle and its alarm reconnects it within a minute.
+      const open = callTool("preview_open", { url, browserHostId: "safari-mac" });
+      const timedOut = yield* Effect.forkChild(open, { startImmediately: true });
+      yield* TestClock.adjust("71 seconds");
+      expect((yield* Fiber.join(timedOut).pipe(Effect.flip)).message).toContain(
+        "Safari is not running on this computer.",
+      );
+      const waiting = yield* Effect.forkChild(open, { startImmediately: true });
+      yield* TestClock.adjust("30 seconds");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      const safari = yield* connectRecordingHost(
+        "safari-mac",
+        externalBrowser("Safari on mac", "Safari", true),
+      );
+      yield* Fiber.join(waiting);
+      expect(operations(safari)).toEqual(["open"]);
     }).pipe(withThreadRun({})),
 );
 

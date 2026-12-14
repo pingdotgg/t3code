@@ -86,6 +86,8 @@ Safari has neither protection, so it serves an environment only while the switch
 
 ## Good to know
 
+- A paired browser that is closed shows as **Paired · not running**. Agents asked to use it tell you to open it rather than start it themselves.
+- Safari support is in beta. Safari puts the extension to sleep when it is idle, and it reconnects about once a minute, so an agent's first step in Safari can wait up to a minute.
 - Agent tabs last until the browser quits. After a restart the agent opens a new one, and sites you allowed for a thread are asked about again; **Always allow** answers are kept.
 - In Safari a snapshot has no picture: Safari can capture only whatever tab is in front, which may be one of yours. The agent still gets the page's text and structure.
 - In Firefox and Safari, an agent tab shows no `alert`, `confirm` or `prompt` dialog: the page gets the agent's answer, or a dismissal, at once, and the agent sees what was asked. While the agent has handed you the tab, dialogs appear as usual.

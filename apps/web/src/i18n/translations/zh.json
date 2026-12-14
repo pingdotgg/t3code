@@ -22165,8 +22165,6 @@
   "838feae8d8508a57": "Reset linked environment computer control",
   "8ed7dd1cf66bc933": "macOS permissions",
   "327d70d48b8ad5f5": "Required by macOS so T3 Code can view and control app windows.",
-  "053fcd9ed5f58909": "Screen Recording · OK",
-  "1bb71de967a15b88": "Accessibility · OK",
   "1cd1f93e9ae0dfa0": "Restart desktop control",
   "28a6f12ccddf0941": "Pending approvals",
   "a0e43dc2d37bdf85": "An agent is waiting for your approval before interacting with these apps.",
@@ -22221,5 +22219,17 @@
   "09d363fc4768e54c": "computer use cua desktop native apps automatic install driver",
   "15e93d1504096fc7": "preset pre-approve system wide watch click type full control ask computer use",
   "ffdfc6f33ae88f84": "remote computer control peer link tailscale t3 connect",
-  "3f22c815d4a01084": "screen recording accessibility tcc permission helper"
+  "3f22c815d4a01084": "screen recording accessibility tcc permission helper",
+  "48fd373df4539bf2": "测试版",
+  "2cf0cc2a3dca19c5": "已配对 · 一分钟内重新连接",
+  "cc814f7034977e7a": "已配对 · 未运行",
+  "8873b8f60c662a6a": "重启后生效",
+  "16257e16bcf85d51": "无法重启 T3 Code",
+  "d727d9bff27ebe3d": "重启 T3 Code",
+  "fd50ff10b0030a5d": "查看应用窗口，让智能体了解屏幕上的内容。",
+  "9b7a1d351a2452f7": "在你批准的应用中点击和输入。",
+  "2862c32753fab0ea": "需要权限",
+  "fa2b558922bb05c8": "请在下方允许屏幕录制和辅助功能，让智能体能够查看和控制应用。",
+  "57297fa7fdd5fa89": "需要重启",
+  "b96cc64424863d02": "你允许的权限会在 T3 Code 重启后由 macOS 生效。"
 }

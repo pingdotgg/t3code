@@ -149,7 +149,7 @@ export const PreviewAutomationStatus = Schema.Struct({
       }),
     ),
   ),
-  /** The user's own connected browsers; `clientId` is the `browserHostId` for `preview_open`. */
+  /** The user's paired browsers; `clientId` is the `browserHostId` for `preview_open`. */
   externalHosts: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -158,6 +158,11 @@ export const PreviewAutomationStatus = Schema.Struct({
         browserName: Schema.String,
         os: Schema.String,
         loopbackShared: Schema.Boolean,
+        /** `false`: paired, but not running now. Absent: connected. */
+        connected: Schema.optional(Schema.Boolean),
+        lastSeenAt: Schema.optional(Schema.String),
+        beta: Schema.optional(Schema.Boolean),
+        note: Schema.optional(Schema.String),
         /** Tabs of the user's own that they handed to an agent and no thread has taken. */
         handedTabs: Schema.optional(
           Schema.Array(

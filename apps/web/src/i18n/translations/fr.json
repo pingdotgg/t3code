@@ -23868,8 +23868,6 @@
   "838feae8d8508a57": "Reset linked environment computer control",
   "8ed7dd1cf66bc933": "macOS permissions",
   "327d70d48b8ad5f5": "Required by macOS so T3 Code can view and control app windows.",
-  "053fcd9ed5f58909": "Screen Recording · OK",
-  "1bb71de967a15b88": "Accessibility · OK",
   "1cd1f93e9ae0dfa0": "Restart desktop control",
   "28a6f12ccddf0941": "Pending approvals",
   "a0e43dc2d37bdf85": "An agent is waiting for your approval before interacting with these apps.",
@@ -23924,5 +23922,17 @@
   "09d363fc4768e54c": "computer use cua desktop native apps automatic install driver",
   "15e93d1504096fc7": "preset pre-approve system wide watch click type full control ask computer use",
   "ffdfc6f33ae88f84": "remote computer control peer link tailscale t3 connect",
-  "3f22c815d4a01084": "screen recording accessibility tcc permission helper"
+  "3f22c815d4a01084": "screen recording accessibility tcc permission helper",
+  "48fd373df4539bf2": "Bêta",
+  "2cf0cc2a3dca19c5": "Associé · se reconnecte en moins d’une minute",
+  "cc814f7034977e7a": "Associé · non ouvert",
+  "8873b8f60c662a6a": "Redémarrer pour appliquer",
+  "16257e16bcf85d51": "Impossible de redémarrer T3 Code",
+  "d727d9bff27ebe3d": "Redémarrer T3 Code",
+  "fd50ff10b0030a5d": "Voir les fenêtres des apps pour que les agents suivent ce qui est à l’écran.",
+  "9b7a1d351a2452f7": "Cliquer et saisir du texte dans les apps que vous approuvez.",
+  "2862c32753fab0ea": "Autorisations requises",
+  "fa2b558922bb05c8": "Autorisez l’enregistrement de l’écran et l’accessibilité ci-dessous pour que les agents puissent voir et contrôler les apps.",
+  "57297fa7fdd5fa89": "Redémarrage requis",
+  "b96cc64424863d02": "macOS applique les autorisations accordées après le redémarrage de T3 Code."
 }

@@ -353,29 +353,38 @@ it.effect("a browser cannot claim a built-in host's id or another session's brow
   }).pipe(Effect.provide(layerDependencies)),
 );
 
-it.effect("a thread stays bound to its browser across restarts until its session ends", () =>
-  Effect.gen(function* () {
-    const first = yield* Scope.make();
-    const { gateway } = yield* startGateway(first);
-    const { clientId } = yield* connectExtension(gateway).pipe(Scope.provide(first));
-    yield* gateway.bindThread({ threadId, clientId });
-    yield* Scope.close(first, Exit.void);
+it.effect(
+  "a thread stays bound to its browser, which stays listed offline, across restarts until its session ends",
+  () =>
+    Effect.gen(function* () {
+      const first = yield* Scope.make();
+      const { gateway } = yield* startGateway(first);
+      const { clientId } = yield* connectExtension(gateway).pipe(Scope.provide(first));
+      yield* gateway.bindThread({ threadId, clientId });
+      yield* Scope.close(first, Exit.void);
 
-    // The browser is offline after the restart, yet the thread must not fall back to built-in.
-    const restarted = yield* startGateway(yield* Effect.scope);
-    expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
-    // Another session ending changes nothing; the browser's own takes its bindings with it.
-    yield* restarted.gateway.keepSessions(["session-1"]);
-    expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
-    yield* restarted.gateway.keepSessions(["session-other"]);
-    expect(yield* restarted.broker.getThreadBinding(threadId)).toBeNull();
+      // The browser is offline after the restart, yet the thread must not fall back to built-in,
+      // and the browser is still known as paired rather than never seen.
+      const restarted = yield* startGateway(yield* Effect.scope);
+      expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
+      expect(yield* restarted.gateway.snapshot).toMatchObject({
+        hosts: [],
+        offlineHosts: [{ clientId, sessionId: "session-1", label: "Chrome on laptop" }],
+      });
+      // Another session ending changes nothing; the browser's own takes its bindings with it.
+      yield* restarted.gateway.keepSessions(["session-1"]);
+      expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
+      yield* restarted.gateway.keepSessions(["session-other"]);
+      expect(yield* restarted.broker.getThreadBinding(threadId)).toBeNull();
+      expect((yield* restarted.gateway.snapshot).offlineHosts).toEqual([]);
 
-    yield* restarted.gateway.bindThread({ threadId, clientId: null });
-    yield* restarted.gateway.clearThread(threadId);
+      yield* restarted.gateway.bindThread({ threadId, clientId: null });
+      yield* restarted.gateway.clearThread(threadId);
 
-    const again = yield* startGateway(yield* Effect.scope);
-    expect(yield* again.broker.getThreadBinding(threadId)).toBeNull();
-  }).pipe(Effect.provide(layerDependencies)),
+      const again = yield* startGateway(yield* Effect.scope);
+      expect(yield* again.broker.getThreadBinding(threadId)).toBeNull();
+      expect((yield* again.gateway.snapshot).offlineHosts).toEqual([]);
+    }).pipe(Effect.provide(layerDependencies)),
 );
 
 it.effect("the user's decision on a new origin reaches the browser that asked", () =>

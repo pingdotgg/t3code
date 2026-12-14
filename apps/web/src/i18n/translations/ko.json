@@ -22540,8 +22540,6 @@
   "838feae8d8508a57": "Reset linked environment computer control",
   "8ed7dd1cf66bc933": "macOS permissions",
   "327d70d48b8ad5f5": "Required by macOS so T3 Code can view and control app windows.",
-  "053fcd9ed5f58909": "Screen Recording · OK",
-  "1bb71de967a15b88": "Accessibility · OK",
   "1cd1f93e9ae0dfa0": "Restart desktop control",
   "28a6f12ccddf0941": "Pending approvals",
   "a0e43dc2d37bdf85": "An agent is waiting for your approval before interacting with these apps.",
@@ -22596,5 +22594,17 @@
   "09d363fc4768e54c": "computer use cua desktop native apps automatic install driver",
   "15e93d1504096fc7": "preset pre-approve system wide watch click type full control ask computer use",
   "ffdfc6f33ae88f84": "remote computer control peer link tailscale t3 connect",
-  "3f22c815d4a01084": "screen recording accessibility tcc permission helper"
+  "3f22c815d4a01084": "screen recording accessibility tcc permission helper",
+  "48fd373df4539bf2": "베타",
+  "2cf0cc2a3dca19c5": "페어링됨 · 1분 안에 다시 연결됩니다",
+  "cc814f7034977e7a": "페어링됨 · 실행 중이 아님",
+  "8873b8f60c662a6a": "다시 시작하여 적용",
+  "16257e16bcf85d51": "T3 Code를 다시 시작할 수 없습니다",
+  "d727d9bff27ebe3d": "T3 Code 다시 시작",
+  "fd50ff10b0030a5d": "에이전트가 화면 내용을 따라갈 수 있도록 앱 창을 봅니다.",
+  "9b7a1d351a2452f7": "승인한 앱에서 클릭하고 입력합니다.",
+  "2862c32753fab0ea": "권한 필요",
+  "fa2b558922bb05c8": "에이전트가 앱을 보고 제어할 수 있도록 아래에서 화면 녹화와 손쉬운 사용을 허용하세요.",
+  "57297fa7fdd5fa89": "다시 시작 필요",
+  "b96cc64424863d02": "허용한 권한은 T3 Code를 다시 시작한 후 macOS에 적용됩니다."
 }

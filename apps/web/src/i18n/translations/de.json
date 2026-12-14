@@ -23823,8 +23823,6 @@
   "838feae8d8508a57": "Reset linked environment computer control",
   "8ed7dd1cf66bc933": "macOS permissions",
   "327d70d48b8ad5f5": "Required by macOS so T3 Code can view and control app windows.",
-  "053fcd9ed5f58909": "Screen Recording · OK",
-  "1bb71de967a15b88": "Accessibility · OK",
   "1cd1f93e9ae0dfa0": "Restart desktop control",
   "28a6f12ccddf0941": "Pending approvals",
   "a0e43dc2d37bdf85": "An agent is waiting for your approval before interacting with these apps.",
@@ -23879,5 +23877,17 @@
   "09d363fc4768e54c": "computer use cua desktop native apps automatic install driver",
   "15e93d1504096fc7": "preset pre-approve system wide watch click type full control ask computer use",
   "ffdfc6f33ae88f84": "remote computer control peer link tailscale t3 connect",
-  "3f22c815d4a01084": "screen recording accessibility tcc permission helper"
+  "3f22c815d4a01084": "screen recording accessibility tcc permission helper",
+  "48fd373df4539bf2": "Beta",
+  "2cf0cc2a3dca19c5": "Gekoppelt · verbindet sich innerhalb einer Minute neu",
+  "cc814f7034977e7a": "Gekoppelt · nicht geöffnet",
+  "8873b8f60c662a6a": "Neustart zum Anwenden",
+  "16257e16bcf85d51": "T3 Code konnte nicht neu gestartet werden",
+  "d727d9bff27ebe3d": "T3 Code neu starten",
+  "fd50ff10b0030a5d": "App-Fenster sehen, damit Agents verfolgen können, was auf dem Bildschirm passiert.",
+  "9b7a1d351a2452f7": "In den von dir freigegebenen Apps klicken und tippen.",
+  "2862c32753fab0ea": "Berechtigungen erforderlich",
+  "fa2b558922bb05c8": "Erlaube unten Bildschirmaufnahme und Barrierefreiheit, damit Agents Apps sehen und steuern können.",
+  "57297fa7fdd5fa89": "Neustart erforderlich",
+  "b96cc64424863d02": "macOS wendet die erlaubten Berechtigungen an, nachdem T3 Code neu gestartet wurde."
 }
