@@ -1,5 +1,6 @@
 import type { RunId, ScopedThreadRef, ThreadLinkedPullRequest } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useEffect, useRef } from "react";
 import { useDiffPanelStore } from "../diffPanelStore";
 import {
@@ -8,6 +9,7 @@ import {
   useRightPanelStore,
   withPullRequestUrlHost,
 } from "../rightPanelStore";
+import { readThreadShell } from "../state/entities";
 import type { TurnDiffSummary } from "../types";
 import {
   observeProactivePanelUserChoice,
@@ -162,9 +164,23 @@ export function useProactivePanels(input: {
         observedUserActionRevision: userActionRevision,
         currentUserActionRevision: panels.getUserActionRevision(threadRef),
       });
+      const activeThreadKind =
+        openSurface?.kind === "thread"
+          ? sideThreadKindOf(
+              readThreadShell(scopeThreadRef(threadRef.environmentId, openSurface.threadId))
+                ?.source ?? null,
+            )
+          : null;
       openedProactive = panels.openProactive(
         threadRef,
-        { kind: "subagents", key: proactiveSubagentsKey },
+        {
+          kind: "subagents",
+          key: proactiveSubagentsKey,
+          activeThreadReadOnly:
+            openSurface?.kind === "thread" &&
+            activeThreadKind !== null &&
+            sideThreadComposer(activeThreadKind) === "read-only",
+        },
         subagentsOfferRevision,
       );
     }
