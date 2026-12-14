@@ -3,6 +3,7 @@ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -1596,4 +1597,37 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
     markdown.lastIndexOf("x"),
   );
+});
+
+describe("ChatMarkdown copy in a popped-out chat", () => {
+  it.each([
+    ["1. one\n2. two\n3. three", "li", "2. two\n3. three"],
+    ["- one\n- two\n- three", "li", "- two\n- three"],
+    ["| a | b |\n|-|-|\n| 1 | 2 |\n| 3 | 4 |", "tr", "| 1 | 2 |\n| --- | --- |\n| 3 | 4 |"],
+  ] as const)("keeps list markers and table cells: %j", async (text, tag, copied) => {
+    setup();
+    // A pop-out's nodes come from another window, so the main window's Element does not match them.
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    using _frame = { [Symbol.dispose]: () => frame.remove() };
+    const popout = frame.contentDocument!;
+    await using _screen = await render(
+      createPortal(<ChatMarkdown cwd="/tmp/project" text={text} />, popout.body),
+    );
+    const rows = await vi.waitFor(() => {
+      const found = popout.querySelectorAll(tag);
+      expect(found.length).toBe(3);
+      return found;
+    });
+    const range = popout.createRange();
+    range.setStartBefore(rows[1]!.firstChild!);
+    range.setEndAfter(rows[2]!.lastChild!);
+    const selection = popout.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const clipboardData = new DataTransfer();
+    rows[1]!.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, clipboardData }));
+
+    expect(clipboardData.getData("text/plain")).toBe(copied);
+  });
 });
