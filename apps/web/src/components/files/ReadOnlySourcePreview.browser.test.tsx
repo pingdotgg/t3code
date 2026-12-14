@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -6,6 +7,8 @@ import "~/index.css";
 import { render } from "../../../test/render";
 
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+
+import { PortalContainerProvider } from "../ui/portal-container";
 
 // The pool starts its workers before showing any code, which can outlast a cold CI browser.
 vi.mock(import("~/components/DiffWorkerPoolProvider"), () => ({
@@ -327,5 +330,86 @@ describe("ReadOnlySourcePreview", () => {
     expect(copiedText(rows()[0]!)).toBe(
       text.slice(text.indexOf("line 3\n"), text.indexOf(`${lastLine}\n`)),
     );
+  });
+
+  it("selects and copies a read-only source preview rendered in a pop-out window", async () => {
+    const source = `${Array.from({ length: 80 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
+    await getSyntaxHighlighterPromise("text");
+
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    using _frame = { [Symbol.dispose]: () => frame.remove() };
+    const popoutWin = frame.contentWindow!;
+    const popoutDoc = frame.contentDocument!;
+    popoutDoc.body.style.margin = "0";
+    popoutDoc.body.style.overflow = "hidden";
+    // The preview mounts its rows by the window's height, so sizing has to settle first.
+    void popoutWin.innerWidth;
+    const resized = new Promise((resolve) => {
+      popoutWin.addEventListener("resize", resolve, { once: true });
+    });
+    frame.style.width = "360px";
+    frame.style.height = "320px";
+    await resized;
+
+    await using _screen = await render(
+      createPortal(
+        <PortalContainerProvider value={popoutDoc.body}>
+          <div style={{ display: "flex", flexDirection: "column", height: "320px" }}>
+            <ReadOnlySourcePreview name="popout.txt" text={source} wordWrap={false} />
+          </div>
+        </PortalContainerProvider>,
+        popoutDoc.body,
+      ),
+    );
+
+    const root = await vi.waitFor(() => {
+      const shadow = popoutDoc.querySelector("diffs-container")?.shadowRoot;
+      expect(shadow).toBeTruthy();
+      return shadow!;
+    });
+    const rows = () => root.querySelectorAll<HTMLElement>("[data-line]");
+    await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
+
+    const copied = () => {
+      const clipboardData = new DataTransfer();
+      const handled = !rows()[0]!.dispatchEvent(
+        new ClipboardEvent("copy", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      );
+      return handled ? clipboardData.getData("text/plain") : popoutDoc.getSelection()!.toString();
+    };
+
+    // Drag from line 2 to line 4 in the pop-out document.
+    const startNode = rows()[1]!.querySelector("span")!.firstChild!;
+    const endNode = rows()[3]!.querySelector("span")!.firstChild!;
+    const scroller = popoutDoc.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    scroller.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    popoutDoc.getSelection()!.setBaseAndExtent(startNode, 0, endNode, 6);
+    popoutDoc.dispatchEvent(new Event("selectionchange"));
+    popoutWin.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    popoutWin.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+    expect(copied()).toBe("line 2\nline 3\nline 4");
+
+    // Mod+A on the pop-out scroll container selects and copies the preview.
+    scroller.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "a",
+        ctrlKey: !navigator.platform.toLowerCase().includes("mac"),
+        metaKey: navigator.platform.toLowerCase().includes("mac"),
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      }),
+    );
+    expect(copied()).toBe(source);
   });
 });

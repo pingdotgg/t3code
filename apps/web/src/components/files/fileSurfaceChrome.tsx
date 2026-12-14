@@ -6,6 +6,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
 import { Toggle } from "~/components/ui/toggle";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -166,7 +167,7 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
     !event.shiftKey &&
     !event.altKey &&
     resolveEventKeys(event).has("a") &&
-    event.target instanceof Node &&
+    isElementOfAnyWindow(event.target) &&
     event.currentTarget.contains(event.target)
   );
 }
@@ -177,8 +178,7 @@ export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLE
   const origin = event.nativeEvent.composedPath()[0];
   if (
     !isScopedSelectAllEvent(event) ||
-    origin instanceof HTMLInputElement ||
-    origin instanceof HTMLTextAreaElement
+    (origin && isElementOfAnyWindow(origin) && origin.matches("input, textarea"))
   ) {
     return;
   }
