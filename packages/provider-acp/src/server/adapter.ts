@@ -6659,12 +6659,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                     let sawWake = false;
                     for (const [taskId, { subagent }] of unchanged) {
-                      if (reported.ended.includes(taskId)) {
+                      const ended = reported.ended.includes(taskId);
+                      if (pendingReply(taskId) && (ended || reported.parked.includes(taskId))) {
+                        // Let the turn subscriber receive the final reply before we stop watching.
+                        sawWake = true;
+                      } else if (ended) {
                         yield* setSubagentParked(subagent, false, true);
                       } else if (reported.atWork.includes(taskId)) {
                         subagent.wakeTranscript = "pending";
-                        sawWake = true;
-                      } else if (pendingReply(taskId) && reported.parked.includes(taskId)) {
                         sawWake = true;
                       }
                     }
