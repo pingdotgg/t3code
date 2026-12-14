@@ -285,6 +285,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   };
   const latestSetupRef = useRef(setup);
   const hoverRef = useRef<MicrophoneWarmup | null>(null);
+  const transcriptCommitted = useRef(false);
   const cancelHover = useStableCallback(() => {
     hoverRef.current?.cancel();
     hoverRef.current = null;
@@ -447,6 +448,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
         if (latestRef.current.input.disabled) return;
         latestRef.current.input.commitDraft(text, selection);
+        transcriptCommitted.current = true;
       },
       readContext: () => (live() ? readContext() : startContext),
     };
@@ -733,7 +735,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     (onDevice ||
       cloudProvider ||
       (currentStatus?.supported && currentStatus.state !== "missing-model"));
-  const enterHover = useStableCallback(() => {
+  const enterHover = useStableCallback((reason: "pointer" | "repeat") => {
+    if (reason === "repeat" && !transcriptCommitted.current) return;
     if (!canWarmMicrophone || !view.document.hasFocus() || view.document.hidden) return;
     cancelHover();
     hoverRef.current = destinationSession.prewarmMicrophone(start, view);
@@ -742,6 +745,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const hover = hoverRef.current;
     if (!hover) return false;
     hoverRef.current = null;
+    transcriptCommitted.current = false;
     void hover.press();
     return true;
   });

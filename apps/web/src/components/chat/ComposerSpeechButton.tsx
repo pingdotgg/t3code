@@ -10,7 +10,10 @@ import { VoiceInputPill } from "./VoiceInputPill";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
+import {
+  type useEnvironmentSpeechInput,
+  useVoiceTranscriptionDestination,
+} from "~/speech/useEnvironmentSpeechInput";
 import {
   SILENT_LEVEL_HISTORY,
   useRetainedVoiceInputSession,
@@ -95,9 +98,7 @@ type SpeechControlsProps = {
   onStop(): void;
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
   onPrewarm?: (() => void) | undefined;
-  microphoneHover?:
-    | { ownerKey: string; enter(): void; leave(): void; press(): boolean }
-    | undefined;
+  microphoneHover?: ReturnType<typeof useEnvironmentSpeechInput>["microphoneHover"];
 };
 
 /**
@@ -117,7 +118,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
     const take = mouseRecording.current;
     mouseRecording.current = null;
     if (take?.stopped && take.ownerKey === hover.ownerKey && button.matches(":hover"))
-      hover.enter();
+      hover.enter("repeat");
     return hover.leave;
   });
   const leave = () => {
@@ -180,7 +181,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           }}
           onPointerEnter={(event) => {
             if (idle) props.onPrewarm?.();
-            if (event.pointerType === "mouse" && event.buttons === 0) hover?.enter();
+            if (event.pointerType === "mouse" && event.buttons === 0) hover?.enter("pointer");
           }}
           onPointerLeave={leave}
           onPointerCancel={leave}

@@ -59,7 +59,7 @@ const mocks = vi.hoisted(() => ({
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
   projectWords: {} as Record<string, SpeechCustomWords>,
-  transcripts: [] as Array<string | Error>,
+  transcripts: [] as Array<string | Error | Promise<string>>,
   committed: vi.fn(),
   draft: "",
   appleSpeech: false,
@@ -375,9 +375,16 @@ it("only warms on opt-in mouse hover, discards on exit, and records across mouse
   await userEvent.click(stop);
   await expect.element(mic).toBeVisible();
   await startOnPress();
-  await act(() => mocks.voice.cancel());
+  const pending = Promise.withResolvers<string>();
+  mocks.transcripts.push(pending.promise);
+  await userEvent.click(stop);
+  await vi.waitFor(() => expect(mocks.transcribeCalls).toEqual(["env-a", "env-a"]));
+  await act(() => {
+    mocks.voice.cancel();
+    pending.resolve("discarded");
+  });
   await expect.element(mic).toBeVisible();
-  expect(mocks.transcribeCalls).toEqual(["env-a"]);
+  expect(mocks.committed).toHaveBeenCalledOnce();
   expect(mocks.warmed).toHaveBeenCalledTimes(3);
   await commands.resetPointer();
   await userEvent.hover(mic);
