@@ -46,7 +46,9 @@ const agentFixture = Effect.fn("agentFixture")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-agent-start-" });
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-agent-start-" });
+  const baseDir = path.join(home, ".t3");
+  yield* fs.makeDirectory(baseDir);
   const hub = {
     running: true,
     spawnFails: false,
@@ -259,6 +261,82 @@ describe("AgentDevice startup", () => {
         reason: "daemon_registration_unproven",
       });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("names the folder agent-device refused and how to keep it shared", () =>
+    Effect.gen(function* () {
+      const { host } = yield* agentFixture(() =>
+        Effect.succeed(
+          processOutput(
+            1,
+            JSON.stringify({
+              success: false,
+              error: {
+                message: "raw command output",
+                details: { reason: "daemon_state_root_unsafe", component: "/srv/team" },
+              },
+            }),
+          ),
+        ),
+      );
+      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "AgentDeviceStartError", reason: "state_dir_unsafe" });
+      expect(error.message).toContain("refused /srv/team ");
+      expect(error.message).toContain("--base-dir");
+      expect(error.message).not.toContain("raw command output");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  // agent-device 0.22 exits 1 when a folder above its state directory is group-writable, which
+  // a 002 umask makes of ~/.t3 and userdata/device
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "closes umask-written folders before a daemon start and keeps a shared base as it is",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const modesAtStart = (base: "default" | "setgid" | "custom" | "linked") =>
+          Effect.gen(function* () {
+            const modes: Array<number> = [];
+            let folders: ReadonlyArray<string> = [];
+            const { host, baseDir, stateDir } = yield* agentFixture((stateDir) =>
+              Effect.gen(function* () {
+                for (const dir of folders) modes.push((yield* fs.stat(dir)).mode & 0o7777);
+                yield* fs.writeFileString(
+                  `${stateDir}/daemon.json`,
+                  JSON.stringify({ httpPort: 12345, token: "test-token" }),
+                );
+                return processOutput(0);
+              }).pipe(Effect.orDie),
+            );
+            if (base === "linked") {
+              const shared = path.join(path.dirname(baseDir), "shared");
+              yield* fs.rename(baseDir, shared);
+              yield* fs.symlink(shared, baseDir);
+            }
+            folders = [baseDir, path.dirname(stateDir)];
+            yield* fs.chmod(baseDir, base === "setgid" ? 0o2775 : 0o775);
+            yield* fs.chmod(path.dirname(stateDir), 0o775);
+            const ready = host
+              .ensureAgentReady(() => Effect.void)
+              .pipe(
+                Effect.provideService(
+                  HostProcess.HomeDirectory,
+                  base === "custom" ? "/elsewhere" : path.dirname(baseDir),
+                ),
+              );
+            yield* ready;
+            // A healthy daemon is reused without a CLI start, so nothing is repaired for it.
+            yield* fs.chmod(baseDir, 0o775);
+            yield* ready;
+            expect((yield* fs.stat(baseDir)).mode & 0o7777).toBe(0o775);
+            return modes;
+          });
+        expect(yield* modesAtStart("default")).toEqual([0o755, 0o755]);
+        expect(yield* modesAtStart("setgid")).toEqual([0o2775, 0o755]);
+        expect(yield* modesAtStart("custom")).toEqual([0o775, 0o755]);
+        expect(yield* modesAtStart("linked")).toEqual([0o775, 0o755]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("starts the hub requiring a session token and keeps the one it prints", () =>

@@ -86,6 +86,7 @@ const decodeAgentDeviceFailure = Schema.decodeUnknownOption(
         details: Schema.Struct({
           reason: Schema.String,
           inspection: Schema.optional(Schema.Struct({ reason: Schema.String })),
+          component: Schema.optional(Schema.String),
         }),
       }),
     }),
@@ -651,6 +652,25 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       // the pinned CLI retires it, which that CLI does only while the daemon holds no work.
       if (!alive) yield* fs.remove(daemonFilePath(), { force: true }).pipe(Effect.ignore);
     }
+    // agent-device refuses a state directory below a folder group or others can write, and a
+    // 002 umask creates ours that way. The device folder sits in owner-only userdata, so it is
+    // always closed. The base is closed only as the real default ~/.t3 without setgid or sticky:
+    // a custom, linked or deliberately shared base keeps its mode and the start error names it.
+    const closeWrite = (dir: string, keepSpecialModes: boolean) =>
+      fs.lstat(dir).pipe(
+        Effect.flatMap((info) =>
+          info.type === "Directory" &&
+          (info.mode & 0o022) !== 0 &&
+          !(keepSpecialModes && (info.mode & 0o7000) !== 0)
+            ? fs.chmod(dir, info.mode & 0o7755)
+            : Effect.void,
+        ),
+        Effect.ignore,
+      );
+    yield* closeWrite(path.dirname(stateDir), false);
+    if (config.baseDir === path.join(yield* HostProcess.HomeDirectory, ".t3")) {
+      yield* closeWrite(config.baseDir, true);
+    }
     // No `daemon start` exists; `devices` is the cheapest command that starts and awaits it.
     const runResult = yield* runner
       .run({
@@ -706,12 +726,17 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             : "daemon_registration_unproven"
           : details?.reason === "daemon_retirement_unconfirmed"
             ? "daemon_retirement_unconfirmed"
-            : "command_failed";
+            : details?.reason === "daemon_state_root_unsafe"
+              ? "state_dir_unsafe"
+              : "command_failed";
       return yield* new DeviceHost.AgentDeviceStartError({
         hostId,
         stateDir,
         exitCode: result.code === null ? null : Number(result.code),
         reason,
+        ...(reason === "state_dir_unsafe" && details?.component !== undefined
+          ? { refusedFolder: details.component }
+          : {}),
         cause: result,
       });
     }

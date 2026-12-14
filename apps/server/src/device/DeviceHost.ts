@@ -42,8 +42,11 @@ export class AgentDeviceStartError extends Schema.TaggedError<AgentDeviceStartEr
       "daemon_lock_not_directory",
       "daemon_registration_unproven",
       "daemon_retirement_unconfirmed",
+      "state_dir_unsafe",
       "command_failed",
     ]),
+    /** The folder at or above the state directory that agent-device refused. */
+    refusedFolder: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
@@ -56,11 +59,15 @@ export class AgentDeviceStartError extends Schema.TaggedError<AgentDeviceStartEr
           ? "Daemon registration ownership could not be verified."
           : this.reason === "daemon_retirement_unconfirmed"
             ? "Daemon replacement could not be confirmed."
-            : "The AgentDevice startup command failed.";
+            : this.reason === "state_dir_unsafe"
+              ? `AgentDevice refused ${this.refusedFolder ?? "a folder"} on the way to its state directory ${this.stateDir}: each folder on that path must be a real directory you own that group and others cannot write.`
+              : "The AgentDevice startup command failed.";
     const recovery =
       this.reason === "command_failed"
         ? `Inspect daemon diagnostics in ${this.stateDir}.`
-        : `Inspect daemon.lock and daemon diagnostics in ${this.stateDir}. Stop older clients and daemons with their original CLI before manually repairing retained state.`;
+        : this.reason === "state_dir_unsafe"
+          ? "Remove group and other write access from that folder (`chmod go-w`), or keep it shared and start T3 Code with a private data directory (`--base-dir` or `T3CODE_HOME`)."
+          : `Inspect daemon.lock and daemon diagnostics in ${this.stateDir}. Stop older clients and daemons with their original CLI before manually repairing retained state.`;
     return `Agent tools failed to start${exit}. ${detail} ${recovery}`;
   }
 }
