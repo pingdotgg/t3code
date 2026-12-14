@@ -790,6 +790,15 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
           ? Effect.succeed(thread)
           : Effect.die(new Error(`Unexpected thread read: ${threadId}`));
       },
+      getShellSnapshot: (scope) => {
+        const inWorktree = (options.currentThreads ?? []).filter(
+          (thread) => thread.worktreePath === scope?.worktreePath && thread.deletedAt === null,
+        );
+        return Effect.succeed({
+          threads: inWorktree.filter((thread) => thread.archivedAt === null),
+          archivedThreads: inWorktree.filter((thread) => thread.archivedAt !== null),
+        } as never);
+      },
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       streamReactorEvents: () =>
@@ -923,6 +932,17 @@ const appThread = (
     deletedAt: null,
   };
 };
+const startedRun = (input: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput) =>
+  Effect.succeed({
+    status: "started",
+    scriptId: "clean",
+    scriptName: "Clean",
+    scriptCommand: "clean",
+    terminalId: `settle-${input.threadId}`,
+    cwd: input.worktreePath,
+    async: true,
+    completion: Effect.succeed({ exitCode: 0, durationMs: 0 }),
+  } as const);
 const settledEvent = (thread: OrchestrationV2AppThread): OrchestrationV2DomainEvent => ({
   type: "thread.settled",
   id: EventId.make(`event:settled:${thread.id}`),
@@ -2846,6 +2866,169 @@ describe("ThreadSettlementServiceV2 terminals", () => {
     }),
   );
 
+  it.effect.each(["settled", "archived", "deleted"] as const)(
+    "holds a settle script until the last open thread in the worktree is %s",
+    (left) =>
+      Effect.gen(function* () {
+        const first = appThread("first-thread", "settled", "/worktrees/shared");
+        const last = appThread("last-thread", null, "/worktrees/shared");
+        const markers = ["before", "after"].map((id) =>
+          appThread(`marker-${id}`, "settled", `/worktrees/${id}`),
+        );
+        const currentThreads = [first, last, ...markers];
+        let sharedChecks = 0;
+        let checksBeforeRun = 0;
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          currentThreads,
+          existingWorktreePaths: ["/worktrees/shared", "/worktrees/before", "/worktrees/after"],
+          onExists: (path) =>
+            Effect.sync(() => {
+              if (path === "/worktrees/shared") sharedChecks += 1;
+            }),
+          onScriptRun: (input) => {
+            if (input.worktreePath !== "/worktrees/shared") return Effect.void;
+            checksBeforeRun = sharedChecks;
+            // The other thread's retry queues up while this run is still starting.
+            return Effect.yieldNow.pipe(Effect.andThen(startedRun(input)));
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* fixture.publishEvent(settledEvent(first));
+          yield* fixture.publishEvent(settledEvent(markers[0]!));
+          assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, markers[0]!.id);
+
+          const leftAt = DateTime.makeUnsafe(NOW);
+          const gone = {
+            settled: appThread(last.id, "settled", last.worktreePath),
+            archived: { ...last, archivedAt: leftAt },
+            deleted: { ...last, deletedAt: leftAt },
+          }[left];
+          currentThreads[1] = gone;
+          yield* fixture.publishEvent({
+            ...settledEvent(gone),
+            type: `thread.${left}`,
+          } as OrchestrationV2DomainEvent);
+          yield* fixture.publishEvent(settledEvent(markers[1]!));
+          // One run covers both threads of the worktree.
+          assert.strictEqual(
+            (yield* Queue.take(fixture.scriptRuns)).threadId,
+            left === "settled" ? last.id : first.id,
+          );
+          assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, markers[1]!.id);
+          // The covered thread stops there: its script may have removed the worktree already.
+          assert.strictEqual(sharedChecks, checksBeforeRun);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect("runs a held settle script when the last thread's link cannot run it", () =>
+    Effect.gen(function* () {
+      const held = appThread("held-thread", "settled", "/worktrees/shared");
+      const link = appThread("link-thread", null, "/worktrees/shared");
+      const marker = appThread("marker-thread", "settled", "/worktrees/marker");
+      const currentThreads = [held, link, marker];
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads,
+        existingWorktreePaths: ["/worktrees/shared", "/worktrees/marker"],
+        onScriptRun: (input) =>
+          Effect.succeed({
+            status: input.threadId === link.id ? "skipped-for-link" : "no-script",
+          } as const),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(held));
+        yield* fixture.publishEvent(settledEvent(marker));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, marker.id);
+        const settled = appThread(link.id, "settled", link.worktreePath);
+        currentThreads[1] = settled;
+        yield* fixture.publishEvent(settledEvent(settled));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, link.id);
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, held.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("keeps a held settle script when reading its thread fails", () =>
+    Effect.gen(function* () {
+      const held = appThread("held-thread", "settled", "/worktrees/shared");
+      const open = appThread("open-thread", null, "/worktrees/shared");
+      const markers = ["before", "after"].map((id) =>
+        appThread(`marker-${id}`, "settled", `/worktrees/${id}`),
+      );
+      const currentThreads = [held, open, ...markers];
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads,
+        existingWorktreePaths: ["/worktrees/shared", "/worktrees/before", "/worktrees/after"],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(held));
+        yield* fixture.publishEvent(settledEvent(markers[0]!));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, markers[0]!.id);
+        // The harness dies on a thread it does not know, like a failed projection read.
+        currentThreads.splice(0, 1);
+        yield* fixture.publishEvent({
+          ...settledEvent(open),
+          type: "thread.metadata-updated",
+        } as OrchestrationV2DomainEvent);
+        yield* fixture.publishEvent(settledEvent(markers[1]!));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, markers[1]!.id);
+        const archived = { ...open, archivedAt: DateTime.makeUnsafe(NOW) };
+        currentThreads.splice(0, 1, held, archived);
+        yield* fixture.publishEvent({
+          ...settledEvent(archived),
+          type: "thread.archived",
+        } as OrchestrationV2DomainEvent);
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, held.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("drops a held settle script when its thread moves to another worktree", () =>
+    Effect.gen(function* () {
+      const held = appThread("held-thread", "settled", "/worktrees/shared");
+      const open = appThread("open-thread", null, "/worktrees/shared");
+      const markers = ["before", "after"].map((id) =>
+        appThread(`marker-${id}`, "settled", `/worktrees/${id}`),
+      );
+      const currentThreads = [held, open, ...markers];
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads,
+        existingWorktreePaths: ["shared", "moved", "before", "after"].map(
+          (name) => `/worktrees/${name}`,
+        ),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(held));
+        yield* fixture.publishEvent(settledEvent(markers[0]!));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, markers[0]!.id);
+        const moved = { ...held, worktreePath: "/worktrees/moved" };
+        currentThreads[0] = moved;
+        yield* fixture.publishEvent({
+          ...settledEvent(moved),
+          type: "thread.metadata-updated",
+        } as OrchestrationV2DomainEvent);
+        yield* fixture.publishEvent(settledEvent(markers[1]!));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, markers[1]!.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("runs one settle script at a time", () =>
     Effect.gen(function* () {
       const first = appThread("first-thread", "settled", "/worktrees/first");
@@ -3004,5 +3187,31 @@ describe("isSnoozed", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();
+  });
+});
+
+describe("worktreeUsedByOtherThread", () => {
+  it("waits for the last open thread in the worktree, not for children of a thread there", () => {
+    const settling = ThreadId.make("thread-1");
+    const sibling = (id: string, overrides: Partial<SettlementShell> = {}) =>
+      shell({ id: ThreadId.make(id), ...overrides });
+    const childOf = (parentThreadId: ThreadId) =>
+      sibling("child", {
+        lineage: { rootThreadId: parentThreadId, parentThreadId, relationshipToParent: "subagent" },
+      });
+    const used = (
+      others: ReadonlyArray<SettlementShell>,
+      archivedThreads: ReadonlyArray<SettlementShell> = [],
+    ) =>
+      ThreadSettlementService.worktreeUsedByOtherThread(settling, {
+        threads: [shell(), ...others],
+        archivedThreads,
+      });
+
+    expect(used([sibling("open")])).toBe(true);
+    expect(used([sibling("settled", { settledOverride: "settled" })])).toBe(false);
+    expect(used([childOf(settling)])).toBe(false);
+    const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
+    expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
   });
 });

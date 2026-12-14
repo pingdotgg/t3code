@@ -63,6 +63,11 @@ type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const SETTLE_SCRIPT_SLOT_TIMEOUT = "5 minutes";
 
+interface HeldSettleScript {
+  readonly worktreePath: string;
+  readonly settledAtMs: number;
+}
+
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
   return value == null ? null : DateTime.toEpochMillis(value);
 }
@@ -297,6 +302,29 @@ export function isSnoozed(
     thread.status === "failed" &&
     (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
   return !wokeOnError;
+}
+
+/**
+ * Another open thread in the worktree may still need what a settle script tears down, so only the
+ * last one to leave runs it. Children that leave cleanup to a parent there, archived or not, don't
+ * hold it back.
+ */
+export function worktreeUsedByOtherThread(
+  threadId: ThreadId,
+  worktree: {
+    readonly threads: ReadonlyArray<
+      Pick<OrchestrationV2ThreadShell, "id" | "settledOverride" | "lineage">
+    >;
+    readonly archivedThreads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>;
+  },
+): boolean {
+  const ids = new Set([...worktree.threads, ...worktree.archivedThreads].map(({ id }) => id));
+  return worktree.threads.some(
+    (other) =>
+      other.id !== threadId &&
+      other.settledOverride !== "settled" &&
+      (other.lineage.parentThreadId === null || !ids.has(other.lineage.parentThreadId)),
+  );
 }
 
 export function resolveAutoSettlementAt(input: {
@@ -899,54 +927,91 @@ export const make = Effect.gen(function* () {
   const settleScriptRuns = yield* FiberSet.make<void>();
   const settleScriptSlot = yield* Semaphore.make(1);
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
+  // Scripts waiting for the last open thread in their worktree, bound to that settlement and worktree.
+  const heldSettleScripts = new Map<ThreadId, HeldSettleScript>();
 
-  // Skip settle scripts in shared checkouts where other threads may still work.
+  // The worktree a settled thread's script runs in, or nothing while other threads may still work there.
+  const settleScriptTarget = Effect.fn("ThreadSettlementServiceV2.settleScriptTarget")(function* (
+    threadId: ThreadId,
+    held: HeldSettleScript | undefined,
+  ) {
+    // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
+    const queued = yield* projections.getThread(threadId);
+    if (queued.deletedAt !== null || queued.settledOverride !== "settled") return;
+    const worktreePath = queued.worktreePath;
+    const settledAtMs = toMillis(queued.settledAt);
+    if (worktreePath === null || settledAtMs === null) return;
+    if (settleActionRunAt.get(threadId) === settledAtMs) return;
+    // A held script tears down the worktree that held it, never the one its thread moved to.
+    if (held?.settledAtMs === settledAtMs && held.worktreePath !== worktreePath) return;
+    if (!(yield* fileSystem.exists(worktreePath))) {
+      // A settle script that tears something down would otherwise be skipped with no trace.
+      const project = Option.getOrUndefined(yield* projectStore.getShell(queued.projectId));
+      if (
+        project !== undefined &&
+        settleProjectScript(resolveProjectScripts(yield* settingsService.getSettings, project))
+      ) {
+        yield* Effect.logWarning("settle script skipped: the thread's worktree no longer exists", {
+          threadId,
+          worktreePath,
+        });
+      }
+      return;
+    }
+    // Recheck after worktree I/O; only live, settled threads may run scripts.
+    const thread = yield* projections.getThread(threadId);
+    if (thread.deletedAt !== null || thread.settledOverride !== "settled") return;
+    if (thread.worktreePath !== worktreePath || toMillis(thread.settledAt) !== settledAtMs) return;
+    // The parent's worktree belongs to the parent; shared-worktree children
+    // (subagents, forks, side chats) skip duplicate cleanup there.
+    if (thread.lineage.parentThreadId !== null) {
+      const parent = yield* projections.getThread(thread.lineage.parentThreadId).pipe(
+        Effect.catchTags({
+          ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+        }),
+      );
+      if (parent?.worktreePath === worktreePath) return;
+    }
+    const worktree = yield* projections.getShellSnapshot({ worktreePath });
+    if (worktreeUsedByOtherThread(threadId, worktree)) {
+      heldSettleScripts.set(threadId, { worktreePath, settledAtMs });
+      return;
+    }
+    return { projectId: thread.projectId, worktreePath, settledAtMs, worktree };
+  });
+
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
     function* (threadId: ThreadId) {
-      // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
-      const queued = yield* projections.getThread(threadId);
-      if (queued.deletedAt !== null || queued.settledOverride !== "settled") return;
-      const worktreePath = queued.worktreePath;
-      if (worktreePath === null) return;
-      if (!(yield* fileSystem.exists(worktreePath))) {
-        // A settle script that tears something down would otherwise be skipped with no trace.
-        const project = Option.getOrUndefined(yield* projectStore.getShell(queued.projectId));
-        if (
-          project !== undefined &&
-          settleProjectScript(resolveProjectScripts(yield* settingsService.getSettings, project))
-        ) {
-          yield* Effect.logWarning(
-            "settle script skipped: the thread's worktree no longer exists",
-            { threadId, worktreePath },
-          );
-        }
-        return;
-      }
-      // Recheck after worktree I/O; only live, settled threads may run scripts.
-      const thread = yield* projections.getThread(threadId);
-      if (thread.deletedAt !== null || thread.settledOverride !== "settled") return;
-      if (thread.worktreePath !== worktreePath) return;
-      const settledAtMs = toMillis(thread.settledAt);
-      if (settledAtMs === null || settleActionRunAt.get(threadId) === settledAtMs) return;
-      // The parent's worktree belongs to the parent; shared-worktree children
-      // (subagents, forks, side chats) skip duplicate cleanup there.
-      if (thread.lineage.parentThreadId !== null) {
-        const parent = yield* projections.getThread(thread.lineage.parentThreadId).pipe(
-          Effect.catchTags({
-            ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+      const held = heldSettleScripts.get(threadId);
+      heldSettleScripts.delete(threadId);
+      const target = yield* settleScriptTarget(threadId, held).pipe(
+        // A failed read decides nothing, so a held script keeps waiting for the next event.
+        Effect.onError(() =>
+          Effect.sync(() => {
+            if (held !== undefined) heldSettleScripts.set(threadId, held);
           }),
-        );
-        if (parent?.worktreePath === worktreePath) return;
-      }
+        ),
+      );
+      if (target === undefined) return;
+      const { projectId, worktreePath, settledAtMs, worktree } = target;
       const run = yield* projectScripts.runForThread({
         threadId,
-        projectId: thread.projectId,
+        projectId,
         worktreePath,
         trigger: "settle",
         observeCompletion: {},
       });
       settleActionRunAt.set(threadId, settledAtMs);
-      if (run.status === "started" && run.completion) {
+      // A link can be barred from running a script that another thread may run.
+      if (run.status !== "started") return;
+      // This run covers every thread that settled in the worktree, so none of them repeats it.
+      for (const other of [...worktree.threads, ...worktree.archivedThreads]) {
+        const otherSettledAtMs = toMillis(other.settledAt);
+        if (otherSettledAtMs === null) continue;
+        settleActionRunAt.set(other.id, otherSettledAtMs);
+        heldSettleScripts.delete(other.id);
+      }
+      if (run.completion) {
         // Interrupting the completion closes the script's terminal, so only the wait is bounded:
         // a script that never finishes keeps running but stops holding back later settlements.
         const completion = yield* run.completion.pipe(Effect.forkDetach);
@@ -998,15 +1063,30 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  // A thread that settles, archives, is deleted or moves may be the last one a held script waited
+  // for. The event names only that thread's new state, so every held script re-checks its own worktree.
+  const retryHeldSettleScripts = Effect.suspend(() =>
+    Effect.forEach(
+      [...heldSettleScripts.keys()],
+      (threadId) => runSettleScript(threadId).pipe(FiberSet.run(settleScriptRuns)),
+      { discard: true },
+    ),
+  );
+
   const isForegroundItem = makeForegroundWorkTracker();
   const processEvent = (event: OrchestrationV2DomainEvent) => {
     const foreground = isForegroundItem(event);
     switch (event.type) {
       case "thread.settled":
-        return cleanUpSettledThread(event.threadId).pipe(Effect.andThen(enqueueFullSweep()));
+        return cleanUpSettledThread(event.threadId).pipe(
+          Effect.andThen(retryHeldSettleScripts),
+          Effect.andThen(enqueueFullSweep()),
+        );
       case "thread.archived":
       case "thread.deleted":
-        return enqueueFullSweep();
+        return retryHeldSettleScripts.pipe(Effect.andThen(enqueueFullSweep()));
+      case "thread.metadata-updated":
+        return retryHeldSettleScripts;
       case "thread.pull-request-link-updated":
       case "thread.pull-request-synced":
       case "thread.issue-synced":
