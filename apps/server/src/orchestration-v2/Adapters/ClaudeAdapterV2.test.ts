@@ -3430,6 +3430,10 @@ describe("ClaudeAdapterV2 background compaction", () => {
                 const copyPath = NodePath.join(projectDir, `${copyId}.jsonl`);
                 const copied = (yield* fileSystem.readFileString(copyPath)).trim().split("\n");
                 const head = JSON.parse(copied.at(-1)!).uuid;
+                // Newer SDKs open a fork with a request-route line that has no uuid.
+                const preservedUuid = copied
+                  .map((line) => JSON.parse(line) as { readonly uuid?: unknown })
+                  .find((entry) => typeof entry.uuid === "string")?.uuid;
                 yield* fileSystem.writeFileString(
                   copyPath,
                   `${[
@@ -3440,7 +3444,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
                       parentUuid: null,
                       logicalParentUuid: head,
                       compactMetadata: {
-                        preservedMessages: { uuids: [JSON.parse(copied[0]!).uuid] },
+                        preservedMessages: { uuids: [preservedUuid] },
                       },
                       sessionId: copyId,
                     },
