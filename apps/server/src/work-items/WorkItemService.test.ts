@@ -22,6 +22,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ServerCommand,
+  type WorkItemListResult,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -141,6 +142,7 @@ function setup(
   const projections = new Map<ThreadId, OrchestrationV2ThreadProjection>();
   const references: LinkThreadIssueInput[] = [];
   const recordBarriers = new Map<ThreadId, Effect.Effect<void>>();
+  const threadRecordReads: ThreadId[] = [];
   const launched: Array<Parameters<ThreadLaunch.ThreadLaunchService["Service"]["launch"]>[0]> = [];
   const stopped: ThreadId[] = [];
   const dispatched = new Map<CommandId, OrchestrationV2ServerCommand>();
@@ -225,7 +227,10 @@ function setup(
       getThreadRecords: (id) =>
         failures.records
           ? Effect.fail(new Orchestrator.OrchestratorProjectionError({ threadId: id }))
-          : Effect.succeed(projections.get(id) ?? projection(id)).pipe(
+          : Effect.sync(() => {
+              threadRecordReads.push(id);
+            }).pipe(
+              Effect.andThen(Effect.succeed(projections.get(id) ?? projection(id))),
               Effect.tap(() => recordBarriers.get(id) ?? Effect.void),
             ),
       interruptThread: (input) =>
@@ -338,6 +343,7 @@ function setup(
     projections,
     references,
     recordBarriers,
+    threadRecordReads,
     launched,
     stopped,
     failures,
@@ -2566,3 +2572,152 @@ it.effect("filters Todos in SQL so newer delivery items never crowd them out", (
     );
   }).pipe(Effect.provide(test.layer), Effect.scoped);
 });
+
+it.effect(
+  "does not emit subscribeList updates or trigger refreshExecutions on idempotent mutate replay",
+  () => {
+    const test = setup();
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const { item } = yield* create(service, "replay-item");
+      const started = yield* service.mutate({
+        type: "start",
+        commandId: command("replay-start"),
+        id: item.id,
+        specRevision: 1,
+        participants: [participant],
+      });
+      yield* service.drain();
+      yield* TestClock.adjust("0 seconds");
+
+      const emissions = yield* Queue.unbounded<WorkItemListResult>();
+      yield* service.subscribeList({ projectId }).pipe(
+        Stream.runForEach((result) => Queue.offer(emissions, result)),
+        Effect.forkScoped,
+      );
+      const initial = yield* Queue.take(emissions);
+      assert.equal(initial.items[0]?.title, "Implement board");
+      const readsBeforeReplay = test.threadRecordReads.length;
+
+      const replayed = yield* service.mutate({
+        type: "start",
+        commandId: command("replay-start"),
+        id: item.id,
+        specRevision: 1,
+        participants: [participant],
+      });
+      assert.equal(replayed.item.version, started.item.version);
+      yield* TestClock.adjust("0 seconds");
+
+      assert.equal(test.threadRecordReads.length, readsBeforeReplay);
+      assert.equal(yield* Queue.size(emissions), 0);
+
+      const latest = yield* service.get(item.id);
+      yield* service.mutate({
+        type: "update",
+        commandId: command("replay-rename"),
+        id: item.id,
+        expectedVersion: latest.version,
+        title: "Updated board",
+        description: latest.description,
+        constraints: latest.constraints,
+        acceptanceCriteria: latest.acceptanceCriteria,
+        priority: latest.priority,
+        sources: latest.sources,
+      });
+      const updated = yield* Queue.take(emissions);
+      assert.equal(updated.items[0]?.title, "Updated board");
+
+      // Replay still wakes pending recovery when an earlier outbox effect remains unconsumed.
+      const recoverable = (yield* create(service, "replay-recover-item")).item;
+      test.failures.shell = true;
+      test.failures.launch = true;
+      yield* service.mutate({
+        type: "start",
+        commandId: command("replay-recover-start"),
+        id: recoverable.id,
+        specRevision: 1,
+        participants: [participant],
+      });
+      yield* service.drain();
+      yield* TestClock.adjust("0 seconds");
+      assert.equal((yield* service.get(recoverable.id)).executions[0]?.status, "recovering");
+      test.failures.shell = false;
+      test.failures.launch = false;
+      yield* TestClock.adjust("0 seconds");
+      assert.equal((yield* service.get(recoverable.id)).executions[0]?.status, "recovering");
+
+      const recovered = service.subscribeList({ id: recoverable.id }).pipe(
+        Stream.filter((result) => result.item?.executions[0]?.status === "running"),
+        Stream.runHead,
+      );
+      const recoverFiber = yield* Effect.forkScoped(recovered);
+      yield* service.mutate({
+        type: "start",
+        commandId: command("replay-recover-start"),
+        id: recoverable.id,
+        specRevision: 1,
+        participants: [participant],
+      });
+      const recoveredResult = yield* Fiber.join(recoverFiber);
+      assert.isTrue(recoveredResult._tag === "Some");
+      assert.equal((yield* service.get(recoverable.id)).executions[0]?.status, "running");
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "skips subscribeList notifications for no-op drain and archiveTodo calls while emitting real changes",
+  () => {
+    const test = setup();
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const todo = (yield* create(service, "noop-todo")).item;
+      const active = (yield* create(service, "noop-active")).item;
+      yield* service.mutate({
+        type: "start",
+        commandId: command("noop-start"),
+        id: active.id,
+        specRevision: 1,
+        participants: [participant],
+      });
+      yield* service.drain();
+      yield* TestClock.adjust("0 seconds");
+
+      const emissions = yield* Queue.unbounded<WorkItemListResult>();
+      yield* service.subscribeList({ projectId }).pipe(
+        Stream.runForEach((result) => Queue.offer(emissions, result)),
+        Effect.forkScoped,
+      );
+      const initial = yield* Queue.take(emissions);
+      assert.equal(initial.items.length, 2);
+
+      yield* service.drain();
+      const unchangedTodo = yield* service.archiveTodo({ id: todo.id, archived: false });
+      assert.isFalse(unchangedTodo.archived);
+      yield* TestClock.adjust("0 seconds");
+
+      assert.equal(yield* Queue.size(emissions), 0);
+
+      yield* service.archiveTodo({ id: todo.id, archived: true });
+      const archivedEmission = yield* Queue.take(emissions);
+      assert.isTrue(archivedEmission.items.find((entry) => entry.id === todo.id)?.archived);
+
+      const execution = (yield* service.get(active.id)).executions[0];
+      assert.ok(execution);
+      const current = test.projections.get(execution.threadId);
+      const root = current?.runs[0];
+      assert.ok(current && root);
+      test.projections.set(execution.threadId, {
+        ...current,
+        runs: [{ ...root, status: "completed", completedAt: DateTime.makeUnsafe(now) }],
+      });
+      yield* service.drain();
+      const completedEmission = yield* Queue.take(emissions);
+      assert.equal(
+        completedEmission.items.find((entry) => entry.id === active.id)?.activeExecutionCount,
+        0,
+      );
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);

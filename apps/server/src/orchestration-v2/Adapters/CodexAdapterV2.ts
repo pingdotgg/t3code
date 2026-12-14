@@ -4939,7 +4939,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           reasoningParts.set(key, { turnId, nativeItemId, stream, index });
           return key;
         };
-        const appendReasoning = Effect.fn("CodexAdapterV2.appendReasoning")(function* (
+        // Provider events include streaming deltas; avoid a span for each chunk.
+        const appendReasoning = Effect.fnUntraced(function* (
           payload: { turnId: string; itemId: string; delta: string },
           stream: "summary" | "content",
           index: number,

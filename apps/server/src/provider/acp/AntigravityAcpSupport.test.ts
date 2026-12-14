@@ -282,6 +282,26 @@ describe("applyAntigravityAcpModelSelection", () => {
         expect(selections).toEqual([]);
       }),
   );
+
+  it.effect(
+    "fails with an internal error instead of invalid params when the session reports no models",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, selections } = makeModelRuntime([]);
+        const error = yield* applyAntigravityAcpModelSelection({
+          runtime,
+          model: "gemini-saved",
+          mapError: (cause) => cause,
+        }).pipe(Effect.flip);
+
+        expect(error).toMatchObject({
+          _tag: "AcpRequestError",
+          code: -32603,
+          errorMessage: expect.stringContaining("did not report any available models"),
+        });
+        expect(selections).toEqual([]);
+      }),
+  );
 });
 
 const imageAttachment = {

@@ -360,6 +360,15 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
     if (resolved === undefined || (!explicit && resolved === current)) return current;
     const listed = antigravityModelOptions(configOptions).map((option) => option.value);
+    if (listed.length === 0) {
+      return yield* Effect.fail(
+        input.mapError(
+          EffectAcpErrors.AcpRequestError.internalError(
+            "Antigravity did not report any available models for this session. Check your connection and try again.",
+          ),
+        ),
+      );
+    }
     const legacyFamily = listed.includes(resolved)
       ? undefined
       : legacyAntigravityFamily(listed, resolved);
