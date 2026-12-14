@@ -14,6 +14,7 @@ import { removeTemporaryPhoto } from "../../lib/composerImages";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
 type Capture = {
+  resize: boolean;
   resolve: (result: ImagePickerResult | null) => boolean;
   reject: (error: unknown) => void;
 };
@@ -34,10 +35,11 @@ export function useComposerCamera() {
     };
   }, [active]);
 
-  const takePhoto = () => {
+  const takePhoto = (options?: { readonly resize?: boolean }) => {
     if (!active || pending.current) return Promise.resolve(null);
     const { promise, resolve, reject } = Promise.withResolvers<ImagePickerResult | null>();
     const request: Capture = {
+      resize: options?.resize !== false,
       resolve(result) {
         if (pending.current !== request) return false;
         pending.current = null;
@@ -84,7 +86,7 @@ export function useComposerCamera() {
   return { camera: capture && <ComposerCamera request={capture} />, takePhoto };
 }
 
-async function capturePhoto(camera: CameraView, previewRatio: number) {
+async function capturePhoto(camera: CameraView, previewRatio: number, resize: boolean) {
   if (Platform.OS !== "android") return camera.takePictureAsync({ quality: 0.9 });
 
   // Expo crops on iOS. Android's CameraX fills the preview but returns the whole sensor frame.
@@ -107,7 +109,7 @@ async function capturePhoto(camera: CameraView, previewRatio: number) {
       width,
       height,
     });
-    const size = fitImageAttachmentSize({ width, height });
+    const size = resize ? fitImageAttachmentSize({ width, height }) : null;
     if (size) edit.resize(size);
     framed = await edit.renderAsync();
     return await framed.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
@@ -147,7 +149,11 @@ function ComposerCamera({ request }: { request: Capture }) {
       return;
     setPhase("capturing");
     try {
-      const { uri, width, height } = await capturePhoto(camera.current, previewRatio.current);
+      const { uri, width, height } = await capturePhoto(
+        camera.current,
+        previewRatio.current,
+        request.resize,
+      );
       const accepted = request.resolve({
         canceled: false,
         assets: [
