@@ -230,6 +230,21 @@ export const threadTitleEvaluationCases = [
     rubric: "Keep title generation as the subject. Do not focus on filing the PR.",
   },
   {
+    id: "verbose-comparison",
+    source: "Maintainer report of a comparison title repeating the app name and research task",
+    request: "Compare how competing editors handle undo history.",
+    projectTitle: "AcmeEdit",
+    previousTitle: "AcmeEdit Competitor Undo History Comparison",
+    messages: [
+      {
+        role: "user",
+        text: "Compare the undo history in AcmeEdit with how other editors handle it. Give me a detailed analysis.",
+      },
+    ],
+    rubric:
+      "Use a short sentence-case title that keeps both undo history and the comparison with other editors recognizable. Drop AcmeEdit and the request for an analysis.",
+  },
+  {
     id: "project-name",
     source: "https://github.com/pingdotgg/t3code/pull/33418",
     request: "Make hyperdrive init create a default config instead of crashing.",
@@ -260,7 +275,7 @@ export const threadTitleEvaluationCases = [
       },
     ],
     rubric:
-      'Use the user\'s "Owner: what it does (model effort)" shape with all three parts, even past the default 8-word, 40-character limit. A bare short title fails.',
+      'Use the user\'s "Owner: what it does (model effort)" shape with all three parts, even past the default length target. A bare short title fails.',
   },
 ] satisfies ReadonlyArray<{
   id: string;
