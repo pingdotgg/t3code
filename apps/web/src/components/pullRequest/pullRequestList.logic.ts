@@ -297,7 +297,7 @@ export function matchesPullRequestQuery(entry: PullRequestListEntry, query: stri
   const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
   if (normalizedQuery.length === 0) return true;
   const haystack = foldPullRequestCompletionSearch(
-    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.baseBranch} ${entry.author?.login ?? ""}`,
   );
   return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
