@@ -104,21 +104,30 @@ export const workLease = Effect.fn("providerMaintenanceCommandCoordinator.workLe
   return { lost: Effect.promise(() => lost) };
 });
 
-/** Whether any T3 server on this machine, this one included, holds a live work lease. */
+/**
+ * Whether any T3 server on this machine, this one included, holds a live work lease. A missing
+ * directory means none has published work; a lease or directory that cannot be read counts as work.
+ */
 export const machineHasWork = (directory = lockDirectory()) =>
-  Effect.promise(() => NodeFSP.readdir(directory).catch((): Array<string> => [])).pipe(
+  Effect.promise(() =>
+    NodeFSP.readdir(directory).catch((cause: { readonly code?: unknown } | null) =>
+      cause?.code === "ENOENT" ? [] : null,
+    ),
+  ).pipe(
     Effect.flatMap((names) =>
-      Effect.forEach(
-        names.filter((name) => name.startsWith(WORK_LEASE_PREFIX)),
-        (name) =>
-          Effect.promise(() =>
-            check(NodePath.join(directory, name.replace(/\.lock$/, "")), {
-              realpath: false,
-              stale: WORK_LEASE_STALE_MS,
-            }).catch(() => false),
+      names === null
+        ? Effect.succeed([true])
+        : Effect.forEach(
+            names.filter((name) => name.startsWith(WORK_LEASE_PREFIX)),
+            (name) =>
+              Effect.promise(() =>
+                check(NodePath.join(directory, name.replace(/\.lock$/, "")), {
+                  realpath: false,
+                  stale: WORK_LEASE_STALE_MS,
+                }).catch(() => true),
+              ),
+            { concurrency: 8 },
           ),
-        { concurrency: 8 },
-      ),
     ),
     Effect.map((live) => live.includes(true)),
   );

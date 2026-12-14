@@ -434,6 +434,9 @@ describe("providerMaintenanceRunner", () => {
         }),
       );
       assert.isFalse(yield* machineHasWork(directory));
+      assert.isFalse(yield* machineHasWork(`${directory}/missing`));
+      yield* fileSystem.writeFileString(`${directory}/file`, "");
+      assert.isTrue(yield* machineHasWork(`${directory}/file`));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
