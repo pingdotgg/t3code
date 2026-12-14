@@ -903,39 +903,39 @@ export function resolveThreadStatusPresentation(
                       "thread status: the agent waits until the user does something outside the thread",
                   })`Needs you`,
                   icon: "action" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
-              }
-            : input.status === "request"
-              ? {
-                  label: gt({ context: "thread status: guest request" })`Request`,
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
+                  className: "text-indigo-600 dark:text-indigo-300",
                 }
-              : input.status === "limited"
+              : input.status === "request"
                 ? {
-                    label: gt({ context: "thread status: usage limited" })`Limited`,
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    label: gt({ context: "thread status: guest request" })`Request`,
+                    icon: "request" as const,
+                    className: "text-guest-foreground",
                   }
-                : input.status === "failed"
+                : input.status === "limited"
                   ? {
-                      label: gt({ context: "thread status" })`Failed`,
+                      label: gt({ context: "thread status: usage limited" })`Limited`,
                       icon: "failed" as const,
-                      className: "text-error-foreground",
+                      className: "text-warning-foreground",
                     }
-                  : input.woke
+                  : input.status === "failed"
                     ? {
-                        label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                        icon: "woke" as const,
-                        className: "text-info-foreground",
+                        label: gt({ context: "thread status" })`Failed`,
+                        icon: "failed" as const,
+                        className: "text-error-foreground",
                       }
-                    : input.unread
+                    : input.woke
                       ? {
-                          label: gt({ context: "thread status" })`Done`,
-                          icon: "done" as const,
-                          className: "text-success-foreground",
+                          label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                          icon: "woke" as const,
+                          className: "text-info-foreground",
                         }
-                      : null;
+                      : input.unread
+                        ? {
+                            label: gt({ context: "thread status" })`Done`,
+                            icon: "done" as const,
+                            className: "text-success-foreground",
+                          }
+                        : null;
 }
 
 type SidebarThreadRowProps = {
@@ -1945,28 +1945,28 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     attentionBadge ? (
       attentionBadgeButton(topStatus, "size-3.5")
     ) : (
-    <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
-      <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
-      {/* Not a live region: a collapsed sidebar is inert, so
+      <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
+        <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+        {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
-      {topStatus.label}
-      {status === "preparing" || status === "working" ? (
-        <span aria-hidden>
-          <WorkingDuration
-            environmentId={thread.environmentId}
-            startedAt={resolveWorkingStartedAt(thread)}
-          />
-        </span>
-      ) : status === "waiting" ? (
-        <span aria-hidden>
-          <WorkingDuration
-            environmentId={thread.environmentId}
-            startedAt={thread.latestRun?.completedAt ?? null}
-          />
-        </span>
-      ) : null}
-    </span>
+        {topStatus.label}
+        {status === "preparing" || status === "working" ? (
+          <span aria-hidden>
+            <WorkingDuration
+              environmentId={thread.environmentId}
+              startedAt={resolveWorkingStartedAt(thread)}
+            />
+          </span>
+        ) : status === "waiting" ? (
+          <span aria-hidden>
+            <WorkingDuration
+              environmentId={thread.environmentId}
+              startedAt={thread.latestRun?.completedAt ?? null}
+            />
+          </span>
+        ) : null}
+      </span>
     )
   ) : null;
   const itemNode = (token: SidebarRowToken): ReactNode => {

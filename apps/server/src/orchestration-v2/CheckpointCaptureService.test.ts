@@ -42,9 +42,11 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import {
+  makeMessage,
   makeProviderThread,
   makeRun,
   makeThread,
+  messageUpdatedEvent,
   nodeUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
@@ -151,6 +153,7 @@ const seedCaptureContext = (input: {
     | "failed";
   readonly nodeCompletedAt?: DateTime.Utc | null;
   readonly readyBaseline?: ReturnType<typeof makeCheckpoint>;
+  readonly worktreePath?: string;
 }) =>
   Effect.gen(function* () {
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -174,7 +177,10 @@ const seedCaptureContext = (input: {
     const events: Array<OrchestrationV2DomainEvent> = [
       threadCreatedEvent(
         `event:${input.key}:thread`,
-        makeThread(input.threadId, input.now, { projectId }),
+        makeThread(input.threadId, input.now, {
+          projectId,
+          ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
+        }),
       ),
       runEvent(`event:${input.key}:run`, "run.updated", input.run, input.now),
       nodeUpdatedEvent(`event:${input.key}:node`, node, input.now),
@@ -656,178 +662,61 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const compactionProviderThreadId = ProviderThreadId.make(
           "provider-thread:checkpoint-capture-server-compaction",
         );
-        const event = { threadId: compactionThreadId, occurredAt: now };
-        const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-          {
-            ...event,
-            id: EventId.make("event:checkpoint-capture-server-compaction:thread"),
-            type: "thread.created",
-            payload: {
-              createdBy: "user",
-              creationSource: "web",
-              id: compactionThreadId,
-              projectId,
-              title: "Pipeline step",
-              providerInstanceId,
-              modelSelection,
-              runtimeMode: "approval-required",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: "/repo",
-              activeProviderThreadId: null,
-              lineage: {
-                parentThreadId: threadId,
-                relationshipToParent: "fork",
-                rootThreadId: threadId,
-              },
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-              archivedAt: null,
-              settledOverride: null,
-              settledAt: null,
-              lastVisitedAt: null,
-              deletedAt: null,
-            },
-          },
-          {
-            ...event,
-            id: EventId.make("event:checkpoint-capture-server-compaction:provider-thread"),
-            type: "provider-thread.updated",
-            driver,
-            providerInstanceId,
-            payload: {
-              id: compactionProviderThreadId,
-              driver,
-              providerInstanceId,
-              providerSessionId: null,
-              appThreadId: compactionThreadId,
-              ownerNodeId: null,
-              nativeThreadRef: null,
-              nativeConversationHeadRef: null,
-              status: "idle",
-              firstRunOrdinal: 1,
-              lastRunOrdinal: 1,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-          {
-            ...event,
-            id: EventId.make("event:checkpoint-capture-server-compaction:message"),
-            type: "message.updated",
-            payload: {
-              id: MessageId.make("message:checkpoint-capture-server-compaction"),
-              threadId: compactionThreadId,
-              runId: null,
-              nodeId: null,
+        const compactionMessageId = MessageId.make("message:checkpoint-capture-server-compaction");
+        yield* seedCaptureContext({
+          key: "server-compaction",
+          threadId: compactionThreadId,
+          run: makeRun(compactionThreadId, compactionRunId, now, {
+            providerThreadId: compactionProviderThreadId,
+            rootNodeId: compactionRootNodeId,
+            userMessageId: compactionMessageId,
+            status: "waiting",
+            completedAt: null,
+          }),
+          rootNodeId: compactionRootNodeId,
+          scopeId: compactionScopeId,
+          providerThreadId: compactionProviderThreadId,
+          now,
+          nodeStatus: "waiting",
+          worktreePath: "/repo",
+        });
+        yield* projectionStore.apply(
+          messageUpdatedEvent(
+            "event:server-compaction:message",
+            makeMessage(compactionThreadId, compactionMessageId, now, {
               role: "user",
               text: "/compact",
-              attachments: [],
-              streaming: false,
               createdBy: "agent",
               creationSource: "server",
               idleCompaction: "beforeCacheExpires",
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-          {
-            ...event,
-            id: EventId.make("event:checkpoint-capture-server-compaction:run"),
-            type: "run.updated",
-            runId: compactionRunId,
-            payload: {
-              id: compactionRunId,
-              threadId: compactionThreadId,
-              ordinal: 1,
-              providerInstanceId,
-              modelSelection,
-              providerThreadId: compactionProviderThreadId,
-              userMessageId: MessageId.make("message:checkpoint-capture-server-compaction"),
-              rootNodeId: compactionRootNodeId,
-              activeAttemptId: null,
-              status: "waiting",
-              requestedAt: now,
-              startedAt: now,
-              completedAt: null,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          },
-          {
-            ...event,
-            id: EventId.make("event:checkpoint-capture-server-compaction:node"),
-            type: "node.updated",
-            runId: compactionRunId,
-            nodeId: compactionRootNodeId,
-            payload: {
-              id: compactionRootNodeId,
-              threadId: compactionThreadId,
-              runId: compactionRunId,
-              parentNodeId: null,
-              rootNodeId: compactionRootNodeId,
-              kind: "root_turn",
-              status: "waiting",
-              countsForRun: true,
-              providerThreadId: compactionProviderThreadId,
-              providerTurnId: null,
-              nativeItemRef: null,
-              runtimeRequestId: null,
-              checkpointScopeId: compactionScopeId,
-              startedAt: now,
-              completedAt: null,
-            },
-          },
-          {
-            ...event,
-            id: EventId.make("event:checkpoint-capture-server-compaction:scope"),
-            type: "checkpoint-scope.created",
-            runId: compactionRunId,
-            nodeId: compactionRootNodeId,
-            payload: {
-              id: compactionScopeId,
-              threadId: compactionThreadId,
-              runId: compactionRunId,
-              nodeId: compactionRootNodeId,
-              parentScopeId: null,
-              providerThreadId: compactionProviderThreadId,
-              kind: "root_run",
-              ordinalWithinParent: 0,
-              advancesAppRunCount: true,
-              cwd: "/repo",
-              createdAt: now,
-            },
-          },
-        ];
-        yield* Effect.forEach(events, (candidate) => projectionStore.apply(candidate));
-        const gitUnavailable = () =>
-          Effect.die("a server compaction must not snapshot the shared worktree");
-        const layerCapture = CheckpointCaptureService.layer.pipe(
+            }),
+          ),
+        );
+        const worktreeCaptures = yield* Ref.make(0);
+        const realEventSink = yield* EventSink.EventSinkV2;
+        const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
-              CheckpointService.layer.pipe(
+              Layer.fresh(CheckpointService.layer).pipe(
                 Layer.provide(
                   Layer.mergeAll(
                     IdAllocator.layer,
                     layerNoTrackedFolders,
-                    Layer.mock(CheckpointStore.CheckpointStore)({
+                    checkpointStoreTestLayer({
                       isGitRepository: () => Effect.succeed(true),
-                      captureCheckpoint: gitUnavailable,
-                      hasCheckpointRef: () => Effect.succeed(false),
+                      captureCheckpoint: () =>
+                        Ref.update(worktreeCaptures, (count) => count + 1).pipe(
+                          Effect.andThen(
+                            Effect.die("a server compaction must not snapshot the shared worktree"),
+                          ),
+                        ),
                     }),
                   ),
                 ),
+                Layer.provide(NodeCrypto.layer),
               ),
-              Layer.mock(EventSink.EventSinkV2)({
-                commitCommand: (input) =>
-                  Effect.forEach(input.events, (committed) =>
-                    projectionStore.apply(committed),
-                  ).pipe(Effect.as({ committed: true } as never), Effect.orDie),
-              }),
+              observeEventSink(realEventSink),
             ),
           ),
         );
@@ -847,6 +736,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.equal(runs[0]?.status, "completed");
         const checkpoint = checkpoints.find((candidate) => candidate.id === runs[0]?.checkpointId);
         assert.equal(checkpoint?.status, "missing");
+        assert.equal(yield* Ref.get(worktreeCaptures), 0);
       }),
   );
 
