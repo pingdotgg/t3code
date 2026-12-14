@@ -406,6 +406,19 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
     start(target: ShareImportTarget): ShareImportPhase {
       return start(target).phase;
     },
+    isShareActive(shareId: string): boolean {
+      for (const entry of entries.values()) {
+        if (
+          entry.target.shareId === shareId &&
+          (isShareImportInFlight(entry.phase) ||
+            entry.phase === "failed" ||
+            entry.phase === "cancelling")
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
     retry(target: ShareImportTarget): void {
       const key = keyOf(target);
       const entry = entries.get(key);

@@ -62,6 +62,7 @@ const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
 
 export { queuedEditDraftKey } from "./queued-edit-draft-key";
 
+export const queuedRunEditsAtom = queuedRunEdits.atom;
 export const getQueuedRunEdit = queuedRunEdits.get;
 
 /** A paste into an edit reuses these instead of copying them, so a failed copy cannot lose one. */

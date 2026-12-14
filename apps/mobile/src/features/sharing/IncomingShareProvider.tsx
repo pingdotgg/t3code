@@ -47,10 +47,11 @@ import {
   lastOpenedWorkspaceThread,
   workspaceSelectionCheck,
 } from "../layout/workspace/workspace-selection-store";
-import { makeIncomingShareImports } from "../threads/incomingShareImport";
+import { incomingShareReceiptId, makeIncomingShareImports } from "../threads/incomingShareImport";
 import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-state";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { loadResizeImageAttachments } from "../../state/preferences";
+import { getQueuedRunEdit, queuedRunEditsAtom } from "../../state/queued-run-edit";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, readEnvironmentScopeDenied } from "../../state/session";
 import { environmentShell } from "../../state/shell";
@@ -65,7 +66,6 @@ import {
 import {
   EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
   liveThreadRouteRef,
-  liveThreadShareFlowKey,
   liveThreadShareFlowKeys,
   resolveIncomingSharePresentation,
   type IncomingSharePresentationAction,
@@ -265,18 +265,45 @@ function stopWaitingForThreadShare(): void {
 }
 
 function releaseStaleThreadReservation(
-  shareId: string,
+  share: IncomingShareDraft,
   destination: IncomingShareDestination,
   manual = false,
 ): void {
-  if (!manual && failedThreadReservationReleases.has(shareId)) return;
-  if (releasingThreadReservations.has(shareId)) return;
-  failedThreadReservationReleases.delete(shareId);
-  releasingThreadReservations.add(shareId);
-  void releaseShareReservation(shareId, destination)
+  if (!manual && failedThreadReservationReleases.has(share.id)) return;
+  if (releasingThreadReservations.has(share.id)) return;
+  if (incomingShareImports.isShareActive(share.id)) return;
+  failedThreadReservationReleases.delete(share.id);
+  releasingThreadReservations.add(share.id);
+  void (async () => {
+    await waitForComposerDraftsLoaded();
+    if (incomingShareImports.isShareActive(share.id)) return;
+    const reservedDraftKey =
+      destination.threadId !== undefined
+        ? scopedThreadKey(
+            EnvironmentId.make(destination.environmentId),
+            ThreadId.make(destination.threadId),
+          )
+        : null;
+    const receipt = incomingShareReceiptId(share.id, share.createdAt);
+    const reservedDraft =
+      reservedDraftKey !== null ? getComposerDraftSnapshot(reservedDraftKey) : null;
+    const alreadyMerged =
+      reservedDraft !== null &&
+      (reservedDraft.importedShareIds?.includes(receipt) === true ||
+        reservedDraft.importedShareIds?.includes(share.id) === true);
+    if (alreadyMerged) {
+      await consumeShare(share.id);
+      const retainedIds = new Set(reservedDraft.attachments.map((attachment) => attachment.id));
+      scheduleUnusedComposerAttachmentCleanup(
+        share.attachments.filter((attachment) => !retainedIds.has(attachment.id)),
+      );
+      return;
+    }
+    await releaseShareReservation(share.id, destination);
+  })()
     .catch((error) => {
       console.warn("[incoming-share] could not release stale thread reservation", error);
-      failedThreadReservationReleases.add(shareId);
+      failedThreadReservationReleases.add(share.id);
       Dialog.alert(
         m(msg("Could not import shared content")),
         error instanceof Error
@@ -287,19 +314,19 @@ function releaseStaleThreadReservation(
             text: m(msg("Dismiss")),
             style: "cancel",
             onPress: () => {
-              failedThreadReservationReleases.delete(shareId);
-              presentation = { presentedShareId: null, dismissedShareId: shareId };
+              failedThreadReservationReleases.delete(share.id);
+              presentation = { presentedShareId: null, dismissedShareId: share.id };
             },
           },
           {
             text: m(msg("Retry")),
-            onPress: () => releaseStaleThreadReservation(shareId, destination, true),
+            onPress: () => releaseStaleThreadReservation(share, destination, true),
           },
         ],
       );
     })
     .finally(() => {
-      releasingThreadReservations.delete(shareId);
+      releasingThreadReservations.delete(share.id);
     });
 }
 
@@ -439,6 +466,7 @@ function watchThreadShareReadiness(
     appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onUpdate),
     appAtomRegistry.subscribe(environmentSession.sessionStateAtom(environmentId), onUpdate),
     appAtomRegistry.subscribe(serverEnvironment.configValueAtom(environmentId), onUpdate),
+    appAtomRegistry.subscribe(queuedRunEditsAtom, onUpdate),
     appAtomRegistry.subscribe(incomingShareImports.inFlightAtom(action.flowKey), onUpdate),
   ];
   waitingThreadShare = {
@@ -464,7 +492,7 @@ function importShareIntoOpenThread(
       presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
     }
     if (share?.destination?.threadId !== undefined) {
-      releaseStaleThreadReservation(share.id, share.destination);
+      releaseStaleThreadReservation(share, share.destination);
       return;
     }
     presentPendingIncomingShare();
@@ -476,11 +504,13 @@ function importShareIntoOpenThread(
   }
   const environmentId = EnvironmentId.make(action.thread.environmentId);
   const threadId = ThreadId.make(action.thread.threadId);
+  const threadKey = scopedThreadKey(environmentId, threadId);
   const needsServerConfig =
     share.attachments.some((attachment) => attachment.type === "file") &&
     appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) === null;
+  const editingQueuedRun = getQueuedRunEdit(threadKey) !== null;
   const inFlight = appAtomRegistry.get(incomingShareImports.inFlightAtom(action.flowKey));
-  if (inspection.status === "pending" || needsServerConfig || inFlight) {
+  if (inspection.status === "pending" || needsServerConfig || editingQueuedRun || inFlight) {
     watchThreadShareReadiness(action);
     return;
   }
@@ -488,7 +518,7 @@ function importShareIntoOpenThread(
   incomingShareImports.start({
     flowKey: action.flowKey,
     routeKey: action.routeKey,
-    draftKey: scopedThreadKey(environmentId, threadId),
+    draftKey: threadKey,
     destination: {
       environmentId: action.thread.environmentId,
       projectId: inspection.projectId,
@@ -600,12 +630,10 @@ export function presentPendingIncomingShare(): void {
     return;
   }
   const route = state.routes[state.index];
-  const activeFlowKey = liveThreadShareFlowKey(route);
   if (
     pendingShare?.destination?.threadId !== undefined &&
     presentation.dismissedShareId !== pendingShare.id &&
-    (activeFlowKey === undefined ||
-      !appAtomRegistry.get(incomingShareImports.inFlightAtom(activeFlowKey))) &&
+    !incomingShareImports.isShareActive(pendingShare.id) &&
     inspectThreadForIncomingShare(
       {
         environmentId: pendingShare.destination.environmentId,
@@ -619,7 +647,7 @@ export function presentPendingIncomingShare(): void {
     if (presentation.presentedShareId === pendingShare.id) {
       presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
     }
-    releaseStaleThreadReservation(pendingShare.id, pendingShare.destination);
+    releaseStaleThreadReservation(pendingShare, pendingShare.destination);
     return;
   }
   const targetThread = resolveEligibleShareThreadTarget(route, pendingShare);

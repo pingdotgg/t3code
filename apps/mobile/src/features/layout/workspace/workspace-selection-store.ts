@@ -105,15 +105,15 @@ export function hydrateWorkspaceSelections() {
         lastThread ??= stored.threads;
         savedLastThread = stored.threads;
       }
+    })
+    .catch(() => undefined)
+    .then(() => {
       if (!appStateSubscribed) {
         appStateSubscribed = true;
         AppState.addEventListener("change", (status) => {
           if (status !== "active") save();
         });
       }
-    })
-    .catch(() => undefined)
-    .then(() => {
       hydrated = true;
     });
   return hydration;
