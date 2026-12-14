@@ -356,6 +356,44 @@ describe("control plane sandboxes", () => {
     ).rejects.toMatchObject({ message: "not yours" });
   });
 
+  it("gets a link ticket for an awake sandbox, and none where the profile does not link sandboxes", async () => {
+    const ticket = {
+      sandbox: "api-fix",
+      profile: "team",
+      environmentId: "env-1",
+      label: "sbx-api-fix",
+      urls: ["https://prod-1.example.com", "ssh://not-an-address"],
+      pairingCode: "ABCDEFGH2345",
+      expiresAt: "2026-12-14T00:05:00Z",
+      access: "full-access",
+    };
+    const linking = controlPlane(() => called(0, JSON.stringify(ticket)));
+    expect(
+      await ControlPlaneSandboxes.linkTicket(CONTROL_PLANE, "api-fix", {
+        profile: "team",
+        fetch: linking.fetch,
+      }),
+    ).toEqual({
+      environmentId: "env-1",
+      label: "sbx-api-fix",
+      urls: ["https://prod-1.example.com"],
+      pairingCode: "ABCDEFGH2345",
+      access: "full-access",
+    });
+    expect(linking.asked[0]?.body).toEqual({
+      profile: "team",
+      argv: ["t3-link", "ticket", "api-fix", "--json"],
+    });
+
+    const off = controlPlane(() => called(2, "", 'sbx: unknown command "t3-link"'));
+    expect(await ControlPlaneSandboxes.linkTicket(CONTROL_PLANE, "api-fix", off)).toBeNull();
+
+    const asleep = controlPlane(() => called(1, "", "sbx: api-fix is asleep"));
+    await expect(
+      ControlPlaneSandboxes.linkTicket(CONTROL_PLANE, "api-fix", asleep),
+    ).rejects.toThrow("asleep");
+  });
+
   it("reads a profile's settings, the team's changes, and whether the person is an admin", async () => {
     const plane = controlPlane((asked) =>
       asked.body.argv[1] === "settings"

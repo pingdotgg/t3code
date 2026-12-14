@@ -26,6 +26,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import * as ControlPlaneSandboxes from "@t3tools/shared/sandbox/controlPlaneSandboxes";
+import {
+  parseLinkTicket,
+  SBX_UNKNOWN_COMMAND_EXIT,
+  type SandboxLinkTicket,
+} from "@t3tools/shared/sandbox/controlPlane";
 import { generateSandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import {
   lastMeaningfulLines,
@@ -79,6 +84,13 @@ export interface SandboxServiceShape {
   readonly remove: (
     input: SandboxRemoveInput,
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
+  /**
+   * A ticket for linking this server to the awake sandbox's T3 server (sbxctl's `[t3_link]`),
+   * or null when its profile does not link sandboxes.
+   */
+  readonly linkTicket: (
+    input: SandboxRemoveInput,
+  ) => Effect.Effect<SandboxLinkTicket | null, SandboxOperationError>;
   readonly profileSettings: (
     input: SandboxProfileSettingsInput,
   ) => Effect.Effect<SandboxProfileSettingsResult, SandboxOperationError>;
@@ -224,7 +236,7 @@ const make = Effect.gen(function* () {
     binary: string,
     args: ReadonlyArray<string>,
     cwd: string | undefined,
-    timeout: "15 seconds" | "30 seconds" = SHORT_COMMAND_TIMEOUT,
+    timeout: "15 seconds" | "30 seconds" | "90 seconds" = SHORT_COMMAND_TIMEOUT,
   ): Effect.fn.Return<BufferedCommandResult, SandboxOperationError> {
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -858,6 +870,39 @@ const make = Effect.gen(function* () {
     return { ok: true, message: output || `Removed sandbox "${name}".` };
   });
 
+  const linkTicket = Effect.fn("SandboxService.linkTicket")(function* (input: SandboxRemoveInput) {
+    if (input.controlPlane) {
+      return yield* fromControlPlanePromise(() =>
+        ControlPlaneSandboxes.linkTicket(input.controlPlane!, input.name, {
+          profile: input.profile,
+        }),
+      );
+    }
+    const name = validateSandboxName(input.name);
+    if (!name) {
+      return yield* new SandboxOperationError({ message: `Invalid sandbox name "${input.name}".` });
+    }
+    const profile = yield* resolveOptionalProfile(input.profile);
+    const binary = yield* requireBinary;
+    const cwd = yield* resolveExistingCwd(input.projectCwd);
+    const res = yield* runBuffered(
+      binary,
+      [...(profile ? ["-p", profile] : []), "t3-link", "ticket", name, "--json"],
+      cwd,
+      "90 seconds",
+    );
+    if (res.exitCode === SBX_UNKNOWN_COMMAND_EXIT) return null;
+    const ticket = res.exitCode === 0 ? parseLinkTicket(res.stdout) : null;
+    if (!ticket) {
+      return yield* new SandboxOperationError({
+        message:
+          lastMeaningfulLines(res.stderr).replace(/^sbx(ctl)?:\s*/gm, "") ||
+          `Could not get a link ticket for "${name}".`,
+      });
+    }
+    return ticket;
+  });
+
   const profileSettings = Effect.fn("SandboxService.profileSettings")(function* (
     input: SandboxProfileSettingsInput,
   ) {
@@ -924,6 +969,7 @@ const make = Effect.gen(function* () {
     ensure,
     sleep,
     remove,
+    linkTicket,
     profileSettings,
     setProfileSetting,
     createProfile,

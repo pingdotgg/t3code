@@ -289,6 +289,7 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as SandboxControlPlaneSignIn from "./sandbox/SandboxControlPlaneSignIn.ts";
+import * as SandboxPeerLink from "./sandbox/SandboxPeerLink.ts";
 import * as SandboxService from "./sandbox/SandboxService.ts";
 import * as SharedSessionStore from "./sharedSessions/SharedSessionStore.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -4312,9 +4313,27 @@ export const layerWsRpc = (
           const currentOwner = signIn?.person?.trim() || signIn?.email?.trim() || null;
           return currentOwner ? { ...result, currentOwner } : result;
         }),
+        // A sandbox it opens is linked to this server as it becomes ready (sbxctl's [t3_link]).
         [WS_METHODS.sandboxEnsure]: (input) =>
           Stream.unwrap(
-            controlPlaneSignIn.withSignIn(input).pipe(Effect.map(sandboxService.ensure)),
+            controlPlaneSignIn
+              .withSignIn(input)
+              .pipe(
+                Effect.map((signed) =>
+                  sandboxService
+                    .ensure(signed)
+                    .pipe(
+                      Stream.tap((event) =>
+                        SandboxPeerLink.linkOpenedSandboxInBackground(
+                          sandboxService,
+                          peerLinks,
+                          signed,
+                          event,
+                        ),
+                      ),
+                    ),
+                ),
+              ),
           ),
         [WS_METHODS.sandboxSleep]: (input) =>
           controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.sleep)),
@@ -4336,8 +4355,18 @@ export const layerWsRpc = (
           controlPlaneSignIn
             .withSignIn(input)
             .pipe(Effect.flatMap(sandboxService.removeTeamMember)),
-        [WS_METHODS.sandboxRemove]: (input) =>
-          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.remove)),
+        // The link to a removed sandbox goes with it.
+        [WS_METHODS.sandboxRemove]: Effect.fn("ws.sandboxRemove")(function* (input) {
+          const signed = yield* controlPlaneSignIn.withSignIn(input);
+          const linked = yield* SandboxPeerLink.linkedEnvironmentOf(
+            sandboxService,
+            peerLinks,
+            signed,
+          );
+          const result = yield* sandboxService.remove(signed);
+          if (linked !== null) yield* peerLinks.unlink(linked).pipe(Effect.ignore);
+          return result;
+        }),
         [WS_METHODS.sandboxControlPlaneSignInState]: (input) => controlPlaneSignIn.state(input.url),
         [WS_METHODS.sandboxControlPlaneSignInStart]: (input) => controlPlaneSignIn.start(input.url),
         [WS_METHODS.sandboxControlPlaneSignInFinish]: (input) =>

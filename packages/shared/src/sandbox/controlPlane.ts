@@ -256,6 +256,54 @@ export function parseUpResult(stdout: string): {
   }
 }
 
+/**
+ * `sbx t3-link ticket NAME --json`: what a T3 server needs to link a sandbox's (sbxctl's
+ * `[t3_link]`). The pairing code is a credential: one use, within five minutes.
+ */
+export interface SandboxLinkTicket {
+  readonly environmentId: string;
+  readonly label: string | null;
+  /** Where any machine reaches the sandbox's T3 server, in the order to try (S3 Connect first). */
+  readonly urls: ReadonlyArray<string>;
+  readonly pairingCode: string;
+  readonly access: "read-only" | "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+}
+
+const LINK_ACCESS = [
+  "read-only",
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+
+/** The ticket, or null when what was printed is not one. */
+export function parseLinkTicket(stdout: string): SandboxLinkTicket | null {
+  try {
+    const document = JSON.parse(stdout.trim()) as Record<string, unknown>;
+    const urls = Array.isArray(document.urls)
+      ? document.urls.filter(
+          (url): url is string => typeof url === "string" && /^https?:\/\//.test(url),
+        )
+      : [];
+    const access = LINK_ACCESS.find((value) => value === document.access) ?? "full-access";
+    if (typeof document.environmentId !== "string" || typeof document.pairingCode !== "string")
+      return null;
+    return {
+      environmentId: document.environmentId,
+      label: typeof document.label === "string" ? document.label : null,
+      urls,
+      pairingCode: document.pairingCode,
+      access,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** sbx's exit for a command that does not exist: here, a profile without `[t3_link]`. */
+export const SBX_UNKNOWN_COMMAND_EXIT = 2;
+
 /** `sbx profile settings NAME --json`: one entry for each setting, and whether the person is an admin. */
 export function parseProfileSettingsDocument(stdout: string): {
   readonly settings: ReadonlyArray<SandboxProfileSetting>;

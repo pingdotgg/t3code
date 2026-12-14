@@ -32,7 +32,10 @@ import {
   parseProfileSettingsDocument,
   parseSandboxListOutput,
   parseTeamDocument,
+  parseLinkTicket,
   parseUpResult,
+  SBX_UNKNOWN_COMMAND_EXIT,
+  type SandboxLinkTicket,
   runControlPlane,
   validateProfileName,
   validateSandboxName,
@@ -323,6 +326,31 @@ const sandboxNameOrFail = (name: string): string => {
   if (!validated) throw failure(`Invalid sandbox name "${name}".`);
   return validated;
 };
+
+/**
+ * A ticket for linking a T3 server to the awake sandbox `name`'s (`sbx t3-link ticket`), or null
+ * when its profile does not link sandboxes (no `[t3_link]` for this person).
+ */
+export async function linkTicket(
+  controlPlane: SandboxControlPlane,
+  name: string,
+  options?: ControlPlaneSandboxOptions & { readonly profile?: string | undefined },
+): Promise<SandboxLinkTicket | null> {
+  const validated = sandboxNameOrFail(name);
+  const profile = optionalSandboxProfile(options?.profile);
+  const result = await callControlPlane(
+    controlPlane,
+    { profile, argv: ["t3-link", "ticket", validated, "--json"] },
+    fetchOf(options),
+  );
+  if (result.exit === SBX_UNKNOWN_COMMAND_EXIT) return null;
+  if (result.exit !== 0) {
+    throw failure(controlPlaneError(result, `Could not get a link ticket for "${validated}".`));
+  }
+  const ticket = parseLinkTicket(result.stdout);
+  if (!ticket) throw failure(`The control plane's link ticket for "${validated}" was not one.`);
+  return ticket;
+}
 
 /** Puts a sandbox to sleep; its files stay. */
 export async function sleep(
