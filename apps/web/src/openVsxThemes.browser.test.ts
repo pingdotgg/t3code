@@ -3,6 +3,7 @@ import JSZip from "jszip";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { importOpenVsxThemeExtension, type OpenVsxThemeExtension } from "./openVsxThemes";
+import { themeColorToHex } from "./themePalette";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 const EXTENSION: OpenVsxThemeExtension = {
@@ -57,8 +58,8 @@ const tmTheme = (rules: string) => `<?xml version="1.0" encoding="UTF-8"?>
   <key>settings</key><array>${rules}</array>
 </dict></plist>`;
 
-const defaults = (foreground: string) =>
-  `<dict><key>settings</key><dict><key>foreground</key><string>${foreground}</string></dict></dict>`;
+const defaults = (foreground?: string, background?: string) =>
+  `<dict><key>settings</key><dict>${foreground ? `<key>foreground</key><string>${foreground}</string>` : ""}${background ? `<key>background</key><string>${background}</string>` : ""}</dict></dict>`;
 
 const rule = (scope: string, foreground: string) =>
   `<dict><key>scope</key><string>${scope}</string><key>settings</key><dict><key>foreground</key><string>${foreground}</string></dict></dict>`;
@@ -81,6 +82,25 @@ describe("Open VSX themes", () => {
       foreground: { color: "#ddeeff" },
       keyword: { color: "#ff22cc" },
       string: { color: "#22ccff" },
+    });
+  });
+
+  it("imports a contributed TextMate theme with split default colors", async () => {
+    using _openVsx = await serveExtension(
+      {
+        "themes/demo.tmTheme": tmTheme(
+          defaults("#ddeeff") + defaults(undefined, "#202030") + rule("keyword", "#ff22cc"),
+        ),
+      },
+      [{ label: "Demo", uiTheme: "vs-dark", path: "./themes/demo.tmTheme" }],
+    );
+
+    const [theme] = await importOpenVsxThemeExtension(EXTENSION);
+
+    expect(themeColorToHex(theme!.colors.canvas)).toBe("#202030");
+    expect(theme?.syntax?.dark).toMatchObject({
+      foreground: { color: "#ddeeff" },
+      keyword: { color: "#ff22cc" },
     });
   });
 });

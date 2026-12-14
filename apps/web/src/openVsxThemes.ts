@@ -605,16 +605,17 @@ async function loadThemeObject(
   if (ancestors.has(path)) throw new Error(m(msg("Theme includes contain a cycle.")));
   const cached = cache.get(path);
   if (cached) return cached;
-  budget.files += 1;
+  const isTextMate = /\.tmTheme$/i.test(path);
+  if (!isTextMate) budget.files += 1;
   if (budget.files > MAX_RESOLVED_THEME_FILES) {
     throw new Error(m(msg("That extension references too many theme files.")));
   }
 
-  const value = sanitizeThemeObject(
-    parseJsoncObject(await readZipText(zip, path, path, signal), path),
-  );
+  const value: Record<string, unknown> = isTextMate
+    ? { tokenColors: path }
+    : sanitizeThemeObject(parseJsoncObject(await readZipText(zip, path, path, signal), path));
   if (typeof value.tokenColors === "string") {
-    const tokenColorsPath = normalizePackagePath(value.tokenColors, path);
+    const tokenColorsPath = isTextMate ? path : normalizePackagePath(value.tokenColors, path);
     let tokenColors = textMateCache.get(tokenColorsPath);
     if (!tokenColors) {
       budget.files += 1;
@@ -627,20 +628,18 @@ async function loadThemeObject(
       textMateCache.set(tokenColorsPath, tokenColors);
     }
     value.tokenColors = tokenColors;
-    // VS Code turns a token file's unscoped rule into this file's editor foreground.
-    const defaultForeground = tokenColors.findLast(
-      (rule) => isRecord(rule) && !rule.scope && isRecord(rule.settings),
-    );
-    const foreground =
-      isRecord(defaultForeground) && isRecord(defaultForeground.settings)
-        ? defaultForeground.settings.foreground
-        : undefined;
-    if (typeof foreground === "string" && foreground.length <= MAX_COLOR_VALUE_LENGTH) {
-      value.colors = {
-        ...(isRecord(value.colors) ? value.colors : {}),
-        "editor.foreground": foreground,
-      };
+    // Like VS Code, the last unscoped rule naming each color sets the editor default.
+    const defaults: Record<string, string> = {};
+    for (const rule of tokenColors) {
+      if (!isRecord(rule) || rule.scope || !isRecord(rule.settings)) continue;
+      for (const key of ["foreground", "background"]) {
+        const color = rule.settings[key];
+        if (typeof color === "string" && color.trim() && color.length <= MAX_COLOR_VALUE_LENGTH) {
+          defaults[`editor.${key}`] = color.trim();
+        }
+      }
     }
+    value.colors = { ...(isRecord(value.colors) ? value.colors : {}), ...defaults };
   }
   if (typeof value.include !== "string") {
     cache.set(path, value);
