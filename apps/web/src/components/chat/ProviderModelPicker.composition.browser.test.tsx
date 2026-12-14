@@ -99,27 +99,15 @@ it("locks background scroll on the owning pop-out window instead of the main win
   const popout = window.open("about:blank", "", "popup,width=640,height=480");
   if (popout === null) throw new Error("expected pop-out window to open");
   using _popout = { [Symbol.dispose]: () => popout.close() };
-  // Mirror threadPopoutStore's document patch so React nodes stay instances of this window's Element.
-  Object.defineProperties(popout.document, {
-    createElement: { value: document.createElement.bind(document) },
-    createElementNS: { value: document.createElementNS.bind(document) },
-    createTextNode: { value: document.createTextNode.bind(document) },
-    createComment: { value: document.createComment.bind(document) },
-    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
-  });
-  const root = document.createElement("div");
-  const popups = document.createElement("div");
-  popout.document.body.append(root, popups);
 
   await using _screen = await render(
     createPortal(
       <OwnerWindowContext value={popout}>
-        <PortalContainerContext value={popups}>
-          <div data-testid="popout-bg" />
+        <PortalContainerContext value={popout.document.body}>
           <Picker />
         </PortalContainerContext>
       </OwnerWindowContext>,
-      root,
+      popout.document.body,
     ),
   );
 
@@ -134,40 +122,23 @@ it("locks background scroll on the owning pop-out window instead of the main win
     return node!;
   });
 
-  const popoutBg = popout.document.querySelector<HTMLElement>('[data-testid="popout-bg"]')!;
-  const PopoutWheelEvent = (popout as Window & typeof globalThis).WheelEvent;
-  const popoutWheel = new PopoutWheelEvent("wheel", {
-    bubbles: true,
-    cancelable: true,
-    deltaY: 120,
-  });
-  popoutBg.dispatchEvent(popoutWheel);
-  expect(popoutWheel.defaultPrevented).toBe(true);
+  const PopoutWheelEvent = (popout as typeof window).WheelEvent;
+  const wheel = (target: EventTarget, Wheel: typeof WheelEvent = PopoutWheelEvent) => {
+    const event = new Wheel("wheel", { bubbles: true, cancelable: true, deltaY: 120 });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  expect(wheel(popout.document.body)).toBe(true);
   expect(popout.document.body.style.overflow).toBe("hidden");
-
-  const pickerWheel = new PopoutWheelEvent("wheel", {
-    bubbles: true,
-    cancelable: true,
-    deltaY: 120,
-  });
-  pickerContent.dispatchEvent(pickerWheel);
-  expect(pickerWheel.defaultPrevented).toBe(false);
-
-  const mainWheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120 });
-  document.body.dispatchEvent(mainWheel);
-  expect(mainWheel.defaultPrevented).toBe(false);
+  expect(wheel(pickerContent)).toBe(false);
+  expect(wheel(document.body, WheelEvent)).toBe(false);
   expect(document.body.style.overflow).not.toBe("hidden");
 
   await act(() => trigger.click());
   await vi.waitFor(() =>
     expect(popout.document.querySelector("[data-model-picker-content]")).toBeNull(),
   );
-  const afterCloseWheel = new PopoutWheelEvent("wheel", {
-    bubbles: true,
-    cancelable: true,
-    deltaY: 120,
-  });
-  popoutBg.dispatchEvent(afterCloseWheel);
-  expect(afterCloseWheel.defaultPrevented).toBe(false);
+  expect(wheel(popout.document.body)).toBe(false);
   expect(popout.document.body.style.overflow).toBe("");
 });
