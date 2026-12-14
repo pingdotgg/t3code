@@ -1,3 +1,4 @@
+import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -92,18 +93,26 @@ it("localizes the accessible exit label when privacy mode is active", async () =
   expect(screen.container.querySelector('button[aria-label="关闭隐私模式"]')).toBeNull();
 });
 
-it("tags the three masked regions and leaves them mounted across toggles", async () => {
+it("tags the three masked regions, avoids nested double-blur, and leaves them mounted across toggles", async () => {
   using _cleanup = { [Symbol.dispose]: cleanup };
   await using screen = await render(
     <div>
       <ProjectLabel name="SENTINEL PROJECT" project={{ isScratch: false }} />
       <span data-privacy="title">SENTINEL TITLE</span>
-      <span data-privacy="message">SENTINEL MESSAGE</span>
+      <div data-privacy="message">
+        SENTINEL MESSAGE
+        <span data-privacy="title">NESTED TITLE</span>
+        <img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" />
+      </div>
     </div>,
   );
 
   // Real components render the real text and only tag it; CSS does the masking.
-  const projectName = screen.container.querySelector('[data-privacy="project"]');
+  const projectName = screen.container.querySelector<HTMLElement>('[data-privacy="project"]');
+  const title = screen.container.querySelector<HTMLElement>('div > [data-privacy="title"]');
+  const message = screen.container.querySelector<HTMLElement>('[data-privacy="message"]');
+  const nestedTitle = message?.querySelector<HTMLElement>('[data-privacy="title"]');
+  const nestedImage = message?.querySelector<HTMLElement>("img");
   expect(projectName).not.toBeNull();
   expect(projectName?.textContent).toContain("SENTINEL PROJECT");
 
@@ -111,9 +120,15 @@ it("tags the three masked regions and leaves them mounted across toggles", async
   expect(isPrivacyModeEnabled()).toBe(true);
   expect(document.documentElement.dataset.privacyMode).toBe("on");
   // The markers stay in the DOM, so an on/off toggle never remounts or reflows the text.
-  expect(screen.container.querySelector('[data-privacy="title"]')).not.toBeNull();
-  expect(screen.container.querySelector('[data-privacy="message"]')).not.toBeNull();
+  expect(getComputedStyle(projectName!).filter).toContain("blur(");
+  expect(getComputedStyle(title!).filter).toContain("blur(");
+  expect(getComputedStyle(message!).filter).toContain("blur(");
+  // Nested markers inherit the outer blur without compounding a second filter.
+  expect(getComputedStyle(nestedTitle!).filter).toBe("none");
+  expect(getComputedStyle(nestedImage!).filter).toContain("blur(");
 
   await act(() => setPrivacyModeEnabled(false));
   expect(document.documentElement.dataset.privacyMode).toBeUndefined();
+  expect(getComputedStyle(projectName!).filter).toBe("none");
+  expect(getComputedStyle(message!).filter).toBe("none");
 });

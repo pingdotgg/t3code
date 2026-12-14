@@ -18,6 +18,7 @@ import { BranchToolbarBranchSelector } from "../BranchToolbarBranchSelector";
 import GitActionsControl from "../GitActionsControl";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { ProjectLabel } from "../ProjectLabel";
+import { isSensitiveBranchName } from "../../privacy/privacyMode";
 import { BranchIssuesPanel } from "./BranchIssuesPanel";
 import { resolveThreadDetailsVisibility } from "./threadDetailsItems";
 
@@ -84,7 +85,9 @@ export function RepositoryDetails({
               <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
                 <ProjectLabel name={name} />
               </TooltipTrigger>
-              <TooltipPopup>{resource.checkoutRoot}</TooltipPopup>
+              <TooltipPopup>
+                <span data-privacy="project">{resource.checkoutRoot}</span>
+              </TooltipPopup>
             </Tooltip>
             {roots.some((binding) => binding.rootId === workspace.primaryRootId) ? (
               <Badge variant="secondary" size="sm">
@@ -101,7 +104,12 @@ export function RepositoryDetails({
           </span>
           {!expanded ? (
             <span className="flex w-full min-w-0 items-center gap-2 pl-6 text-xs text-muted-foreground">
-              <span className="min-w-0 flex-1 truncate">
+              <span
+                data-privacy={
+                  !status.error && isSensitiveBranchName(status.data?.refName) ? "title" : undefined
+                }
+                className="min-w-0 flex-1 truncate"
+              >
                 {status.error
                   ? t("Status unavailable")
                   : status.data

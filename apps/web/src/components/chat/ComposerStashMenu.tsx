@@ -311,7 +311,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                       onPointerDown={(event) => event.preventDefault()}
                       onClick={() => onRestore(entry)}
                     >
-                      {snippet}
+                      <span data-privacy="message">{snippet}</span>
                     </button>
                   </ComposerBanner.Content>
                   <ComposerBanner.Actions>
@@ -337,7 +337,10 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                       </span>
                     ) : null}
                     {entry.attachments.length > 0 ? (
-                      <span className="flex shrink-0 items-center -space-x-1.5">
+                      <span
+                        data-privacy="message"
+                        className="flex shrink-0 items-center -space-x-1.5"
+                      >
                         {entry.attachments.slice(0, 3).map((attachment) => (
                           <img
                             key={attachment.id}

@@ -188,7 +188,11 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="secondary">{t("Plan")}</Badge>
           {}
-          <h3 data-thread-find-text="true" className="truncate text-sm font-medium text-foreground">
+          <h3
+            data-thread-find-text="true"
+            data-privacy="title"
+            className="truncate text-sm font-medium text-foreground"
+          >
             {title}
           </h3>
         </div>
@@ -218,6 +222,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           className={cn("relative", isCollapsed && "max-h-104 overflow-hidden")}
           data-thread-find-text="true"
           data-thread-find-fold={isCollapsed ? "" : undefined}
+          data-privacy="message"
         >
           {showPreview ? (
             <ChatMarkdown

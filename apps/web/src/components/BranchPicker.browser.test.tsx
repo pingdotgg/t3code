@@ -50,6 +50,15 @@ it("updates current branch badges when the ref names stay the same", async () =>
   await expect
     .element(page.getByRole("option", { name: /feature/ }))
     .not.toMatchTextContent(/current/);
+  expect(
+    page.getByRole("option", { name: /main/ }).element().querySelector("[data-privacy]"),
+  ).toBeNull();
+  expect(
+    page
+      .getByRole("option", { name: /feature/ })
+      .element()
+      .querySelector('[data-privacy="title"]')?.textContent,
+  ).toBe("feature");
 
   await screen.rerender(picker("feature"));
   await expect

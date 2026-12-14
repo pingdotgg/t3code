@@ -112,23 +112,29 @@ data access. The inline script in `index.html` reads the same key before the fir
 `data-privacy-mode="on"`. Deleting the attribute restores the real text.
 
 The mode is a pure CSS mask, not a string replacement. Components keep rendering the real strings;
-they only tag the three sensitive regions with a `data-privacy` marker:
+they tag sensitive regions with a `data-privacy` marker while leaving generic UI chrome (actions,
+counts, timestamps, model names, default branches like `main`/`origin/main`) sharp:
 
-- `data-privacy="project"` on project names (`ProjectLabel`, the sidebar folder header, the chat
-  header breadcrumb).
-- `data-privacy="title"` on session titles (sidebar rows, archived rows, chat header, right-panel
-  tabs, side-thread header, context chips, palette results, notification toasts).
-- `data-privacy="message"` on message content (user bubbles and their folded summaries, assistant
-  replies and `send_to_user` text), excluding tool calls, thinking/plan status and timestamps.
+- `data-privacy="project"` on project/repository names, custom environment/machine labels, and
+  checkout/worktree paths.
+- `data-privacy="title"` on session, subagent, automation, thread-group, PR, and issue titles or
+  identifiers, custom branch names (`isSensitiveBranchName`), right-panel entity tabs, hover cards,
+  and tooltips.
+- `data-privacy="message"` on user/assistant message bodies, folded previews, subagent progress and
+  result previews, proposed plans, tasks, pending questions, PR/issue descriptions and comments,
+  draft/stash snippets, and bot memory/instructions.
 
-`index.css` blurs the marked elements with `filter` and `opacity` only. No rule changes box size,
-so toggling never reflows, moves the scroll position or changes bubble heights, and the switch has
-no ongoing animation. Because the marker stays in the DOM, an already-open toast or tab masks and
-unmasks with the rest of the page.
+`index.css` blurs marked elements with `filter` and `opacity` only, and resets nested
+`[data-privacy] [data-privacy]` elements back to `filter: none; opacity: 1` so embedded chips do not
+double-blur (except media inside `data-privacy="message"`, which keeps its stronger blur). Never
+attach `data-privacy` to an element with `display: contents`—without a principal box, `filter` does
+not apply. No rule changes box size, so toggling never reflows, moves the scroll position or changes
+bubble heights, and the switch has no ongoing animation. Because the marker stays in the DOM, an
+already-open toast, popover or tab masks and unmasks with the rest of the page.
 
-Two non-DOM surfaces cannot be masked by CSS and stay explicit: the window title passes
-`projectTitle: null, threadTitle: null` while the mode is on, and a system `Notification` body swaps
-in neutral copy instead of the thread title. The app shell, composer, drafts, command palette, tool
-calls, diffs, terminals, browser panes and keyboard shortcuts stay fully usable, and searches still
-match the real underlying text. Other OS windows, detached previews and native mobile are outside
-the mode's scope.
+Two non-DOM surfaces cannot be masked by CSS and stay explicit: document/window titles (including
+popped-out thread windows in `ThreadPopoutHost`) omit project and thread titles while the mode is
+on, and a system `Notification` body swaps in neutral copy instead of the thread title. The app
+shell, composer, command palette, tool calls, diffs, terminals, browser panes and keyboard shortcuts
+stay fully usable, and searches still match the real underlying text. Other OS windows, detached
+previews and native mobile are outside the mode's scope.

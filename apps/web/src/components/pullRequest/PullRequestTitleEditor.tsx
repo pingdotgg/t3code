@@ -79,11 +79,14 @@ export function PullRequestTitleEditor({
       <PullRequestDetailTitleRow className="group gap-1">
         <SharedTooltipTrigger
           render={
-            <h1 className="min-w-0 flex-1 truncate text-base font-semibold leading-snug">
+            <h1
+              data-privacy="title"
+              className="min-w-0 flex-1 truncate text-base font-semibold leading-snug"
+            >
               {detail.title}
             </h1>
           }
-          label={detail.title}
+          label={<span data-privacy="title">{detail.title}</span>}
         />
         {canEditPullRequestChangeRequest(detail) ? (
           <PullRequestEditButton

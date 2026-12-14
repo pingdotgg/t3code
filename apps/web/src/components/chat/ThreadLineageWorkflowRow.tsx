@@ -103,7 +103,9 @@ function WorkflowMemberRow({
             providerEntries={providerEntries}
             status={member.status}
           />
-          <span className="min-w-0 flex-1 truncate">{member.title}</span>
+          <span data-privacy="title" className="min-w-0 flex-1 truncate">
+            {member.title}
+          </span>
           <span className="sr-only">{member.status}</span>
           {member.startedAt ? (
             <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
@@ -243,7 +245,7 @@ export function ThreadLineageWorkflowRow({
                     </>
                   }
                 >
-                  {phase.title}
+                  <span data-privacy="title">{phase.title}</span>
                 </CollapsibleSectionHeader>
                 {open ? (
                   <ul className="m-0 list-none p-0">

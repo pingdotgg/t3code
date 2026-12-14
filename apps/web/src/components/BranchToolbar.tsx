@@ -272,11 +272,17 @@ const RunContextSelector = memo(function RunContextSelector({
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
       label={
-        isPanel
-          ? forceNewWorktree
-            ? t("Each model starts in its own worktree.")
-            : (workspacePath ?? workspaceLabel)
-          : workspaceLabel
+        isPanel ? (
+          forceNewWorktree ? (
+            t("Each model starts in its own worktree.")
+          ) : workspacePath ? (
+            <span data-privacy="project">{workspacePath}</span>
+          ) : (
+            workspaceLabel
+          )
+        ) : (
+          workspaceLabel
+        )
       }
     >
       <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
@@ -285,7 +291,14 @@ const RunContextSelector = memo(function RunContextSelector({
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
-      label={autoEnvironmentLabel ?? activeEnvironment?.label ?? t("Run on")}
+      label={
+        autoEnvironmentLabel ??
+        (activeEnvironment?.label ? (
+          <span data-privacy="project">{activeEnvironment.label}</span>
+        ) : (
+          t("Run on")
+        ))
+      }
     >
       {autoEnvironmentLabel ? (
         <ScaleIcon
@@ -309,7 +322,15 @@ const RunContextSelector = memo(function RunContextSelector({
       {icon}
       <ComposerContextLabel displayMode={displayMode}>
         {autoEnvironmentLabel ??
-          (showEnvironmentIndicator ? (activeEnvironment?.label ?? t("Run on")) : workspaceLabel)}
+          (showEnvironmentIndicator ? (
+            activeEnvironment?.label ? (
+              <span data-privacy="project">{activeEnvironment.label}</span>
+            ) : (
+              t("Run on")
+            )
+          ) : (
+            workspaceLabel
+          ))}
       </ComposerContextLabel>
       {/* Trailing in the panel, so every row label starts on the same edge. */}
       {isPanel && showEnvironmentIndicator ? (
@@ -450,7 +471,9 @@ const RunContextSelector = memo(function RunContextSelector({
                       >
                         <span className="flex w-full min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate">{env.label}</span>
+                          <span data-privacy="project" className="min-w-0 flex-1 truncate">
+                            {env.label}
+                          </span>
                           <ProjectPinButton
                             name={env.label}
                             pinned={env.pinned === true}
@@ -479,7 +502,9 @@ const RunContextSelector = memo(function RunContextSelector({
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={target.machine} className="size-3" />
-                          <span className="min-w-0 truncate">{target.label}</span>
+                          <span data-privacy="project" className="min-w-0 truncate">
+                            {target.label}
+                          </span>
                         </span>
                       </MenuItem>
                     ))}

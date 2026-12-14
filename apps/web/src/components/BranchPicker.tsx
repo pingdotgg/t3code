@@ -8,6 +8,7 @@ import { useGT } from "gt-react";
 
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { cn } from "../lib/utils";
+import { isSensitiveBranchName } from "../privacy/privacyMode";
 import { RefreshIcon } from "./ui/refresh-icon";
 import { Switch } from "./ui/switch";
 import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
@@ -237,7 +238,11 @@ export function BranchPickerRefItem({
       onContextMenu={onContextMenu}
     >
       <div className="flex w-full min-w-0 items-center justify-between gap-2">
-        <MiddleTruncate value={getBranchDisplayName(refName)} className="flex-1" />
+        <MiddleTruncate
+          data-privacy={isSensitiveBranchName(getBranchDisplayName(refName)) ? "title" : undefined}
+          value={getBranchDisplayName(refName)}
+          className="flex-1"
+        />
         {badge && <span className="shrink-0 text-3xs text-muted-foreground/45">{t(badge)}</span>}
       </div>
     </ComboboxItem>

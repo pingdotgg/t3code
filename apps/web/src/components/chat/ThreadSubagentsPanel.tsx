@@ -51,6 +51,7 @@ import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -243,7 +244,10 @@ function SubagentRowLayout(props: {
       {props.avatar}
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm font-medium text-foreground">
+          <span
+            data-privacy="title"
+            className="min-w-0 truncate text-sm font-medium text-foreground"
+          >
             {props.title}
           </span>
           {props.titleBadge}
@@ -367,6 +371,7 @@ function RemoteSubagentRow(props: {
     .get(remoteChild.environmentId)
     ?.find((entry) => entry.instanceId === subagent.providerInstanceId);
   const preview = formatCompactPreview(subagentDetailPreview(subagent));
+  const remoteLabel = <span data-privacy="project">{remoteChild.label}</span>;
 
   return (
     <li className="list-none">
@@ -386,7 +391,7 @@ function RemoteSubagentRow(props: {
         titleBadge={
           <span className="shrink-0 text-2xs text-muted-foreground">
             <T>
-              on <Var>{remoteChild.label}</Var>
+              on <Var>{remoteLabel}</Var>
             </T>
           </span>
         }
@@ -400,6 +405,7 @@ function RemoteSubagentRow(props: {
         meta={
           preview ? (
             <span
+              data-privacy="message"
               className={cn(
                 "min-w-0 flex-1 truncate",
                 row.status === "failed" ? "text-destructive/90" : "text-muted-foreground/85",
@@ -413,7 +419,9 @@ function RemoteSubagentRow(props: {
         triggerProps={opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : null}
         tooltip={
           <TooltipPopup side="left">
-            <span className="block font-medium">{title}</span>
+            <span data-privacy="title" className="block font-medium">
+              {title}
+            </span>
             <span className="block text-muted-foreground">
               {opener?.mode === "linked"
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
@@ -556,6 +564,7 @@ function SubagentRowItem(props: {
                 meta={
                   detail ? (
                     <span
+                      data-privacy="message"
                       className={cn(
                         "min-w-0 flex-1 truncate",
                         memberFailed ? "text-destructive/90" : "text-muted-foreground/85",
@@ -654,11 +663,16 @@ function SubagentRowItem(props: {
               {branchLabel ? (
                 <span className="inline-flex min-w-0 max-w-28 shrink-0 items-center gap-0.5 font-mono">
                   <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
-                  <MiddleTruncate value={branchLabel} showTitle={false} />
+                  <MiddleTruncate
+                    data-privacy={isSensitiveBranchName(branchLabel) ? "title" : undefined}
+                    value={branchLabel}
+                    showTitle={false}
+                  />
                 </span>
               ) : null}
               {preview ? (
                 <span
+                  data-privacy="message"
                   className={cn(
                     "min-w-0 flex-1 truncate",
                     failed ? "text-destructive/90" : "text-muted-foreground/85",
@@ -696,7 +710,9 @@ function SubagentRowItem(props: {
             </ThreadHoverCardPopup>
           ) : (
             <TooltipPopup side="left">
-              <span className="block font-medium">{title}</span>
+              <span data-privacy="title" className="block font-medium">
+                {title}
+              </span>
               <span className="block text-muted-foreground">
                 {attention ?? threadRelationshipStatusLabel(status, m)}
               </span>
@@ -784,7 +800,9 @@ function SubagentRowItem(props: {
                     aria-hidden
                     className={cn("size-3 shrink-0 transition-transform", !isOpen && "-rotate-90")}
                   />
-                  <span className="min-w-0 flex-1 truncate">{phase.title}</span>
+                  <span data-privacy="title" className="min-w-0 flex-1 truncate">
+                    {phase.title}
+                  </span>
                   <span className="shrink-0 tabular-nums">
                     {phase.settledCount}/{phase.members.length}
                   </span>

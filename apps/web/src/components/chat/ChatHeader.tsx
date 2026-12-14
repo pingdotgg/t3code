@@ -299,7 +299,15 @@ export const ChatHeader = memo(function ChatHeader({
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
-                label={t("New thread in {project}", { project: activeProjectName ?? "" })}
+                label={
+                  activeProject.isScratch ? (
+                    t("New thread in {project}", { project: activeProjectName ?? "" })
+                  ) : (
+                    <span data-privacy="project">
+                      {t("New thread in {project}", { project: activeProjectName ?? "" })}
+                    </span>
+                  )
+                }
                 side="top"
               >
                 <ProjectFavicon project={activeProject} className="size-3.5" />
@@ -344,7 +352,7 @@ export const ChatHeader = memo(function ChatHeader({
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
-                label={parentThreadLink.title}
+                label={<span data-privacy="title">{parentThreadLink.title}</span>}
               >
                 <WorkspaceBreadcrumbText
                   aria-hidden
@@ -400,7 +408,7 @@ export const ChatHeader = memo(function ChatHeader({
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
-              label={activeThreadTitle}
+              label={<span data-privacy="title">{activeThreadTitle}</span>}
             >
               <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
                 <WorkspaceBreadcrumbText data-privacy="title">
@@ -422,7 +430,7 @@ export const ChatHeader = memo(function ChatHeader({
                   dir={textDirection(activeThreadTitle)}
                 />
               }
-              label={activeThreadTitle}
+              label={<span data-privacy="title">{activeThreadTitle}</span>}
             >
               <WorkspaceBreadcrumbText data-privacy="title">
                 {activeThreadTitle}
@@ -432,12 +440,18 @@ export const ChatHeader = memo(function ChatHeader({
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}
-              label={t("Started by an agent on {origin} through a linked environment.", {
-                origin: activeThreadLinkOrigin,
-              })}
+              label={
+                <span data-privacy="project">
+                  {t("Started by an agent on {origin} through a linked environment.", {
+                    origin: activeThreadLinkOrigin,
+                  })}
+                </span>
+              }
               side="top"
             >
-              {t("From {origin}", { origin: activeThreadLinkOrigin })}
+              <span data-privacy="project">
+                {t("From {origin}", { origin: activeThreadLinkOrigin })}
+              </span>
             </SharedTooltipTrigger>
           ) : null}
         </WorkspaceBreadcrumbItem>

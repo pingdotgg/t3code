@@ -6,6 +6,7 @@ import {
   type SearchMatchHint,
   type SearchRange,
 } from "@t3tools/shared/paletteSearch";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 
 /** `text` with each range in semibold foreground. */
 function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<SearchRange> }) {
@@ -25,12 +26,22 @@ function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<Sear
 export function SearchMatchHintLine(props: { hint: SearchMatchHint }) {
   const gt = useGT();
   const messages = useMessages();
+  const privacyKind =
+    props.hint.field === "project" || props.hint.field === "environment"
+      ? "project"
+      : props.hint.field === "branch"
+        ? isSensitiveBranchName(props.hint.text)
+          ? "title"
+          : undefined
+        : "title";
   return (
     <span className="truncate text-xs text-muted-foreground/85">
       <span className="text-muted-foreground/70">
         {gt`${{ label: searchMatchHintLabel(props.hint.field, messages) }}:`}
       </span>{" "}
-      <HighlightedSearchText text={props.hint.text} ranges={props.hint.ranges} />
+      <span data-privacy={privacyKind}>
+        <HighlightedSearchText text={props.hint.text} ranges={props.hint.ranges} />
+      </span>
     </span>
   );
 }

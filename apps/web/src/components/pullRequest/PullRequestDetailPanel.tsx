@@ -74,6 +74,7 @@ import {
 import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
 import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { readLocalApi } from "~/localApi";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/entities";
@@ -1861,10 +1862,24 @@ export function PullRequestDetailPanel({
                     <SharedTooltipTrigger
                       render={
                         <code className="flex min-w-0 flex-1">
-                          <MiddleTruncate value={detail.headBranch} showTitle={false} />
+                          <MiddleTruncate
+                            data-privacy={
+                              isSensitiveBranchName(detail.headBranch) ? "title" : undefined
+                            }
+                            value={detail.headBranch}
+                            showTitle={false}
+                          />
                         </code>
                       }
-                      label={detail.headBranch}
+                      label={
+                        <span
+                          data-privacy={
+                            isSensitiveBranchName(detail.headBranch) ? "title" : undefined
+                          }
+                        >
+                          {detail.headBranch}
+                        </span>
+                      }
                     />
                   </span>
                   <span className="ml-auto inline-flex shrink-0 items-baseline justify-end gap-2 text-2xs">
@@ -1983,6 +1998,7 @@ export function PullRequestDetailPanel({
                   <PullRequestCopyableCode
                     key={detail.headBranch}
                     value={detail.headBranch}
+                    dataPrivacy={isSensitiveBranchName(detail.headBranch) ? "title" : undefined}
                     target={{
                       target: "branch name",
                       unavailableMessage: msg(

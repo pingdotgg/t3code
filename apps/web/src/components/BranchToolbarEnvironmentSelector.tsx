@@ -91,11 +91,26 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           kind={activeEnvironment?.machine ?? "server"}
           className="size-3 shrink-0"
         />
-        <ComposerContextLabel>{activeEnvironment?.label ?? t("Run on")}</ComposerContextLabel>
+        <ComposerContextLabel>
+          {activeEnvironment?.label ? (
+            <span data-privacy="project">{activeEnvironment.label}</span>
+          ) : (
+            t("Run on")
+          )}
+        </ComposerContextLabel>
       </span>
     );
     return (
-      <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? t("Run on")} />
+      <SharedTooltipTrigger
+        render={lockedRow}
+        label={
+          activeEnvironment?.label ? (
+            <span data-privacy="project">{activeEnvironment.label}</span>
+          ) : (
+            t("Run on")
+          )
+        }
+      />
     );
   }
 
@@ -128,7 +143,12 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
         label={
           <>
-            {autoEnvironmentLabel ?? activeEnvironment?.label ?? t("Run on")}
+            {autoEnvironmentLabel ??
+              (activeEnvironment?.label ? (
+                <span data-privacy="project">{activeEnvironment.label}</span>
+              ) : (
+                t("Run on")
+              ))}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
@@ -142,7 +162,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           />
         )}
         <ComposerContextLabel>
-          <SelectValue />
+          <span data-privacy={autoEnvironmentLabel ? undefined : "project"}>
+            <SelectValue />
+          </span>
         </ComposerContextLabel>
       </SharedTooltipTrigger>
       <SelectPopup
@@ -191,7 +213,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
                     <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{env.label}</span>
+                    <span data-privacy="project" className="min-w-0 flex-1 truncate">
+                      {env.label}
+                    </span>
                     <ProjectPinButton
                       name={env.label}
                       pinned={env.pinned === true}

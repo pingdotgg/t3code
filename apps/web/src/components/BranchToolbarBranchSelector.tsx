@@ -55,6 +55,7 @@ import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { cn } from "../lib/utils";
+import { isSensitiveBranchName } from "../privacy/privacyMode";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
 import { BranchIssueAssociationContext } from "./chat/branchIssueAssociation";
 import { ThreadDetailsPrRows } from "./chat/ThreadDetailsPrRows";
@@ -1142,6 +1143,7 @@ export function BranchToolbarBranchSelector({
             />
             <ComposerContextLabel displayMode={displayMode}>
               <MiddleTruncate
+                data-privacy={isSensitiveBranchName(resolvedActiveBranch) ? "title" : undefined}
                 value={triggerLabel}
                 variant="cap-aligned"
                 className="w-full"

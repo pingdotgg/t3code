@@ -96,6 +96,8 @@ it("offers to open a subagent running in a linked environment", async () => {
       })}
     />,
   );
+  const maskedTask = screen.container.querySelector('[data-privacy="title"]');
+  expect(maskedTask?.textContent).toBe("Implement Anzen");
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect
     .element(page.getByRole("dialog").getByRole("button", { name: "Open subagent" }))

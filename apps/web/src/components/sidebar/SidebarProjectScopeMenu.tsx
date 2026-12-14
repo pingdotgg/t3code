@@ -260,8 +260,10 @@ export function SidebarProjectScopeMenu({
           >
             {selectedProject ? (
               <ProjectLabel name={selectedProject.displayName} project={selectedProject} />
+            ) : scopedProjectNames ? (
+              <span data-privacy="project">{scopedProjectNames}</span>
             ) : (
-              scopedProjectNames || t("All projects")
+              t("All projects")
             )}
           </SidebarScopeTrigger>
         }

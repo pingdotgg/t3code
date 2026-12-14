@@ -130,7 +130,10 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
                     }
                   />
                 </span>
-                <code className="min-w-0 select-text break-all font-mono text-xs leading-5">
+                <code
+                  data-privacy="project"
+                  className="min-w-0 select-text break-all font-mono text-xs leading-5"
+                >
                   {row.path}
                 </code>
               </label>
@@ -147,12 +150,13 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
               <p className="wrap-anywhere text-xs text-muted-foreground">
                 {row.threads.length === 0
                   ? t("No linked threads")
-                  : row.threads
-                      .map(
-                        (thread) =>
-                          `${thread.title} (${t(thread.deleted ? "Deleted thread" : "Thread still exists")})`,
-                      )
-                      .join(" · ")}
+                  : row.threads.map((thread, index) => (
+                      <span key={thread.id}>
+                        {index > 0 ? " · " : null}
+                        <span data-privacy="title">{thread.title}</span> (
+                        {t(thread.deleted ? "Deleted thread" : "Thread still exists")})
+                      </span>
+                    ))}
               </p>
               {row.reason ? (
                 <p className="wrap-anywhere text-xs text-muted-foreground">{t(row.reason)}</p>

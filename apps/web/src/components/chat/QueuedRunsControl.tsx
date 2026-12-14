@@ -526,7 +526,11 @@ function QueuedMessageText({ text }: { readonly text: string }) {
   parts.push(text.slice(cursor));
   const prose = parts.filter((part) => typeof part === "string").join(" ");
   return (
-    <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>
+    <p
+      data-privacy="message"
+      className="whitespace-pre-wrap wrap-anywhere"
+      dir={markdownProseDirection(prose)}
+    >
       {parts}
     </p>
   );
@@ -610,7 +614,9 @@ function QueuedMessage(props: {
             icon={fold.icon}
             label={fold.label}
             fitLabel={fold.fitLabel}
+            labelDataPrivacy={attribution === "agent" && senderTitle ? "title" : undefined}
             summary={fold.summary}
+            summaryDataPrivacy={attribution === "automation" && taskTitle ? "title" : "message"}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
           />
@@ -623,7 +629,7 @@ function QueuedMessage(props: {
             )}
           >
             {props.thumbnails.length > 0 ? (
-              <span className="flex flex-wrap items-center gap-1">
+              <span data-privacy="message" className="flex flex-wrap items-center gap-1">
                 {props.thumbnails.map((thumbnail) => (
                   <button
                     key={thumbnail.id}

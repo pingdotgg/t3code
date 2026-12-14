@@ -1198,14 +1198,20 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             />
           ) : (
             <div className="flex items-start gap-1" data-pr-description>
-              <PullRequestMarkdown
+              <div
+                data-privacy={description.trim().length > 0 ? "message" : undefined}
                 className="min-w-0 flex-1"
-                text={description.trim().length > 0 ? description : t("_No description provided._")}
-                cwd={detail.workspaceRoot}
-                environmentId={environmentId}
-                threadRef={threadRef}
-                onTaskListChange={canEditDescription ? toggleTask : undefined}
-              />
+              >
+                <PullRequestMarkdown
+                  text={
+                    description.trim().length > 0 ? description : t("_No description provided._")
+                  }
+                  cwd={detail.workspaceRoot}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                  onTaskListChange={canEditDescription ? toggleTask : undefined}
+                />
+              </div>
               {canEditDescription ? (
                 <PullRequestEditButton
                   aria-label={t("Edit description")}

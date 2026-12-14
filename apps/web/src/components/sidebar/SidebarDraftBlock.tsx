@@ -273,6 +273,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             </span>
           </div>
           <div
+            data-privacy={promptPreview.length > 0 ? "message" : undefined}
             className="mt-0.5 truncate text-start text-sm font-medium text-foreground/90"
             dir={markdownProseDirection(preview)}
           >
