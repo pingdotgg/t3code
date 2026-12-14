@@ -130,6 +130,7 @@ import {
 } from "~/composer-undo-grouping";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isThreadNavigationShortcut } from "~/keybindings";
@@ -149,7 +150,11 @@ import {
 } from "./chat/composerDraftHistory";
 import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
-import { getTimelinePageScrollKey } from "./chat/pageScrollController";
+import {
+  getTimelinePageScrollKey,
+  isTimelineScrollKey,
+  type TimelineScrollKey,
+} from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
 import {
   ComposerContextActionsContext,
@@ -239,7 +244,7 @@ export interface ComposerPromptEditorProps {
   ) => void;
   onVisibleSelectionChange?: () => void;
   onCommandKeyDown?: (key: string, event: KeyboardEvent, isTaskItem?: boolean) => boolean;
-  onPageScrollKeyDown?: (key: "PageUp" | "PageDown") => void;
+  onPageScrollKeyDown?: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp?: (key: string) => void;
   onPageScrollRelease?: () => void;
   onCitationSubmitAndSend?: () => boolean;
@@ -1291,6 +1296,8 @@ function ComposerPromptEditorTiptapInner(
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
+    onPageScrollKeyDown,
+    onPageScrollRelease,
     isPathQueryActive,
     importContextFragment,
   }));
@@ -1599,6 +1606,18 @@ function ComposerPromptEditorTiptapInner(
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {
+          // Chromium shares one document undo stack across inputs, so undoing past another field's
+          // edits can fire historyUndo/historyRedo on an unfocused composer.
+          beforeinput: (view, event) => {
+            if (
+              (event.inputType === "historyUndo" || event.inputType === "historyRedo") &&
+              !view.hasFocus()
+            ) {
+              event.preventDefault();
+              return true;
+            }
+            return false;
+          },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
           keydown: (_view, event) => {
@@ -1613,6 +1632,34 @@ function ComposerPromptEditorTiptapInner(
           },
         },
         handleKeyDown: (view, event) => {
+          if (isTimelineScrollKey(event.key)) {
+            const { onPageScrollKeyDown, onPageScrollRelease } = readCallbacks();
+            const { selection, doc } = view.state;
+            const key = getTimelinePageScrollKey({
+              caretAtBoundary:
+                selection.empty &&
+                (event.key === "Home"
+                  ? selection.from === Selection.findFrom(doc.resolve(0), 1, true)?.from
+                  : event.key === "End" &&
+                    selection.to ===
+                      Selection.findFrom(doc.resolve(doc.content.size), -1, true)?.to),
+              altKey: event.altKey,
+              clientHeight: view.dom.clientHeight,
+              ctrlKey: event.ctrlKey,
+              defaultPrevented: event.defaultPrevented,
+              isComposing: event.isComposing,
+              key: event.key,
+              keyCode: event.keyCode,
+              metaKey: event.metaKey,
+              scrollHeight: view.dom.scrollHeight,
+              scrollTop: view.dom.scrollTop,
+              shiftKey: event.shiftKey,
+            });
+            if (key && !hasCommandForKeyDown(event) && onPageScrollKeyDown?.(key, event.repeat)) {
+              return true;
+            }
+            onPageScrollRelease?.();
+          }
           // In a right-to-left line the start is on the right.
           const backArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
           const boundary = event.metaKey
@@ -2437,7 +2484,7 @@ function ComposerPromptEditorTiptapInner(
           return false;
         }
         const rootElement = editor?.view.dom;
-        const selection = window.getSelection();
+        const selection = rootElement?.ownerDocument.getSelection();
         if (
           !rootElement ||
           !selection ||
@@ -2512,31 +2559,6 @@ function ComposerPromptEditorTiptapInner(
                 ) {
                   onPageScrollRelease?.();
                 }
-                if (event.key !== "PageUp" && event.key !== "PageDown") return;
-                const target = event.currentTarget.querySelector(
-                  '[data-testid="composer-editor"]',
-                ) as HTMLElement | null;
-                if (!target) return;
-                const pageScrollKey = getTimelinePageScrollKey({
-                  altKey: event.altKey,
-                  clientHeight: target.clientHeight,
-                  ctrlKey: event.ctrlKey,
-                  defaultPrevented: event.defaultPrevented,
-                  isComposing: event.nativeEvent.isComposing,
-                  key: event.key,
-                  keyCode: event.keyCode,
-                  metaKey: event.metaKey,
-                  scrollHeight: target.scrollHeight,
-                  scrollTop: target.scrollTop,
-                  shiftKey: event.shiftKey,
-                });
-                if (!pageScrollKey) {
-                  onPageScrollRelease?.();
-                  return;
-                }
-                if (!onPageScrollKeyDown) return;
-                event.preventDefault();
-                onPageScrollKeyDown(pageScrollKey);
               }}
               onKeyUp={(event) => onPageScrollKeyUp?.(event.key)}
               onBlur={onPageScrollRelease}
@@ -2669,12 +2691,17 @@ function revealCaretInEditor(editor: TiptapEditor): void {
   else if (caret.top < top) scroller.scrollTop -= top - caret.top;
 }
 
+function isTextNode(node: ChildNode | null): node is Text {
+  return node?.nodeType === 3;
+}
+
 function caretLineRect(range: Range, edge: "start" | "end"): DOMRect | null {
   const collapsedRects = Array.from(range.getClientRects()).filter((rect) => rect.height > 0);
   const collapsedRect = edge === "start" ? collapsedRects.at(-1) : collapsedRects[0];
   if (collapsedRect) return collapsedRect;
 
   const container = range.startContainer;
+  const ownerDocument = container.ownerDocument ?? document;
   if (container.nodeType === 3) {
     const textNode = container as Text;
     if (textNode.data.length === 0) return null;
@@ -2685,7 +2712,7 @@ function caretLineRect(range: Range, edge: "start" | "end"): DOMRect | null {
         textNode.data.length - 1,
       ),
     );
-    const probeRange = document.createRange();
+    const probeRange = ownerDocument.createRange();
     probeRange.setStart(textNode, probeStart);
     probeRange.setEnd(textNode, probeStart + 1);
     const probeRect = Array.from(probeRange.getClientRects()).find((rect) => rect.height > 0);
@@ -2694,17 +2721,18 @@ function caretLineRect(range: Range, edge: "start" | "end"): DOMRect | null {
     return boundingRect.height > 0 ? boundingRect : null;
   }
 
-  if (!(container instanceof HTMLElement)) return null;
+  if (!isElementOfAnyWindow(container)) return null;
   const neighbour =
     container.childNodes[Math.max(0, range.startOffset - 1)] ??
-    container.childNodes[range.startOffset];
-  if (neighbour instanceof HTMLElement) {
+    container.childNodes[range.startOffset] ??
+    null;
+  if (isElementOfAnyWindow(neighbour)) {
     const neighbourRect = neighbour.getBoundingClientRect();
     if (neighbourRect.height > 0) return neighbourRect;
-  } else if (neighbour instanceof Text && neighbour.data.length > 0) {
+  } else if (isTextNode(neighbour) && neighbour.data.length > 0) {
     const isBeforeCaret = neighbour === container.childNodes[range.startOffset - 1];
     const probeStart = isBeforeCaret ? neighbour.data.length - 1 : 0;
-    const probeRange = document.createRange();
+    const probeRange = ownerDocument.createRange();
     probeRange.setStart(neighbour, probeStart);
     probeRange.setEnd(neighbour, probeStart + 1);
     const probeRect = Array.from(probeRange.getClientRects()).find((rect) => rect.height > 0);

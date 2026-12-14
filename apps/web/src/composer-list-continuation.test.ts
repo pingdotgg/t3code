@@ -123,6 +123,25 @@ describe("composer list indentation", () => {
     expect(applyEdit(value, edit)).toBe("9. a\n10. b\n    - c");
   });
 
+  it("keeps an unselected sibling's children nested when Shift+Tab renumbers it to 10", () => {
+    const value = "8. Plan\n   1. Review\n9. Build\n   - Test";
+    const start = value.indexOf("Review");
+    const edit = listOutdentForTab(value, start, start + "Review".length)!;
+    expect(applyEdit(value, edit)).toBe("8. Plan\n9. Review\n10. Build\n    - Test");
+  });
+
+  it("restarts the numbers of the items Shift+Tab leaves under the lifted item", () => {
+    const value = "1. a\n   1. b\n   2. c\n   3. e\n2. d";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b"))!;
+    expect(applyEdit(value, edit)).toBe("1. a\n2. b\n   1. c\n   2. e\n3. d");
+  });
+
+  it("keeps a selected grandchild under its parent when lifting renumbers that parent", () => {
+    const value = "1. a\n   1. b\n   10. c\n       - d\n2. e";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("d") + 1)!;
+    expect(applyEdit(value, edit)).toBe("1. a\n2. b\n3. c\n   - d\n4. e");
+  });
+
   it("keeps the caret off a renumbered marker when the selection ends at a line start", () => {
     const value = "8. a\n   1. b\n9. c";
     const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("9"))!;

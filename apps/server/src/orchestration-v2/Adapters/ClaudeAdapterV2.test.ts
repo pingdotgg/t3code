@@ -3427,6 +3427,110 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
         assert.equal(afterHops.providerThread.nativeConversationHeadRef?.nativeId, newest.uuid);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("compacts a copy whose cut still records a background task", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-bg-cmp-task-",
+      });
+      const sourceSessionId = "33333333-3333-4333-8333-333333333333";
+      const projectDir = NodePath.join(configDir, "projects", "-workspace");
+      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+      const sourcePath = NodePath.join(projectDir, `${sourceSessionId}.jsonl`);
+      const uuid = (index: number) => `cccccccc-0000-4000-8000-${String(index).padStart(12, "0")}`;
+      const entry = (index: number, type: "user" | "assistant", content: unknown) =>
+        encodeJsonString({
+          type,
+          uuid: uuid(index),
+          parentUuid: index === 1 ? null : uuid(index - 1),
+          sessionId: sourceSessionId,
+          cwd: "/workspace",
+          isSidechain: false,
+          timestamp: "2026-12-10T00:00:00.000Z",
+          message:
+            type === "user"
+              ? { role: "user", content }
+              : { role: "assistant", content, stop_reason: "tool_use" },
+        });
+      const transcript = [
+        entry(1, "user", [{ type: "text", text: "Start the build in the background" }]),
+        entry(2, "assistant", [{ type: "tool_use", id: "tool-1", name: "Bash", input: {} }]),
+        encodeJsonString({
+          ...JSON.parse(
+            entry(3, "user", [
+              { type: "tool_result", tool_use_id: "tool-1", content: "Running in background" },
+            ]),
+          ),
+          toolUseResult: { backgroundTaskId: "bg-build" },
+        }),
+        entry(4, "assistant", [{ type: "tool_use", id: "tool-2", name: "Bash", input: {} }]),
+      ];
+      yield* fileSystem.writeFileString(sourcePath, `${transcript[0]}\n`);
+
+      const realRunner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
+          ClaudeAdapterV2.layerQueryRunner.pipe(
+            Layer.provide(PortScanner.layerTest),
+            Layer.provide(
+              Layer.succeed(
+                ProviderEventLoggers.ProviderEventLoggers,
+                ProviderEventLoggers.NoOpProviderEventLoggers,
+              ),
+            ),
+          ),
+        ),
+      );
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+        backgroundCompaction: true,
+        query: {
+          sessionId: sourceSessionId,
+          onForkSession: realRunner.forkSession,
+          onOpen: (input, ctrl, processIndex) =>
+            Effect.gen(function* () {
+              const copyId = input.options.resume;
+              if (copyId === undefined) return;
+              // Recorded from Claude Code 2.1.321: the copy first reports the inherited job,
+              // settles that with its own result, and only then runs the queued /compact.
+              yield* ctrl.emitAll(
+                [
+                  F.taskNotification({
+                    taskId: "bg-build",
+                    toolUseId: "tool-1",
+                    status: "stopped",
+                    sessionId: copyId,
+                  }),
+                  F.result({ uuid: uuid(100), sessionId: copyId, result: "" }),
+                  F.compactBoundary(
+                    { trigger: "manual", pre_tokens: 50_000, post_tokens: 8_000 },
+                    { uuid: uuid(101), sessionId: copyId },
+                  ),
+                  F.result({ uuid: uuid(102), sessionId: copyId, result: "" }),
+                ],
+                processIndex,
+              );
+              yield* ctrl.endProcess(processIndex);
+            }),
+        },
+      });
+      yield* h.startTurn("Start the build in the background");
+      yield* h.claude.emitTo(
+        0,
+        F.result({ uuid: uuid(99), sessionId: sourceSessionId, result: "started" }),
+      );
+      yield* h.awaitTerminal(1);
+      yield* fileSystem.writeFileString(sourcePath, `${transcript.join("\n")}\n`);
+
+      const prepared = yield* h.runtime.prepareCompaction!({
+        providerThread: h.providerThread,
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      });
+      assert.isNotNull(prepared);
+      assert.equal(prepared.afterTokenCount, 8_000);
+      assert.equal(prepared.tokensAtCut, 50_000);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
@@ -4005,7 +4109,8 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
           "assistant",
           "00000000-0000-4000-8000-000000000c04",
           "00000000-0000-4000-8000-000000000c03",
-          [{ type: "text", text: "Answered." }],
+          // A long terminal reply pushes the last emitted message out of the first read.
+          [{ type: "text", text: "Answered.".repeat(2048) }],
         );
       const transcript =
         mode === "lags"
@@ -9333,6 +9438,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     readonly model?: string;
     readonly attempt?: number;
     readonly omitResult?: boolean;
+    readonly cached?: boolean;
   }) =>
     F.taskProgress({
       taskId: WORKFLOW_TASK_ID,
@@ -9356,6 +9462,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           ...(input.lastProgressAt === undefined ? {} : { lastProgressAt: input.lastProgressAt }),
           ...(input.durationMs === undefined ? {} : { durationMs: input.durationMs }),
           ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+          ...(input.cached === true ? { cached: true } : {}),
           ...(input.state === "done" && input.omitResult !== true
             ? { resultPreview: "A1 excerpt" }
             : {}),
@@ -9472,9 +9579,16 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     ]),
   ].join("");
 
-  it.effect("stops only a live workflow task and waits for its stopped notification", () =>
+  it.effect.each([
+    ["stopped", "cancelled"],
+    ["failed", "failed"],
+  ] as const)("stops only a live workflow task, whose members end %s", ([notice, status]) =>
     Effect.gen(function* () {
-      const h = yield* makeWorkflowHarness();
+      let whilePending: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError> =
+        Effect.void;
+      const h = yield* makeWorkflowHarness({
+        query: { onStopTask: () => Effect.suspend(() => whilePending) },
+      });
       yield* h.startTurn("Run the workflow.");
       yield* launchWorkflow(h);
 
@@ -9499,21 +9613,41 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
       );
       assert.deepEqual(h.claude.stoppedTaskIds(), []);
 
-      yield* stopTask({ providerThread: h.providerThread, taskId: WORKFLOW_TASK_ID });
+      // Claude versions that send no stop reason report members as plain failures, here before the
+      // Stop is answered. They are the Stop's only if Claude takes it.
+      whilePending = h.claude
+        .emitAndWait(workflowSnapshot({ state: "error" }))
+        .pipe(
+          Effect.andThen(
+            notice === "stopped"
+              ? Effect.void
+              : Effect.fail(claudeRunnerError("stopTask", "rejected stop")),
+          ),
+        );
+      const stop = yield* stopTask({
+        providerThread: h.providerThread,
+        taskId: WORKFLOW_TASK_ID,
+      }).pipe(Effect.exit);
+      assert.equal(Exit.isSuccess(stop), notice === "stopped");
       assert.deepEqual(h.claude.stoppedTaskIds(), [WORKFLOW_TASK_ID]);
       assert.equal(h.claude.interrupts(), 0);
       assert.equal(h.claude.closeCount(), 0);
       assert.equal(wfCoordinatorEvents(h).at(-1)?.subagent.status, "running");
 
-      yield* h.claude.emitAndWait(workflowNotification("stopped"));
-      yield* h.harness.awaitEventOf(
-        "subagent.updated",
-        (e) =>
-          e.subagent.nativeTaskRef?.nativeId?.endsWith(":agent:2") === true &&
-          e.subagent.status === "cancelled",
+      yield* h.claude.emitAndWait(workflowNotification(notice));
+      yield* h.harness.awaitMatchingEvent(
+        () =>
+          wfCoordinatorEvents(h).at(-1)?.subagent.status === status &&
+          wfMemberEvents(h, 2).at(-1)?.subagent.status === status,
       );
-      assert.equal(wfCoordinatorEvents(h).at(-1)?.subagent.status, "cancelled");
-      assert.equal(wfMemberEvents(h, 1).at(-1)?.subagent.status, "cancelled");
+      assert.equal(wfMemberEvents(h, 1).at(-1)?.subagent.status, status);
+      // Clients read the members from the coordinator, not from the member records.
+      assert.deepEqual(
+        wfCoordinatorEvents(h)
+          .at(-1)
+          ?.subagent.workflow?.agents.map((agent) => agent.stopped),
+        notice === "stopped" ? [true, true] : [undefined, undefined],
+      );
       assert.isTrue(
         Exit.isFailure(
           yield* stopTask({ providerThread: h.providerThread, taskId: WORKFLOW_TASK_ID }).pipe(
@@ -9891,6 +10025,69 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           ),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("gives a resumed run's reused answer its own message, without the earlier work", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const h = yield* makeWorkflowHarness();
+      yield* fileSystem.writeFileString(
+        NodePath.join(h.transcriptDir, "agent-a1.jsonl"),
+        memberTranscript,
+      );
+      yield* h.startTurn("Run the alpha workflow, then resume it.");
+      const launch = (cached: boolean) => [
+        workflowToolUse,
+        F.taskStarted({
+          taskId: WORKFLOW_TASK_ID,
+          toolUseId: WORKFLOW_TOOL_USE_ID,
+          description: "Run the alpha workflow",
+          taskType: "local_workflow",
+          workflowName: "probe-wf",
+        }),
+        workflowLaunchAck(h.transcriptDir),
+        workflowSnapshot({ state: "done", secondState: "start", cached }),
+      ];
+      for (const frame of launch(false)) yield* h.claude.emitAndWait(frame);
+      // A resumed run is a new task that reports the earlier run's agent id and transcript.
+      const resumed = (frame: SDKMessage) =>
+        F.raw(
+          JSON.parse(
+            JSON.stringify(frame)
+              .replaceAll(WORKFLOW_TASK_ID, "task-workflow-resumed")
+              .replaceAll(WORKFLOW_TOOL_USE_ID, "toolu-workflow-resumed")
+              .replaceAll("-8000-0000", "-8000-0001"),
+          ),
+        );
+      for (const frame of launch(true)) yield* h.claude.emitAndWait(resumed(frame));
+      const memberThreads = () => [
+        ...new Set(wfMemberEvents(h, 1).map((e) => e.subagent.childThreadId)),
+      ];
+      const replies = () =>
+        memberThreads().map((threadId) => wfThreadMessages(h, threadId).at(-1)?.message);
+      yield* h.harness.awaitMatchingEvent(() => replies()[1]?.role === "assistant");
+      assert.deepEqual(
+        replies().map((reply) => reply?.text),
+        ["A1 found README.md", "A1 found README.md"],
+      );
+      assert.notEqual(replies()[0]?.id, replies()[1]?.id);
+      assert.deepEqual(latestWfMemberItems(h, memberThreads()[1]).map(describeWfItem), [
+        "user_message",
+        "assistant_message",
+      ]);
+      // Claude writes one message's blocks as separate lines; a block read later extends the reply.
+      yield* fileSystem.writeFileString(
+        NodePath.join(h.transcriptDir, "agent-a1.jsonl"),
+        memberTranscript +
+          memberAssistantLine("line-reply-more", "msg_a1_reply", [
+            { type: "text", text: "and LICENSE" },
+          ]),
+      );
+      yield* h.claude.emitAndWait(
+        resumed(workflowSnapshot({ state: "done", secondState: "start", cached: true })),
+      );
+      assert.equal(replies()[1]?.text, "A1 found README.md\nand LICENSE");
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
