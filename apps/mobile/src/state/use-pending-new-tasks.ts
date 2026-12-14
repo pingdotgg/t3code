@@ -59,11 +59,12 @@ export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
   const { session } = useAtomValue(voiceInputAtom);
   const ownerKey = useSyncExternalStore(session.subscribe, () => session.getSnapshot().ownerKey);
   const state = useSyncExternalStore(session.subscribe, () => session.getSnapshot().state);
+  const rawAudio = useSyncExternalStore(session.subscribe, () => session.getSnapshot().rawAudio);
   const voiceStatus =
     state.phase === "recording" ||
     state.phase === "transcribing" ||
     state.phase === "post-processing"
-      ? resolveVoiceComposerPresentation(state, resolve).statusLabel
+      ? resolveVoiceComposerPresentation(state, resolve, rawAudio).statusLabel
       : null;
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const sendGate = useAtomValue(threadOutboxSendGateAtom);
@@ -75,10 +76,7 @@ export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
     {
       queuedMessages,
       drafts,
-      voice:
-        ownerKey && voiceStatus
-          ? { ownerKey, status: voiceStatus, cancel: () => session.cancel(ownerKey) }
-          : null,
+      voice: ownerKey && voiceStatus ? { ownerKey, status: voiceStatus } : null,
       sendGate,
     },
     resolve,

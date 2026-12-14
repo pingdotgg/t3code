@@ -41,7 +41,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { useNewChatContext } from "./newChatContext.ts";
+import { movePlainPrompt, useNewChatContext } from "./newChatContext.ts";
 
 /**
  * apps/mobile's getProjectScopeSelectionTarget: the group's open copy on a connected environment,
@@ -192,6 +192,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const choose = (project: EnvironmentProject) => {
     scratchRequest.current += 1;
     dismissKeyboard();
+    movePlainPrompt(props.draft, project.environmentId);
     updateNewChat({
       environmentId: project.environmentId,
       projectId: project.id,

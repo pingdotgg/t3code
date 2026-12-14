@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -8,19 +10,61 @@ import {
   worktreeRepositoryChoices,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { readDraftAttachments } from "../../state/composerAttachments.ts";
+import { readComposerDraft, setComposerDraftText } from "../../state/composerDrafts.ts";
+import { pendingReviewCommentsAtom } from "../../state/reviewComments.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  defaultWorkspaceMode,
+  newChatDraftAtom,
+  type NewChatDraft,
+  projectSettingsOf,
+} from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+
+// Only a plain prompt can follow a deliberate switch. Recordings and references belong to their host.
+export function movePlainPrompt(draft: NewChatDraft, to: EnvironmentId): void {
+  const { threadId, environmentId: from } = draft;
+  if (!from || from === to || appAtomRegistry.get(newChatDraftAtom) !== draft) return;
+  const source = scopedThreadKey({ environmentId: from, threadId });
+  const destination = scopedThreadKey({ environmentId: to, threadId });
+  const { text } = readComposerDraft(source);
+  if (!text || readComposerDraft(destination).text) return;
+  for (const environmentId of [from, to]) {
+    const ref = { environmentId, threadId };
+    const key = scopedThreadKey(ref);
+    const draft = readComposerDraft(key);
+    if (
+      draft.dictatedChat ||
+      draft.records.length ||
+      readDraftAttachments(key).length ||
+      appAtomRegistry.get(pendingReviewCommentsAtom(ref)).length
+    )
+      return;
+  }
+  if (
+    collectAssistantCitations(text).length ||
+    collectComposerContextReferences(text).length ||
+    collectComposerInlineTokens(text).length ||
+    collectComposerModelMentions(text).length
+  )
+    return;
+  setComposerDraftText(destination, text);
+  setComposerDraftText(source, "");
+}
 
 const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
   Atom.withLabel("nitro:new-chat:none"),

@@ -40,7 +40,6 @@ export interface PendingDraftTask {
   readonly createdAt: string;
   readonly draftKey: string;
   readonly draft: ComposerDraft;
-  readonly cancelDictation?: () => void;
 }
 
 function composerDraftHasUserContent(draft: ComposerDraft): boolean {
@@ -121,7 +120,6 @@ export function buildPendingNewTasks(
     readonly voice?: {
       readonly ownerKey: string;
       readonly status: string;
-      readonly cancel: () => void;
     } | null;
     readonly sendGate: ThreadOutboxSendGate;
   },
@@ -164,7 +162,6 @@ export function buildPendingNewTasks(
       projectTitle: undefined,
       projectCwd: undefined,
       title: voice?.status ?? deriveUnsentThreadTitle(draft, resolve),
-      ...(voice ? { cancelDictation: voice.cancel } : {}),
       createdAt: draft.project.createdAt,
       draftKey,
       draft,

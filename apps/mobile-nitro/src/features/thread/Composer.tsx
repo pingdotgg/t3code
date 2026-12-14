@@ -96,6 +96,7 @@ import {
   clearComposerDraft,
   composerDraftContext,
   freshSessionAtom,
+  keepDictatedChat,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
@@ -106,6 +107,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
+import { newChatDraftAtom } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -1007,6 +1009,7 @@ export function Composer(props: {
     if (props.onSend) {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
+      const { dictatedChat } = readComposerDraft(composerKey);
       clearComposerDraft(composerKey);
       setHandingOff(true);
       const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
@@ -1022,6 +1025,15 @@ export function Composer(props: {
         return;
       }
       setHandingOff(false);
+      if (dictatedChat && !readComposerDraft(composerKey).dictatedChat) {
+        const current = appAtomRegistry.get(newChatDraftAtom);
+        keepDictatedChat(
+          composerKey,
+          current?.threadId === dictatedChat.threadId && current.environmentId === environmentId
+            ? current
+            : dictatedChat,
+        );
+      }
       settle(failure);
       return;
     }

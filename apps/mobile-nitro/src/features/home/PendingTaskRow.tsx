@@ -2,13 +2,15 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import { useMemo, useSyncExternalStore } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
-import { clearDraftAttachments } from "../../state/composerAttachments.ts";
+import { clearDraftAttachments, draftAttachmentsAtom } from "../../state/composerAttachments.ts";
 import { clearComposerDraft, dictatedChatsAtom } from "../../state/composerDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { type NewChatDraft, newChatDraftAtom, resetNewChat } from "../../state/newChat.ts";
@@ -41,23 +43,37 @@ export type ListedTask =
       readonly failure?: never;
     });
 
+const voiceDraftsAtom = Atom.make((get) =>
+  get(dictatedChatsAtom).map((draft) => ({
+    ...draft,
+    hasRecording: get(draftAttachmentsAtom(draft.key)).some(
+      (file) => voiceMessageDuration(file) !== null,
+    ),
+  })),
+);
+
 export function usePendingTasks(): ReadonlyArray<ListedTask> {
   const m = useMessages();
   const queued = useAtomValue(pendingTasksAtom);
-  const chats = useAtomValue(dictatedChatsAtom);
+  const chats = useAtomValue(voiceDraftsAtom);
   const { subscribe, getSnapshot } = globalVoiceSession;
   const ownerKey = useSyncExternalStore(subscribe, () => getSnapshot().ownerKey);
   const state = useSyncExternalStore(subscribe, () => getSnapshot().state);
+  const rawAudio = useSyncExternalStore(subscribe, () => getSnapshot().rawAudio);
   const status =
-    state.phase === "recording" ||
-    state.phase === "transcribing" ||
-    state.phase === "post-processing"
-      ? resolveVoiceComposerPresentation(state, m).statusLabel
-      : null;
+    rawAudio && state.phase === "transcribing"
+      ? m(msg("Saving…"))
+      : state.phase === "recording" ||
+          state.phase === "transcribing" ||
+          state.phase === "post-processing"
+        ? resolveVoiceComposerPresentation(state, m).statusLabel
+        : null;
   return useMemo(() => {
     const rows: ListedTask[] = [];
-    for (const { key, chat, text } of chats) {
-      const title = (ownerKey === key ? status : null) ?? text.trim().split("\n", 1)[0];
+    for (const { key, chat, text, hasRecording } of chats) {
+      const title =
+        (ownerKey === key ? status : null) ??
+        (text.trim().split("\n", 1)[0] || (hasRecording ? m(msg("Audio")) : null));
       if (!chat.projectId || !chat.environmentId || !title) continue;
       rows.push({
         draft: chat,
@@ -69,7 +85,7 @@ export function usePendingTasks(): ReadonlyArray<ListedTask> {
       });
     }
     return rows.length ? [...rows, ...queued] : queued;
-  }, [chats, ownerKey, queued, status]);
+  }, [chats, ownerKey, queued, status, m]);
 }
 
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */

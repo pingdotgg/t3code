@@ -184,6 +184,7 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
+    ...draft,
     text:
       text === "" || draft.text === text
         ? draft.text
@@ -191,10 +192,10 @@ export function restoreComposerDraft(
           ? text
           : `${text}\n\n${draft.text}`,
     records: [
-      ...records,
-      ...draft.records.filter(
-        (record) => !records.some((restored) => restored.contextId === record.contextId),
+      ...records.filter(
+        (record) => !draft.records.some((current) => current.contextId === record.contextId),
       ),
+      ...draft.records,
     ],
   }));
 }

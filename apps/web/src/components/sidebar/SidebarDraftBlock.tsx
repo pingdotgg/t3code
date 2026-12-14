@@ -368,7 +368,13 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
 }) {
   const voice = useActiveDictation();
   const resolve = useMessages();
-  const status = voice ? resolveSpeechPresentation(voice.state, null, resolve).status : null;
+  const gt = useGT();
+  const status =
+    voice?.target?.attachRecording && voice.state.phase === "transcribing"
+      ? gt`Saving…`
+      : voice
+        ? resolveSpeechPresentation(voice.state, null, resolve).status
+        : null;
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
