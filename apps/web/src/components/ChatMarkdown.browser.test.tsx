@@ -203,11 +203,13 @@ import {
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
     "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
-  await using _screen = await render(
+  const reply = (isStreaming: boolean) => (
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
-    </div>,
+      <ChatMarkdown cwd={undefined} text={markdown} streamingId="reply" isStreaming={isStreaming} />
+    </div>
   );
+  await using screen = await render(reply(true));
+  await screen.rerender(reply(false));
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
@@ -1004,6 +1006,22 @@ describe("ChatMarkdown copy", () => {
       await vi.waitFor(() => expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy));
     },
   );
+
+  it.each([
+    ["<ul><li>Intro<div>Block</div></li></ul>", "- Intro\n  Block"],
+    ["<blockquote>Intro<div>Block</div></blockquote>", "> Intro\n>\n> Block"],
+    ["<div>Intro<section>Block</section></div>", "Intro\n\nBlock"],
+  ])("copies a compact raw HTML block after text in %s on its own line", async (source, copy) => {
+    setup();
+    await using screen = await renderText(source);
+    expect(screen.container.textContent).toContain("IntroBlock");
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+  });
 
   it("copies matching footnote labels from separate rendered file chunks", async () => {
     setup();
