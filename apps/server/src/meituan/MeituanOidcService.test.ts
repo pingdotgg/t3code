@@ -2,7 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -375,6 +377,25 @@ it.effect(
         "exchanged-ok",
       );
       expect(refreshCount).toBe(4);
+
+      // Removing stored credentials clears any recorded failure cooldown even if the same tokens return.
+      const sameCreds = JSON.stringify({
+        access_token: "root-expired-3",
+        refresh_token: "refresh-4",
+        token_exchange_attestation: "att-4",
+      });
+      yield* fs.writeFileString(storagePath, sameCreds);
+      refreshMode = "fail-401";
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
+      ).toBeNull();
+      expect(refreshCount).toBe(5);
+      yield* fs.remove(storagePath);
+      expect(yield* oidc.refreshRootSession).toBe(false);
+      yield* fs.writeFileString(storagePath, sameCreds);
+      refreshMode = "succeed";
+      expect(yield* oidc.refreshRootSession).toBe(true);
+      expect(refreshCount).toBe(6);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -500,6 +521,75 @@ it.effect(
           return { result, spawned, localSdkDir, globalNpmLib, mtcurlPath };
         });
 
+      const runConcurrentFallback = () =>
+        Effect.gen(function* () {
+          const home = yield* fs.makeTempDirectoryScoped();
+          const localBin = path.join(home, ".local", "bin");
+          const mtcurlPath = path.join(localBin, "mtcurl");
+          yield* fs.makeDirectory(localBin, { recursive: true });
+          yield* fs.writeFileString(mtcurlPath, "#!/bin/sh\n");
+          yield* fs.chmod(mtcurlPath, 0o755);
+
+          const globalNpmLib = path.join(home, "global-npm");
+          const pkgDir = path.join(globalNpmLib, "node_modules", "@mtfe", "sso-web-oidc-cli");
+          yield* fs.makeDirectory(pkgDir, { recursive: true });
+          yield* fs.writeFileString(path.join(pkgDir, "package.json"), "{}");
+
+          const probeStarted = yield* Deferred.make<void>();
+          const releaseProbe = yield* Deferred.make<void>();
+          let npmRootCalls = 0;
+          const fakeRunner: ProcessRunner.ProcessRunner["Service"] = {
+            run: (input) =>
+              Effect.gen(function* () {
+                if (input.command === mtcurlPath) {
+                  return makeProcessOutput(
+                    JSON.stringify({ status_code: 200, body: { ok: true } }),
+                  );
+                }
+                if (input.args[0] === "root" && input.args[1] === "-g") {
+                  npmRootCalls += 1;
+                  yield* Deferred.succeed(probeStarted, undefined);
+                  yield* Deferred.await(releaseProbe);
+                  return makeProcessOutput(path.join(globalNpmLib, "node_modules"));
+                }
+                return makeProcessOutput("");
+              }),
+          };
+
+          const hostEnvLayer = Layer.mergeAll(
+            Layer.succeed(HostProcess.HomeDirectory, home),
+            Layer.succeed(HostProcess.Environment, { PATH: "" }),
+            Layer.succeed(HostProcess.Platform, "darwin"),
+            Layer.succeed(ProcessRunner.ProcessRunner, fakeRunner),
+          );
+
+          yield* Effect.gen(function* () {
+            const oidc = yield* makeMeituanOidcService({
+              origin: "https://ssosv.test",
+              storagePath: path.join(home, "product_f29616e499.json"),
+            });
+            const fetchInput = {
+              url: "https://catpaw.test/api/quota",
+              clientId: MEITUAN_OIDC_AUDIENCE_CATPAW,
+              appName: "catpaw-console",
+              baseUrl: "https://catpaw.test",
+            };
+            const first = yield* oidc.fetchWithMtcurl(fetchInput).pipe(Effect.forkChild);
+            yield* Deferred.await(probeStarted);
+            const second = yield* oidc.fetchWithMtcurl(fetchInput).pipe(Effect.forkChild);
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(releaseProbe, undefined);
+            const [firstRes, secondRes] = yield* Effect.all([
+              Fiber.join(first),
+              Fiber.join(second),
+            ]);
+            expect(firstRes?.status).toBe(200);
+            expect(secondRes?.status).toBe(200);
+          }).pipe(Effect.provide(hostEnvLayer));
+
+          return npmRootCalls;
+        });
+
       yield* TestClock.setTime(2_000_000);
 
       const localCase = yield* runWithFakeHome(true);
@@ -535,6 +625,8 @@ it.effect(
       );
       expect(fallbackMtcurlCalls).toHaveLength(3);
       expect(fallbackMtcurlCalls[1]?.args).toContain(fallbackCase.globalNpmLib);
+
+      expect(yield* runConcurrentFallback()).toBe(1);
     }).pipe(
       Effect.scoped,
       Effect.provide(

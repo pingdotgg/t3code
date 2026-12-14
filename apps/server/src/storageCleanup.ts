@@ -5323,6 +5323,7 @@ const make = Effect.gen(function* () {
     PullRequestService.PullRequestMergeEvent,
     "projectId" | "url" | "number" | "baseBranch"
   >;
+  // Inner git.execute traces actual repo lookups; avoid empty-cache wrapper spans on PR merges.
   const invalidateUnmergedBranchPrCacheForMerge = Effect.fnUntraced(
     function* (merge: MergedBase) {
       if (unmergedBranchPrCache.size === 0) return;

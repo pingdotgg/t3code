@@ -136,14 +136,6 @@ function fixedOidcParams(): URLSearchParams {
   });
 }
 
-function rootCredentialFingerprint(
-  accessToken: string,
-  refreshToken: string,
-  attestation: string,
-): string {
-  return `${accessToken}\0${refreshToken}\0${attestation}`;
-}
-
 function renderCallbackHtml(ok: boolean, message: string): string {
   const title = ok ? "Meituan OIDC Sign-in Complete" : "Meituan OIDC Sign-in Failed";
   const escaped = message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -228,11 +220,24 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
   const callbackPorts = options.callbackPorts ?? MEITUAN_OIDC_CALLBACK_PORTS;
 
   const rootLock = yield* Semaphore.make(1);
+  const mtcurlSdkDirLock = yield* Semaphore.make(1);
   const audienceCache = new Map<string, { readonly token: string; readonly expiresAtMs: number }>();
   let failedRootRefresh: { readonly fingerprint: string; readonly failedAtMs: number } | null =
     null;
   let cachedMtcurlSdkDir: { readonly dir: string | null; readonly checkedAtMs: number } | null =
     null;
+
+  const rootCredentialFingerprint = (
+    accessToken: string,
+    refreshToken: string,
+    attestation: string,
+  ) =>
+    digest
+      .digest(
+        Digest.sha256,
+        new TextEncoder().encode(`${accessToken}\0${refreshToken}\0${attestation}`),
+      )
+      .pipe(Effect.map(Hex.encode), Effect.orDie);
 
   const oidcSdkPackagePath = (dir: string) =>
     path.join(dir, "node_modules", "@mtfe", "sso-web-oidc-cli", "package.json");
@@ -299,13 +304,16 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       const accessToken = current?.access_token?.trim() || "";
       const refreshToken = current?.refresh_token?.trim() || "";
       const attestation = current?.token_exchange_attestation?.trim() || "";
-      if (!accessToken && !refreshToken) return false;
+      if (!accessToken && !refreshToken) {
+        failedRootRefresh = null;
+        return false;
+      }
       // Another concurrent caller already rotated the root session while we waited on rootLock.
       if (staleAccessToken && accessToken && accessToken !== staleAccessToken) {
         return true;
       }
 
-      const fingerprint = rootCredentialFingerprint(accessToken, refreshToken, attestation);
+      const fingerprint = yield* rootCredentialFingerprint(accessToken, refreshToken, attestation);
       const checkNowMs = yield* Clock.currentTimeMillis;
       if (failedRootRefresh !== null) {
         if (failedRootRefresh.fingerprint !== fingerprint) {
@@ -315,6 +323,8 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
           checkNowMs - failedRootRefresh.failedAtMs < ROOT_REFRESH_FAILURE_COOLDOWN_MS
         ) {
           return false;
+        } else {
+          failedRootRefresh = null;
         }
       }
 
@@ -596,73 +606,86 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
 
   const detectMtcurlOidcSdkDir = Effect.fn("MeituanOidcService.detectMtcurlOidcSdkDir")(
     function* () {
-      const nowMs = yield* Clock.currentTimeMillis;
-      if (
-        cachedMtcurlSdkDir !== null &&
-        nowMs >= cachedMtcurlSdkDir.checkedAtMs &&
-        nowMs - cachedMtcurlSdkDir.checkedAtMs < MTCURL_SDK_DIR_CACHE_TTL_MS
-      ) {
-        if (cachedMtcurlSdkDir.dir === null) return null;
-        const cachedExists = yield* fs
-          .exists(oidcSdkPackagePath(cachedMtcurlSdkDir.dir))
-          .pipe(Effect.orElseSucceed(() => false));
-        if (cachedExists) return cachedMtcurlSdkDir.dir;
-      }
+      return yield* mtcurlSdkDirLock.withPermits(1)(
+        Effect.gen(function* () {
+          const localSdkDir = path.join(home, ".local", "share", "mtcurl-oidc");
+          let localSdkAlreadyCheckedMissing = false;
+          const nowMs = yield* Clock.currentTimeMillis;
+          if (
+            cachedMtcurlSdkDir !== null &&
+            nowMs >= cachedMtcurlSdkDir.checkedAtMs &&
+            nowMs - cachedMtcurlSdkDir.checkedAtMs < MTCURL_SDK_DIR_CACHE_TTL_MS
+          ) {
+            if (cachedMtcurlSdkDir.dir === null) return null;
+            const cachedExists = yield* fs
+              .exists(oidcSdkPackagePath(cachedMtcurlSdkDir.dir))
+              .pipe(Effect.orElseSucceed(() => false));
+            if (cachedExists) return cachedMtcurlSdkDir.dir;
+            localSdkAlreadyCheckedMissing = cachedMtcurlSdkDir.dir === localSdkDir;
+          }
 
-      const localSdkDir = path.join(home, ".local", "share", "mtcurl-oidc");
-      const localExists = yield* fs
-        .exists(oidcSdkPackagePath(localSdkDir))
-        .pipe(Effect.orElseSucceed(() => false));
-      if (localExists) {
-        cachedMtcurlSdkDir = { dir: localSdkDir, checkedAtMs: yield* Clock.currentTimeMillis };
-        return localSdkDir;
-      }
+          if (!localSdkAlreadyCheckedMissing) {
+            const localExists = yield* fs
+              .exists(oidcSdkPackagePath(localSdkDir))
+              .pipe(Effect.orElseSucceed(() => false));
+            if (localExists) {
+              cachedMtcurlSdkDir = {
+                dir: localSdkDir,
+                checkedAtMs: yield* Clock.currentTimeMillis,
+              };
+              return localSdkDir;
+            }
+          }
 
-      const candidates: Array<string> = [];
-      const nodeVersion = (node: string, env?: NodeJS.ProcessEnv) =>
-        runner
-          .run({
-            command: node,
-            args: ["--version"],
-            cwd,
-            timeout: "2 seconds",
-            ...(env ? { env } : {}),
-          })
-          .pipe(
-            Effect.map((result) => (result.code === 0 ? result.stdout.trim() : "")),
-            Effect.orElseSucceed(() => ""),
+          const candidates: Array<string> = [];
+          const nodeVersion = (node: string, env?: NodeJS.ProcessEnv) =>
+            runner
+              .run({
+                command: node,
+                args: ["--version"],
+                cwd,
+                timeout: "2 seconds",
+                ...(env ? { env } : {}),
+              })
+              .pipe(
+                Effect.map((result) => (result.code === 0 ? result.stdout.trim() : "")),
+                Effect.orElseSucceed(() => ""),
+              );
+          const npm = yield* findModernNpm(hostEnv, nodeVersion).pipe(
+            Effect.orElseSucceed(() => null),
           );
-      const npm = yield* findModernNpm(hostEnv, nodeVersion).pipe(Effect.orElseSucceed(() => null));
-      if (npm) {
-        candidates.push(path.join(path.dirname(path.dirname(npm.node)), "lib"));
-      }
-      const npmRoot = yield* runner
-        .run({
-          command: npm ? path.join(path.dirname(npm.node), "npm") : "npm",
-          args: ["root", "-g"],
-          cwd,
-          timeout: "3 seconds",
-          ...(npm?.env ? { env: npm.env } : {}),
-        })
-        .pipe(
-          Effect.map((result) => (result.code === 0 ? result.stdout.trim() : "")),
-          Effect.orElseSucceed(() => ""),
-        );
-      if (npmRoot) {
-        candidates.push(path.dirname(npmRoot));
-      }
-      let detected: string | null = null;
-      for (const candidate of new Set(candidates)) {
-        const exists = yield* fs
-          .exists(oidcSdkPackagePath(candidate))
-          .pipe(Effect.orElseSucceed(() => false));
-        if (exists) {
-          detected = candidate;
-          break;
-        }
-      }
-      cachedMtcurlSdkDir = { dir: detected, checkedAtMs: yield* Clock.currentTimeMillis };
-      return detected;
+          if (npm) {
+            candidates.push(path.join(path.dirname(path.dirname(npm.node)), "lib"));
+          }
+          const npmRoot = yield* runner
+            .run({
+              command: npm ? path.join(path.dirname(npm.node), "npm") : "npm",
+              args: ["root", "-g"],
+              cwd,
+              timeout: "3 seconds",
+              ...(npm?.env ? { env: npm.env } : {}),
+            })
+            .pipe(
+              Effect.map((result) => (result.code === 0 ? result.stdout.trim() : "")),
+              Effect.orElseSucceed(() => ""),
+            );
+          if (npmRoot) {
+            candidates.push(path.dirname(npmRoot));
+          }
+          let detected: string | null = null;
+          for (const candidate of new Set(candidates)) {
+            const exists = yield* fs
+              .exists(oidcSdkPackagePath(candidate))
+              .pipe(Effect.orElseSucceed(() => false));
+            if (exists) {
+              detected = candidate;
+              break;
+            }
+          }
+          cachedMtcurlSdkDir = { dir: detected, checkedAtMs: yield* Clock.currentTimeMillis };
+          return detected;
+        }),
+      );
     },
   );
 

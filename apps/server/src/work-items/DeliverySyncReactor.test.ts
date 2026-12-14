@@ -877,7 +877,9 @@ it.effect(
     const test = setup("meituan", 0);
     return Effect.gen(function* () {
       const gets = yield* Queue.unbounded<WorkItemId>();
-      const recorded = yield* Queue.unbounded<number>();
+      const issueReads = yield* Queue.unbounded<number>();
+      const mcmReads = yield* Queue.unbounded<number>();
+      const syncedItems = yield* Queue.unbounded<WorkItem>();
       const sql = yield* SqlClient.SqlClient;
       const sync = yield* DeliverySync.DeliverySyncReactor;
 
@@ -892,22 +894,45 @@ it.effect(
       const baselineReads = test.reads();
       const baselineMcmReads = test.mcmReads();
       test.onGet((id) => Queue.offer(gets, id));
-      test.onRecord((updated) => Queue.offer(recorded, updated.version));
+      test.onRead(() => Queue.offer(issueReads, test.reads()));
+      test.onMcmRead(() => Queue.offer(mcmReads, test.mcmReads()));
+      test.onRecord((updated) =>
+        updated.delivery?.syncedRevision === 1 ? Queue.offer(syncedItems, updated) : Effect.void,
+      );
 
-      yield* TestClock.adjust("1 minute");
-      expect(yield* Queue.take(gets)).toBe(item.id);
+      for (let minute = 1; minute <= 4; minute++) {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(gets)).toBe(item.id);
+      }
       expect(test.reads()).toBe(baselineReads);
       expect(test.mcmReads()).toBe(baselineMcmReads);
       expect(test.closed()).toBe(0);
 
+      // After 5 minutes without PR changes, the throttle expires and probes external state once.
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      yield* Queue.take(issueReads);
+      yield* Queue.take(mcmReads);
+      expect(test.reads()).toBe(baselineReads + 1);
+      expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+      expect(test.closed()).toBe(0);
+
+      // The next minute re-enters the 5-minute throttle window until PR status changes.
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      expect(test.reads()).toBe(baselineReads + 1);
+      expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+
+      const readsBeforeMerge = test.reads();
+      const mcmReadsBeforeMerge = test.mcmReads();
       test.setMergedCount(2);
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.take(gets)).toBe(item.id);
-      yield* Queue.take(recorded);
-      expect(test.reads()).toBeGreaterThan(baselineReads);
-      expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+      const completed = yield* Queue.take(syncedItems);
+      expect(test.reads()).toBeGreaterThan(readsBeforeMerge);
+      expect(test.mcmReads()).toBe(mcmReadsBeforeMerge + 1);
       expect(test.closed()).toBe(1);
-      expect(test.item().delivery?.syncedRevision).toBe(1);
+      expect(completed.delivery?.syncedRevision).toBe(1);
     }).pipe(Effect.provide(test.layer), Effect.scoped);
   },
 );

@@ -235,6 +235,9 @@ export const layer = Layer.effect(
         if (saved[0]) {
           yield* items.mutate(yield* decodeCommand(saved[0].payload_json));
           const current = yield* items.get(item.id);
+          item = current;
+          if (item.delivery) delivery = item.delivery;
+          onWritten?.(item);
           if (current.delivery?.scope.revision === scope.revision && current.delivery.syncError) {
             item = yield* items.recordDelivery(item.id, current.version, {
               ...current.delivery,

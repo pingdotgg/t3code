@@ -104,10 +104,14 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
           yield* create("case-drive-lower", "c:\\work\\repo", 4);
           assert.strictEqual(yield* owner("c:\\work\\repo"), "case-drive-lower");
           assert.strictEqual(yield* owner("C:\\Work\\Repo"), "case-drive");
+          const ambiguousWindowsExit = yield* Effect.exit(
+            projects.findActiveByWorkspaceRoot("C:\\WORK\\REPO"),
+          );
+          assert.isTrue(Exit.isFailure(ambiguousWindowsExit));
           assert.strictEqual(
             Option.getOrNull(
               yield* projects.findActiveByWorkspaceRoot("C:\\WORK\\REPO", {
-                allowAmbiguous: true,
+                onAmbiguous: "first",
               }),
             )?.projectId ?? null,
             "case-drive",
@@ -122,7 +126,7 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
         }),
     );
 
-    it.effect("handles onAmbiguous and allowAmbiguous when projects share a workspace root", () =>
+    it.effect("handles onAmbiguous modes when projects share a workspace root", () =>
       Effect.gen(function* () {
         const projects = yield* ProjectStore.ProjectStoreV2;
         const at = "2026-03-24T00:00:00.000Z";
@@ -161,11 +165,10 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
         );
         assert.isTrue(Exit.isFailure(defaultExit));
 
-        const allowAmbiguous = yield* projects.findActiveByWorkspaceRoot(
-          "/tmp/project-shared-root",
-          { allowAmbiguous: true },
-        );
-        assert.strictEqual(Option.getOrNull(allowAmbiguous)?.projectId ?? null, "shared-first");
+        const firstMatch = yield* projects.findActiveByWorkspaceRoot("/tmp/project-shared-root", {
+          onAmbiguous: "first",
+        });
+        assert.strictEqual(Option.getOrNull(firstMatch)?.projectId ?? null, "shared-first");
 
         const onAmbiguousNoneExit = yield* Effect.exit(
           projects.findActiveByWorkspaceRoot("/tmp/project-shared-root", { onAmbiguous: "none" }),

@@ -139,10 +139,7 @@ export class ProjectStoreV2 extends Context.Service<
     /** Workspace roots match by exact string; callers normalize before asking. */
     readonly findActiveByWorkspaceRoot: (
       workspaceRoot: string,
-      options?: {
-        readonly allowAmbiguous?: boolean;
-        readonly onAmbiguous?: "error" | "none";
-      },
+      options?: { readonly onAmbiguous?: "error" | "first" | "none" },
     ) => Effect.Effect<Option.Option<ProjectRow>, ProjectStoreV2Error>;
     readonly getShell: (
       projectId: ProjectId,
@@ -297,12 +294,13 @@ export const make = Effect.gen(function* () {
   const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] =
     Effect.fn("ProjectStoreV2.findActiveByWorkspaceRoot")(
       function* (workspaceRoot, options) {
+        const onAmbiguous = options?.onAmbiguous ?? "error";
         const rows = yield* selectRows({ workspaceRoot, includeDeleted: false });
         if (rows.length > 1) {
-          if (options?.onAmbiguous === "none") {
+          if (onAmbiguous === "none") {
             return Option.none();
           }
-          if (!options?.allowAmbiguous) {
+          if (onAmbiguous === "error") {
             return yield* new ProjectStoreV2Error({
               operation: "resolve-ambiguous-workspace",
               cause: "Multiple projects use this directory. Select a project by ID.",
@@ -318,8 +316,16 @@ export const make = Effect.gen(function* () {
               normalizeProjectPathForComparison(row.workspaceRoot) ===
               normalizeProjectPathForComparison(workspaceRoot),
           );
-          if (matched.length > 1 && options?.onAmbiguous === "none") {
-            return Option.none();
+          if (matched.length > 1) {
+            if (onAmbiguous === "none") {
+              return Option.none();
+            }
+            if (onAmbiguous === "error") {
+              return yield* new ProjectStoreV2Error({
+                operation: "resolve-ambiguous-workspace",
+                cause: "Multiple projects use this directory. Select a project by ID.",
+              });
+            }
           }
           match = matched[0];
         }
