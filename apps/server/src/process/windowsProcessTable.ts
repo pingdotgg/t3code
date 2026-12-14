@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 
 const KERNEL32 = "t3-process-table-kernel32";
 const TH32CS_SNAPPROCESS = 0x2;
+const ERROR_NO_MORE_FILES = 18;
 // PROCESSENTRY32W on 64-bit Windows: th32ProcessID at 8, th32ParentProcessID at 32,
 // szExeFile (WCHAR[260]) at 44.
 const PROCESS_ENTRY_SIZE = 568;
@@ -62,14 +63,19 @@ const readNativeWindowsProcessTable = ({
       const entry = Buffer.alloc(PROCESS_ENTRY_SIZE);
       for (let funcName = "Process32FirstW"; ; funcName = "Process32NextW") {
         entry.writeUInt32LE(PROCESS_ENTRY_SIZE, 0);
-        const ok = load({
+        const { value, errnoCode } = load({
           library: KERNEL32,
           funcName,
           retType: DataType.I32,
           paramsType: [DataType.BigInt, DataType.U8Array],
           paramsValue: [snapshot, entry],
-        }) as number;
-        if (ok === 0) break;
+          errno: true,
+        }) as { value: number; errnoCode: number };
+        // Only ERROR_NO_MORE_FILES ends the walk; any other failure would hide live processes.
+        if (value === 0) {
+          if (errnoCode !== ERROR_NO_MORE_FILES) return null;
+          break;
+        }
         const pid = entry.readUInt32LE(8);
         if (pid > 0) {
           processes.push({ pid, ppid: entry.readUInt32LE(32), name: exeFileName(entry) });

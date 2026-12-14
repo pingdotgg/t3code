@@ -23,6 +23,7 @@ import {
   TerminalProviderInstanceNotFoundError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -1430,6 +1431,68 @@ it.layer(
         expect(runnerCalls).toBe(0);
         yield* manager.close({ threadId: "thread-1" });
       }),
+  );
+
+  it.effect("falls back to PowerShell when the native Windows process walk fails midway", () =>
+    Effect.gen(function* () {
+      // The walk yields the shell, then fails with ERROR_ACCESS_DENIED before reaching its child.
+      const binding = {
+        DataType: FfiRs.DataType,
+        load: (call: {
+          readonly funcName: string;
+          readonly paramsValue: Array<unknown>;
+          readonly errno?: boolean;
+        }) => {
+          const result = (value: number, errnoCode: number) =>
+            call.errno ? { value, errnoCode } : value;
+          if (call.funcName === "CreateToolhelp32Snapshot") return 1n;
+          if (call.funcName === "Process32FirstW") {
+            const entry = call.paramsValue[1] as Buffer;
+            entry.writeUInt32LE(9000, 8);
+            entry.writeUInt32LE(1, 32);
+            entry.write("pwsh.exe\0", 44, "utf16le");
+            return result(1, 0);
+          }
+          if (call.funcName === "Process32NextW") return result(0, 5);
+          return 1;
+        },
+      } as unknown as typeof FfiRs;
+      let runnerCalls = 0;
+      const { manager } = yield* createManager(5, {
+        processTable: null,
+        subprocessPollIntervalMs: 60_000,
+      }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: () =>
+            Effect.sync(() => {
+              runnerCalls += 1;
+              return {
+                stdout: "100|9000|node.exe\n",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+        Effect.provide(layerWithHostPlatform("win32")),
+      );
+      yield* manager.open(openInput());
+      // The process table is read in the caller's context, as in production.
+      const busy = yield* manager
+        .hasActiveSubprocess({ threadId: "thread-1" })
+        .pipe(
+          Effect.provideService(WindowsProcessTable.NativeBinding, binding),
+          Effect.provideService(HostProcess.Architecture, "x64"),
+          Effect.provide(layerWithHostPlatform("win32")),
+        );
+      expect(busy).toBe(true);
+      expect(runnerCalls).toBe(1);
+      yield* manager.close({ threadId: "thread-1" });
+    }),
   );
 
   it.effect.each([["linux", 1_000]] as const)(
