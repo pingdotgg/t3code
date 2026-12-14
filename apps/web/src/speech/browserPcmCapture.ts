@@ -62,9 +62,9 @@ export function createBrowserPcmCapture(
     get uri() {
       return recordingUri;
     },
-    prepareToRecordAsync: async () => {
-      const captureSignal = signal;
+    prepareToRecordAsync: async (captureSignal = signal) => {
       if (!captureSignal) throw new Error(m(msg("Voice transcription is not prepared.")));
+      signal = captureSignal;
       captureSignal.throwIfAborted();
       if (recordingUri) URL.revokeObjectURL(recordingUri);
       recordingUri = null;
