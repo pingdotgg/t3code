@@ -50,7 +50,7 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
-import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
+import { AccountChip, accountInitials } from "../usage/AccountChip";
 import {
   readUsagePagePreferences,
   resolveUsagePagePreferences,
