@@ -1623,7 +1623,22 @@ it.live(
         yield* fileSystem.remove(laneDeleted, { recursive: true });
         yield* fileSystem.remove(deletedWorktree, { recursive: true });
 
-        const afterPrune = yield* restore();
+        // 4. A partial `.git` directory without HEAD on a live discovered repo is not treated as
+        // a standalone clone; restore keeps the record and recreates the worktree.
+        const liveWorktree = path.join(taskFolder.projectPath, "live-sub");
+        yield* fileSystem.remove(liveWorktree, { recursive: true });
+        yield* run(liveSub, "worktree", "prune");
+        yield* fileSystem.makeDirectory(path.join(liveWorktree, ".git", "info"), {
+          recursive: true,
+        });
+        const keptPartial = yield* taskFolders.pruneStale(taskFolder.root);
+        assert.deepEqual(
+          keptPartial?.repositories.map((entry) => entry.repositoryPath).toSorted(),
+          [explicitSub, liveSub].toSorted(),
+        );
+        yield* fileSystem.remove(liveWorktree, { recursive: true });
+
+        const afterPrune = yield* restore(keptPartial!);
 
         assert.deepEqual(
           afterPrune.repositories.map((entry) => entry.repositoryPath).toSorted(),
@@ -1635,7 +1650,7 @@ it.live(
             .toSorted(),
           [explicitSub, liveSub].toSorted(),
         );
-        assert.deepEqual(recreated, []);
+        assert.deepEqual(recreated, [liveWorktree]);
         // Replacement clone and dangling checkout files stay untouched on disk.
         assert.equal(yield* run(depWorktree, "rev-parse", "HEAD"), localHead);
         assert.equal(
@@ -1643,7 +1658,7 @@ it.live(
           "untouched\n",
         );
 
-        // 4. Explicitly tracked repo replaced by a standalone clone while its source exists still refuses.
+        // 5. Explicitly tracked repo replaced by a standalone clone while its source exists still refuses.
         const explicitWorktree = path.join(taskFolder.projectPath, "explicit-sub");
         yield* fileSystem.remove(explicitWorktree, { recursive: true });
         yield* run(project, "clone", "-q", explicitSub, explicitWorktree);
@@ -1654,14 +1669,25 @@ it.live(
           "The explicit-sub folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
         );
 
-        // 5. Explicitly tracked repo whose source is gone never advises moving the checkout away.
+        // 6. Explicitly tracked repo whose source is gone never advises moving the checkout away.
         yield* fileSystem.remove(explicitSub, { recursive: true });
         const missingSource = yield* restore(afterPrune).pipe(Effect.flip);
         assert.equal(missingSource._tag, "TaskFolderCheckoutBlockedError");
         assert.include(missingSource.message, explicitSub);
         assert.notInclude(missingSource.message, "Move it away");
 
-        // 6. Unmounted/missing project root never wipes recorded entries on pruneStale.
+        // 7. Unmounted/missing project root or unreadable root never wipes recorded entries on pruneStale.
+        if (!(yield* HostProcess.isWindows)) {
+          yield* fileSystem.remove(liveWorktree, { recursive: true });
+          yield* fileSystem.chmod(project, 0o111);
+          const keptOnScanError = yield* taskFolders
+            .pruneStale(taskFolder.root)
+            .pipe(Effect.ensuring(fileSystem.chmod(project, 0o755).pipe(Effect.ignore)));
+          assert.deepEqual(
+            keptOnScanError?.repositories.map((entry) => entry.repositoryPath).toSorted(),
+            [explicitSub, liveSub].toSorted(),
+          );
+        }
         yield* fileSystem.remove(project, { recursive: true });
         const keptWhileUnmounted = yield* taskFolders.pruneStale(taskFolder.root);
         assert.deepEqual(

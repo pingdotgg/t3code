@@ -56,7 +56,7 @@ import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
-import { discoverFolders, projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
+import { tryDiscoverFolders, projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
@@ -1950,15 +1950,16 @@ const make = Effect.gen(function* () {
     const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
       path.resolve(taskFolder.projectRoot, entry),
     );
-    let discoveredPaths: ReadonlySet<string> | null = null;
+    let discoveredPaths: ReadonlySet<string> | null | undefined;
     // Untraced: called at most once per prune inside `TaskFolders.pruneStaleRepositories`.
     const readDiscoveredPaths = Effect.fnUntraced(function* () {
-      if (discoveredPaths === null) {
-        const found = yield* discoverFolders(taskFolder.projectRoot).pipe(
+      if (discoveredPaths === undefined) {
+        const found = yield* tryDiscoverFolders(taskFolder.projectRoot).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        discoveredPaths = new Set(found.map((folder) => path.resolve(folder.path)));
+        discoveredPaths =
+          found === null ? null : new Set(found.map((folder) => path.resolve(folder.path)));
       }
       return discoveredPaths;
     });
@@ -1972,19 +1973,23 @@ const make = Effect.gen(function* () {
         dropped.push({ repository, reason: "source-missing" });
         continue;
       }
-      const hasStandaloneClone = yield* fileSystem
-        .lstat(path.join(repository.worktreePath, ".git"))
-        .pipe(
-          Effect.map((stat) => stat.type === "Directory"),
-          Effect.orElseSucceed(() => false),
-        );
+      const gitEntry = path.join(repository.worktreePath, ".git");
+      const hasStandaloneClone = yield* fileSystem.lstat(gitEntry).pipe(
+        Effect.flatMap((stat) =>
+          stat.type === "Directory" ? exists(path.join(gitEntry, "HEAD")) : Effect.succeed(false),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
       if (taskFolder.projectIsWorktree && hasStandaloneClone) {
         dropped.push({ repository, reason: "standalone-clone" });
         continue;
       }
+      const isIgnored = ignored.some((root) => isWithinRoot(path, sourcePath, root));
       const isExcluded =
-        ignored.some((root) => isWithinRoot(path, sourcePath, root)) ||
-        !(yield* readDiscoveredPaths()).has(sourcePath);
+        isIgnored ||
+        (yield* readDiscoveredPaths().pipe(
+          Effect.map((discovered) => discovered !== null && !discovered.has(sourcePath)),
+        ));
       if (isExcluded && (yield* linkedGitDir(repository)) === null) {
         dropped.push({ repository, reason: "excluded" });
       }

@@ -366,14 +366,16 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   };
 });
 
-/**
- * The repositories inside a project folder, read from disk: the ones a scan finds there, less
- * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
- * tracking one grants agents a place they could not reach before.
- */
-export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
+// Untraced: callers (`discoverFolders` and `TaskFolders.pruneStaleRepositories`) own the span.
+// Returns `null` when scanning the workspace root fails, so callers can distinguish a transient
+// read failure from an authoritative empty result.
+export const tryDiscoverFolders = Effect.fnUntraced(function* (
   workspaceRoot: string,
-): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<
+  ReadonlyArray<ProjectTrackedFolder> | null,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
   const path = yield* Path.Path;
   const { realPath, ownsHistory } = yield* folderProbes;
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
@@ -388,7 +390,7 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   if (ignored.some((entry) => isWithinRoot(path, root, entry))) return [];
   // Uncapped: the folders outside the project are dropped below, and must not use up the room.
   const scan = yield* scanFolders({ workspaceRoot }, Number.POSITIVE_INFINITY).pipe(Effect.option);
-  if (Option.isNone(scan)) return [];
+  if (Option.isNone(scan)) return null;
   const realRoot = yield* realPath(root);
   const inside = yield* Effect.filter(
     scan.value.folders.filter(
@@ -407,6 +409,17 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
     { concurrency: DETECTION_CONCURRENCY },
   );
   return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
+});
+
+/**
+ * The repositories inside a project folder, read from disk: the ones a scan finds there, less
+ * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
+ * tracking one grants agents a place they could not reach before.
+ */
+export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
+  workspaceRoot: string,
+): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
+  return (yield* tryDiscoverFolders(workspaceRoot)) ?? [];
 });
 
 /**
