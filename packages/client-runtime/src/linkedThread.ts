@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -140,7 +140,7 @@ export interface LinkedThreadFailure {
 export function linkedThreadFailure(
   error: unknown,
   names: { readonly via: string; readonly label: string },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): LinkedThreadFailure {
   const via = names.via;
   const serverMessage = hasStringField(error, "message") ? error.message : "";
@@ -161,9 +161,12 @@ export function linkedThreadFailure(
     case "disabled":
       return {
         title: resolve(msg`Linked environments is off on ${{ via }}`),
-        detail: resolve(
-          msg`Turn it on in ${{ via }}'s Settings → Labs to read threads on the machines it links to.`,
-        ),
+        // Older versions turn links off in Labs; newer ones only by policy, which names itself.
+        detail:
+          serverMessage ||
+          resolve(
+            msg`Turn it on in ${{ via }}'s Settings → Labs to read threads on the machines it links to.`,
+          ),
         retryable,
       };
     case "unknown_link":

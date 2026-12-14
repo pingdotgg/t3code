@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - node:crypto stands in for CryptoKit.
+// oxlint-disable effecttsgo/node-builtin-import -- node:crypto stands in for CryptoKit.
 /// <reference types="node" />
 
 import { assert, it } from "@effect/vitest";
