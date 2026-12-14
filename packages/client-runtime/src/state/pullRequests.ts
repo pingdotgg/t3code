@@ -38,6 +38,7 @@ import {
   PullRequestSummary,
   type ThreadPullRequestLink,
   type VcsStatusResult,
+  pullRequestTextRevision,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1984,7 +1985,19 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         execute: (input) => routedRequest(WS_METHODS.pullRequestsChecks, input),
         staleTimeMs: 45_000,
         refreshTrigger: refRefreshTrigger,
-        ...(onAnswer.checks === undefined ? {} : { onAnswer: onAnswer.checks }),
+        onAnswer: (target, value, registry) =>
+          Effect.sync(() => {
+            const textRevision = value?.textRevision;
+            if (textRevision === undefined) return;
+            // A routed read's refresh event stays on the server that served it.
+            const { allowStale: _allowStale, ...reference } = target.input;
+            for (const input of [reference, { ...reference, allowStale: false }]) {
+              const query = detail({ environmentId: target.environmentId, input });
+              const shown = Option.getOrUndefined(loadedValue<PullRequestDetail>(registry, query));
+              if (shown !== undefined && pullRequestTextRevision(shown) !== textRevision)
+                registry.refresh(query);
+            }
+          }).pipe(Effect.andThen(() => onAnswer.checks?.(target, value, registry) ?? Effect.void)),
       }),
       {
         label: checksLabel,

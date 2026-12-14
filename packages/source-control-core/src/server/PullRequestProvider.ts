@@ -449,7 +449,7 @@ export interface PullRequestProviderApi {
       detail: Pick<ProviderChangeRequestDetail, "title" | "body" | "updatedAt">,
     ) => Effect.Effect<void>,
   ) => Effect.Effect<
-    Omit<PullRequestChecks, "observedAt" | "checks"> & {
+    Omit<PullRequestChecks, "observedAt" | "checks" | "textRevision"> & {
       readonly checks: ReadonlyArray<ProviderCheck>;
     },
     PullRequestProviderError

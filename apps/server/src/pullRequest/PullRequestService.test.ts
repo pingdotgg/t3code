@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind, pullRequestTextRevision } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
@@ -2147,7 +2147,11 @@ it.effect("refreshes a linked PR when the checks read sees a description edit", 
     assert.equal((yield* read).body, "First draft");
     body = "Ready for review";
     yield* TestClock.adjust("45 seconds");
-    yield* service.checks(reference);
+    const checks = yield* service.checks(reference);
+    assert.equal(
+      checks?.textRevision,
+      pullRequestTextRevision({ title: hostedChangeRequest(body).title, body }),
+    );
     assert.equal((yield* read).body, "Ready for review");
     const event = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents));
     assert.deepEqual(event.scope?.reference, reference);

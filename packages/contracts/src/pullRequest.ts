@@ -13,6 +13,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { SourceControlFailureReason, SourceControlProviderKind } from "./sourceControl.ts";
 
 export const PullRequestInvolvement = Schema.Literals(["all", "reviewing", "authored"]);
@@ -720,8 +721,16 @@ export const PullRequestChecks = Schema.Struct({
   state: PullRequestState,
   checks: Schema.Array(PullRequestCheck),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
+  /** Set when the checks read also saw the title and body; see `pullRequestTextRevision`. */
+  textRevision: Schema.optional(Schema.String),
 });
 export type PullRequestChecks = typeof PullRequestChecks.Type;
+
+/** Lets a client tell that the text it shows is older than what a checks read saw. */
+export const pullRequestTextRevision = (detail: {
+  readonly title: string;
+  readonly body: string;
+}) => canonicalJsonDigest([detail.title, detail.body]);
 
 export const PullRequestActivity = Schema.Struct({
   author: Schema.optional(Schema.NullOr(PullRequestActor)),

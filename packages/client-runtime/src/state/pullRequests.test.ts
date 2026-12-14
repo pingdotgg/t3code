@@ -13,6 +13,7 @@ import {
   type PullRequestListInput,
   type PullRequestListEntry,
   type PullRequestRefreshSignal,
+  pullRequestTextRevision,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
@@ -1095,6 +1096,46 @@ it.effect("keeps an action's reply when a refresh started before the action answ
       (yield* AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true })).state,
     ).toBe("merged");
     expect(Option.getOrThrow(AsyncResult.value(registry.get(detail))).state).toBe("merged");
+  }),
+);
+
+it.effect("rereads a shown detail when checks saw other text, without a refresh event", () =>
+  Effect.gen(function* () {
+    let body = "First draft";
+    let detailReads = 0;
+    const client = actionReplyClient({
+      [WS_METHODS.pullRequestsDetail]: () =>
+        Effect.sync(() => {
+          detailReads++;
+          return { ...actionReply, body, state: "open", isDraft: false };
+        }),
+      [WS_METHODS.pullRequestsChecks]: () =>
+        Effect.sync(() => ({
+          state: "open",
+          checks: [],
+          textRevision: pullRequestTextRevision({ title: actionReply.title, body }),
+        })),
+    });
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const target = { environmentId: TARGET.environmentId, input: actionReference };
+    const detail = atoms.detail({ ...target, input: { ...actionReference, allowStale: false } });
+    const checks = atoms.checks(target);
+    registry.mount(detail);
+    registry.mount(checks);
+    yield* AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true });
+    yield* AtomRegistry.getResult(registry, checks, { suspendOnWaiting: true });
+    expect(detailReads).toBe(1);
+
+    body = "Ready for review";
+    registry.refresh(checks);
+    yield* AtomRegistry.getResult(registry, checks, { suspendOnWaiting: true });
+    expect((yield* AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true })).body).toBe(
+      "Ready for review",
+    );
+
+    registry.refresh(checks);
+    yield* AtomRegistry.getResult(registry, checks, { suspendOnWaiting: true });
+    expect(detailReads).toBe(2);
   }),
 );
 

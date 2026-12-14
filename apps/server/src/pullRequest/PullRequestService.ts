@@ -80,6 +80,7 @@ import {
   type SourceControlProviderInfo,
   SourceControlProviderKind,
   type ThreadPullRequestKey,
+  pullRequestTextRevision,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
@@ -3753,54 +3754,58 @@ export const make = Effect.gen(function* () {
 
   // The open panel polls checks. GitHub can see a description edit there without
   // a push or a check change. Ignore a read overtaken by a newer detail or invalidation.
-  const observeCheckedDetail = (key: string, input: PullRequestRef, project: SupportedProject) => {
-    const held = lastGoodDetail.peek(key);
-    if (held === undefined) return undefined;
-    return (next: Pick<PullRequestDetail, "title" | "body" | "updatedAt">) =>
-      Effect.suspend(() => {
-        if (
-          (held.title === next.title && held.body === next.body) ||
-          next.updatedAt < held.updatedAt ||
-          lastGoodDetail.peek(key) !== held ||
-          refCacheKey(input) !== key
-        )
-          return Effect.void;
-        return invalidateRefAndEmit(input, "invalidate", { project });
-      });
-  };
+  const invalidateOnTextChange = (
+    key: string,
+    input: PullRequestRef,
+    project: SupportedProject,
+    held: PullRequestDetail | undefined,
+    next: Pick<PullRequestDetail, "title" | "body" | "updatedAt">,
+  ) =>
+    Effect.suspend(() =>
+      held === undefined ||
+      (held.title === next.title && held.body === next.body) ||
+      next.updatedAt < held.updatedAt ||
+      lastGoodDetail.peek(key) !== held ||
+      refCacheKey(input) !== key
+        ? Effect.void
+        : invalidateRefAndEmit(input, "invalidate", { project }),
+    );
 
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
       return requireProject(input).pipe(
-        Effect.flatMap((project) =>
-          project.api.getChangeRequestChecks === undefined
-            ? Effect.succeed(null)
-            : project.api
-                .getChangeRequestChecks(
-                  {
-                    cwd: project.project.workspaceRoot,
-                    repository: project.repository,
-                    host: project.host,
-                    number: input.number,
-                  },
-                  observeCheckedDetail(key, input, project),
-                )
-                .pipe(
-                  Effect.mapError(toPullRequestError("checks")),
-                  observeRead,
-                  Effect.map(
-                    ({
-                      value,
-                      observedAt,
-                    }): PullRequestChecks & { readonly observedAt: number } => ({
-                      ...value,
-                      checks: value.checks.map(({ nativeId: _, ...check }) => check),
-                      observedAt,
-                    }),
-                  ),
-                ),
-        ),
+        Effect.flatMap((project) => {
+          if (project.api.getChangeRequestChecks === undefined) return Effect.succeed(null);
+          const held = lastGoodDetail.peek(key);
+          // A routed panel does not hear this server's refresh events, so the reply carries the text revision.
+          let textRevision: string | undefined;
+          return project.api
+            .getChangeRequestChecks(
+              {
+                cwd: project.project.workspaceRoot,
+                repository: project.repository,
+                host: project.host,
+                number: input.number,
+              },
+              (next) => {
+                textRevision = pullRequestTextRevision(next);
+                return invalidateOnTextChange(key, input, project, held, next);
+              },
+            )
+            .pipe(
+              Effect.mapError(toPullRequestError("checks")),
+              observeRead,
+              Effect.map(
+                ({ value, observedAt }): PullRequestChecks & { readonly observedAt: number } => ({
+                  ...value,
+                  checks: value.checks.map(({ nativeId: _, ...check }) => check),
+                  observedAt,
+                  ...(textRevision === undefined ? {} : { textRevision }),
+                }),
+              ),
+            );
+        }),
       );
     },
     {
