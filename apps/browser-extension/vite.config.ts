@@ -95,6 +95,19 @@ const zipDirectory = async (directory: string) => {
   return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 };
 
+/**
+ * Safari decodes a background page's script without assuming UTF-8, so a "·" reads as "Â·".
+ * Escaped, every character survives whatever the file is decoded as.
+ */
+const asciiOnly = (file: string) =>
+  NodeFS.writeFileSync(
+    file,
+    NodeFS.readFileSync(file, "utf8").replace(
+      /[^\x00-\x7f]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    ),
+  );
+
 /** The service worker as one self-contained classic script, written over the module one. */
 const buildClassicBackground = (outDir: string) =>
   build({
@@ -138,7 +151,10 @@ const extensionTargets = (): Plugin => ({
         NodeFS.rmSync(out, { recursive: true, force: true });
         NodeFS.cpSync(dist, out, { recursive: true });
       }
-      if (target === "safari") await buildClassicBackground(out);
+      if (target === "safari") {
+        await buildClassicBackground(out);
+        asciiOnly(NodePath.join(out, "background.js"));
+      }
       NodeFS.writeFileSync(
         NodePath.join(out, "manifest.json"),
         `${JSON.stringify(manifest(target), null, 2)}\n`,
