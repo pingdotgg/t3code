@@ -3,11 +3,11 @@ import { describe, it } from "@effect/vitest";
 import type { ProviderReplayEntry } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { OpenCodeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/OpenCodeAdapterV2.testkit.ts";
+import { OpenCodeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/OpenCodeAdapter.testkit.ts";
 import {
   OPENCODE2_HTTP_PROTOCOL,
   OpenCode2OrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/OpenCode2AdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/OpenCode2Adapter.testkit.ts";
 import {
   findReplayFixture,
   itRunsReplayFixtures,

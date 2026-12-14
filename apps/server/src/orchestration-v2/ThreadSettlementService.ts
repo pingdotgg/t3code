@@ -851,14 +851,15 @@ export const make = Effect.gen(function* () {
     function* (threadId: ThreadId, queuedAt: DateTime.Utc) {
       // Leaving the script queued instead runs it again after a restart.
       const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
-      // Another thread's script in the same worktree already covered this one.
-      if (!pendingSettleScripts.isQueued(threadId, queuedAt)) return;
       const held = heldSettleScripts.get(threadId);
       const heldIn =
         held !== undefined && DateTime.Equivalence(held.settledAt, queuedAt)
           ? held.worktreePath
           : undefined;
+      // Cleared before the queue check: a newer settlement leaves this one unqueued but still held.
       if (heldIn !== undefined) heldSettleScripts.delete(threadId);
+      // Another thread's script in the same worktree already covered this one.
+      if (!pendingSettleScripts.isQueued(threadId, queuedAt)) return;
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
       const queued = yield* projections.getThread(threadId);
       if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
@@ -939,6 +940,7 @@ export const make = Effect.gen(function* () {
                       }
                       // Covered like its own run: a repeated settle event must not queue it again.
                       settleActionRunAt.set(other.id, DateTime.toEpochMillis(other.settledAt));
+                      heldSettleScripts.delete(other.id);
                       return pendingSettleScripts.settle(other.id, other.settledAt);
                     },
                     { discard: true },
