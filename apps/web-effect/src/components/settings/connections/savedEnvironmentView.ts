@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import type { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
@@ -214,6 +215,7 @@ export const SavedRow = <M>(
               "truncate text-sm font-medium",
               enabled ? "text-foreground" : "text-muted-foreground",
             )
+            .attr("dir", textDirection(env.label))
             .children(env.label),
           h.p.class("flex min-w-0 items-center gap-1 text-xs text-muted-foreground").children(
             h.span
@@ -861,7 +863,10 @@ const MachineRow = <M>(
       h.div
         .class("min-w-0 flex-1")
         .children(
-          h.p.class("truncate text-sm font-medium text-foreground").children(options.label),
+          h.p
+            .class("truncate text-sm font-medium text-foreground")
+            .attr("dir", textDirection(options.label))
+            .children(options.label),
           h.p.class("truncate text-xs text-muted-foreground").children(options.subtitle),
         ),
       options.control,

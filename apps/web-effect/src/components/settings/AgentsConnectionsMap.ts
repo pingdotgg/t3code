@@ -1,3 +1,5 @@
+import { bidiTitle } from "../../lib/bidi.ts";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { Mount, type View } from "effect/ui";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
@@ -814,8 +816,8 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
     const count = stack.memberIds.length;
     const range =
       stack.firstLabel === stack.lastLabel
-        ? stack.firstLabel
-        : `${stack.firstLabel} … ${stack.lastLabel}`;
+        ? bidiTitle(stack.firstLabel)
+        : `${bidiTitle(stack.firstLabel)} … ${bidiTitle(stack.lastLabel)}`;
     const group = stack.group === null ? null : foldGroupLabel(stack.group, m);
     const [only] = stack.sources;
     const partialBand = fleetStackPartial(stack) ? 20 : 0;
@@ -1078,6 +1080,7 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
                 "block truncate",
                 compact ? "text-2xs leading-none" : "text-xs leading-4 font-medium",
               )
+              .attr("dir", textDirection(node.label))
               .children(node.label),
             compact || !first
               ? null
@@ -1130,6 +1133,7 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
             .children(
               h.span
                 .class("block truncate text-xs leading-4 font-semibold text-foreground")
+                .attr("dir", textDirection(node.label))
                 .children(node.label),
               rect.height < 32
                 ? null
@@ -1173,7 +1177,10 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
               "size-2 shrink-0 rounded-full",
               node.enabled ? phaseDot(node.phase) : "bg-muted-foreground/40",
             ),
-          h.span.class("truncate text-2xs leading-none").children(node.label),
+          h.span
+            .class("truncate text-2xs leading-none")
+            .attr("dir", textDirection(node.label))
+            .children(node.label),
         );
     }
     const spoken =
@@ -1222,6 +1229,7 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
             .children(
               h.span
                 .class("line-clamp-2 text-xs leading-4 font-semibold [overflow-wrap:anywhere]")
+                .attr("dir", textDirection(node.label))
                 .children(node.label),
               h.span
                 .class(
@@ -1451,7 +1459,11 @@ const CodeOnlyNotice = <M, RS, RC>(
             }).children(m(msg("Link one with a code…"))),
             Menu.Popup(h, menu).children(
               machines.map((machine) =>
-                Menu.Item(h, menu, { value: machine.id }).key(machine.id).children(machine.label),
+                Menu.Item(h, menu, { value: machine.id })
+                  .key(machine.id)
+                  .children(
+                    h.span.attr("dir", textDirection(machine.label)).children(machine.label),
+                  ),
               ),
             ),
           ),
@@ -1582,7 +1594,10 @@ const LinkButton = <M, RS, RC>(
       .on("click", () => options.onSelect({ kind: "edge", id: edge.id }))
       .children(
         AccessMeter(h, edge.link.access, "text-foreground/80"),
-        h.span.class("truncate font-medium text-foreground").children(label),
+        h.span
+          .class("truncate font-medium text-foreground")
+          .attr("dir", textDirection(label))
+          .children(label),
         h.span.class("truncate text-foreground/80").children(accessLevelLabel(edge.link.access, m)),
         h.span
           .class("hidden truncate font-mono text-2xs text-muted-foreground lg:block")
@@ -1862,8 +1877,8 @@ const StackDetails = <M, RS, RC>(
     : members;
   const range =
     stack.firstLabel === stack.lastLabel
-      ? stack.firstLabel
-      : `${stack.firstLabel} … ${stack.lastLabel}`;
+      ? bidiTitle(stack.firstLabel)
+      : `${bidiTitle(stack.firstLabel)} … ${bidiTitle(stack.lastLabel)}`;
   const [only] = stack.sources;
   const detail =
     stack.kind === "environments"
@@ -1924,7 +1939,10 @@ const StackDetails = <M, RS, RC>(
             )
             .on("click", () => options.onSelect({ kind: "node", id: member.id }))
             .children(
-              h.span.class("truncate font-medium text-foreground").children(member.label),
+              h.span
+                .class("truncate font-medium text-foreground")
+                .attr("dir", textDirection(member.label))
+                .children(member.label),
               h.span.class("truncate text-foreground/80").children(member.detail),
               h.span
                 .class("hidden truncate font-mono text-2xs text-muted-foreground lg:block")
@@ -2004,7 +2022,7 @@ const NodeDetails = <M, RS, RC>(
   if (node.kind === "target") {
     return h.div.class(SECTION).children(
       h.div.class("flex flex-wrap items-start justify-between gap-2").children(
-        Heading(h, node.label, m(msg("Known only through a link"))),
+        Heading(h, bidiTitle(node.label), m(msg("Known only through a link"))),
         Button(h, {
           size: "xs",
           variant: "outline",
@@ -2046,7 +2064,10 @@ const NodeDetails = <M, RS, RC>(
         .children(
           MachineIcon(h, node.machine ?? "server").attr("class", "size-4 text-muted-foreground"),
           h.div.class("min-w-0").children(
-            h.p.class("truncate text-sm font-medium text-foreground").children(node.label),
+            h.p
+              .class("truncate text-sm font-medium text-foreground")
+              .attr("dir", textDirection(node.label))
+              .children(node.label),
             h.p
               .class("truncate text-xs text-muted-foreground")
               // apps/web's EnvironmentRow subtitle: transport · status · version.

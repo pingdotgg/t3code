@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -610,7 +611,10 @@ const MachineRow = (
         h.span
           .class("min-w-0 flex-1")
           .children(
-            h.span.class("block truncate font-medium").children(machine.label),
+            h.span
+              .class("block truncate font-medium")
+              .attr("dir", textDirection(machine.label))
+              .children(machine.label),
             outcome?._tag === "Failed" && outcome.detail !== null
               ? h.span.class("block text-xs text-destructive").children(outcome.detail)
               : null,
