@@ -571,6 +571,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "thread-group-tint",
+    title: msg("Group color background"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",

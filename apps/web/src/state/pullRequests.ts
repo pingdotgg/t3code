@@ -620,9 +620,51 @@ function savedPullRequestKey(
     : `${environmentId}:${threadPullRequestKeyOf({ ...reference, host: reference.host })}`;
 }
 
-const savedPullRequestSummariesAtom = Atom.make((get) => {
+interface SavedPullRequestThreadSource {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
+}
+
+export interface SavedPullRequestSummariesState {
+  readonly sources: ReadonlyArray<SavedPullRequestThreadSource>;
+  readonly summaries: ReadonlyMap<string, PullRequestSummary>;
+}
+
+export function deriveSavedPullRequestSummaries(
+  threads: ReadonlyArray<SavedPullRequestThreadSource>,
+  previous: SavedPullRequestSummariesState | null,
+): SavedPullRequestSummariesState {
+  if (previous !== null) {
+    let matched = 0;
+    let unchanged = true;
+    for (const thread of threads) {
+      if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
+      const prior = previous.sources[matched];
+      if (
+        prior === undefined ||
+        prior.environmentId !== thread.environmentId ||
+        prior.projectId !== thread.projectId ||
+        prior.pullRequests !== thread.pullRequests
+      ) {
+        unchanged = false;
+        break;
+      }
+      matched += 1;
+    }
+    if (unchanged && matched === previous.sources.length) {
+      return previous;
+    }
+  }
+  const sources: Array<SavedPullRequestThreadSource> = [];
   const summaries = new Map<string, PullRequestSummary>();
-  for (const thread of get(environmentThreadShells.threadShellsAtom)) {
+  for (const thread of threads) {
+    if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
+    sources.push({
+      environmentId: thread.environmentId,
+      projectId: thread.projectId,
+      pullRequests: thread.pullRequests,
+    });
     for (const link of visibleThreadPullRequests(thread.pullRequests)) {
       const summary = threadPullRequestLinkToSummary(link, thread.projectId);
       if (summary === null) continue;
@@ -630,15 +672,45 @@ const savedPullRequestSummariesAtom = Atom.make((get) => {
       summaries.set(key, newestPullRequestSummary(summaries.get(key) ?? null, summary) ?? summary);
     }
   }
-  return summaries;
-});
+  return { sources, summaries };
+}
+
+const savedPullRequestSummariesAtom = Atom.make((get) =>
+  deriveSavedPullRequestSummaries(
+    get(environmentThreadShells.threadShellsAtom),
+    Option.getOrNull(get.self<SavedPullRequestSummariesState>()),
+  ),
+);
 
 const savedPullRequestSummaryAtom = Atom.family((key: string) =>
-  Atom.make((get) => get(savedPullRequestSummariesAtom).get(key) ?? null).pipe(
-    Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
+  Atom.make((get) => get(savedPullRequestSummariesAtom).summaries.get(key) ?? null).pipe(
+    Atom.withEquality(
+      (previous, next) => previous === next || JSON.stringify(previous) === JSON.stringify(next),
+    ),
     Atom.setIdleTTL(5 * 60_000),
   ),
 );
+
+const emptyHasSavedPullRequestSummaryAtom = Atom.make(false);
+
+const hasSavedPullRequestSummaryAtom = Atom.family((key: string) =>
+  Atom.make((get) => get(savedPullRequestSummariesAtom).summaries.has(key)).pipe(
+    Atom.setIdleTTL(5 * 60_000),
+  ),
+);
+
+export function useHasSavedPullRequestSummary(
+  environmentId: EnvironmentId | null,
+  reference: Pick<PullRequestRef, "host" | "repository" | "number"> | null,
+): boolean {
+  const key =
+    environmentId === null || reference === null
+      ? ""
+      : savedPullRequestKey(environmentId, reference);
+  return useAtomValue(
+    key === "" ? emptyHasSavedPullRequestSummaryAtom : hasSavedPullRequestSummaryAtom(key),
+  );
+}
 
 export function observedPullRequestTitle(
   registry: AtomRegistry.AtomRegistry,

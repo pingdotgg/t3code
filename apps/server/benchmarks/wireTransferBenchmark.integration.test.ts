@@ -1,17 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Measures real local HTTP, SSE, and WebSocket sockets.
 import * as NodeHttp from "node:http";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
-  AuthEnvironmentScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
   CheckpointId,
@@ -43,7 +36,6 @@ import {
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
-  VcsProcessSpawnError,
   WS_METHODS,
   type EnvironmentOrchestrationShellSnapshotQuery,
   type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
@@ -68,155 +60,38 @@ import {
   type VcsStatusStreamEvent,
   type WsSubscribeServerConfigRpc,
 } from "@t3tools/contracts";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import * as RelayClient from "@t3tools/shared/relayClient";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer } from "effect/http";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import * as AssetSigner from "../src/assets/AssetSigner.ts";
-import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisions.ts";
-import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
-import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
-import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
-import * as SessionStore from "../src/auth/SessionStore.ts";
-import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
-import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
-import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.ts";
-import * as NpmRelease from "../src/cloud/npmRelease.ts";
-import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
-import * as ServerConfigModule from "../src/config.ts";
-import * as DeviceService from "../src/device/DeviceService.ts";
-import * as ProcessDiagnostics from "../src/diagnostics/ProcessDiagnostics.ts";
-import * as ProcessResourceMonitor from "../src/diagnostics/ProcessResourceMonitor.ts";
-import * as TraceDiagnostics from "../src/diagnostics/TraceDiagnostics.ts";
-import * as DirectEndpoints from "../src/environment/DirectEndpoints.ts";
-import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
-import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
-import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
-import * as FeedbackStore from "../src/feedback/FeedbackStore.ts";
-import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
-import * as GuestShareService from "../src/guest/GuestShareService.ts";
 import * as ServerHttp from "../src/http.ts";
-import * as IssueService from "../src/issue/IssueService.ts";
-import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
-import * as Keybindings from "../src/keybindings.ts";
-import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
-import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
-import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
-import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
-import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
-import * as NativeChildWorkQuery from "../src/orchestration-v2/NativeChildWorkQuery.ts";
-import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
-import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
-import * as PullRequestSyncReactor from "../src/orchestration-v2/PullRequestSyncReactor.ts";
-import * as ThreadIssueService from "../src/orchestration-v2/ThreadIssueService.ts";
-import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
-import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
-import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
-import * as PeerClientPairing from "../src/peer/PeerClientPairing.ts";
-import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
-import * as PeerLinks from "../src/peer/PeerLinks.ts";
-import * as PeerThreadRelay from "../src/peer/PeerThreadRelay.ts";
-import * as ThreadHandoff from "../src/peer/handoff/ThreadHandoff.ts";
-import * as DatabaseStorage from "../src/persistence/DatabaseStorage.ts";
-import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
-import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
-import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
-import * as PreviewManager from "../src/preview/Manager.ts";
-import * as PortScanner from "../src/preview/PortScanner.ts";
-import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
-import * as ExternalLauncher from "../src/process/externalLauncher.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
-import * as AgentSessionImporter from "../src/project/AgentSessionImporter.ts";
-import * as AgentSessionScanner from "../src/project/AgentSessionScanner.ts";
-import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
-import * as ProjectCloneTracker from "../src/project/ProjectCloneTracker.ts";
-import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.ts";
-import * as ProjectService from "../src/project/ProjectService.ts";
-import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
-import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
-import * as ThreadWorkspaceService from "../src/project/ThreadWorkspaceService.ts";
-import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
-import * as AcpRegistrySessions from "../src/provider/AcpRegistrySessions.ts";
-import * as AntigravityInstallation from "../src/provider/AntigravityInstallation.ts";
-import * as CodexInstallation from "../src/provider/CodexInstallation.ts";
-import * as DocumentText from "../src/provider/DocumentText.ts";
-import * as ModelManifest from "../src/provider/ModelManifest.ts";
-import * as ProviderAuthService from "../src/provider/ProviderAuthService.ts";
-import * as ProviderInstallation from "../src/provider/providerInstallation.ts";
-import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
-import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
-import * as ProviderMaintenanceRunner from "../src/provider/providerMaintenanceRunner.ts";
-import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as PullRequestHttp from "../src/pullRequest/http.ts";
-import * as PullRequestReviewGuideService from "../src/pullRequest/PullRequestReviewGuideService.ts";
-import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
-import * as DesktopTelemetryReceiver from "../src/resourceTelemetry/DesktopTelemetryReceiver.ts";
-import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
-import * as NativeTelemetryClient from "../src/resourceTelemetry/NativeTelemetryClient.ts";
-import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttribution.ts";
-import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
-import * as ReviewService from "../src/review/ReviewService.ts";
-import * as ScheduledTasks from "../src/scheduledTasks/ScheduledTaskService.ts";
-import * as SecretCheck from "../src/secrets/SecretCheck.ts";
-import * as SecretRequests from "../src/secrets/SecretRequests.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
-import * as ServerRuntimeStartup from "../src/serverRuntimeStartup.ts";
-import * as ServerSettings from "../src/serverSettings.ts";
-import * as BuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
-import * as SourceControlDiscovery from "../src/sourceControl/SourceControlDiscovery.ts";
-import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
-import * as SourceControlSignIn from "../src/sourceControl/SourceControlSignIn.ts";
-import * as StorageCleanup from "../src/storageCleanup.ts";
-import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
-import * as VoiceNaming from "../src/textGeneration/VoiceNaming.ts";
-import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
-import * as TriageService from "../src/triage/TriageService.ts";
-import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
-import * as UsageService from "../src/usage/UsageService.ts";
-import * as VcsAutomaticFetchInterval from "../src/vcs/VcsAutomaticFetchInterval.ts";
-import * as VcsProcess from "../src/vcs/VcsProcess.ts";
-import * as VcsProvisioningService from "../src/vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
-import * as WorkflowRuntime from "../src/workflows/WorkflowRuntime.ts";
-import * as Workflows from "../src/workflows/Workflows.ts";
-// oxlint-disable-next-line t3code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
-import * as LayoutCommandApprovalWrites from "../src/workspace/LayoutCommandApprovalWrites.ts";
-import { ThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
-import * as TaskFolders from "../src/workspace/TaskFolders.ts";
-import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
-import * as WorkspaceFileSystem from "../src/workspace/WorkspaceFileSystem.ts";
-import * as WorkspaceFolders from "../src/workspace/WorkspaceFolders.ts";
-import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as Ws from "../src/ws.ts";
 import {
   diffWebSocketTransferTotals,
@@ -227,12 +102,12 @@ import {
   type MeasuredWsClient,
 } from "./NetworkTransferMeasurement.integration.ts";
 import {
-  FLEET_PROJECT_IDENTITY,
   fleetProjectCreated,
   shellFleetEvents,
   threadCreated,
   turnEvents,
 } from "./TransferBudgetV2Fixture.integration.ts";
+import { makeWireBenchmarkServicesLayer } from "./WireTransferBenchmarkLayers.integration.ts";
 import {
   WIRE_BENCHMARK_BUCKETS,
   buildWireTransferBenchmarkReport,
@@ -1047,499 +922,30 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         truncated: false,
         nextCursor: null,
       } satisfies PullRequestDiffResult;
-
-      const layerPersistence = EventSink.layer.pipe(
-        Layer.provideMerge(EventStore.layerFromOrchestrationEventStore),
-        Layer.provideMerge(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest))),
-        Layer.provideMerge(OrchestrationEventStore.layer),
-        Layer.provideMerge(SqlitePersistence.layerMemory),
-      );
-
-      const layerCoreServices = Layer.mergeAll(
-        layerPersistence,
-        ProjectStore.layer.pipe(Layer.provide(layerPersistence)),
-        ServerConfigModule.layerTest(terminalCwd, { prefix: `t3-wire-bench-cfg-${mode}-` }),
-        NodeCrypto.layer,
-      ).pipe(Layer.provideMerge(NodeServices.layer));
-
-      const layerDesktopTelemetry = DesktopTelemetryReceiver.layerTest();
-      const layerSettingsAndPower = Layer.mergeAll(
-        ServerSettings.layer.pipe(
-          Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
-        ),
-        HostPowerMonitor.layer.pipe(Layer.provide(layerDesktopTelemetry)),
-        layerDesktopTelemetry,
-      ).pipe(Layer.provideMerge(layerCoreServices));
-
-      const layerConfigAndAuth = Layer.mergeAll(
-        Keybindings.layer,
-        AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
-        WorkspacePreviewRevisions.layer,
-        ServerLifecycleEvents.layer,
-        BackgroundPolicy.layer,
-        CommandOutputHub.layer,
-        ThreadViewers.layer,
-      ).pipe(Layer.provideMerge(layerSettingsAndPower));
-
       const reviewDiffFixture = makeReviewDiffPreviewFixture(BENCH_WORKSPACE_ROOT);
-      const dispatchRunId = RunId.make("bench-dispatch-run-1");
-      const dispatchNodeId = NodeId.make("bench-dispatch-node-1");
-      const dispatchUserItemId = TurnItemId.make("bench-dispatch-user-item-1");
 
-      const layerThreadManagement = Layer.unwrap(
-        Effect.gen(function* () {
-          const projections = yield* ProjectionStore.ProjectionStoreV2;
-          const sink = yield* EventSink.EventSinkV2;
-          return Layer.mock(ThreadManagementService.ThreadManagementService)({
-            ensureLegacyTranscript: () => Effect.void,
-            dispatch: (command) => {
-              if (command.type === "message.dispatch") {
-                const providerInstanceId = ProviderInstanceId.make(CODEX_PROVIDER);
-                const modelSelection = command.modelSelection ?? {
-                  instanceId: providerInstanceId,
-                  model: "gpt-5.4",
-                };
-                const common = {
-                  threadId: command.threadId,
-                  runId: dispatchRunId,
-                  nodeId: dispatchNodeId,
-                  driver: CODEX_PROVIDER,
-                  providerInstanceId,
-                  occurredAt: FIXED_TIME,
-                };
-                return sink
-                  .write({
-                    events: [
-                      {
-                        ...common,
-                        id: EventId.make(`bench-dispatch-run:${command.commandId}`),
-                        type: "run.created",
-                        payload: {
-                          id: dispatchRunId,
-                          threadId: command.threadId,
-                          ordinal: 2,
-                          providerInstanceId,
-                          modelSelection,
-                          providerThreadId: null,
-                          userMessageId: command.messageId,
-                          rootNodeId: dispatchNodeId,
-                          activeAttemptId: null,
-                          status: "running",
-                          requestedAt: FIXED_TIME,
-                          startedAt: FIXED_TIME,
-                          completedAt: null,
-                          checkpointId: null,
-                          contextHandoffId: null,
-                        },
-                      },
-                      {
-                        ...common,
-                        id: EventId.make(`bench-dispatch-msg:${command.commandId}`),
-                        type: "message.updated",
-                        payload: {
-                          id: command.messageId,
-                          threadId: command.threadId,
-                          runId: dispatchRunId,
-                          nodeId: dispatchNodeId,
-                          role: "user",
-                          text: command.text,
-                          attachments: [],
-                          streaming: false,
-                          createdAt: FIXED_TIME,
-                          updatedAt: FIXED_TIME,
-                          createdBy: "user",
-                          creationSource: "web",
-                        },
-                      },
-                      {
-                        ...common,
-                        id: EventId.make(`bench-dispatch-item:${command.commandId}`),
-                        type: "turn-item.updated",
-                        payload: {
-                          id: dispatchUserItemId,
-                          type: "user_message",
-                          createdBy: "user",
-                          creationSource: "web",
-                          inputIntent: "turn_start",
-                          threadId: command.threadId,
-                          runId: dispatchRunId,
-                          nodeId: dispatchNodeId,
-                          providerThreadId: null,
-                          providerTurnId: null,
-                          nativeItemRef: null,
-                          parentItemId: null,
-                          ordinal: 1,
-                          status: "completed",
-                          title: null,
-                          messageId: command.messageId,
-                          text: command.text,
-                          attachments: [],
-                          startedAt: FIXED_TIME,
-                          completedAt: FIXED_TIME,
-                          updatedAt: FIXED_TIME,
-                        },
-                      },
-                    ],
-                  })
-                  .pipe(
-                    Effect.map((stored) => ({
-                      sequence: stored.at(-1)?.sequence ?? 1,
-                      storedEvents: stored,
-                    })),
-                    Effect.orDie,
-                  );
-              }
-              return Effect.succeed({ sequence: 1, storedEvents: [] });
-            },
-            getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
-            getThreadSnapshotWindow: (id, options) =>
-              projections.getThreadSnapshotWindow(id, options).pipe(Effect.orDie),
-            getThreadHistoryPage: (id, cursor, throughEntryId, conversationOnly, workMode) =>
-              projections
-                .getThreadHistoryPage(id, cursor, throughEntryId, conversationOnly, workMode)
-                .pipe(Effect.orDie),
-            getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
-            getShellSnapshot: (options) => projections.getShellSnapshot(options).pipe(Effect.orDie),
-            listActiveShellIndex: () => projections.listActiveShellIndex().pipe(Effect.orDie),
-            listActiveSubagentThreadIds: () =>
-              projections.listActiveSubagentThreadIds().pipe(Effect.orDie),
-            readShellSnapshot: (options) =>
-              projections.readShellSnapshot(options).pipe(Effect.map(Effect.orDie), Effect.orDie),
-            streamStoredEventsFrom: (input) =>
-              sink.stream({ ...input, bounded: true }).pipe(Stream.orDie),
-          });
-        }),
-      );
-
-      const layerGitWorkflow = Layer.mock(GitWorkflowService.GitWorkflowService)({
-        localStatus: () => Effect.sync(() => currentVcsLocalStatus),
-        repositoryRoot: () => Effect.succeed(BENCH_WORKSPACE_ROOT),
-        currentBranch: () => Effect.sync(() => currentVcsLocalStatus.refName),
-        readStatusRefreshRefs: () => Effect.sync(() => vcsRefStamp),
-        readStatusPoll: (_cwd, branch) =>
-          Effect.sync(() => ({
-            inputStamp: vcsRefStamp,
-            inputStampAfterLookup: Effect.succeed(vcsRefStamp),
-            refsGeneration: 1,
-            details: {
-              isRepo: true,
-              branch,
-              hasPrimaryRemote: true,
-              defaultBranch: "main",
-              isDefaultBranch: false,
-              upstreamRef: "origin/feat/wire-transfer-benchmarks",
-              hasUpstream: true,
-              aheadCount: 4,
-              behindCount: 0,
-              aheadOfDefaultCount: 4,
-            },
-          })),
-        readRefSnapshot: () => Effect.sync(() => `${vcsRefStamp}\0wt`),
-        upstreamDivergence: () =>
-          Effect.succeed({
-            refName: "feat/wire-transfer-benchmarks",
-            aheadCount: 4,
-            behindCount: 0,
-            details: {
-              isRepo: true,
-              hasPrimaryRemote: true,
-              defaultBranch: "main",
-              isDefaultBranch: false,
-              branch: "feat/wire-transfer-benchmarks",
-              upstreamRef: "origin/feat/wire-transfer-benchmarks",
-              hasUpstream: true,
-              aheadCount: 4,
-              behindCount: 0,
-              aheadOfDefaultCount: 4,
-            },
-          }),
-        remoteStatus: () => Effect.succeed(VCS_REMOTE_STATUS),
-        invalidateLocalStatus: () => Effect.void,
-        invalidateRemoteStatus: () => Effect.void,
-        invalidateStatus: () => Effect.void,
-        headPath: () => Effect.succeed(null),
+      const layerAllServices = makeWireBenchmarkServicesLayer({
+        mode,
+        sessionSubject,
+        terminalCwd,
+        terminalManager,
+        initialProviders,
+        providerChanges,
+        lateEditorsGate,
+        lateRemoteTargetsGate,
+        lateDirectEndpointsGate,
+        getCurrentVcsLocalStatus: () => currentVcsLocalStatus,
+        getVcsRefStamp: () => vcsRefStamp,
+        vcsRemoteStatus: VCS_REMOTE_STATUS,
+        telemetrySnapshots,
+        fixedTelemetryClock,
+        prDiffFixture,
+        reviewDiffFixture,
+        workspaceEntriesFixture: WORKSPACE_ENTRIES_FIXTURE,
+        benchEnvId: BENCH_ENV_ID,
+        benchWorkspaceRoot: BENCH_WORKSPACE_ROOT,
+        fixedTime: FIXED_TIME,
       });
-
-      const layerVcs = VcsStatusBroadcaster.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            VcsAutomaticFetchInterval.VcsAutomaticFetchInterval,
-            Effect.succeed(Duration.hours(1)),
-          ),
-        ),
-        Layer.provide(layerGitWorkflow),
-      );
-
-      const layerTelemetry = Layer.effect(
-        ResourceTelemetry.ResourceTelemetry,
-        Effect.map(ResourceTelemetry.ResourceTelemetry, (service) => ({
-          ...service,
-          readHistory: (input) =>
-            service
-              .readHistory(input)
-              .pipe(Effect.provideService(Clock.Clock, fixedTelemetryClock)),
-        })),
-      ).pipe(
-        Layer.provide(
-          ResourceTelemetry.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                NativeTelemetryClient.layerTest({
-                  readHistory: () => Effect.succeed(telemetrySnapshots),
-                }),
-                layerDesktopTelemetry,
-                ResourceAttribution.layer,
-              ),
-            ),
-          ),
-        ),
-      );
-
-      const layerEnrichment = Layer.unwrap(
-        Effect.gen(function* () {
-          const changes = yield* PubSub.unbounded<never>();
-          return Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
-            getAvailable: () =>
-              Effect.succeed({
-                repositoryIdentity: FLEET_PROJECT_IDENTITY,
-                faviconPath: null,
-                repositoryIdentityResolved: true,
-              }),
-            subscribeChanges: PubSub.subscribe(changes),
-          });
-        }),
-      );
-
-      const layerUnusedServices = Layer.mergeAll(
-        Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
-        Layer.mock(DocumentText.DocumentText)({}),
-        Layer.mock(ServerSecretStore.ServerSecretStore)({}),
-        Layer.mock(SecretCheck.SecretCheck)({}),
-        Layer.mock(WorkspacePaths.WorkspacePaths)({}),
-        Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
-        Layer.mock(TriageService.TriageService)({}),
-        VoiceNaming.layer,
-        Layer.mock(TextGenerators.TextGenerators)({}),
-        Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
-        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
-        Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
-        Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
-        Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
-        Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
-        Layer.mock(AnalyticsService.AnalyticsService)({
-          record: () => Effect.succeed(false),
-          recordOwners: () => Effect.void,
-        }),
-        Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-          managedDirectory: "/unused",
-          supported: true,
-        }),
-        Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
-        Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
-        Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
-        Layer.mock(DeviceService.DeviceService)({}),
-        Layer.mock(EnvironmentTheme.EnvironmentThemeService)({ streamChanges: Stream.never }),
-        Layer.mock(HostResources.HostResources)({ pressure: Stream.never }),
-        Layer.mock(McpAppRequests.McpAppRequests)({}),
-        Layer.mock(McpSignIn.McpSignIn)({}),
-        McpProviderSessions.layer,
-        Layer.mock(ModelManifest.ModelManifest)({}),
-        Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
-        Layer.mock(PairingGrantStore.PairingGrantStore)({}),
-        Layer.mock(PeerLinks.PeerLinks)({}),
-        Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-        Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
-        Layer.mock(PeerClientPairing.PeerClientPairing)({}),
-        Layer.mock(ThreadHandoff.ThreadHandoff)({}),
-        Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
-        Layer.mock(PreviewManager.PreviewManager)({}),
-        Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
-        Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
-        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
-        Layer.mock(ProjectService.ProjectService)({
-          getShell: () => Effect.succeedNone,
-        }),
-        Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
-        Layer.mock(ProviderAuthService.ProviderAuthService)({}),
-        Layer.mock(ProviderInstallation.ProviderInstallation)({}),
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          listInstances: Effect.succeed([
-            { instanceId: CODEX_PROVIDER, snapshotForCwd: () => Effect.die("unused") } as never,
-            { instanceId: CLAUDE_PROVIDER, snapshotForCwd: () => Effect.die("unused") } as never,
-          ]),
-        }),
-        Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
-        Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
-        Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
-        Layer.mock(IssueService.IssueService)({}),
-        Layer.mock(AgentMcpServers.AgentMcpServers)({}),
-        Layer.mock(ThreadIssueService.ThreadIssueService)({}),
-        Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
-        Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
-        Layer.mock(RelayClient.RelayClient)({}),
-        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-        Layer.mock(ReviewService.ReviewService)({
-          getDiffPreview: () => Effect.succeed(reviewDiffFixture),
-        }),
-        Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
-        Workflows.layerDisabled,
-        Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(FeedbackStore.FeedbackStore)({}),
-        Layer.mock(SecretResolver.SecretResolver)({}),
-        Layer.mock(GuestShareService.GuestShareService)({}),
-        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-          enqueueCommand: (effect) => effect,
-        }),
-        Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
-        Layer.mock(NpmRelease.NpmRelease)({}),
-        Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
-        Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
-        Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
-        Layer.mock(StorageCleanup.StorageCleanup)({}),
-        Layer.mock(DatabaseStorage.DatabaseStorage)({}),
-        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-        Layer.mock(ThreadSearch.ThreadSearch)({}),
-        Layer.mock(UsageService.UsageService)({}),
-        Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
-        Layer.mock(WorkspaceEntries.WorkspaceEntries)({
-          list: () =>
-            Effect.succeed({
-              entries: WORKSPACE_ENTRIES_FIXTURE,
-              truncated: false,
-            }),
-        }),
-        Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
-        Layer.mock(TaskFolders.TaskFolders)({}),
-        Layer.mock(ThreadWorktreeRestore)({}),
-        Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
-        Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
-        Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(VcsProcess.VcsProcess)({
-          run: (input) =>
-            Effect.fail(
-              new VcsProcessSpawnError({
-                operation: input.operation,
-                command: input.command,
-                cwd: input.cwd,
-                cause: "No VCS subprocesses in wire benchmark",
-              }),
-            ),
-        }),
-        ProviderInstallationGate.layer,
-        FetchHttpClient.layer,
-        FeatureFlags.layerTest(),
-      );
-
-      const layerAllServices = Layer.mergeAll(
-        layerUnusedServices,
-        layerThreadManagement,
-        layerGitWorkflow,
-        layerVcs,
-        layerDesktopTelemetry,
-        layerTelemetry,
-        layerEnrichment,
-        Layer.succeed(TerminalManager.TerminalManager, terminalManager),
-        Layer.mock(Orchestrator.OrchestratorV2)({}),
-        Layer.mock(PullRequestService.PullRequestService)({
-          diff: () => Effect.succeed(prDiffFixture),
-        }),
-        Layer.mock(ServerBrowser.ServerBrowser)({
-          profileReporter: Effect.succeed(() => Effect.void),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: terminalCwd,
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed(initialProviders),
-          streamChanges: Stream.fromQueue(providerChanges),
-        }),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({
-          current: Effect.succeed([]),
-          streamChanges: Stream.make([]),
-        }),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({
-          resolveAvailableEditors: () =>
-            Deferred.await(lateEditorsGate).pipe(
-              Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
-            ),
-          resolveSettledAvailableEditors: () =>
-            Deferred.await(lateEditorsGate).pipe(
-              Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
-            ),
-          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
-          resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
-        }),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-          resolveTargets: () =>
-            Deferred.await(lateRemoteTargetsGate).pipe(
-              Effect.as([{ kind: "mdns" as const, host: "bench.local" }]),
-            ),
-          resolveSettledTargets: () =>
-            Deferred.await(lateRemoteTargetsGate).pipe(
-              Effect.as([{ kind: "mdns" as const, host: "bench.local" }]),
-            ),
-        }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolveAvailable: () =>
-            Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" }]),
-          resolve: () =>
-            Deferred.await(lateDirectEndpointsGate).pipe(
-              Effect.as([
-                { kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" },
-                { kind: "tailnet" as const, httpBaseUrl: "https://bench.ts.net/" },
-              ]),
-            ),
-        }),
-        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-          getEnvironmentId: Effect.succeed(BENCH_ENV_ID),
-        }),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: BENCH_ENV_ID,
-            label: "Wire Benchmark Host",
-            platform: { os: "linux", arch: "x64", machine: "server" },
-            serverVersion: "0.1.14",
-            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-            capabilities: {
-              repositoryIdentity: true,
-              connectionProbe: true,
-              pullRequests: true,
-              commandOutputStreaming: true,
-              shellThreadFamilies: true,
-              shellOlderSettled: true,
-              providerWorkspaceSnapshotsOnDemand: true,
-              environmentThemes: true,
-            },
-          }),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "wire-bench-session",
-            }),
-          authenticateWebSocketUpgrade: () =>
-            Effect.succeed({
-              sessionId: AuthSessionId.make(`wire-bench-${mode}`),
-              subject: sessionSubject,
-              method: "bearer-access-token",
-              scopes: [...AuthEnvironmentScope.literals],
-            }),
-        }),
-        Layer.mock(SessionStore.SessionStore)({
-          cookieName: "wire-bench-session",
-          legacyCookieName: undefined,
-          markConnected: () => Effect.void,
-          markDisconnected: () => Effect.void,
-          awaitInvalidation: () => Effect.never,
-        }),
-      ).pipe(Layer.provideMerge(layerConfigAndAuth));
 
       class BenchmarkHttpApi extends HttpApi.make("environment")
         .add(EnvironmentHttpApi.groups.orchestration)
