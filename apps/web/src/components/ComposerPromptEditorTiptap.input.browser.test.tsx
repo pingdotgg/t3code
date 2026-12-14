@@ -916,6 +916,30 @@ it.each([
 });
 
 it.each([
+  ["1. a\n2. b\n   - c", "9. a\n10. b\n    - c"],
+  ["1. a\n2. b\n   - c\n3. d", "9. a\n10. b\n    - c\n11. d"],
+])("pastes %j into item 9 with nested items kept under item 10", async (pasted, items) => {
+  await using screen = await mountEditor("8. x\n9. \n10. y\n    - z");
+  const { editor } = screen;
+  let emptyItemAt = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (emptyItemAt === -1 && node.type.name === "paragraph" && node.content.size === 0) {
+      emptyItemAt = pos + 1;
+    }
+  });
+  await act(async () => {
+    editor.commands.setTextSelection(emptyItemAt);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  const next = items.split("\n").filter((line) => /^\d/.test(line)).length + 9;
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(
+    `8. x\n${items}\n${next}. y\n${" ".repeat(String(next).length + 2)}- z`,
+  );
+});
+
+it.each([
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
