@@ -1591,7 +1591,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Connectors"),
     to: "/settings/connectors",
     searchTerms: [
-      msg("mcp server connector integration tools linear notion stripe github slack api key token"),
+      msg(
+        "mcp server connector integration tools google gmail calendar drive docs contacts linear notion stripe vercel supabase atlassian jira confluence sentry posthog intercom github slack api key token",
+      ),
     ],
   },
   {

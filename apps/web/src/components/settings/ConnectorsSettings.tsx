@@ -33,6 +33,11 @@ import { MuseTokenSettings } from "../muse/MuseTokenSettings";
 import { WebsiteAccessSettingsSection } from "../t4/WebsiteAccessSettingsSection";
 import { SecretInput } from "./SecretInput";
 import { useSettingsScope } from "./SettingsScopeContext";
+import {
+  findMatchingPresetConnector,
+  MCP_CONNECTOR_PRESETS,
+  type McpConnectorPreset,
+} from "./connectorCatalog";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -72,6 +77,7 @@ function EnvironmentConnectors({ environmentId }: { readonly environmentId: Envi
   const openDialog = (connector: Connector | null) =>
     setDialog((current) => ({ open: true, connector, session: current.session + 1 }));
   const signIn = useBrowserSignIn(environmentId);
+  const savedConnectors = connectors.data?.connectors ?? [];
   const connectGoogle = () =>
     void signIn.start("google").then((failure) => {
       if (failure !== null) {
@@ -82,6 +88,22 @@ function EnvironmentConnectors({ environmentId }: { readonly environmentId: Envi
         });
       }
     });
+  const connectPreset = (preset: McpConnectorPreset, existing?: Connector) =>
+    void signIn
+      .start({
+        ...(existing ? { connectorId: existing.id } : {}),
+        name: preset.name,
+        url: preset.url,
+      })
+      .then((failure) => {
+        if (failure !== null) {
+          toastManager.add({
+            type: "error",
+            title: m(msg`${{ service: preset.name }} not connected`),
+            description: failure,
+          });
+        }
+      });
 
   return (
     <>
@@ -90,21 +112,10 @@ function EnvironmentConnectors({ environmentId }: { readonly environmentId: Envi
         {...searchableSetting("connectors")}
         headerAction={
           canManage ? (
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={signIn.status !== "idle"}
-                onClick={connectGoogle}
-              >
-                {signIn.status === "idle" ? null : <Spinner />}
-                <T>Connect Google</T>
-              </Button>
-              <Button size="xs" variant="outline" onClick={() => openDialog(null)}>
-                <PlusIcon className="size-3" aria-hidden />
-                <T>Add connector</T>
-              </Button>
-            </div>
+            <Button size="xs" variant="outline" onClick={() => openDialog(null)}>
+              <PlusIcon className="size-3" aria-hidden />
+              <T>Add connector</T>
+            </Button>
           ) : null
         }
       >
@@ -137,21 +148,20 @@ function EnvironmentConnectors({ environmentId }: { readonly environmentId: Envi
           <SettingsRow title={gt`Could not load connectors`} description={connectors.error} />
         ) : !connectors.data ? (
           <SettingsRow title={gt`Loading connectors…`} role="status" />
-        ) : connectors.data.connectors.length === 0 ? (
+        ) : savedConnectors.length === 0 ? (
           <SettingsRow
             title={gt`No connectors yet`}
             description={
               <>
                 <T>
-                  Connect Google, or add an MCP server by its URL, such as Linear, Notion, or
-                  Stripe.
+                  Pick a service below to sign in with one click, or add any MCP server by its URL.
                 </T>{" "}
                 <T>Every agent on this machine can then use its tools.</T>
               </>
             }
           />
         ) : (
-          connectors.data.connectors.map((connector) => (
+          savedConnectors.map((connector) => (
             <ConnectorRow
               key={connector.id}
               environmentId={environmentId}
@@ -164,6 +174,15 @@ function EnvironmentConnectors({ environmentId }: { readonly environmentId: Envi
           ))
         )}
       </SettingsSection>
+      {canManage ? (
+        <QuickConnectSection
+          connectors={savedConnectors}
+          signInStatus={signIn.status}
+          signInService={signIn.service}
+          onConnectGoogle={connectGoogle}
+          onConnectPreset={connectPreset}
+        />
+      ) : null}
       <WebsiteAccessSettingsSection environmentId={environmentId} />
       {canManage ? (
         <ConnectorDialog
@@ -507,7 +526,7 @@ interface OAuthSignInTarget {
 
 type SignInState =
   | { readonly status: "idle" }
-  | { readonly status: "starting" }
+  | { readonly status: "starting"; readonly service: string }
   | { readonly status: "waiting"; readonly service: string; readonly authUrl: string };
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
@@ -536,7 +555,7 @@ function useBrowserSignIn(environmentId: EnvironmentId) {
     if (httpBaseUrl === null) return m(msg("T3 Code is not connected to this machine."));
     const service = target === "google" ? "Google" : target.name;
     const mine = ++attempt.current;
-    setState({ status: "starting" });
+    setState({ status: "starting", service });
     const started =
       target === "google"
         ? await startGoogle({ environmentId, input: { httpBaseUrl } })
@@ -578,9 +597,85 @@ function useBrowserSignIn(environmentId: EnvironmentId) {
 
   return {
     status: state.status,
-    service: state.status === "waiting" ? state.service : "",
+    service: state.status === "idle" ? "" : state.service,
     authUrl: state.status === "waiting" ? state.authUrl : "",
     start,
     cancel,
   };
+}
+
+function QuickConnectSection(props: {
+  readonly connectors: ReadonlyArray<Connector>;
+  readonly signInStatus: SignInState["status"];
+  readonly signInService: string;
+  readonly onConnectGoogle: () => void;
+  readonly onConnectPreset: (preset: McpConnectorPreset, existing?: Connector) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const busy = props.signInStatus !== "idle";
+  const googleConnected = props.connectors.some((connector) => connector.source._tag === "google");
+
+  return (
+    <SettingsSection title={gt`Quick connect`}>
+      <SettingsRow
+        title={
+          <span className="flex min-w-0 items-center gap-2">
+            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
+            <span className="min-w-0 truncate">Google</span>
+            {googleConnected ? (
+              <Badge variant="secondary">
+                <T context="status">Connected</T>
+              </Badge>
+            ) : null}
+          </span>
+        }
+        description={gt`Gmail, Calendar, Drive, Docs, and Contacts`}
+        control={
+          <Button size="xs" variant="outline" disabled={busy} onClick={props.onConnectGoogle}>
+            {busy && props.signInService === "Google" ? <Spinner /> : null}
+            {googleConnected ? <T>Add account</T> : <T>Connect Google</T>}
+          </Button>
+        }
+      />
+      {MCP_CONNECTOR_PRESETS.map((preset) => {
+        const existing = findMatchingPresetConnector(preset, props.connectors);
+        const healthy = existing !== undefined && existing.health._tag === "ok";
+        const connecting = busy && props.signInService === preset.name;
+        return (
+          <SettingsRow
+            key={preset.id}
+            title={
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate">{preset.name}</span>
+                {existing?.health._tag === "error" ? (
+                  <Badge variant="error">
+                    <T context="status">Not working</T>
+                  </Badge>
+                ) : null}
+              </span>
+            }
+            description={messages(preset.description)}
+            control={
+              healthy ? (
+                <Badge variant="secondary">
+                  <T context="status">Connected</T>
+                </Badge>
+              ) : (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => props.onConnectPreset(preset, existing)}
+                >
+                  {connecting ? <Spinner /> : null}
+                  {existing ? <T context="verb">Reconnect</T> : <T context="verb">Connect</T>}
+                </Button>
+              )
+            }
+          />
+        );
+      })}
+    </SettingsSection>
+  );
 }

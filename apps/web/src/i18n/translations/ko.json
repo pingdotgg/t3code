@@ -16542,6 +16542,7 @@
   "7f4f2ba57d3d1c76": "1에서 65535 사이의 포트를 입력하세요.",
   "82af9c66caf2f40c": "HTTPS 엔드포인트",
   "bbd775848bfd7988": "Google not connected",
+  "e80dc56005908840": [["service"], " not connected"],
   "8aa926e7c2f094b9": [
     "Remove ",
     ["name"],
@@ -16551,7 +16552,6 @@
   "7e02ccfa45e057dd": "API key or token",
   "dcb87e68a42d64f9": "No sign-in",
   "823788f29e2e1dfd": "T3 Code is not connected to this machine.",
-  "e80dc56005908840": [["service"], " not connected"],
   "985cc347eef3d838": "Connect an environment to manage its connectors.",
   "61b8b162a07b1e44": "Connectors live on the machine running T3 Code, so every device and agent there shares them.",
   "4f9c3c66dd56e3cd": ["Finish signing in to ", ["service"], " in the tab that opened."],
@@ -16572,7 +16572,8 @@
   "5537d4638dd7339f": "Linear",
   "7a8672e0056bec04": "Sign-in",
   "3c5c29dcaf18958b": "Bearer sk-…",
-  "6b941306eb293c2b": "Connect Google",
+  "9587251f9b5c87ac": "Quick connect",
+  "9950e18edd0df2bb": "Gmail, Calendar, Drive, Docs, and Contacts",
   "02fa57512dc205c2": "Add connector",
   "5d6930ef513abce2": "Tab didn't open?",
   "f283342b17a8352a": [
@@ -16583,7 +16584,7 @@
     },
     " sign-in"
   ],
-  "6197853a078cefbd": "Connect Google, or add an MCP server by its URL, such as Linear, Notion, or Stripe.",
+  "e7a73657dbdf284c": "Pick a service below to sign in with one click, or add any MCP server by its URL.",
   "60f466613b53b966": "Every agent on this machine can then use its tools.",
   "ce9bea9a45e315a1": "Not working",
   "9e1f9180053f5ccd": [
@@ -16605,6 +16606,8 @@
   "bf8ef57da44b1a6f": "Opening sign-in",
   "970730a311ebd1d2": "Sign in",
   "c5e19e2d69c5207f": "Connecting",
+  "c2d1baacfaaa7364": "Connected",
+  "6b941306eb293c2b": "Connect Google",
   "7925ae502ce5cf55": "값",
   "ed9c8f4da4edf8e3": "선택지 값",
   "05464c1206795a4e": "선택지 레이블",
@@ -20777,6 +20780,15 @@
       }
     ]
   ],
+  "1fc33d8d3812d274": "Issues, projects, and cycles",
+  "44d8bee40976db23": "Pages, databases, and docs",
+  "ea78b8e4617063d8": "Customers, payments, and subscriptions",
+  "8f9a5961f1aa472e": "Projects, deployments, and logs",
+  "8eaf593545b7e14c": "Databases, tables, and Edge Functions",
+  "f9a516e795e500bb": "Jira issues and Confluence pages",
+  "3e8d1224cae62e18": "Errors, traces, and releases",
+  "e36649f3efaaac8c": "Product analytics and feature flags",
+  "e079c4c65c1ef7d7": "Conversations, contacts, and help center",
   "abf30d2b57772b3b": "낮음",
   "bba997742bff6876": "보통",
   "822b2e379e3b5146": "높음",
@@ -21110,7 +21122,7 @@
   "4bfcc5874edbfbc4": "부하 분산",
   "71d313d6073a3f20": "자동 머신 환경 리소스 cpu 메모리 용량 선호도 가중치 공유 프로젝트",
   "27c0cd860622936f": "풀 리퀘스트 공유",
-  "2f08561c2471862f": "mcp server connector integration tools linear notion stripe github slack api key token",
+  "f3959d53d87f5563": "mcp server connector integration tools google gmail calendar drive docs contacts linear notion stripe vercel supabase atlassian jira confluence sentry posthog intercom github slack api key token",
   "f820aa6f07a35735": "시크릿 제공자",
   "59dec694d3e79544": "1Password 볼트 자격 증명 API 키",
   "1530004d22f67c92": "시크릿 제공자 추가",
