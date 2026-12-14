@@ -501,6 +501,7 @@ export const make = Effect.gen(function* () {
 
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
   const publishConfirmDeadlines = new Map<ThreadId, number>();
+  const pendingDeletions = new Set<ThreadId>();
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
@@ -558,6 +559,7 @@ export const make = Effect.gen(function* () {
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
+    const deleted = pendingDeletions.delete(threadId);
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;
@@ -700,6 +702,9 @@ export const make = Effect.gen(function* () {
     if (requiresConfirmation) {
       if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;
+      // A committed deletion and an absent thread already confirm the clear.
+      // Waiting here can lose it on restart since catch-up only sees surviving threads.
+      if (deleted && threadShell === null) publishConfirmDeadlines.set(threadId, nowMs);
       const deadline = publishConfirmDeadlines.get(threadId);
       if (deadline === undefined) {
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
@@ -1117,6 +1122,7 @@ export const make = Effect.gen(function* () {
           if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
           }
+          if (event.type === "thread.deleted") pendingDeletions.add(threadId);
           return Effect.logDebug("agent activity publishing queued thread publish", {
             eventType: event.type,
             threadId,

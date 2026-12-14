@@ -794,6 +794,51 @@ describe("AgentAwarenessRelay", () => {
       }),
   );
 
+  it.effect("clears a waiting thread on deletion without delaying for a second read", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      const now = yield* DateTime.now;
+      const waiting = shell({
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("question"),
+          kind: "user_input",
+          createdAt: now,
+        },
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      yield* Ref.set(currentShell, waiting);
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[0]?.state?.phase, "waiting_for_input");
+
+      yield* Ref.set(currentShell, null);
+      // A missing snapshot alone still needs confirmation.
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+      yield* Queue.offer(events, {
+        id: EventId.make("event:deleted"),
+        type: "thread.deleted",
+        threadId: THREAD_ID,
+        occurredAt: now,
+        payload: { ...waiting, lastVisitedAt: null, deletedAt: now },
+      });
+      yield* Queue.take(pulls);
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+      assert.equal(publications[1]?.state, null);
+
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+    }),
+  );
+
   it.effect("holds a completion through a continuation gap, then publishes it once", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
