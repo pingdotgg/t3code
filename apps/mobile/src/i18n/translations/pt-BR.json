@@ -1,4 +1,8 @@
 {
+  "50b334d6f70f8d11": "Áudio original",
+  "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
+  "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
+  "86e2b95d33827ca8": "Configurações de voz",
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
   "1cddd78588e82fc5": "Chats",
@@ -3300,6 +3304,27 @@
   "fafccd7fbcb05edd": ["Baixar ", ["size"], " e usá-lo para transcrição?"],
   "44efb3045fac788d": "Cancelar download",
   "ebaeeffa8f5c215f": "Usar este modelo",
+  "bb69bfede12c1c8b": "Excluir",
+  "52326d7a70b668ee": ["Excluir ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "O modelo será removido de ",
+    ["environment"],
+    ". Se estiver vinculado, o arquivo original permanecerá no disco."
+  ],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " deixará de usar ",
+    ["path"],
+    ". O arquivo permanecerá no disco."
+  ],
+  "17fa7b92208c0ff6": [
+    "A exclusão liberará ",
+    ["size"],
+    " em ",
+    ["environment"],
+    ". Para usar o modelo novamente, será preciso baixá-lo de novo."
+  ],
+  "3a77f85dc1edd82f": ["Excluir ", ["model"]],
   "1fb72ef67210fc7b": "Informe um nome para esta conta.",
   "a51bc05af73b61af": [
     "Informe a pasta de configuração do ",
@@ -3954,6 +3979,7 @@
   "a6fa2e924e9b2ab2": "Retomar na renovação",
   "f10b3c4292c41962": "Despertar agora",
   "ed41217140d59b44": "Adiar até a renovação",
+  "d168aa43f84324d6": "Verificar o projeto e a branch base",
   "246f4ced8ab2303e": "Buscar o branch base",
   "3086508951da85a5": "Fazer checkout dos arquivos",
   "fcf990eb937638a9": "Inicializar submódulos",
@@ -4043,7 +4069,56 @@
       }
     ]
   ],
-  "95937b8d260b6a03": [["timeLeft"], "% da janela restante"],
+  "b3f11f03195b5d6b": "Semanal",
+  "e55b6868eba798d4": "Sessão",
+  "9cdef6d684681d39": "Mensal",
+  "bc16681dd895f297": [["ready"], " de ", ["total"], " disponíveis agora"],
+  "1d3c43da6f19c73b": "Atualização necessária",
+  "e3850871b1b234e2": "Leitura incompleta",
+  "fc18083961f52b71": "Alguns modelos disponíveis",
+  "2b6ecc8373491465": ["Limite de ", ["limit"], " atingido"],
+  "9977241166f6d901": "Disponível agora",
+  "8d5e528dbc9f8bd6": [["percent"], "% bloqueados"],
+  "6fbe3421e2527dd8": "Horário de redefinição desconhecido",
+  "c869bd16674a6906": [["ready"], " disponíveis · ", ["blocked"], " bloqueadas"],
+  "c56ece1ac6850be6": [["current"], " de ", ["accounts"], " com dados"],
+  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " disponíveis"],
+  "c89b3fb569acc63f": [["current"], " de ", ["accounts"], " atualizadas"],
+  "d6139ba34dc6f626": [["percent"], "% disponíveis"],
+  "ccef55b7b4072319": [["amount"], " de ", ["capacity"], " contas ", ["plan"], " equivalentes"],
+  "de16fd676666f667": [["amount"], "× a cota de uma conta"],
+  "306dd5e42c1a131d": "Ponderado por plano",
+  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " atualizadas"],
+  "97c571f70aed6998": "Última leitura",
+  "0f0acb687c7477c6": ["Desbloqueio ", ["time"]],
+  "5fa0a44d11531c75": "Horário de desbloqueio desconhecido",
+  "4bf6211e5871f29b": ["Reposição ", ["time"]],
+  "6bbf019322d4310a": "Limite de US$ 0",
+  "bb6aa9672acc773d": "Redefinição mais tarde que o normal",
+  "864a3c4e018e6a72": "Pouco saldo",
+  "ee52e0a89639448b": "Ritmo alto",
+  "5cbeab7bc06cd98b": "Desbloqueia",
+  "9119efe941b9fc8c": "Bloqueado",
+  "276acd81f29d4716": "Tempo decorrido",
+  "167d2f02c9a0f1d7": "Tempo restante",
+  "bf936b6d699babfd": [["provider"], " · Agenda"],
+  "52e452daee895624": "Agenda",
+  "5eb8c8980296dbfb": "A seguir",
+  "1457610d73b621a6": "Sem consumo adicional",
+  "b1f90e0f1b4b84fc": "Média do grupo",
+  "380fb413605f5c81": "Buscar conta",
+  "8f9fffc1bb483d73": [["count"], " máquinas"],
+  "194095a54a185d97": ["Última leitura de ", ["machine"]],
+  "ccb97879b506c43f": "Nenhuma conta encontrada",
+  "e8a75e18a8125e39": ["Mostrar todas as ", ["count"], " contas"],
+  "87d200a35fe8a47f": "Ocultar e-mails",
+  "1c398ff47bd0c86e": "Mostrar e-mails",
+  "77b53011404ee47b": "Cota usada",
+  "4dfd4d0da31e7372": "Cota restante",
+  "b56f8aa608e67c48": "Hora de redefinição",
+  "ea9e126a6642207e": "Contagem regressiva",
+  "82a7e6d3551f8e04": "Contabilizada",
+  "56391cb324474b10": "Outra leitura",
   "5994784ab1680709": "Usando…",
   "490557ab1227b83b": "Usar um crédito de redefinição?",
   "29178d667d6088bb": "Usar crédito",
@@ -4104,6 +4179,7 @@
   "5012753505e77a68": "Entrada",
   "28b61d66af6934a2": "Leitura de cache",
   "8a51da6d48b38844": "Gravação de cache",
+  "df402692553d8fd4": "Outras saídas",
   "06a7fffc198abffc": "Outros",
   "3c3cbf29e6cffcaa": "Por velocidade",
   "482bf515e244b65c": [["cost"], " de adicional"],
@@ -4673,6 +4749,12 @@
   "883d489d2c10e9c0": ["Aceito para ", ["machine"]],
   "9438f05ee269d191": "Recusado",
   "d507ee6caf81d7fd": "Fechado",
+  "127f416f5b8ac336": "O macOS pode incluir os agentes locais e suas ferramentas no uso de memória do T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Os agentes locais e suas ferramentas usam cerca de ",
+    ["usage"],
+    ". O macOS pode incluir essa memória no total do T3 Code."
+  ],
   "cd1f04ec5213bc69": ["fechou esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "fechou esta issue",
   "1dde5015333c008e": "reabriu esta issue",
@@ -4922,6 +5004,8 @@
     " precisa de um caminho em body, headers ou query e de um valor."
   ],
   "56bee13ecd65205d": "Armazenado com segurança, nunca mostrado ao agente",
+  "ae5217891f33d8de": "Acesso do agente 24 h",
+  "e2e8254c030c566c": "Oculto para o agente",
   "8e204ff0a93b163a": "Fora do chat, em um arquivo privado que os comandos deste agente podem ler por 24 horas",
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
   "a5d0450a81e31cfa": "Cole o segredo",
@@ -7954,6 +8038,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "8d8b53f61fcb4f53": [
     [
@@ -8025,6 +8110,10 @@
   "d6e16bc660376879": ["Executando · ", ["label"]],
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
+  "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
+  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "3e1325a7c4923f84": "Precisa de você",
+  "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
   "b20c254fc4f4c948": "Executando um subagente",
   "70e182db5b885c48": "Aguardando um comando",
@@ -10560,6 +10649,7 @@
   "1650e6f8bef29cb7": ["Copiar ", ["count"], " URLs de imagens"],
   "0ace4a65809cf492": "Copiar referência do modelo",
   "9b718218125680d9": "Compartilhar referência do modelo",
+  "9fe5d463353fda2c": "Copiar raciocínio",
   "a4551afb9f8ca5db": "Citar",
   "121f65863c7ba81c": "Copiar",
   "7e1af7e45a4afe12": "Copiar código",
@@ -12783,8 +12873,6 @@
   "d775066d1e25943a": "Não foi possível restaurar o rascunho",
   "d034ec1ac1e1d7ae": "Oculto",
   "d4c37d2d4ca7393d": "Indisponível",
-  "ec8d146a2c411dc1": ["Mostrar modelo: ", ["provider"], ", ", ["model"]],
-  "b574088365d63a31": ["Ocultar modelo: ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Remover dos favoritos: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Adicionar aos favoritos: ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
@@ -12801,21 +12889,10 @@
   ],
   "de533f3b7a625f7b": "Modelo indisponível",
   "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
-  "eb063890f20c2cbb": "Catálogo",
-  "a146ee1d9ef69ff7": "Gerenciar modelos ocultos",
   "645c4ef157beeaf7": "Não foi possível atualizar os modelos",
   "8f650c2c0ab967fd": "Raciocínio controlado pelo prompt",
   "0492d000917ad57f": "Seu prompt contém \"ultrathink\" no texto. Remova para mudar esta opção.",
   "cd31d4062208981f": "Todos os provedores",
-  "fd0e3dabf28f6c06": "Configurações da thread",
-  "92482884b20a2264": "Cancelar configurações da thread",
-  "686ff5c5493e3e5b": "Filtros de modelos",
-  "056a7d2d40da10d3": "Somente favoritos",
-  "c1899370994a56c8": "Provedor",
-  "3810eda57e4cf9bb": "Mostrar modelos legados",
-  "6981a79a41fb2188": "Salvar",
-  "58ca2fa0558f5710": "Concluído",
-  "44e006e05711cd76": "Opção",
   "7e1628e78b2e4870": "Opções",
   "33b3a991b631fde5": ["Abrir chat paralelo ", ["title"]],
   "fb66d39aaa1fec32": ["Abrir chat paralelo ", ["title"], ", precisa de aprovação"],
@@ -13107,73 +13184,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "Não permitir",
-  "ab1e5c251a7e98be": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante"
-  ],
-  "10dd7f02db88e9bd": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante, ",
-    ["timeLeft"],
-    "% da janela restante"
-  ],
   "94cdb67e3a37baf6": "Mostrar detalhes da conta",
-  "4dc2eff55b627972": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante, ",
-    ["resetsIn"],
-    ", ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " crédito de redefinição guardado"],
-        "other": [["credits"], " créditos de redefinição guardados"]
-      }
-    ]
-  ],
-  "b25a746a5575150c": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante, ",
-    ["resetsIn"]
-  ],
-  "c305b8ae86a6c84e": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante, ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " crédito de redefinição guardado"],
-        "other": [["credits"], " créditos de redefinição guardados"]
-      }
-    ]
-  ],
   "d0fa717d49d42313": "Ocultar e-mail da conta",
   "9028c87074e02483": "Mostrar e-mail da conta",
   "ef6f24ec951d5f6b": [
@@ -13190,30 +13201,6 @@
       "v": "v"
     },
     "% restante"
-  ],
-  "1d5449700a1a967e": [
-    "Redefine",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d0c561575b60fb4c": [
-    "Ritmo uniforme: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% restante até agora"
-  ],
-  "f0dc6d49a7bbbd01": [
-    "Restaura ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% do total"
   ],
   "427c46cf712e8cb6": "Créditos de redefinição",
   "79846f578813afa9": "Ocultar rótulo da conta",
@@ -13548,6 +13535,8 @@
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
   "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
+  "36cb362e5532a52c": "Desativar a barra lateral sem graça",
+  "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
   "e383e5fef833243b": "Renomear grupo",
   "016a8894ec3445da": "Desagrupar threads",
@@ -13572,7 +13561,8 @@
   "2cec26b48868bb17": "Criar",
   "24f4b84c739c460f": ["Desagrupar ", ["name"], "?"],
   "3399ff8d8652ca56": "As threads continuam nas listas atuais.",
-  "4ae50f4e814f3569": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Toque e segure uma thread para adicioná-la a um grupo, ou o título de um grupo para renomeá-lo ou desagrupá-lo.",
+  "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
+  "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
   ],
@@ -13590,7 +13580,6 @@
   "5de57696f3ecc2e5": "Oculta as threads do grupo.",
   "1055bdbfa8f7525f": "As threads de um grupo aparecem juntas, também entre projetos e máquinas.",
   "1d712cbfb1c36bc6": "Nome do grupo",
-  "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
   "2f50aa20dc2b1bf0": "Grupos de threads",
   "d8869422c5aa73ba": "barra lateral sem graça",
   "389e6062b31e2e28": "agrupar por projeto",
@@ -14009,64 +13998,6 @@
     },
     "% usado"
   ],
-  "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], "% usado"],
-  "97ae0f5d60afd341": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% usado, ",
-    ["timeLeft"],
-    "% da janela restante"
-  ],
-  "9bf9b364249a5911": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% usado, ",
-    ["resetsIn"],
-    ", ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " crédito de redefinição guardado"],
-        "other": [["credits"], " créditos de redefinição guardados"]
-      }
-    ]
-  ],
-  "de9f2cc636afcbcc": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% usado, ",
-    ["resetsIn"]
-  ],
-  "e5335fa1b7001d1d": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% usado, ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " crédito de redefinição guardado"],
-        "other": [["credits"], " créditos de redefinição guardados"]
-      }
-    ]
-  ],
   "1eeeba74738311e6": "mostrar uso consumido",
   "772245fdd12318ab": "barras de uso",
   "71c594e13438765f": "direção da barra",
@@ -14076,14 +14007,6 @@
   "d3763974939986f2": "porcentagem",
   "0f31682a17c49180": [["used"], "% usado"],
   "c7f781342da64658": ["Ritmo constante: ", ["elapsed"], "% usado até agora"],
-  "e38451cf750023a4": [
-    "Ritmo uniforme: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% usado até agora"
-  ],
   "675ace56292fd9f2": "Filtrar por projeto",
   "291741e84bb0c0fd": "Redimensionar imagens anexadas",
   "602d54948e55dfc7": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas.",
@@ -14104,6 +14027,11 @@
       }
     ]
   ],
+  "bbf04c5214fca9bb": "Entrega",
+  "cb6e80b32c4159b4": "Enfileirar",
+  "a49146194dd37d55": "Espera o turno atual terminar e então inicia um novo turno.",
+  "db00c929f2ff47c0": "Direcionar ou iniciar",
+  "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
   "1ea17acfdb86b419": "Usar um código de pareamento em vez disso",
   "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
@@ -14146,5 +14074,29 @@
   ],
   "c868b348e6b2f4b0": "Remover da fila",
   "a8edc9a3b31cf829": "Remover da fila?",
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "dea49c81fa97b424": "Os recursos do Labs não são estáveis",
+  "1e238b283c385d38": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
+  "2d4a87c5a5983b82": "Entendi",
+  "73620f3c287e81a6": "Ainda em desenvolvimento",
+  "0c4be7438a3bdded": "Estes recursos podem mudar ou sumir em qualquer atualização.",
+  "7d2f836f6eff012a": "Algo pode quebrar",
+  "a5c40a364c408a84": "Alguns agem sobre suas threads e máquinas, então espere algumas arestas.",
+  "d0a912f64f4ba86f": "Você está no controle",
+  "a6a0b3a2fd82fcfe": "Deslizar até o fim",
+  "53e02d9eaab60f5a": "Segundo botão",
+  "d3ce7a072d357cf3": "Ações ao deslizar",
+  "86542df2932ed704": "Deslizar até o fim aciona o primeiro botão. Adiar abre o seletor de horário.",
+  "a244ed9424fae977": "Redefinir ações ao deslizar",
+  "2e7e31ce49484ffa": [
+    "Abre a thread. Deslize para a esquerda para ver as ações ",
+    ["actions"],
+    "."
+  ],
+  "21b356f469c39669": "Não lida",
+  "32f0cde520fa2f89": "Abrir automação",
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "025dcc42eb22e58a": "Abrir conversas na sua última mensagem",
+  "3b2d9ef9d4799c03": "Abrir conversas",
+  "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim."
 }

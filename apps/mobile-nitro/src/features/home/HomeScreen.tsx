@@ -9,12 +9,15 @@ import {
   getThreadListV2OrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadGroupHeadingsEqual,
   threadListInboxReturns,
   threadListV2LayoutTime,
   type ProjectFolderDot,
+  type ThreadListV2GroupHeading,
   type ThreadListV2ProjectFolders,
   type ThreadListV2ThreadListItem,
 } from "@t3tools/client-runtime/state/thread-list";
+import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
   areAllVisibleThreadsSelected,
@@ -160,6 +163,7 @@ import {
   SHELF_MIN_HEIGHT,
   ShelfHeader,
   ShowMoreRow,
+  ThreadGroupHeader,
 } from "./ThreadListParts.tsx";
 import {
   rememberActiveThreadSearch,
@@ -189,8 +193,15 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
+  group: {
+    readonly heading: ThreadListV2GroupHeading;
+    readonly sharedWakeLabelText: string | undefined;
+    readonly canEdit: boolean;
+    readonly sidebarPane: boolean;
+    readonly onToggle: () => void;
+  };
   thread: ThreadRowData;
-  threadFolder: ThreadRowData;
+  threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
   pending: {
     readonly task: PendingTask;
@@ -239,8 +250,9 @@ const SHELF_PREFERENCE = {
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
+  group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
-  threadFolder: ({ item }) => <ThreadListRow {...item.data} />,
+  threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
@@ -307,12 +319,12 @@ function measureChatRows(
     return ({ item, index }: { item: ListItem<Rows, K>; index: number }) => (
       <View
         ref={(view) => {
-          if (view === null) {
-            views.delete(item.key);
-          } else {
-            views.set(item.key, view);
-            schedule();
-          }
+          if (view === null) return;
+          views.set(item.key, view);
+          schedule();
+          return () => {
+            if (views.get(item.key) === view) views.delete(item.key);
+          };
         }}
       >
         {chatRenderers[type]({ item, index })}
@@ -322,8 +334,9 @@ function measureChatRows(
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
     chips: measured("chips"),
+    group: measured("group"),
     thread: measured("thread"),
-    threadFolder: measured("threadFolder"),
+    threadGroup: measured("threadGroup"),
     threadSlim: measured("threadSlim"),
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
@@ -346,11 +359,23 @@ function measureChatRows(
 const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowData }) =>
   threadRowsEqual(left.data, right.data);
 
+function threadRowCellType(
+  item: ThreadListV2ThreadListItem["item"],
+): "thread" | "threadGroup" | "threadSlim" {
+  if (item.outline !== undefined) return "threadGroup";
+  return item.variant === "slim" ? "threadSlim" : "thread";
+}
+
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
   chips: (left, right) => left.key === right.key,
+  group: (left, right) =>
+    threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
+    left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
+    left.data.canEdit === right.data.canEdit &&
+    left.data.sidebarPane === right.data.sidebarPane,
   thread: sameThreadRow,
-  threadFolder: sameThreadRow,
+  threadGroup: sameThreadRow,
   threadSlim: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
@@ -848,7 +873,12 @@ function ChatsContent() {
     threadListWorkingShelfExpanded: workingShelfExpanded,
     threadListSnoozedShelfExpanded: snoozedShelfExpanded,
     threadListSettledShelfExpanded: settledShelfExpanded,
+    threadListToggledGroups,
   } = preferences;
+  const toggledGroupKeys = useMemo(
+    () => new Set(threadListToggledGroups),
+    [threadListToggledGroups],
+  );
   const layout = useMemo(
     () =>
       buildThreadListV2Items({
@@ -874,6 +904,7 @@ function ChatsContent() {
         snoozedShelfExpanded,
         settledShelfExpanded,
         selectedThreadKey,
+        toggledGroupKeys,
       }),
     [
       pendingOrder,
@@ -895,6 +926,7 @@ function ChatsContent() {
       inbox,
       snoozedShelfExpanded,
       settledShelfExpanded,
+      toggledGroupKeys,
     ],
   );
   const pendingTasks = useMemo(() => {
@@ -930,6 +962,7 @@ function ChatsContent() {
         snoozeLabelNow,
         snoozeEnvironmentIds,
         moveAvailability,
+        groupHeadings: layout.groupHeadings,
         resolve: m,
       }),
     [
@@ -1126,6 +1159,7 @@ function ChatsContent() {
           ? searchMatches.get(matchKey)
           : undefined,
         searchQuery: rowSearchQuery,
+        threadSwipes: preferences.threadSwipes,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
@@ -1153,6 +1187,7 @@ function ChatsContent() {
       searchMatches,
       rowSearchQuery,
       threadRowLayout,
+      preferences.threadSwipes,
       selectedThreadKey,
       selectionMode,
       selectedThreadKeys,
@@ -1170,6 +1205,15 @@ function ChatsContent() {
     const next = new Set(readPreferences().threadListCollapsedProjectFolders);
     if (!next.delete(folderKey)) next.add(folderKey);
     void savePreferences({ threadListCollapsedProjectFolders: [...next] });
+  }, []);
+  const toggleThreadGroup = useCallback((heading: ThreadListV2GroupHeading) => {
+    void savePreferences({
+      threadListToggledGroups: toggleThreadGroupCollapse(
+        readPreferences().threadListToggledGroups,
+        heading.section,
+        heading.group.id,
+      ),
+    });
   }, []);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
@@ -1238,6 +1282,7 @@ function ChatsContent() {
   const canFit =
     items.length * SHELF_MIN_HEIGHT < listHeight &&
     (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+  if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
     [canFit, rows, listHeight, width],
@@ -1309,14 +1354,23 @@ function ChatsContent() {
       if (entry.type === "v2-thread") {
         includesThread = true;
         listRows.push({
-          type:
-            entry.item.variant === "card"
-              ? "thread"
-              : entry.item.variant === "folder"
-                ? "threadFolder"
-                : "threadSlim",
+          type: threadRowCellType(entry.item),
           key: entry.key,
           data: { item: entry, context: contextFor(entry) },
+        });
+      } else if (entry.type === "v2-group") {
+        listRows.push({
+          type: "group",
+          key: entry.key,
+          data: {
+            heading: entry.heading,
+            sharedWakeLabelText: entry.sharedWakeLabelText,
+            canEdit: entry.heading.environmentIds.every(
+              (id) => operateScopes.get(id)?.canOperate === true,
+            ),
+            sidebarPane: inSidebar,
+            onToggle: () => toggleThreadGroup(entry.heading),
+          },
         });
       } else if (entry.type === "v2-pending") {
         const environmentId = entry.pendingTask.environmentId;
@@ -1449,6 +1503,7 @@ function ChatsContent() {
     folderScopeByKey,
     preferredFolderProjectRef,
     toggleProjectFolder,
+    toggleThreadGroup,
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,

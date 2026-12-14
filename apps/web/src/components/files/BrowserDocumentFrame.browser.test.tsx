@@ -6,10 +6,12 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
@@ -31,6 +33,8 @@ vi.mock(import("~/state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next" },
+    { key: "mod+f", command: "preview.find", when: "previewFocus" },
+    { key: "mod+f", command: "chat.find", when: "!previewFocus" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -156,6 +160,76 @@ describe("HtmlRenderDocument", () => {
     }
 
     await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
+  });
+
+  it("forwards Ctrl+F from a focused HTML render inside a thread pop-out", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Ready</p><script>
+      addEventListener("message", (event) => {
+        if (event.data?.params?.shortcuts) parent.postMessage("shortcuts-received", "*");
+      });
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const popout = document.createElement("iframe");
+    popout.title = "Pop-out";
+    popout.style.cssText = "width: 400px; height: 300px; border: 0;";
+    document.body.append(popout);
+    using _popout = { [Symbol.dispose]: () => popout.remove() };
+    const popoutWindow = popout.contentWindow;
+    if (popoutWindow === null) throw new Error("expected pop-out iframe window");
+    const receivedShortcuts = vi.fn();
+    const onPopoutMessage = (event: MessageEvent) => {
+      if (event.data === "shortcuts-received") receivedShortcuts();
+    };
+    popoutWindow.addEventListener("message", onPopoutMessage);
+    using _listener = {
+      [Symbol.dispose]: () => popoutWindow.removeEventListener("message", onPopoutMessage),
+    };
+    const forwarded = vi.fn();
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <HtmlRenderDocument src={src} title="Pop-out keys" />
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      ),
+    );
+    const renderFrame = popoutWindow.document.querySelector<HTMLIFrameElement>(
+      'iframe[title="Pop-out keys"]',
+    );
+    if (renderFrame === null) throw new Error("expected HTML render iframe");
+    renderFrame.addEventListener("keydown", (event) => forwarded(event.key));
+
+    await vi.waitFor(() => expect(receivedShortcuts).toHaveBeenCalled());
+    const outer = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const popoutBox = popout.getBoundingClientRect();
+    const renderBox = renderFrame.getBoundingClientRect();
+    const clickX = outer.left + popoutBox.left + renderBox.left + 20;
+    const clickY = outer.top + popoutBox.top + renderBox.top + 20;
+    for (const type of ["mousePressed", "mouseReleased"] as const) {
+      await cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: clickX,
+        y: clickY,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    }
+    await vi.waitFor(() => expect(popoutWindow.document.activeElement).toBe(renderFrame));
+    // Ctrl (2); as by default, mod+f is bound to both chat.find and preview.find.
+    for (const type of ["rawKeyDown", "keyUp"] as const) {
+      await cdp().send("Input.dispatchKeyEvent", {
+        type,
+        modifiers: 2,
+        key: "f",
+        code: "KeyF",
+        windowsVirtualKeyCode: 70,
+      });
+    }
+
+    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("f"));
   });
 
   it("opens the visible image beneath opacity-zero stacked images", async () => {
@@ -329,6 +403,60 @@ describe("BrowserDocumentFrame", () => {
     );
     await using screen = await render(frame("1", first));
     const iframes = () => Array.from(screen.container.querySelectorAll("iframe"));
+    await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
+
+    await screen.rerender(frame("2", second));
+    await vi.waitFor(() => expect(iframes().map((element) => element.src)).toEqual([second]));
+    const shown = iframes()[0]!.contentWindow;
+    expect(
+      reports.filter((report) => report.source === shown).map((report) => report.y),
+      "the next revision was uncovered before it took the reader's position",
+    ).toContain(1200);
+  });
+
+  it("opens the next revision where the reader left the page in a thread pop-out", async () => {
+    const tall = '<div style="height:5000px">report</div>';
+    using pages = (() => {
+      const urls = [
+        `${tall}<script>addEventListener("load",()=>scrollTo(0,1200))</script>`,
+        tall,
+      ].map((body) =>
+        URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCROLL_SCRIPT], { type: "text/html" })),
+      );
+      return { urls, [Symbol.dispose]: () => urls.forEach((url) => URL.revokeObjectURL(url)) };
+    })();
+    const [first, second] = pages.urls as [string, string];
+    const popoutWindow = window.open("about:blank", "", "popup,width=400,height=300");
+    if (popoutWindow === null) throw new Error("expected pop-out window to open");
+    using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+    const reports: Array<{ source: MessageEventSource | null; y: number }> = [];
+    const onMessage = (event: MessageEvent) => {
+      const scroll = readFilePreviewScroll(event.data);
+      if (scroll !== undefined) reports.push({ source: event.source, y: scroll.y });
+    };
+    popoutWindow.addEventListener("message", onMessage);
+    using _listener = {
+      [Symbol.dispose]: () => popoutWindow.removeEventListener("message", onMessage),
+    };
+    const frame = (revision: string, src: string) =>
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <div
+            style={{ display: "flex", flexDirection: "column", height: "300px", width: "400px" }}
+          >
+            <BrowserDocumentFrame
+              src={src}
+              title="Report"
+              pdf={false}
+              documentKey={`report:${revision}`}
+              documentId="report"
+            />
+          </div>
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      );
+    await using screen = await render(frame("1", first));
+    const iframes = () => Array.from(popoutWindow.document.querySelectorAll("iframe"));
     await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
 
     await screen.rerender(frame("2", second));

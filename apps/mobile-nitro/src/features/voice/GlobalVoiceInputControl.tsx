@@ -24,9 +24,13 @@ export function GlobalVoiceInputControl() {
   const phase = voice.state.phase;
   const openSettings = phase === "error" && voice.state.errorAction === "settings";
   const label = voice.label ?? m(msg({ context: "noun, the draft being dictated into" })`Draft`);
-  const statusLabel = presentation.statusLabel ?? "";
+  const statusLabel =
+    voice.rawAudio && phase === "transcribing"
+      ? m(msg("Saving…"))
+      : (presentation.statusLabel ?? "");
   const elapsedText = formatVoiceElapsed(voice.elapsedSeconds);
-  const retryable = phase === "error" && (openSettings || voice.isAvailable);
+  const retryable =
+    phase === "error" && voice.state.errorCode !== "no-speech" && (openSettings || voice.canRetry);
 
   useEffect(() => {
     if (!visible) {
