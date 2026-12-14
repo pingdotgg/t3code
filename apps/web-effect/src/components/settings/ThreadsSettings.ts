@@ -1045,6 +1045,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                   h.div.class("mt-3 max-w-2xl pb-3.5").children(
                     Textarea(h)
                       .attr("aria-label", m(msg("Thread title instructions")))
+                      .attr("dir", "auto")
                       .attr(
                         "placeholder",
                         m(msg("Keep titles to a few words. Lead with the main subject.")),
