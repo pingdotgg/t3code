@@ -26,7 +26,7 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
+import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -306,11 +306,10 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      const compare = new Intl.Collator(undefined, { numeric: true }).compare;
       return {
         parentPath,
-        entries: entries.toSorted((left, right) =>
-          left.name.localeCompare(right.name, undefined, { numeric: true }),
-        ),
+        entries: entries.toSorted((left, right) => compare(left.name, right.name)),
       };
     },
   );
@@ -318,9 +317,7 @@ export const make = Effect.gen(function* () {
   const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
     function* (input) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
-      const normalizedQuery = normalizeSearchQuery(input.query, {
-        trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
-      });
+      const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
       markSearched(indexKey, yield* Clock.currentTimeMillis);
       const result = yield* Effect.gen(function* () {
@@ -378,13 +375,17 @@ export const make = Effect.gen(function* () {
           allowNonZeroExit: true,
           timeoutMs: 5_000,
         })
-        .pipe(
-          Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
-          Effect.orElseSucceed(() => undefined),
-        );
-    // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z`.
+        .pipe(Effect.orElseSucceed(() => undefined));
+    // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z` as a usage
+    // error (129); outside a repository both forms exit 128, so only a usage error retries.
+    const framed = yield* listWorktrees(["-z"]);
+    const plain = framed?.exitCode === 129 ? yield* listWorktrees([]) : undefined;
     const listed =
-      (yield* listWorktrees(["-z"])) ?? (yield* listWorktrees([]))?.replaceAll("\n", "\0");
+      framed?.exitCode === 0
+        ? framed.stdout
+        : plain?.exitCode === 0
+          ? plain.stdout.replaceAll("\n", "\0")
+          : undefined;
     if (listed === undefined) return [];
     const realCwd = yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
     const worktreeRoots = listed.split("\0\0").flatMap((record) => {
