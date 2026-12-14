@@ -1978,6 +1978,7 @@ const addOrphanedRecoveryCandidate = Effect.fn("addOrphanedRecoveryCandidate")(f
 
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
   const now = yield* DateTime.now;
   const create = (id: string, input: { worktreePath: string | null; archived?: boolean }) => {
     const threadId = ThreadId.make(id);
@@ -2026,13 +2027,33 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
     payload: { ...deleted, deletedAt: now },
   });
 
-  assert.deepEqual(yield* store.getThreadWorktreePaths(), [
+  const traced = traceSqlStatements();
+  assert.deepEqual(yield* store.getThreadWorktreePaths().pipe(Effect.withTracer(traced.tracer)), [
     { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
   ]);
-  assert.deepEqual(yield* store.getThreadWorktreePaths({ includeArchived: true }), [
-    { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
-    { threadId: ThreadId.make("thread:archived"), worktreePath: "/worktrees/archived" },
-  ]);
+  assert.deepEqual(
+    yield* store
+      .getThreadWorktreePaths({ includeArchived: true })
+      .pipe(Effect.withTracer(traced.tracer)),
+    [
+      { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
+      { threadId: ThreadId.make("thread:archived"), worktreePath: "/worktrees/archived" },
+    ],
+  );
+  const queries = traced.statements.filter((statement) =>
+    statement.includes("FROM orchestration_v2_projection_threads"),
+  );
+  assert.lengthOf(queries, 2);
+  for (const query of queries) {
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(plan, "orchestration_v2_projection_threads_worktree_lookup_idx");
+    const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
+    assert.isFalse(
+      bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.worktreePath")),
+    );
+  }
   assert.deepEqual(
     yield* store.getThreadLinkMetadata([
       deleted.id,
