@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -227,6 +228,18 @@ export const queryWindowsProcessEnvironments = Effect.fn("windowsProcessEnvironm
     pids: ReadonlyArray<number>,
     variable: string,
   ) {
+    if (pids.length === 0) return new Map<number, WindowsProcessEnvironment>();
+    const platform = yield* HostProcess.Platform;
+    const arch = yield* HostProcess.Architecture;
+    if (platform === "win32" && (arch === "x64" || arch === "arm64")) {
+      const binding = yield* NativeBinding;
+      if (binding !== null) {
+        const native = yield* Effect.sync(() =>
+          readNativeWindowsProcessEnvironments(binding, pids, variable),
+        );
+        if (native !== null) return native;
+      }
+    }
     const result = yield* processRunner.run({
       command: windowsPowerShellPath(environment),
       args: [
