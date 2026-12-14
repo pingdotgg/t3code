@@ -172,6 +172,16 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
       transport: { type: "http", url: mock.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(server), "signedOut");
+    // Its own Authorization header, such as an API key, signs requests without T3's sign-in.
+    const keyed: ResolvedMcpServer = {
+      ...server,
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [{ name: "Authorization", value: "Bearer key", sensitive: true }],
+      },
+    };
+    assert.strictEqual(yield* oauth.status(keyed), "noSignIn");
 
     const { authorizationUrl } = yield* oauth.start(server);
     const approved = new URL(authorizationUrl);

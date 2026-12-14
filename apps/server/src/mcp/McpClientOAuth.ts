@@ -156,6 +156,11 @@ const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
   configuredOAuth(server)?.clientSecret?.value || undefined;
+const authorizesItself = (server: ResolvedMcpServer) =>
+  server.transport.type === "http" &&
+  server.transport.headers.some(
+    (header) => header.name.toLowerCase() === "authorization" && header.value.trim() !== "",
+  );
 
 /**
  * Where a client from settings may sign in: the issuer pinned in settings, else, when it has a
@@ -252,7 +257,8 @@ export class McpClientOAuth extends Context.Service<
       callbackUrl: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
-     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * `noSignIn`: it answers and needs no sign-in from T3, because it offers no OAuth sign-in or
+     * its own Authorization header signs requests; `unreachable`: nothing answered.
      * Undefined for a server with no address, which runs as a command.
      */
     readonly status: (
@@ -807,7 +813,7 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    if (!authorizesItself(server) && (yield* discover(url)) !== null) return "signedOut" as const;
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);
