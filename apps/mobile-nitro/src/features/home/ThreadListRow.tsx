@@ -262,7 +262,6 @@ const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
-const GROUP_DIVIDER_LAYOUT = { height: 1, marginLeft: 28 + PROJECT_ICON_SIZE } as const;
 const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
@@ -1797,11 +1796,10 @@ function ThreadListRowView(props: ThreadRowData) {
         />
       ) : null}
       {bodyWithSelection}
-      {(variant === "card" || grouped) && item.showTrailingDivider && !sidebarPane ? (
-        <View
-          layout={grouped && item.item.groupEnd !== true ? GROUP_DIVIDER_LAYOUT : DIVIDER_LAYOUT}
-          style={rowStyles.dividerBg}
-        />
+      {((variant === "card" && !grouped) || item.item.groupEnd === true) &&
+      item.showTrailingDivider &&
+      !sidebarPane ? (
+        <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
     </>
   );
