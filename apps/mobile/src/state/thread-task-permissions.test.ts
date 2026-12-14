@@ -49,6 +49,8 @@ const state = vi.hoisted(() => ({
   compactDueAt: "",
   setFreshPending: vi.fn(),
   clearDraft: vi.fn(),
+  insertContext: vi.fn((_key: string, _context: unknown) => true),
+  savingQueuedEdit: false,
   appendAttachments: vi.fn(),
   mergeDraft: vi.fn(),
   fileHolds: [] as string[],
@@ -142,6 +144,7 @@ vi.mock("./queued-run-edit", async () => ({
   ...(await import("./queued-edit-draft-key")),
   useQueuedRunEdit: () => null,
   getQueuedRunEdit: () => state.queuedEdit,
+  isQueuedRunEditSaving: () => state.savingQueuedEdit,
   keptQueuedEditAttachments: () => [],
   startQueuedRunEditSave: () => () => true,
   resolveQueuedEditPayload: () => ({ attachments: [] }),
@@ -220,6 +223,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
     clearComposerDraft: state.clearDraft,
+    insertComposerDraftContext: state.insertContext,
     setComposerDraftText: (_key: string, text: string) => {
       state.draft.text = text;
     },
@@ -253,7 +257,7 @@ vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
 import { Alert } from "react-native";
-import { useThreadComposerState } from "./use-thread-composer-state";
+import { appendReviewCommentToDraft, useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -266,6 +270,7 @@ const NO_SIDE_CHATS = { startSideChat: async () => false };
 
 beforeEach(() => {
   state.queuedEdit = null;
+  state.savingQueuedEdit = false;
   state.grantedEnvironments = new Set(["primary"]);
   state.connectionState = "connected";
   state.draft = {
@@ -886,5 +891,30 @@ describe("mobile handoff preview and submission", () => {
       }),
     );
     expect(state.clearDraft).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("quoting into the composer", () => {
+  it("adds a quote to the open queued edit, and refuses while that edit saves", () => {
+    const quote = {
+      environmentId: EnvironmentId.make("secondary"),
+      threadId: ThreadId.make("thread"),
+      draft: { text: "", records: [] },
+    };
+    state.queuedEdit = {
+      runId: RunId.make("run"),
+      messageId: MessageId.make("message"),
+      originalText: "Queued",
+      existingAttachments: [],
+    };
+
+    expect(appendReviewCommentToDraft(quote)).toBe(true);
+    expect(state.insertContext.mock.calls.map(([key]) => key)).toEqual([
+      "secondary:thread~queued-edit~run",
+    ]);
+
+    state.savingQueuedEdit = true;
+    expect(appendReviewCommentToDraft(quote)).toBe(false);
+    expect(state.insertContext).toHaveBeenCalledTimes(1);
   });
 });

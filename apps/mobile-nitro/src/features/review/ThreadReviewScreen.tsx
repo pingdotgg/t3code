@@ -29,20 +29,17 @@ import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { reviewEnvironment } from "../../state/review.ts";
-import {
-  addReviewComment,
-  pendingReviewCommentsAtom,
-  relocateReviewComments,
-} from "../../state/reviewComments.ts";
+import { pendingReviewCommentsAtom, relocateReviewComments } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, chooseOption } from "../../ui/uikit.ts";
+import { chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
+import { addReviewCommentOrAlert } from "./addReviewCommentOrAlert.ts";
 import { ChangedFilesInspectorPane } from "./ChangedFilesInspectorPane.tsx";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter.ts";
 import {
@@ -258,13 +255,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   }, [quotedCount]);
   const quoteRange = () => {
     if (rangeTarget === null) return;
-    if (!addReviewComment(threadRef, rangeTarget, "")) {
-      alert(
-        m(msg("Too many context items")),
-        m(msg("Remove some context from the draft and try again.")),
-      );
-      return;
-    }
+    if (!addReviewCommentOrAlert(threadRef, rangeTarget, "")) return;
     clearSelection();
     setQuotedCount((count) => count + 1);
   };
