@@ -9117,16 +9117,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
-      // A notice steered into the goal answers its sibling releases too; a declined steer
-      // still delivers it as a follow-up.
-      const satisfied = satisfyQuietReleaseSiblings(
-        projection,
-        satisfiedReleases,
-        yield* DateTime.now,
-      );
-      for (const event of satisfied) {
-        yield* emit(events, command)(event);
-      }
+      // Sibling quiet releases stay pending: a steer can still fail after this commits, and a
+      // spare wake is cheaper than a goal that never hears about a pull request.
       yield* dispatchSteerIntoRun({
         command,
         events,
