@@ -4245,6 +4245,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // Pin the parallel diff to the commit we may compare against the merge base.
     const pinHead = options?.includeBranchChanges === true;
+    const includeNumstat = pinHead || options?.includeNumstat !== false;
     const paths = yield* readPaths(
       "--path-format=absolute",
       "--git-path",
@@ -4362,7 +4363,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* Effect.all(
       [
         readStatus,
-        readWorkingTree(pinnedHead ?? "HEAD").pipe(Effect.result),
+        (includeNumstat ? readWorkingTree(pinnedHead ?? "HEAD") : Effect.succeed([])).pipe(
+          Effect.result,
+        ),
         (statusCacheKey
           ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
           : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
@@ -9401,7 +9404,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const worktreeChanges = yield* runGitStdout(
         "GitVcsDriver.refreshCheckedOutBranch.status",
         input.cwd,
-        ["status", "--porcelain"],
+        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "status", "--porcelain"],
       );
       if (worktreeChanges.trim().length > 0) {
         return { headCommit, moved: false, onTarget: false };

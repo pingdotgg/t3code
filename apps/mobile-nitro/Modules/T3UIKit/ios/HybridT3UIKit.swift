@@ -647,9 +647,9 @@ private final class DatePickerController: UIViewController,
   @objc private func confirm() { finish(picker.date) }
 
   private func finish(_ date: Date?) {
-    onFinish?(date)
-    onFinish = nil
-    dismiss(animated: true)
+    guard let onFinish else { return }
+    self.onFinish = nil
+    dismiss(animated: true) { onFinish(date) }
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {

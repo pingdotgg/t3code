@@ -190,7 +190,6 @@ type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   thread: ThreadRowData;
-  threadFolder: ThreadRowData;
   threadSlim: ThreadRowData;
   pending: {
     readonly task: PendingTask;
@@ -240,7 +239,6 @@ const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
-  threadFolder: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
@@ -323,7 +321,6 @@ function measureChatRows(
     ...chatRenderers,
     chips: measured("chips"),
     thread: measured("thread"),
-    threadFolder: measured("threadFolder"),
     threadSlim: measured("threadSlim"),
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
@@ -350,7 +347,6 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   shelfGap: () => true,
   chips: (left, right) => left.key === right.key,
   thread: sameThreadRow,
-  threadFolder: sameThreadRow,
   threadSlim: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
@@ -1312,12 +1308,7 @@ function ChatsContent() {
       if (entry.type === "v2-thread") {
         includesThread = true;
         listRows.push({
-          type:
-            entry.item.variant === "card"
-              ? "thread"
-              : entry.item.variant === "folder"
-                ? "threadFolder"
-                : "threadSlim",
+          type: entry.item.variant === "slim" ? "threadSlim" : "thread",
           key: entry.key,
           data: { item: entry, context: contextFor(entry) },
         });
