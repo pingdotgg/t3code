@@ -34,6 +34,7 @@ type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<SessionResult>>(),
   projects: [] as Project[],
+  threads: [] as Array<{ environmentId: EnvironmentId; projectId: ProjectId; lineage: object }>,
   update:
     vi.fn<
       (request: {
@@ -77,7 +78,7 @@ vi.mock(import("~/state/environments"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => state.projects) as never,
-  readThreadShells: () => [],
+  readThreadShells: (() => state.threads) as never,
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
@@ -179,6 +180,7 @@ function deferred<T>() {
 function setup() {
   vi.clearAllMocks();
   state.sessions.clear();
+  state.threads = [];
   for (const id of [primaryId, remoteId])
     state.sessions.set(id, Atom.make<SessionResult>(writable()).pipe(Atom.keepAlive));
   state.projects = [primaryId, remoteId].map((environmentId) => ({
@@ -457,6 +459,27 @@ describe("project settings permissions", () => {
       });
       expect(useComposerDraftStore.getState().getComposerDraft(id)?.prompt).toBe(prompt);
     }
+  });
+
+  it("asks again when a thread is added while the confirm dialog is open", async () => {
+    setup();
+    const confirmed = deferred<boolean>();
+    state.confirm.mockReturnValueOnce(confirmed.promise);
+    await using screen = await mountPanel();
+    await userEvent.click(removeCheckout(screen, "/work/primary"));
+    expect(state.confirm).toHaveBeenCalledOnce();
+
+    state.threads = [{ environmentId: primaryId, projectId: state.projects[0]!.id, lineage: {} }];
+    await act(async () => {
+      confirmed.resolve(true);
+      await confirmed.promise;
+    });
+    await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(2));
+    expect(state.confirm.mock.calls[1]).toEqual([
+      expect.stringContaining("delete its 1 thread?"),
+      { variant: "destructive" },
+    ]);
+    await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {

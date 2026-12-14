@@ -357,7 +357,10 @@ function ProjectDetail({
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
-  const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
+  const removeMembers = async (
+    members: ReadonlyArray<SidebarProjectGroupMember>,
+    confirmedMessage?: string,
+  ) => {
     if (checkProjectAccess(members, gt`Failed to remove project`)) return;
     const api = readLocalApi();
     if (!api) return;
@@ -374,10 +377,14 @@ function ProjectDetail({
       },
       resolveMessage,
     );
-    const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
-    );
-    if (confirmed._tag === "Failure" || !confirmed.value) return;
+    if (confirmationMessage !== confirmedMessage) {
+      const confirmed = await settlePromise(() =>
+        api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
+      );
+      if (confirmed._tag === "Failure" || !confirmed.value) return;
+      // Deletion is forced, so recount: threads added while the dialog was open re-ask.
+      return removeMembers(members, confirmationMessage);
+    }
     if (checkProjectAccess(members, gt`Failed to remove project`)) return;
 
     const draftStore = useComposerDraftStore.getState();
