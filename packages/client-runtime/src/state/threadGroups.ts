@@ -7,6 +7,7 @@ import {
   visibleThreadPullRequests,
 } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 
@@ -21,10 +22,17 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   return groups;
 }
 
-// Each block takes its highest member's position in the normal shelf order.
-export function adjacentGroupMembers<T extends Grouped>(threads: readonly T[]): readonly T[] {
+// Each block takes its highest member's position in the shelf order. With `groupsFirst`, the
+// blocks keep that order but list before every ungrouped thread. Pinned keeps the order of its
+// pins, and Settled the order it pages in, so neither asks for it.
+export function adjacentGroupMembers<T extends Grouped>(
+  threads: readonly T[],
+  groupsFirst = false,
+): readonly T[] {
   const groups = threadGroups(threads);
   if (groups.size === 0) return threads;
+  if (groupsFirst)
+    return [...groups.values()].flat().concat(threads.filter((thread) => !thread.group));
   const result: T[] = [];
   for (const thread of threads) {
     if (!thread.group) result.push(thread);
@@ -37,8 +45,9 @@ export function adjacentGroupMembers<T extends Grouped>(threads: readonly T[]): 
   return result;
 }
 
-// A pinned member keeps the whole group in Pinned. Working, snoozed, and settled stay per thread.
-export function placeInboxGroups<T extends Grouped>(pinned: T[], active: T[], working: T[]) {
+// A pinned member keeps the whole group in Pinned. Snoozed and settled members are not passed in:
+// those decisions stay per thread.
+export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[], working: T[]) {
   const pinnedGroups = new Set<string>();
   for (const thread of pinned) if (thread.group) pinnedGroups.add(thread.group.id);
   if (pinnedGroups.size === 0) return;
@@ -71,7 +80,7 @@ function pullRequestIdentity(thread: GroupMember) {
   return legacy ? threadPullRequestKeyOf(legacyThreadPullRequestKey(legacy)) : null;
 }
 
-/** The traits that differ between the members of a group. Rows show only these. */
+/** The traits that differ between the members of a group. Mobile rows show only these. */
 export interface GroupDifferences {
   readonly environment: boolean;
   readonly model: boolean;
@@ -119,7 +128,7 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
   };
 });
 
-export function groupDifferences<T extends GroupMember>(
+function groupDifferences<T extends GroupMember>(
   members: readonly T[],
   projectKey: (thread: T) => string,
 ): GroupDifferences {
@@ -171,4 +180,106 @@ export function threadGroupRows(
     }
   }
   return rows;
+}
+
+export function threadGroupPullRequestCount(members: readonly GroupMember[]) {
+  let count = 0;
+  for (const thread of members) {
+    const visible = visibleThreadPullRequests(thread.pullRequests).length;
+    count +=
+      visible || (thread.linkedPullRequest != null || thread.branchPullRequest != null ? 1 : 0);
+  }
+  return count;
+}
+
+// Snoozed and Settled hold threads set aside, so their groups start collapsed.
+const threadGroupStartsCollapsed = (section: ThreadListSection) =>
+  section === "snoozed" || section === "settled";
+
+// A saved key is a group toggled away from how its section starts. Pinned and Active cannot
+// list the same group together, so sharing the bare group id preserves the state across
+// pin/unpin. Parked shelves keep section-scoped keys so toggling there never collapses or
+// expands the same group above.
+function threadGroupCollapseKey(section: ThreadListSection, groupId: string) {
+  return threadGroupStartsCollapsed(section) ? `${section}:${groupId}` : groupId;
+}
+
+export function threadGroupCollapsed(
+  section: ThreadListSection,
+  groupId: string,
+  toggled: ReadonlySet<string> | undefined,
+) {
+  return (
+    (toggled?.has(threadGroupCollapseKey(section, groupId)) ?? false) !==
+    threadGroupStartsCollapsed(section)
+  );
+}
+
+const MAX_TOGGLED_THREAD_GROUPS = 200;
+
+/** Flips a group's saved toggle. Ids the list does not show stay saved; the cap bounds storage. */
+export function toggleThreadGroupCollapse(
+  toggled: readonly string[],
+  section: ThreadListSection,
+  groupId: string,
+): string[] {
+  const key = threadGroupCollapseKey(section, groupId);
+  return toggled.includes(key)
+    ? toggled.filter((id) => id !== key)
+    : [...toggled, key].slice(-MAX_TOGGLED_THREAD_GROUPS);
+}
+
+type Listed = Grouped & {
+  readonly archivedAt: string | null;
+  readonly settledOverride: "settled" | "active" | null;
+};
+
+/**
+ * The groups a thread can join: one per id among the unarchived `threads`, by name. A group
+ * whose members have all settled is left out; reopen it to add threads again.
+ */
+export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+  // A member that joined from an older client may lack the icon.
+  return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
+    .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
+    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * `listedThreadGroups` that returns the previous array while the groups and their names stay
+ * the same, so list rows that take it re-render only when a group changes.
+ */
+export function createListedThreadGroupsCache() {
+  let previous: ThreadGroup[] = [];
+  let previousKey = "";
+  return (threads: readonly Listed[]) => {
+    const groups = listedThreadGroups(threads);
+    const key = groups
+      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .join("\n");
+    if (key !== previousKey) {
+      previous = groups;
+      previousKey = key;
+    }
+    return previous;
+  };
+}
+
+/** A rename or ungroup covers every member, including threads a filter hides. */
+export function threadGroupEditTargets<T extends Listed>(
+  threads: readonly T[],
+  groupId: string,
+): T[] {
+  return threads.filter((thread) => thread.group?.id === groupId && thread.archivedAt === null);
+}
+
+/** A typed group name the contract accepts, or null when nothing is left. */
+export function threadGroupName(raw: string) {
+  const name = raw
+    .replace(/\p{Cc}/gu, " ")
+    .trim()
+    .slice(0, 80)
+    .trim();
+  return name.length > 0 ? name : null;
 }

@@ -37,8 +37,8 @@ export declare class T3Voice extends HybridObject {
 
   /** Prepares a new recording file; resolves its path. */
   prepareRecording(): Promise<string>;
-  /** Starts capturing into the prepared file, stopping by itself after `maxSeconds`. */
-  startRecording(maxSeconds: number): void;
+  /** Starts capturing into the prepared file until `stopRecording`. */
+  startRecording(): void;
   stopRecording(): Promise<void>;
   /** The live recording's length and level, or `undefined` when not capturing. */
   sampleRecording(): VoiceRecordingSample | undefined;
