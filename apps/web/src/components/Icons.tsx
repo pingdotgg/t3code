@@ -600,7 +600,10 @@ function FilledCircleGlyphIcon({ glyph, ...props }: SVGProps<SVGSVGElement> & { 
           strokeLinejoin="round"
         />
       </mask>
-      <circle cx="12" cy="12" r="11" mask={`url(#${maskId})`} />
+      {/* A filled disc reads heavier than an outline, so it draws a notch smaller. */}
+      <g transform="translate(1.5 1.5) scale(0.875)">
+        <circle cx="12" cy="12" r="11" mask={`url(#${maskId})`} />
+      </g>
     </svg>
   );
 }
