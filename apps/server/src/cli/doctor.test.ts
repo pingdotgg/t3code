@@ -157,7 +157,7 @@ it.effect(
                     Effect.ensuring(Effect.sync(() => calls.push("resume"))),
                   ),
               }),
-              Layer.succeed(DatabaseMaintenance, {
+              Layer.mock(DatabaseMaintenance)({
                 inspect: () =>
                   Effect.succeed({
                     databaseBytes: 2000,
@@ -243,7 +243,7 @@ it.effect(
                   Effect.ensuring(Effect.sync(() => calls.push("resume"))),
                 ),
             }),
-            Layer.succeed(DatabaseMaintenance, {
+            Layer.mock(DatabaseMaintenance)({
               inspect: () =>
                 Effect.succeed({
                   databaseBytes: hugeLiveBytes,

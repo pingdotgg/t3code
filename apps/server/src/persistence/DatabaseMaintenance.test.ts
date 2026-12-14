@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+import { packingEnabled } from "./HistoryPacking.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 import * as Sqlite from "./Sqlite.ts";
 
@@ -338,6 +339,85 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
               WHERE orchestration_v2_message_search MATCH '"needle"'
             `,
             [{ messageId: "message-1" }],
+          );
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
+      }),
+    );
+
+    it.effect("packs both history families without pruning, then restores the latest file", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-history-" });
+        const dbPath = path.join(dir, "statev2.sqlite");
+        const original = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads
+            (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+            VALUES ('t','p','title','test','auto','default','1960-01-01','1960-01-01','{}')`;
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+            (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+            VALUES ('r','t',1,'test','completed','1960-01-01','1960-01-01','{}')`;
+          yield* sql`INSERT INTO orchestration_v2_projection_nodes
+            (node_id,thread_id,run_id,parent_node_id,root_node_id,kind,status,completed_at,payload_json)
+            VALUES ('leaf','t','r','root','root','reasoning','completed','1960-01-01','{"id":"leaf","threadId":"t","runId":"r","rootNodeId":"root","parentNodeId":"root","kind":"reasoning","status":"completed","text":"keep"}')`;
+          yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+            (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+            VALUES ('i','t','r','leaf',4,'reasoning','completed','1960-01-01',
+              '{"id":"i","type":"reasoning","threadId":"t","runId":"r","status":"completed", "text":"keep"}')`;
+          yield* sql`INSERT INTO orchestration_v2_legacy_imports
+            (thread_id,source_updated_at,shell_imported_at,transcript_imported_at,imported_message_count)
+            VALUES ('t','1960-01-01','1960-01-01','1960-01-01',1)`;
+          yield* sql`INSERT INTO orchestration_command_receipts
+            (command_id,aggregate_kind,aggregate_id,accepted_at,result_sequence,status,command_type)
+            VALUES ('legacy','thread','t','1960-01-01',0,'accepted','legacy')`;
+          return {
+            nodes: yield* sql`SELECT * FROM orchestration_v2_projection_nodes`,
+            items: yield* sql`SELECT * FROM orchestration_v2_projection_turn_items`,
+          };
+        }).pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+
+        const target = yield* maintenance.inspect(dbPath);
+        const run = (action: DatabaseMaintenance.HistoryAction) =>
+          maintenance.history(dbPath, target, action);
+        assert.isFalse(yield* packingEnabled(dbPath));
+        assert.deepEqual((yield* run("pack")).packed, { nodes: 1, items: 1 });
+        assert.deepEqual((yield* run("pack")).packed, { nodes: 0, items: 0 });
+        assert.isFalse(yield* packingEnabled(dbPath));
+        yield* run("enable");
+        assert.isTrue(yield* packingEnabled(dbPath));
+
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.lengthOf(yield* sql`SELECT 1 FROM history_blocks`, 2);
+          assert.equal((yield* Effect.flip(run("restore")))._tag, "DatabaseInUseError");
+          yield* sql`INSERT INTO orchestration_v2_projection_messages
+            (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+            VALUES ('new','t','user',0,'1970-01-01','1970-01-01','{"text":"needle"}')`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+        const { backup } = yield* run("restore");
+        assert.isDefined(backup);
+        assert.isFalse(yield* packingEnabled(dbPath));
+        assert.isTrue(DatabaseMaintenance.sameDatabase(target.file, yield* fs.stat(backup!)));
+        assert.equal((yield* Effect.flip(run("pack")))._tag, "DatabaseRepairChangedError");
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.deepEqual(
+            yield* sql`SELECT * FROM orchestration_v2_projection_nodes`,
+            original.nodes,
+          );
+          assert.deepEqual(
+            yield* sql`SELECT * FROM orchestration_v2_projection_turn_items`,
+            original.items,
+          );
+          assert.deepEqual(yield* sql`SELECT 1 FROM history_blocks`, []);
+          assert.lengthOf(yield* sql`SELECT 1 FROM orchestration_command_receipts`, 1);
+          assert.lengthOf(
+            yield* sql`SELECT 1 FROM orchestration_v2_message_search
+            WHERE orchestration_v2_message_search MATCH '"needle"'`,
+            1,
           );
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
       }),

@@ -17,6 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import * as DatabaseStorage from "./DatabaseStorage.ts";
+import { packHistory } from "./HistoryPacking.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 const freePages = Effect.map(
@@ -77,6 +78,32 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), before - 1024);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
   }).pipe(Effect.provide(storageLayer(file))),
+);
+
+it.effect("bounds background scans even on skipped runs and resumes both families", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`WITH RECURSIVE skipped(n) AS (
+        SELECT 1 UNION ALL SELECT n+1 FROM skipped WHERE n < 300
+      ) INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      SELECT printf('run-%03d', n),'t',n,'test','running','1960-01-01','{}' FROM skipped`;
+    let steps = 0;
+    const bounded = packHistory(
+      sql,
+      Effect.void,
+      Effect.sync(() => {
+        steps++;
+      }),
+    );
+    yield* bounded;
+    assert.equal(steps, 512);
+    assert.lengthOf(yield* sql`SELECT family FROM history_packing_progress`, 2);
+    steps = 0;
+    yield* bounded;
+    assert.isBelow(steps, 512);
+    assert.deepEqual(yield* sql`SELECT family FROM history_packing_progress`, []);
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
 // NONE is a database from before automatic shrinking, which the repair converts.

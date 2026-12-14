@@ -100,3 +100,18 @@ t3 doctor --fix    # Non-interactive recommended repairs
 
 - Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
 - `t3 doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).
+
+### Pack older history
+
+History packing is experimental and off by default. It compresses eligible work at least 24 hours after the run ends and the last update. You can still open old tool results. Ordinary repair and **Reclaim** do not turn it on.
+
+Use a build that supports packed history. Stop the desktop app, server and background service first. Keep a verified backup. Run one command at a time on the host that stores the database.
+
+| Command                       | Result                                                                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `t3 doctor --history pack`    | Pack eligible work once and reclaim space.                                                                                                       |
+| `t3 doctor --history enable`  | Verify history and enable small background batches when the server next runs.                                                                    |
+| `t3 doctor --history disable` | Stop future batches. Existing packed history stays readable.                                                                                     |
+| `t3 doctor --history restore` | Restore ordinary rows in a new file, including writes since packing. After verification, switch files and keep the original at the printed path. |
+
+Pack and restore leave background packing off. Restore needs space for the expanded database and temporary files. It keeps the current database schema, so you still need a compatible build. If verification fails, keep the database and its sidecar files together for recovery.

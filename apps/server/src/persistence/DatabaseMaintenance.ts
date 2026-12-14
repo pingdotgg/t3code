@@ -19,7 +19,17 @@ import * as NodeURL from "node:url";
 import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrations,
+  checkDatabaseFile,
+  isDatabaseBusy,
+} from "./Migrations.ts";
+import { HistoryBlockError } from "./HistoryBlocks.ts";
+import { restoreHistoryItems, verifyHistoryItems } from "./HistoryItems.ts";
+import { restoreHistoryNodes, verifyHistoryNodes } from "./HistoryNodes.ts";
+import { activationKey, activationPath, packHistory } from "./HistoryPacking.ts";
+import { recoverHistoryDatabase, verifyHistoryBlocks } from "./HistoryRecovery.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -159,6 +169,9 @@ export const ReclaimOnExit = Context.Reference<Deferred.Deferred<ReclaimRequest>
 
 export type DatabaseCompactStep = "prune-events" | "vacuum" | "rebuild-search" | "checkpoint";
 
+export const historyActions = ["pack", "restore", "enable", "disable"] as const;
+export type HistoryAction = (typeof historyActions)[number];
+
 export class DatabaseMaintenance extends Context.Service<
   DatabaseMaintenance,
   {
@@ -194,6 +207,27 @@ export class DatabaseMaintenance extends Context.Service<
       | DiskSpaceCheckError
       | DatabaseInsufficientSpaceError
       | DatabaseCompactError
+      | Migrator.MigrationError
+    >;
+    /** Requires the server home lock. Never applies event retention or deletes legacy data. */
+    readonly history: (
+      databasePath: string,
+      target: RepairTarget,
+      action: HistoryAction,
+    ) => Effect.Effect<
+      {
+        readonly beforeBytes: number;
+        readonly afterBytes: number;
+        readonly backup?: string;
+        readonly packed?: { readonly nodes: number; readonly items: number };
+      },
+      | DatabaseMissingError
+      | DatabaseInUseError
+      | DatabaseRepairChangedError
+      | DiskSpaceCheckError
+      | DatabaseInsufficientSpaceError
+      | DatabaseCompactError
+      | HistoryBlockError
       | Migrator.MigrationError
     >;
     /** Deletes only the pre-0.1.0 database; earlier versions still use it. */
@@ -270,8 +304,35 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
   yield* sql`PRAGMA main.locking_mode = EXCLUSIVE`;
   yield* sql`BEGIN EXCLUSIVE`.pipe(Effect.mapError(lockError(databasePath)));
   yield* sql`COMMIT`;
-  yield* checkMigrations();
+  return yield* checkMigrations();
 });
+
+const checkpoint = Effect.fn("DatabaseMaintenance.checkpoint")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const [result] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+  if (result?.busy !== 0) return yield* new HistoryBlockError({ reason: "integrity" });
+});
+
+const rewriteDatabase = Effect.fn("DatabaseMaintenance.rewrite")(function* (
+  sql: SqlClient.SqlClient,
+  onStep: (step: DatabaseCompactStep) => Effect.Effect<void>,
+) {
+  yield* onStep("vacuum");
+  // VACUUM is required to enable incremental auto_vacuum on existing databases.
+  yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+  yield* sql`VACUUM`;
+  yield* onStep("rebuild-search");
+  yield* rebuildMessageSearch(sql);
+  yield* onStep("checkpoint");
+  yield* checkpoint(sql);
+});
+
+const verifyHistory = Effect.fn("DatabaseMaintenance.verifyHistory")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  return yield* verifyHistoryBlocks(sql, { nodes: verifyHistoryNodes, items: verifyHistoryItems });
+}, Effect.withTracerEnabled(false));
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -337,22 +398,31 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const openTarget = Effect.fn("DatabaseMaintenance.openTarget")(function* (
+    databasePath: string,
+    target: RepairTarget | ReclaimRequest,
+  ) {
+    const { resolved, file } = yield* locate(databasePath);
+    if (!sameDatabase(target.file, file)) {
+      return yield* new DatabaseRepairChangedError({ path: databasePath });
+    }
+    yield* checkBeforeMaintenance(resolved);
+    // Never create an empty database if the inspected file disappears before open.
+    const filename = `${NodeURL.pathToFileURL(resolved).href}?mode=rw`;
+    return { resolved, file, connection: NodeSqliteClient.layer({ filename }) };
+  });
+
   const compact = Effect.fn("DatabaseMaintenance.compact")(
     function* (
       databasePath: string,
       target: RepairTarget | ReclaimRequest,
       onStep: (step: DatabaseCompactStep) => Effect.Effect<void> = () => Effect.void,
     ) {
-      const { resolved, file } = yield* locate(databasePath);
-      if (!sameDatabase(target.file, file)) {
-        return yield* new DatabaseRepairChangedError({ path: databasePath });
-      }
-      yield* checkBeforeMaintenance(resolved);
-      // Never create an empty database if the inspected file disappears before open.
-      const filename = `${NodeURL.pathToFileURL(resolved).href}?mode=rw`;
+      const { file, connection } = yield* openTarget(databasePath, target);
       const result = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(databasePath);
+        yield* sql`PRAGMA foreign_keys = ON`;
         const storage = yield* readStorage;
         // Doctor can deliberately repair an incremental database. Settings only upgrades NONE.
         const onExit = "requestedAt" in target;
@@ -374,24 +444,13 @@ const make = Effect.gen(function* () {
           const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
           yield* onStep("prune-events");
           const summary = yield* maintenance.pruneEventStore();
-          yield* onStep("vacuum");
-          // VACUUM is required to enable incremental auto_vacuum on existing databases.
-          yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
-          yield* sql`VACUUM`;
-          yield* onStep("rebuild-search");
-          yield* rebuildMessageSearch(sql);
-          yield* onStep("checkpoint");
-          yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+          yield* rewriteDatabase(sql, onStep);
           return summary;
         });
         // A stop can cancel the checks. Once shutdown starts writing, finish through search and checkpoint.
         return yield* onExit ? Effect.uninterruptible(rewrite) : rewrite;
       }).pipe(
-        Effect.provide(
-          ProjectionMaintenance.layer.pipe(
-            Layer.provideMerge(NodeSqliteClient.layer({ filename })),
-          ),
-        ),
+        Effect.provide(ProjectionMaintenance.layer.pipe(Layer.provideMerge(connection))),
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       );
@@ -407,6 +466,119 @@ const make = Effect.gen(function* () {
       effect.pipe(
         Effect.mapError((cause) =>
           isDomainError(cause) || cause._tag === "MigrationError"
+            ? cause
+            : new DatabaseCompactError({ path: databasePath, cause }),
+        ),
+      ),
+  );
+
+  const restore = Effect.fn("DatabaseMaintenance.restore")(function* (
+    sql: SqlClient.SqlClient,
+    databasePath: string,
+    resolved: string,
+    file: FileSystem.File.Info,
+  ) {
+    const [{ raw } = { raw: 0 }] = yield* sql<{ raw: number }>`
+      SELECT COALESCE(SUM(raw_bytes), 0) AS raw FROM history_blocks
+    `;
+    const storage = yield* readStorage;
+    // VACUUM INTO copies live pages. Allow for the expanded rows, their indexes and the WAL.
+    yield* checkPackingSpace(
+      resolved,
+      Math.ceil((storage.databaseBytes - storage.reclaimableBytes) * 1.1) + 2 * raw,
+    );
+    const directory = path.dirname(resolved);
+    const work = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".restore-" });
+    const destination = path.join(work, "restored.sqlite");
+    yield* recoverHistoryDatabase({
+      sql,
+      destination,
+      handlers: { nodes: restoreHistoryNodes, items: restoreHistoryItems },
+    });
+    yield* checkpoint(sql);
+    if (
+      !sameDatabase(file, yield* fs.stat(databasePath)) ||
+      !sameDatabase(file, yield* fs.stat(resolved))
+    ) {
+      return yield* new DatabaseRepairChangedError({ path: databasePath });
+    }
+    // Keep the original inode with its checkpointed writes. A single rename avoids a
+    // missing-database window where a restart could create an empty replacement.
+    const backup = `${resolved}.before${path.basename(work)}`;
+    const syncDirectory =
+      (yield* HostProcess.Platform) === "win32"
+        ? Effect.void
+        : fs.open(directory).pipe(
+            Effect.flatMap((handle) => handle.sync),
+            Effect.scoped,
+          );
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* fs.link(resolved, backup);
+        yield* syncDirectory.pipe(
+          Effect.andThen(fs.rename(destination, resolved)),
+          Effect.onError(() => fs.remove(backup).pipe(Effect.ignore)),
+        );
+        yield* syncDirectory;
+      }),
+    );
+    return backup;
+  }, Effect.scoped);
+
+  const history = Effect.fn("DatabaseMaintenance.history")(
+    function* (databasePath: string, target: RepairTarget, action: HistoryAction) {
+      const { resolved, file, connection } = yield* openTarget(databasePath, target);
+      const marker = activationPath(databasePath);
+      const result = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const { latest } = yield* lockExclusively(databasePath);
+        if (!sameDatabase(file, yield* fs.stat(databasePath))) {
+          return yield* new DatabaseRepairChangedError({ path: databasePath });
+        }
+        // A failed verification or recovery must never leave a pending opt-in.
+        yield* fs.remove(marker, { force: true });
+        if (action === "disable") return {};
+        if (latest !== BUILD_MIGRATION_HEAD) {
+          return yield* new HistoryBlockError({ reason: "format" });
+        }
+        yield* sql`PRAGMA foreign_keys = ON`;
+        if (action === "restore") {
+          return { backup: yield* restore(sql, databasePath, resolved, file) };
+        }
+        yield* verifyHistory(sql);
+        if (action === "enable") {
+          const key = activationKey(file);
+          if (!key) return yield* new DatabaseRepairChangedError({ path: databasePath });
+          yield* fs.writeFileString(marker, key, { flag: "wx", mode: 0o600 });
+          return {};
+        }
+        const checkSpace = Effect.gen(function* () {
+          const storage = yield* readStorage;
+          yield* checkReclaimSpace(resolved, storage.databaseBytes - storage.reclaimableBytes);
+        });
+        yield* checkSpace;
+        const packed = yield* packHistory(sql, checkPackingSpace(resolved));
+        yield* checkSpace;
+        if (!sameDatabase(file, yield* fs.stat(databasePath))) {
+          return yield* new DatabaseRepairChangedError({ path: databasePath });
+        }
+        yield* rewriteDatabase(sql, () => Effect.void);
+        yield* verifyHistory(sql);
+        return { packed };
+      }).pipe(
+        Effect.provide(connection),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+      const afterBytes = Number((yield* fs.stat(databasePath)).size);
+      return { beforeBytes: Number(file.size), afterBytes, ...result };
+    },
+    (effect, databasePath) =>
+      effect.pipe(
+        Effect.mapError((cause) =>
+          isDomainError(cause) ||
+          cause._tag === "MigrationError" ||
+          cause._tag === "HistoryBlockError"
             ? cause
             : new DatabaseCompactError({ path: databasePath, cause }),
         ),
@@ -454,7 +626,7 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return DatabaseMaintenance.of({ inspect, compact, removeLegacyDatabase });
+  return DatabaseMaintenance.of({ inspect, compact, history, removeLegacyDatabase });
 });
 
 export const layer = Layer.effect(DatabaseMaintenance, make);
@@ -551,6 +723,29 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
     catch: checkError,
   });
   return { dev, freeBytes: stats.bavail * stats.bsize };
+});
+
+// A WAL checkpoint can lag a bounded pass while a foreground reader holds a snapshot.
+export const checkPackingSpace = Effect.fn("DatabaseMaintenance.checkPackingSpace")(function* (
+  databasePath: string,
+  extraBytes = 0,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const resolved = yield* fs
+    .realPath(databasePath)
+    .pipe(Effect.mapError((cause) => new DiskSpaceCheckError({ path: databasePath, cause })));
+  const directory = path.dirname(resolved);
+  const { freeBytes } = yield* readVolume(directory);
+  const neededBytes = 256 * 1024 * 1024 + extraBytes;
+  if (freeBytes < neededBytes) {
+    return yield* new DatabaseInsufficientSpaceError({
+      path: databasePath,
+      directory,
+      neededBytes,
+      freeBytes,
+    });
+  }
 });
 
 /**
