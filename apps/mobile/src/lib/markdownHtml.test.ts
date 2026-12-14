@@ -99,6 +99,13 @@ describe("HTML in native Markdown", () => {
     ]);
   });
 
+  it("reads a </br> end tag as a line break, as an HTML parser does", () => {
+    expect(markdownWithHtml("Line one</br>line two")).toBe("Line one  \nline two");
+    expect(markdownWithHtml("| Status |\n| --- |\n| A</BR >B |")).toBe(
+      "| Status |\n| --- |\n| A&#10;B |",
+    );
+  });
+
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
   });
