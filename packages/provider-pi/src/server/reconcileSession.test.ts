@@ -53,9 +53,9 @@ const rows: ReadonlyArray<Row> = [
     expected: outcome("ambiguous"),
   },
   {
-    name: "matching prompt older than the recovery window",
+    name: "earlier identical prompt older than the recovery window",
     contents: session(base, userMessage("old-user", "base", "do the thing", at(-6_000))),
-    expected: outcome("not_found"),
+    expected: outcome("ambiguous"),
   },
   {
     name: "identical prompt inside the clock-skew window",
@@ -228,6 +228,40 @@ const rows: ReadonlyArray<Row> = [
       base,
       line(entry("user", "base", "message", { message: { content: "do the thing" } })),
     ),
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "first prompt completed with no observed head",
+    contents: session(
+      base,
+      userMessage("user", "base", "do the thing"),
+      line(
+        entry("final", "user", "message", {
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "done" }],
+            stopReason: "stop",
+          },
+        }),
+      ),
+    ),
+    observedHead: null,
+    expected: outcome("completed"),
+  },
+  {
+    name: "other recent message with no observed head",
+    contents: session(base, userMessage("other", "base", "different")),
+    observedHead: null,
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "two roots with no observed head",
+    contents: session(
+      base,
+      userMessage("user", "base", "do the thing"),
+      line(entry("other-root", null, "model_change")),
+    ),
+    observedHead: null,
     expected: outcome("ambiguous"),
   },
 ];

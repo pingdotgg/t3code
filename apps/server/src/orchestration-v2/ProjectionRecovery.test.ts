@@ -433,7 +433,7 @@ it.effect.each([
   { name: "malformed session", outcome: "held", source: "mcp" },
   { name: "unterminated session", outcome: "held", source: "mcp" },
   { name: "unreadable session", outcome: "held", source: "mcp" },
-  { name: "old matching prompt", outcome: "resend", source: "mcp" },
+  { name: "earlier identical prompt after head", outcome: "held", source: "mcp" },
   { name: "crash before resend", outcome: "held", source: "server", rewound: true },
   { name: "capped human prompt", outcome: "held", source: "server", capped: true },
 ] as const)("reconciles Pi JSONL after a crash: $name", ({ name, outcome, source, ...options }) => {
@@ -497,7 +497,7 @@ it.effect.each([
           }),
         ),
       );
-    } else if (outcome === "resend" && name === "old matching prompt") {
+    } else if (outcome === "held" && name === "earlier identical prompt after head") {
       entries.push(
         JSON.stringify(
           piRecoveryEntry(

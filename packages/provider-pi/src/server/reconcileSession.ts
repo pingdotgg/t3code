@@ -95,18 +95,15 @@ export function classifyPiRecoverySession(
     if (current === undefined) return result("ambiguous");
   }
   if (observedHead === null) {
-    return entries.some((entry) => entry.type === "message")
-      ? result("ambiguous")
-      : result("not_found");
-  }
-  if (ancestry.at(-1)?.id !== observedHead) return result("ambiguous");
+    if (ancestry.length !== entries.length) return result("ambiguous");
+  } else if (ancestry.at(-1)?.id !== observedHead) return result("ambiguous");
   // The file is append-only: anything written after the head must lie on the head's ancestry.
   const headIndex = entries.findIndex((entry) => entry.id === observedHead);
   const chain = new Set(ancestry.map((entry) => entry.id));
   if (entries.slice(headIndex + 1).some((entry) => !chain.has(entry.id)))
     return result("ambiguous");
   ancestry.reverse();
-  const afterHead = ancestry.slice(1);
+  const afterHead = ancestry.slice(observedHead === null ? 0 : 1);
 
   const candidates: number[] = [];
   for (let index = 0; index < afterHead.length; index += 1) {
@@ -115,11 +112,12 @@ export function classifyPiRecoverySession(
       const text = messageText(entry.message);
       if (text === null) return result("ambiguous");
       const timestamp = timestampMs(entry.timestamp)!;
-      if (timestamp >= startedAtMs - 5_000) {
-        if (text !== prompt) return result("ambiguous");
-        // A match inside the skew window may be an earlier identical prompt.
+      if (text === prompt) {
+        // An identical prompt stamped before the attempt is an earlier send, however old.
         if (timestamp < startedAtMs) return result("ambiguous");
         candidates.push(index);
+      } else if (timestamp >= startedAtMs - 5_000) {
+        return result("ambiguous");
       }
     }
   }
