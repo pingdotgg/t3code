@@ -37,7 +37,7 @@ import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
 import {
   ENRICHED_INLINE_FILE_LINK_REGEX,
-  enrichedInlineCodeSkillLinkRegex,
+  enrichedSkillLinkRegex,
   enrichedTextLinkRegex,
   enrichedModelDetails,
   enrichedModelReference,
@@ -304,10 +304,6 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     () => enrichedTextLinkRegex(props.skills, props.models),
     [props.skills, props.models],
   );
-  const inlineCodeLinkRegex = useMemo(
-    () => enrichedInlineCodeSkillLinkRegex(props.skills, props.userMessage),
-    [props.userMessage, props.skills],
-  );
   // Recognized text links are added as the text is drawn, so
   // onLinksChange never reports them. Joined so a streaming tick keeps the value.
   const textLinkKey = useMemo(
@@ -324,9 +320,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const linkRecognition = useMemo(
     () => ({
       text: textLinkRegex ?? undefined,
-      inlineCode: inlineCodeLinkRegex ?? undefined,
+      inlineCode: props.userMessage
+        ? undefined
+        : (enrichedSkillLinkRegex(props.skills, true) ?? undefined),
     }),
-    [textLinkRegex, inlineCodeLinkRegex],
+    [textLinkRegex, props.userMessage, props.skills],
   );
   const [activeMenu, setActiveMenu] = useState<{
     url: string;
