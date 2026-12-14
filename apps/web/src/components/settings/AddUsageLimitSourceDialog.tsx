@@ -35,7 +35,6 @@ import {
   DEFAULT_MEITUAN_OIDC_URL,
   DEFAULT_OPENAI_COSTS_URL,
   DEFAULT_OPENAI_MONTHLY_BUDGET_USD,
-  parseCookieDomainsInput,
   parseMonthlyBudgetInput,
   sourceIdFromUrl,
 } from "./AddUsageLimitSourceDialog.logic";
@@ -76,6 +75,12 @@ export function AddUsageLimitSourceDialog({
     environmentId,
     (settings) => settings?.providerInstances,
   );
+  const meituanIntegrationEnabled = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings?.meituanIntegrationEnabled === true,
+  );
+  const showMeituanQuotaOption =
+    meituanIntegrationEnabled || editing?.source.format === "meituanOidc";
   const effectiveKind = editing?.source.kind ?? kind;
   const http = effectiveKind === "http";
   const [format, setFormat] = useState<HttpUsageLimitSourceFormat>(
@@ -83,9 +88,6 @@ export function AddUsageLimitSourceDialog({
   );
   const [label, setLabel] = useState(editing?.source.label ?? "");
   const [url, setUrl] = useState(editing?.source.url ?? "");
-  const [cookieDomainsText, setCookieDomainsText] = useState(
-    editing?.source.cookieDomains?.join(", ") ?? "",
-  );
   const [budgetText, setBudgetText] = useState(
     editing?.source.monthlyBudgetUsd !== undefined
       ? String(editing.source.monthlyBudgetUsd)
@@ -151,7 +153,6 @@ export function AddUsageLimitSourceDialog({
     setFormat(editing?.source.format ?? "quota");
     setLabel(editing?.source.label ?? "");
     setUrl(editing?.source.url ?? "");
-    setCookieDomainsText(editing?.source.cookieDomains?.join(", ") ?? "");
     setBudgetText(
       editing?.source.monthlyBudgetUsd !== undefined
         ? String(editing.source.monthlyBudgetUsd)
@@ -179,14 +180,15 @@ export function AddUsageLimitSourceDialog({
     if (!canSave) return;
     const effectiveUrl = meituanOidc ? trimmedUrl || DEFAULT_MEITUAN_OIDC_URL : trimmedUrl;
     const id = editing?.id ?? sourceIdFromUrl(effectiveUrl, sources, effectiveKind);
-    const cookieDomains = parseCookieDomainsInput(cookieDomainsText);
     const nextConfig: UsageLimitSourceConfig = {
       kind: effectiveKind,
       ...(http && (format === "openaiCosts" || format === "meituanOidc") ? { format } : {}),
       ...(label.trim() ? { label: label.trim() } : {}),
       url: effectiveUrl,
       managementKey: meituanOidc ? "" : managementKey,
-      ...(http && format === "quota" && cookieDomains.length > 0 ? { cookieDomains } : {}),
+      ...(http && format === "quota" && editing?.source.cookieDomains?.length
+        ? { cookieDomains: editing.source.cookieDomains }
+        : {}),
       ...(http && (format === "quota" || format === "meituanOidc") ? { accountBindings } : {}),
       ...(openAiCosts && parsedBudget !== null ? { monthlyBudgetUsd: parsedBudget } : {}),
       ...(openAiCosts && providerInstanceId !== NO_PROVIDER_INSTANCE
@@ -249,7 +251,11 @@ export function AddUsageLimitSourceDialog({
                   value={format}
                   modal={false}
                   onValueChange={(value) => {
-                    if (value === "quota" || value === "openaiCosts" || value === "meituanOidc") {
+                    if (
+                      value === "quota" ||
+                      value === "openaiCosts" ||
+                      (showMeituanQuotaOption && value === "meituanOidc")
+                    ) {
                       handleFormatChange(value);
                     }
                   }}
@@ -259,16 +265,16 @@ export function AddUsageLimitSourceDialog({
                       {format === "openaiCosts"
                         ? t("OpenAI Costs (Codex API)")
                         : format === "meituanOidc"
-                          ? t("Meituan OIDC (CatPaw & FRIDAY)")
+                          ? t("Meituan personal quota")
                           : t("HTTP quota endpoint")}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     <SelectItem value="quota">{t("HTTP quota endpoint")}</SelectItem>
                     <SelectItem value="openaiCosts">{t("OpenAI Costs (Codex API)")}</SelectItem>
-                    <SelectItem value="meituanOidc">
-                      {t("Meituan OIDC (CatPaw & FRIDAY)")}
-                    </SelectItem>
+                    {showMeituanQuotaOption ? (
+                      <SelectItem value="meituanOidc">{t("Meituan personal quota")}</SelectItem>
+                    ) : null}
                   </SelectPopup>
                 </Select>
               </div>
@@ -464,24 +470,6 @@ export function AddUsageLimitSourceDialog({
                 })}
               </div>
             ) : null}
-            {http && format === "quota" ? (
-              <div className="grid gap-1.5">
-                <Label htmlFor="usage-source-cookie-domains">
-                  {t("Browser cookie domains (optional)")}
-                </Label>
-                <Input
-                  id="usage-source-cookie-domains"
-                  placeholder={t("console.catpaw.sankuai.com, friday.sankuai.com")}
-                  value={cookieDomainsText}
-                  onChange={(event) => setCookieDomainsText(event.target.value)}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t(
-                    "Read matching cookies from T3's built-in browser on each request and pass them in X-Usage-Browser-Cookies.",
-                  )}
-                </p>
-              </div>
-            ) : null}
             <div className="grid gap-1.5">
               <Label htmlFor="usage-source-label">{t("Label (optional)")}</Label>
               <Input
@@ -490,7 +478,7 @@ export function AddUsageLimitSourceDialog({
                   openAiCosts
                     ? t("Codex API")
                     : meituanOidc
-                      ? t("Meituan OIDC")
+                      ? t("Meituan personal quota")
                       : t("Defaults to the hub's host name")
                 }
                 value={label}

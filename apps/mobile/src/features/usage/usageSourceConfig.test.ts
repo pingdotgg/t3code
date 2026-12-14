@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildUsageLimitSourceConfig,
-  parseCookieDomainsInput,
   parseMonthlyBudgetInput,
   sourceIdFromUrl,
 } from "./usageSourceConfig";
@@ -26,7 +25,6 @@ describe("mobile usage source config", () => {
         label: "New label",
         url: " https://quota.test/usage ",
         managementKey: "",
-        cookieDomainsText: "login.test, other.test",
         monthlyBudgetUsd: null,
         providerInstanceId: null,
         accountBindings: { api: ProviderInstanceId.make("claudeAgent") },
@@ -37,7 +35,7 @@ describe("mobile usage source config", () => {
       url: "https://quota.test/usage",
       managementKey: "",
       label: "New label",
-      cookieDomains: ["login.test", "other.test"],
+      cookieDomains: ["login.test"],
       accountBindings: { api: ProviderInstanceId.make("claudeAgent") },
       enabled: false,
     });
@@ -58,7 +56,6 @@ describe("mobile usage source config", () => {
         label: "",
         url: existing.url,
         managementKey: "",
-        cookieDomainsText: "",
         monthlyBudgetUsd: null,
         providerInstanceId: null,
         enabled: true,
@@ -82,7 +79,6 @@ describe("mobile usage source config", () => {
         label: "Codex API",
         url: "https://api.openai.com/v1/organization/costs",
         managementKey: "saved",
-        cookieDomainsText: "login.test",
         monthlyBudgetUsd: 200,
         providerInstanceId: ProviderInstanceId.make("codex"),
         enabled: true,
@@ -113,10 +109,9 @@ describe("mobile usage source config", () => {
       buildUsageLimitSourceConfig({
         existing,
         format: "meituanOidc",
-        label: "Meituan OIDC",
+        label: "Meituan personal quota",
         url: "",
         managementKey: "saved",
-        cookieDomainsText: "console.catpaw.sankuai.com",
         monthlyBudgetUsd: 200,
         providerInstanceId: ProviderInstanceId.make("codex"),
         accountBindings: { "catpaw-personal": ProviderInstanceId.make("claudeAgent") },
@@ -127,7 +122,7 @@ describe("mobile usage source config", () => {
       format: "meituanOidc",
       url: "https://ssosv.sankuai.com",
       managementKey: "",
-      label: "Meituan OIDC",
+      label: "Meituan personal quota",
       accountBindings: { "catpaw-personal": ProviderInstanceId.make("claudeAgent") },
       enabled: true,
     });
@@ -172,11 +167,7 @@ describe("mobile usage source config", () => {
     );
   });
 
-  it("parses cookie domains and monthly budgets like the web dialog", () => {
-    expect(parseCookieDomainsInput(" a.test, B.test; a.test\na.test ")).toEqual([
-      "a.test",
-      "B.test",
-    ]);
+  it("parses monthly budgets like the web dialog", () => {
     expect(parseMonthlyBudgetInput(" 200 ")).toBe(200);
     expect(parseMonthlyBudgetInput("0")).toBeNull();
     expect(parseMonthlyBudgetInput("")).toBeNull();

@@ -20,6 +20,7 @@ const updateSettings = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({
   config: null as Atom.Writable<ServerConfig | null> | null,
   instances: {} as UnifiedSettings["providerInstances"],
+  meituanIntegrationEnabled: false,
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -35,11 +36,16 @@ function setup() {
   updateSettings.mockClear();
   state.config = Atom.make<ServerConfig | null>(null);
   state.instances = {};
+  state.meituanIntegrationEnabled = false;
 }
 
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
-  useEnvironmentSettings: (() => state.instances) as never,
+  useEnvironmentSettings: ((_environmentId: unknown, selector: (s: unknown) => unknown) =>
+    selector({
+      providerInstances: state.instances,
+      meituanIntegrationEnabled: state.meituanIntegrationEnabled,
+    })) as never,
   useUpdateEnvironmentSettings: (() => updateSettings) as never,
 }));
 vi.mock(import("./SecretSourceInput"), async (original) => ({
@@ -78,7 +84,7 @@ describe("AddUsageLimitSourceDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("saves browser cookie domains on an HTTP quota source", async () => {
+  it("omits browser cookie domains input on an HTTP quota source", async () => {
     setup();
     const onOpenChange = vi.fn();
     await using _screen = await render(
@@ -92,12 +98,11 @@ describe("AddUsageLimitSourceDialog", () => {
       />,
     );
 
+    await expect
+      .element(page.getByLabelText("Browser cookie domains (optional)"))
+      .not.toBeInTheDocument();
     await userEvent.type(page.getByLabelText("Endpoint URL"), "http://uiliugang.ide:8082/v1/usage");
-    await userEvent.type(page.getByLabelText("Bearer token (optional)"), "usage-token");
-    await userEvent.type(
-      page.getByLabelText("Browser cookie domains (optional)"),
-      "console.catpaw.sankuai.com, friday.sankuai.com{Enter}",
-    );
+    await userEvent.type(page.getByLabelText("Bearer token (optional)"), "usage-token{Enter}");
 
     expect(updateSettings).toHaveBeenCalledWith({
       usageLimitSources: {
@@ -105,7 +110,6 @@ describe("AddUsageLimitSourceDialog", () => {
           kind: "http",
           url: "http://uiliugang.ide:8082/v1/usage",
           managementKey: "usage-token",
-          cookieDomains: ["console.catpaw.sankuai.com", "friday.sankuai.com"],
         }),
       },
     });
@@ -216,8 +220,29 @@ describe("AddUsageLimitSourceDialog", () => {
     });
   });
 
-  it("configures a local Meituan OIDC source without requiring URL, token, or cookies", async () => {
+  it("hides Meituan personal quota option when Meituan integration is disabled", async () => {
     setup();
+    await using _screen = await render(
+      <AddUsageLimitSourceDialog
+        open
+        kind="http"
+        onOpenChange={vi.fn()}
+        environmentId={EnvironmentId.make("local")}
+        environmentLabel="This Mac"
+        sources={{}}
+      />,
+    );
+
+    await userEvent.click(page.getByRole("combobox", { name: "Source type" }));
+    await expect.element(page.getByRole("option", { name: "HTTP quota endpoint" })).toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: "Meituan personal quota" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("configures a local Meituan personal quota source when Meituan integration is enabled", async () => {
+    setup();
+    state.meituanIntegrationEnabled = true;
     const onOpenChange = vi.fn();
     await using _screen = await render(
       <AddUsageLimitSourceDialog
@@ -231,8 +256,8 @@ describe("AddUsageLimitSourceDialog", () => {
     );
 
     await userEvent.click(page.getByRole("combobox", { name: "Source type" }));
-    await userEvent.click(page.getByRole("option", { name: "Meituan OIDC (CatPaw & FRIDAY)" }));
-    await userEvent.type(page.getByLabelText("Label (optional)"), "Meituan OIDC{Enter}");
+    await userEvent.click(page.getByRole("option", { name: "Meituan personal quota" }));
+    await userEvent.type(page.getByLabelText("Label (optional)"), "Meituan personal quota{Enter}");
 
     expect(updateSettings).toHaveBeenCalledWith({
       usageLimitSources: {
@@ -241,7 +266,7 @@ describe("AddUsageLimitSourceDialog", () => {
           format: "meituanOidc",
           url: "https://ssosv.sankuai.com",
           managementKey: "",
-          label: "Meituan OIDC",
+          label: "Meituan personal quota",
         }),
       },
     });

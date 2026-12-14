@@ -75,10 +75,11 @@ export function UsageProviderSettings({
                 ? source.format === "openaiCosts"
                   ? t("OpenAI Costs (Codex API)")
                   : isMeituanOidc
-                    ? t("Meituan OIDC (CatPaw & FRIDAY)")
+                    ? t("Meituan personal quota")
                     : t("HTTP quota source")
                 : CLI_PROXY_NAME;
-            const label = source.label?.trim() || (isMeituanOidc ? t("Meituan OIDC") : source.url);
+            const label =
+              source.label?.trim() || (isMeituanOidc ? t("Meituan personal quota") : source.url);
             const extraDetail =
               source.kind === "http" &&
               source.format === "openaiCosts" &&
