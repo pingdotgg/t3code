@@ -34,6 +34,8 @@ export function useProactivePanels(input: {
   // Null for drafts and while the thread is unavailable.
   readonly threadRef: ScopedThreadRef | null;
   readonly enabled: boolean;
+  /** The thread is in its own window, which shows no side chat or subagent tabs. */
+  readonly poppedOut: boolean;
   readonly settingsHydrated: boolean;
   readonly threadDetailLoading: boolean;
   readonly runningTurnId: RunId | null;
@@ -56,6 +58,7 @@ export function useProactivePanels(input: {
   const {
     threadRef,
     enabled: proactivePanelsEnabledSetting,
+    poppedOut,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
@@ -176,10 +179,10 @@ export function useProactivePanels(input: {
         {
           kind: "subagents",
           key: proactiveSubagentsKey,
-          activeThreadReadOnly:
-            openSurface?.kind === "thread" &&
-            activeThreadKind !== null &&
-            sideThreadComposer(activeThreadKind) === "read-only",
+          // A pop-out does not show conversation tabs, so there is no composer to keep there.
+          activeThreadYields:
+            poppedOut ||
+            (activeThreadKind !== null && sideThreadComposer(activeThreadKind) === "read-only"),
         },
         subagentsOfferRevision,
       );
@@ -272,6 +275,7 @@ export function useProactivePanels(input: {
     latestRunSettled,
     linkedThreadPullRequest,
     onDiffPanelOpen,
+    poppedOut,
     proactivePanelsEnabledSetting,
     proactivePullRequestsKey,
     proactiveActiveSubagentsKey,

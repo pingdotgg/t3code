@@ -427,7 +427,7 @@ describe("rightPanelStore", () => {
     );
   });
 
-  it("adds the subagents tab behind an active side chat, and in front of a read-only child", () => {
+  it("adds the subagents tab behind an active side chat, and in front of one that shows no composer", () => {
     const store = useRightPanelStore.getState();
     store.openThread(refA, ThreadId.make("side"));
     const revision = store.getUserActionRevision(refA);
@@ -439,7 +439,7 @@ describe("rightPanelStore", () => {
     store.closeSurface(refA, "subagents");
     store.openProactive(
       refA,
-      { kind: "subagents", key: "c1,c2", activeThreadReadOnly: true },
+      { kind: "subagents", key: "c1,c2", activeThreadYields: true },
       store.getUserActionRevision(refA),
     );
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(

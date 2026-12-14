@@ -204,8 +204,8 @@ interface RightPanelStoreState {
       | {
           kind: "subagents";
           key: string;
-          /** The active thread tab is known to have no composer, so it yields like any other tab. */
-          activeThreadReadOnly?: boolean;
+          /** The active thread tab shows no composer (read-only, or hidden by a pop-out), so it yields like any other tab. */
+          activeThreadYields?: boolean;
         }
       | { kind: "diff"; turnId: RunId },
     expectedUserActionRevision: number,
@@ -1060,7 +1060,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 expectedUserActionRevision && !alreadyInSurfaces;
             // Activating would unmount a side thread's composer mid-keystroke, so the tab joins behind it.
             const activate =
-              request.activeThreadReadOnly === true ||
+              request.activeThreadYields === true ||
               !current.isOpen ||
               current.surfaces.find((entry) => entry.id === current.activeSurfaceId)?.kind !==
                 "thread";
