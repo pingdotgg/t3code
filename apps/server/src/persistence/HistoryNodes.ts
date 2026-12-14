@@ -313,9 +313,10 @@ export const packNodesStep = Effect.fn("HistoryNodes.packStep")(function* (
   const encoded = encodeRows(rows);
   const packedRows = yield* sql.withTransaction(
     Effect.gen(function* () {
+      // Keep the thread guard, but seek by run ID. Walking a large thread here stalls the writer.
       const [current] = yield* sql`
       SELECT 1 FROM orchestration_v2_projection_runs run
-      WHERE run.run_id = ${run.run_id} AND run.thread_id = ${run.thread_id} AND ${eligible(sql, cutoff)}
+      WHERE run.run_id = ${run.run_id} AND +run.thread_id = ${run.thread_id} AND ${eligible(sql, cutoff)}
     `;
       if (!current || (yield* exactCopies(sql, run, cutoff, encoded)).length !== rows.length) {
         yield* saveProgress(run.run_id);
