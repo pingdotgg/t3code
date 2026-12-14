@@ -7,7 +7,6 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { Dispatch } from "react";
 import type { ComposerHandleRef } from "../../composerHandleContext";
-import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -46,7 +45,7 @@ import {
   focusActivePanelTerminal,
   focusTerminal,
 } from "../../lib/terminalFocus";
-import { useTerminalUiStateStore } from "../../terminalUiStateStore";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import {
   LAST_INVOKED_SCRIPT_BY_PROJECT_KEY,
   LastInvokedScriptByProjectSchema,
@@ -254,13 +253,25 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return;
     }
 
+    const readDrawer = () => {
+      const { terminalOpen, activeTerminalId } = selectThreadTerminalUiState(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+        activeThreadRef,
+      );
+      return { terminalOpen, activeTerminalId };
+    };
+    const drawerAtLaunch = readDrawer();
+    // A reused id may hold a shell that exited while detached; mounting its view before the
+    // open lands would attach to that exited session, and the view would then close it.
+    const placeAfterOpen =
+      reusableTerminalId !== null &&
+      !(drawerAtLaunch.terminalOpen && drawerAtLaunch.activeTerminalId === reusableTerminalId);
     const launched = terminalActions.launchTerminal({
       // The drawer opens with the target already placed: opening it empty would claim
       // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
-      // A reused id may hold a shell that exited while detached; mounting its view before the
-      // open lands would attach to that exited session, and the view would then close it.
       place: (terminalId) => {
         if (reusableTerminalId === null) storeNewTerminal(activeThreadRef, terminalId);
+        else if (!placeAfterOpen) storeEnsureTerminal(activeThreadRef, terminalId, { open: true });
       },
       ...(reusableTerminalId === null
         ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
@@ -271,9 +282,15 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     });
     if (!launched) return;
     const targetTerminalId = launched.terminalId;
-    if (reusableTerminalId === null) focusTerminal(activeThreadRef, targetTerminalId);
+    if (!placeAfterOpen) focusTerminal(activeThreadRef, targetTerminalId);
     const openResult = await launched.result;
-    if (reusableTerminalId !== null) {
+    // Leave the drawer alone if the user hid, showed or switched it while the open was pending.
+    const drawerNow = readDrawer();
+    if (
+      placeAfterOpen &&
+      drawerNow.terminalOpen === drawerAtLaunch.terminalOpen &&
+      drawerNow.activeTerminalId === drawerAtLaunch.activeTerminalId
+    ) {
       storeEnsureTerminal(activeThreadRef, targetTerminalId, { open: true });
       focusTerminal(activeThreadRef, targetTerminalId);
     }
