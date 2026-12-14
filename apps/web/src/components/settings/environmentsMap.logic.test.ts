@@ -10,7 +10,9 @@ import {
   fleetLinkAction,
   fleetLinkOffer,
   fleetNameMatches,
+  fleetPrimaryRoute,
   fleetSearch,
+  fleetShapeKey,
   fleetStacks,
   isRouteEdge,
   layoutFleetGraph,
@@ -395,13 +397,81 @@ describe("layoutFleetGraph", () => {
     const layout = layoutFleetGraph(large, closed);
     expectNoOverlap(layout, membersOf(closed));
     // Forty machines cost one node: 6 environments, the client, the Connect machine, 5 targets.
+    // Multi-route environments collapse to one route pill until expanded (nucbox has 3 -> 1).
     expect(layout.nodes.size).toBe(13);
     expect(layout.stacks.size).toBe(1);
-    expect(layout.routes.size).toBe(9);
+    expect(layout.routes.size).toBe(7);
+    expect(layout.routes.get(`route:${node("nucbox")}:tailnet`)).toMatchObject({
+      collapsedCount: 2,
+      spread: 0,
+      primary: true,
+    });
+    const expanded = layoutFleetGraph(large, closed, undefined, new Set([node("nucbox")]));
+    expectNoOverlap(expanded, membersOf(closed));
+    expect(expanded.routes.size).toBe(9);
+    expect(expanded.routes.get(`route:${node("nucbox")}:tailnet`)?.spread).toBe(1);
+    expect(expanded.routes.get(`route:${node("nucbox")}:lan`)).toMatchObject({
+      collapsedCount: 0,
+      spread: 1,
+      primary: false,
+    });
+    const mid = layoutFleetGraph(
+      large,
+      closed,
+      undefined,
+      new Set([node("nucbox")]),
+      new Map([[node("nucbox"), 0.5]]),
+    );
+    expect(mid.routes.size).toBe(9);
+    expect(mid.routes.get(`route:${node("nucbox")}:lan`)?.spread).toBe(0.5);
     expect(layout.columns.map((column) => column.id)).toEqual([
       "client",
       "environments",
       "targets",
     ]);
+  });
+
+  it("picks the in-use route as the collapsed primary pill, or the first route otherwise", () => {
+    const routes = [
+      { id: "lan", kind: "lan" as const },
+      { id: "tailnet", kind: "tailnet" as const },
+      { id: "ssh", kind: "ssh" as const },
+    ];
+    const graph = build([
+      environment("active-ssh", [], { routes, activeRouteId: "ssh" }),
+      environment("offline-box", "unknown", { routes, phase: "offline", activeRouteId: null }),
+    ]);
+    const activeEdges = graph.edges
+      .filter(isRouteEdge)
+      .filter((edge) => edge.to === node("active-ssh"));
+    const offlineEdges = graph.edges
+      .filter(isRouteEdge)
+      .filter((edge) => edge.to === node("offline-box"));
+    expect(fleetPrimaryRoute(activeEdges)?.routeId).toBe("ssh");
+    expect(fleetPrimaryRoute(offlineEdges)?.routeId).toBe("lan");
+    const layout = layoutFleetGraph(graph);
+    expect(layout.routes.has(`route:${node("active-ssh")}:ssh`)).toBe(true);
+    expect(layout.routes.has(`route:${node("active-ssh")}:lan`)).toBe(false);
+    expect(layout.routes.has(`route:${node("offline-box")}:lan`)).toBe(true);
+    // Single-route status changes keep the shape key stable so a panned map stays put.
+    const singleConnected = build([environment("solo", [], { activeRouteId: "tailnet" })]);
+    const singleOffline = build([
+      environment("solo", [], { phase: "offline", activeRouteId: null }),
+    ]);
+    expect(fleetShapeKey(singleConnected, [])).toBe(fleetShapeKey(singleOffline, []));
+    // Multi-route environments update the shape key only when the chosen primary route changes.
+    const multiLan = build([environment("active-ssh", [], { routes, activeRouteId: "lan" })]);
+    const multiOffline = build([
+      environment("active-ssh", [], { routes, phase: "offline", activeRouteId: null }),
+    ]);
+    const multiSsh = build([environment("active-ssh", [], { routes, activeRouteId: "ssh" })]);
+    expect(fleetShapeKey(multiLan, [])).toBe(fleetShapeKey(multiOffline, []));
+    expect(fleetShapeKey(multiLan, [], new Set([node("active-ssh")]))).toBe(
+      fleetShapeKey(multiOffline, [], new Set([node("active-ssh")])),
+    );
+    expect(fleetShapeKey(multiLan, [])).not.toBe(fleetShapeKey(multiSsh, []));
+    expect(fleetShapeKey(multiLan, [], new Set([node("active-ssh")]))).not.toBe(
+      fleetShapeKey(multiSsh, [], new Set([node("active-ssh")])),
+    );
   });
 });

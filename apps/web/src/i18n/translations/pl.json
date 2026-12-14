@@ -25148,5 +25148,28 @@
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "bfd4ecb7c3b3287e": "Otwórz stronę pobierania",
-  "f463760dbdf1e4fa": ["Zaktualizuj ręcznie T3 Code do wersji ", ["version"], " na tym komputerze."]
+  "f463760dbdf1e4fa": [
+    "Zaktualizuj ręcznie T3 Code do wersji ",
+    ["version"],
+    " na tym komputerze."
+  ],
+  "802d8bd977c02eb4": [
+    ["label"],
+    ", ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+", ["count"], " trasa"],
+        "few": ["+", ["count"], " trasy"],
+        "many": ["+", ["count"], " tras"],
+        "other": ["+", ["count"], " trasy"]
+      }
+    ],
+    " dla ",
+    ["host"],
+    ". Pokaż wszystkie trasy"
+  ],
+  "52b2886c1e3a7364": [["label"], ", ", ["state"], " dla ", ["host"], ". Zwiń trasy"],
+  "4b421cab4574a942": [["label"], ", ", ["state"], " dla ", ["host"], ". Preferuj tę trasę"]
 }

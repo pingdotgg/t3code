@@ -41,14 +41,17 @@ import {
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -116,9 +119,11 @@ import {
   type FleetViewTransform,
   isLinkEdge,
   isRouteEdge,
-  layoutFleetGraph,
+  layoutFleetGraphPrepared,
   linkNeedsAttention,
   linkTroubleRank,
+  prepareFleetLayout,
+  type PreparedFleetLayout,
   worseLinkHealth,
   zoomFleetView,
   nextFleetNode,
@@ -153,7 +158,330 @@ const ARROW_ROVE: Record<string, FleetDirection> = {
   ArrowRight: "right",
 };
 const NO_STACKS: ReadonlySet<string> = new Set();
+const NO_ROUTES: ReadonlySet<string> = new Set();
 const NO_SELECTION: ReadonlySet<string> = new Set();
+/** Critically damped spring for inline route fan-out: symmetric in both directions, no overshoot. */
+const ROUTE_SPRING_STIFFNESS = 520;
+const ROUTE_SPRING_DAMPING = 2 * Math.sqrt(ROUTE_SPRING_STIFFNESS);
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const u = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return u * u * (3 - 2 * u);
+}
+
+/**
+ * Keeps secondary route pills mounted while collapsing and drives the critically damped spring
+ * directly on the scene DOM so the fan-out runs at 60/120fps with zero per-frame React renders.
+ */
+function useRouteFanAnimation(input: {
+  readonly sceneRef: RefObject<HTMLDivElement | null>;
+  readonly currentLayoutRef: RefObject<FleetLayout | null>;
+  readonly graph: FleetGraph;
+  readonly stacks: ReadonlyArray<FleetStack>;
+  readonly prepared: PreparedFleetLayout;
+  readonly expandedRoutes: ReadonlySet<string>;
+}) {
+  const { sceneRef, currentLayoutRef, graph, stacks, prepared, expandedRoutes } = input;
+  const targetKey = [...expandedRoutes].toSorted().join("\0");
+  const [mounted, setMounted] = useState<{
+    readonly targetKey: string;
+    readonly active: ReadonlySet<string>;
+  }>({ targetKey, active: expandedRoutes });
+  const springs = useRef(new Map<string, { value: number; velocity: number }>());
+  const activeAnim = useRef(false);
+  const readLayout = useEffectEvent(
+    (targets: ReadonlySet<string>, spread: ReadonlyMap<string, number>) =>
+      layoutFleetGraphPrepared(graph, stacks, prepared, targets, spread),
+  );
+  const applySpreadToDom = useEffectEvent(
+    (root: HTMLDivElement, targets: ReadonlySet<string>, spread: ReadonlyMap<string, number>) => {
+      const frameLayout = readLayout(targets, spread);
+      currentLayoutRef.current = frameLayout;
+      for (const [id, geom] of frameLayout.routes) {
+        const wire = root.querySelector<SVGPathElement>(
+          `[data-fleet-route-wire="${CSS.escape(id)}"]`,
+        );
+        if (wire !== null) {
+          wire.setAttribute("d", geom.d);
+          if (!geom.primary) {
+            const dimFactor = wire.dataset.fleetRouteDimmed === "1" ? 0.25 : 1;
+            wire.style.opacity = String(smoothstep(0.02, 0.6, geom.spread) * dimFactor);
+          }
+        }
+        const pill = root.querySelector<HTMLElement>(`[data-fleet-route="${CSS.escape(id)}"]`);
+        if (pill !== null) {
+          pill.style.top = `${geom.pill.y}px`;
+          if (!geom.primary) {
+            const op = smoothstep(0.04, 0.55, geom.spread);
+            pill.style.opacity = String(op);
+            pill.style.pointerEvents = op > 0.2 ? "auto" : "none";
+          }
+        }
+        const badge = root.querySelector<HTMLElement>(
+          `[data-fleet-route-badge="${CSS.escape(id)}"]`,
+        );
+        if (badge !== null) {
+          badge.style.opacity = String(1 - smoothstep(0, 0.35, geom.spread));
+        }
+        const decks = root.querySelectorAll<HTMLElement>(
+          `[data-fleet-route-deck="${CSS.escape(id)}"]`,
+        );
+        if (decks.length > 0) {
+          const deckOp = 1 - smoothstep(0.02, 0.45, geom.spread);
+          decks.forEach((deck) => {
+            const dy = Number(deck.dataset.fleetDeckDy ?? "0");
+            const scaleOp = Number(deck.dataset.fleetDeckOp ?? "1");
+            deck.style.top = `${geom.pill.y + dy * deckOp}px`;
+            deck.style.opacity = String(deckOp * scaleOp);
+          });
+        }
+      }
+      // Hide mounted secondary elements omitted from frameLayout at spread=0 so frame 0 never flashes.
+      root
+        .querySelectorAll<SVGPathElement>("[data-fleet-route-wire][data-fleet-route-secondary]")
+        .forEach((wire) => {
+          const id = wire.dataset.fleetRouteWire;
+          if (id !== undefined && !frameLayout.routes.has(id)) {
+            wire.style.opacity = "0";
+          }
+        });
+      root
+        .querySelectorAll<HTMLElement>("[data-fleet-route][data-fleet-route-secondary]")
+        .forEach((pill) => {
+          const id = pill.dataset.fleetRoute;
+          if (id !== undefined && !frameLayout.routes.has(id)) {
+            pill.style.opacity = "0";
+            pill.style.pointerEvents = "none";
+          }
+        });
+      for (const [id, rect] of frameLayout.nodes) {
+        const node = root.querySelector<HTMLElement>(`[data-fleet-node="${CSS.escape(id)}"]`);
+        if (node !== null) node.style.top = `${rect.y}px`;
+        const sel = root.querySelector<HTMLElement>(`[data-fleet-selected="${CSS.escape(id)}"]`);
+        if (sel !== null) sel.style.top = `${rect.y - 3}px`;
+      }
+      for (const [id, handle] of frameLayout.handles) {
+        const el = root.querySelector<HTMLElement>(`[data-fleet-handle="${CSS.escape(id)}"]`);
+        if (el !== null) el.style.top = `${handle.y - 9}px`;
+      }
+      for (const [id, geom] of frameLayout.links) {
+        const hit = root.querySelector<SVGPathElement>(
+          `[data-fleet-link-wire="${CSS.escape(id)}"]`,
+        );
+        if (hit !== null) hit.setAttribute("d", geom.d);
+        const parts: ReadonlyArray<readonly [string, string, FleetArrow]> =
+          geom.twoWay !== null
+            ? [
+                ["forward", geom.twoWay.forward, geom.arrow],
+                ["back", geom.twoWay.back, geom.twoWay.backArrow],
+              ]
+            : [["single", geom.d, geom.arrow]];
+        for (const [partKey, d, arrow] of parts) {
+          const partEl = root.querySelector<SVGPathElement>(
+            `[data-fleet-link-part="${CSS.escape(`${id}:${partKey}`)}"]`,
+          );
+          if (partEl !== null) partEl.setAttribute("d", d);
+          const arrowEl = root.querySelector<SVGPathElement>(
+            `[data-fleet-link-arrow="${CSS.escape(`${id}:${partKey}`)}"]`,
+          );
+          if (arrowEl !== null) {
+            arrowEl.setAttribute(
+              "d",
+              `M${arrow.x - arrow.dir * 7} ${arrow.y - 4}L${arrow.x} ${arrow.y}L${arrow.x - arrow.dir * 7} ${arrow.y + 4}Z`,
+            );
+          }
+        }
+        if (geom.badge !== null) {
+          const badgeEl = root.querySelector<HTMLElement>(
+            `[data-fleet-link-badge="${CSS.escape(id)}"]`,
+          );
+          if (badgeEl !== null) badgeEl.style.top = `${geom.badge.y}px`;
+        }
+      }
+      for (const [id, geom] of frameLayout.stacks) {
+        const faceEl = root.querySelector<HTMLElement>(`[data-fleet-node="${CSS.escape(id)}"]`);
+        if (faceEl !== null) faceEl.style.top = `${geom.face.y}px`;
+        const lifts = root.querySelectorAll<HTMLElement>(
+          `[data-fleet-stack-lift="${CSS.escape(id)}"]`,
+        );
+        lifts.forEach((liftEl) => {
+          const lift = Number(liftEl.dataset.fleetLift ?? "0");
+          liftEl.style.top = `${geom.face.y - lift}px`;
+        });
+        const toggleEl = root.querySelector<HTMLElement>(
+          `[data-fleet-stack-toggle="${CSS.escape(id)}"]`,
+        );
+        if (toggleEl !== null) {
+          const partialBand = Number(toggleEl.dataset.fleetPartialBand ?? "0");
+          toggleEl.style.top = `${geom.face.y + (geom.face.height - partialBand) / 2 - 11}px`;
+        }
+        if (geom.tray !== null) {
+          const trayEl = root.querySelector<HTMLElement>(
+            `[data-fleet-stack-tray="${CSS.escape(id)}"]`,
+          );
+          if (trayEl !== null) trayEl.style.top = `${geom.tray.y}px`;
+        }
+        if (geom.more !== null) {
+          const moreEl = root.querySelector<HTMLElement>(
+            `[data-fleet-node="${CSS.escape(fleetMoreNodeId(id))}"]`,
+          );
+          if (moreEl !== null) moreEl.style.top = `${geom.more.y}px`;
+        }
+        for (const line of geom.lines) {
+          const lineKey = `${id}:${line.sourceId ?? "routes"}`;
+          const pathEl = root.querySelector<SVGPathElement>(
+            `[data-fleet-stack-line="${CSS.escape(lineKey)}"]`,
+          );
+          if (pathEl !== null) pathEl.setAttribute("d", line.d);
+          if (line.arrow !== null) {
+            const arrowEl = root.querySelector<SVGPathElement>(
+              `[data-fleet-stack-arrow="${CSS.escape(lineKey)}"]`,
+            );
+            if (arrowEl !== null) {
+              arrowEl.setAttribute(
+                "d",
+                `M${line.arrow.x - 8} ${line.arrow.y - 4.5}L${line.arrow.x} ${line.arrow.y}L${line.arrow.x - 8} ${line.arrow.y + 4.5}Z`,
+              );
+            }
+          }
+        }
+      }
+    },
+  );
+  const syncIfAnimating = useEffectEvent(() => {
+    if (!activeAnim.current) return;
+    const root = sceneRef.current;
+    if (root === null) return;
+    const targets = targetKey === "" ? NO_ROUTES : new Set(targetKey.split("\0"));
+    const current = new Map<string, number>();
+    for (const [id, spring] of springs.current) current.set(id, spring.value);
+    applySpreadToDom(root, targets, current);
+  });
+
+  if (mounted.targetKey !== targetKey) {
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setMounted({ targetKey, active: expandedRoutes });
+    } else {
+      const union = new Set<string>(mounted.active);
+      for (const id of expandedRoutes) union.add(id);
+      setMounted({ targetKey, active: union });
+    }
+  }
+
+  const mountedKey = [...mounted.active].toSorted().join("\0");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies frame 0 before paint and drives a direct-DOM requestAnimationFrame spring while routes fan out or collapse
+  useLayoutEffect(() => {
+    const root = sceneRef.current;
+    const targets = targetKey === "" ? NO_ROUTES : new Set(targetKey.split("\0"));
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || root === null) {
+      activeAnim.current = false;
+      currentLayoutRef.current = null;
+      springs.current.clear();
+      for (const id of targets) springs.current.set(id, { value: 1, velocity: 0 });
+      if (mountedKey !== targetKey) {
+        const frame = requestAnimationFrame(() => setMounted({ targetKey, active: targets }));
+        return () => cancelAnimationFrame(frame);
+      }
+      return;
+    }
+
+    const activeIds = mountedKey === "" ? [] : mountedKey.split("\0");
+    for (const id of activeIds) {
+      if (!springs.current.has(id)) {
+        springs.current.set(id, { value: targets.has(id) ? 0 : 1, velocity: 0 });
+      }
+    }
+
+    let needsAnim = false;
+    for (const [id, spring] of springs.current) {
+      const goal = targets.has(id) ? 1 : 0;
+      if (Math.abs(spring.value - goal) > 0.001 || Math.abs(spring.velocity) > 0.005) {
+        needsAnim = true;
+        break;
+      }
+    }
+    if (!needsAnim) {
+      activeAnim.current = false;
+      currentLayoutRef.current = null;
+      for (const id of [...springs.current.keys()]) {
+        if (!targets.has(id)) springs.current.delete(id);
+      }
+      if (mountedKey !== targetKey) {
+        const frame = requestAnimationFrame(() => setMounted({ targetKey, active: targets }));
+        return () => cancelAnimationFrame(frame);
+      }
+      return;
+    }
+
+    activeAnim.current = true;
+    // Apply frame 0 synchronously before paint so newly mounted pills and links never flash at spread=1.
+    const initial = new Map<string, number>();
+    for (const [id, spring] of springs.current) initial.set(id, spring.value);
+    applySpreadToDom(root, targets, initial);
+
+    let frame = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      // Sub-step physics at <=16ms so real-time speed stays identical even if a frame drops.
+      let remaining = Math.min(0.064, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      let moving = false;
+      while (remaining > 0) {
+        const step = Math.min(0.016, remaining);
+        remaining -= step;
+        moving = false;
+        for (const [id, spring] of springs.current) {
+          const goal = targets.has(id) ? 1 : 0;
+          const displacement = spring.value - goal;
+          if (Math.abs(displacement) > 0.001 || Math.abs(spring.velocity) > 0.005) {
+            const force =
+              -ROUTE_SPRING_STIFFNESS * displacement - ROUTE_SPRING_DAMPING * spring.velocity;
+            spring.velocity += force * step;
+            spring.value = Math.max(0, Math.min(1, spring.value + spring.velocity * step));
+            moving = true;
+          } else {
+            spring.value = goal;
+            spring.velocity = 0;
+          }
+        }
+      }
+      const next = new Map<string, number>();
+      for (const [id, spring] of springs.current) {
+        next.set(id, spring.value <= 0.001 && !targets.has(id) ? 0 : spring.value);
+      }
+      applySpreadToDom(root, targets, next);
+      if (moving) {
+        frame = requestAnimationFrame(tick);
+      } else {
+        activeAnim.current = false;
+        currentLayoutRef.current = null;
+        for (const id of [...springs.current.keys()]) {
+          if (!targets.has(id)) springs.current.delete(id);
+        }
+        setMounted({ targetKey, active: targets });
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    return () => {
+      activeAnim.current = false;
+      currentLayoutRef.current = null;
+      cancelAnimationFrame(frame);
+    };
+  }, [sceneRef, currentLayoutRef, targetKey, mountedKey]);
+
+  return {
+    mountedRoutes: mounted.active,
+    matchesTarget: mountedKey === targetKey,
+    syncIfAnimating,
+  };
+}
 /** Search centres a machine at a scale it can be read at, however far out the map was. */
 const FOUND_MIN_SCALE = 0.85;
 
@@ -362,12 +690,25 @@ function useFleetLayout(
   stacks: ReadonlyArray<FleetStack>,
   shapeKey: string,
   canvasWidth: number | null,
+  expandedRoutes: ReadonlySet<string>,
 ) {
   const width = canvasWidth === null ? undefined : fleetLayoutWidth(canvasWidth);
   const key = `${shapeKey}\n${width}`;
-  const [laid, setLaid] = useState(() => ({ key, layout: layoutFleetGraph(graph, stacks, width) }));
+  const [laid, setLaid] = useState(() => {
+    const prepared = prepareFleetLayout(graph, stacks, width);
+    return {
+      key,
+      prepared,
+      layout: layoutFleetGraphPrepared(graph, stacks, prepared, expandedRoutes),
+    };
+  });
   if (laid.key === key) return laid;
-  const next = { key, layout: layoutFleetGraph(graph, stacks, width) };
+  const prepared = prepareFleetLayout(graph, stacks, width);
+  const next = {
+    key,
+    prepared,
+    layout: layoutFleetGraphPrepared(graph, stacks, prepared, expandedRoutes),
+  };
   setLaid(next);
   return next;
 }
@@ -403,8 +744,23 @@ export function EnvironmentsMap(
 ) {
   const { graph, environments, connectProblem } = useFleetGraph();
   const [expanded, setExpanded] = useState(NO_STACKS);
+  const [expandedRoutesRaw, setExpandedRoutes] = useState(NO_ROUTES);
   const stacks = fleetStacks(graph, expanded);
-  const key = fleetShapeKey(graph, stacks);
+  const expandedRoutes =
+    expandedRoutesRaw.size === 0
+      ? NO_ROUTES
+      : new Set(
+          graph.nodes
+            .filter(
+              (node) =>
+                node.kind === "environment" &&
+                node.routeCount > 1 &&
+                expandedRoutesRaw.has(node.id),
+            )
+            .map((node) => node.id),
+        );
+  const key = fleetShapeKey(graph, stacks, expandedRoutes);
+  const reorderRoutes = useAtomCommand(environmentCatalog.reorderRoutes, "Reorder routes");
   const [picked, setPicked] = useState<FleetFocus | null>(null);
   // Machines ticked for a batch link: apart from `picked`, which is what the details show.
   const [ticked, setTicked] = useState(NO_SELECTION);
@@ -439,6 +795,23 @@ export function EnvironmentsMap(
       if (!next.delete(stackId)) next.add(stackId);
       return next;
     });
+  const toggleRoutes = (nodeId: string) =>
+    setExpandedRoutes((current) => (current.has(nodeId) ? NO_ROUTES : new Set([nodeId])));
+  const collapseRoutes = () =>
+    setExpandedRoutes((current) => (current.size === 0 ? current : NO_ROUTES));
+  const promoteRoute = (nodeId: string, routeId: string): boolean => {
+    const environment = environments.find(
+      (entry) => fleetEnvironmentNodeId(entry.environmentId) === nodeId,
+    );
+    if (environment === undefined) return false;
+    const savedIds = connectionRoutes(environment.entry).map((route) =>
+      connectionRouteId(route.target),
+    );
+    if (!savedIds.includes(routeId) || savedIds[0] === routeId) return false;
+    const next = [routeId, ...savedIds.filter((id) => id !== routeId)];
+    void reorderRoutes({ environmentId: environment.environmentId, routeIds: next });
+    return true;
+  };
   const tick = (ids: ReadonlyArray<string>, mode: "toggle" | "add") =>
     setTicked((current) => {
       const next = new Set(current);
@@ -522,6 +895,7 @@ export function EnvironmentsMap(
       <FleetCanvas
         graph={graph}
         stacks={stacks}
+        expandedRoutes={expandedRoutes}
         shapeKey={key}
         environments={environments}
         selection={selection}
@@ -535,6 +909,9 @@ export function EnvironmentsMap(
         onLinkOne={requestOneLink}
         onDismissDropped={() => setDropped(null)}
         onToggleStack={toggleStack}
+        onToggleRoutes={toggleRoutes}
+        onCollapseRoutes={collapseRoutes}
+        onPromoteRoute={promoteRoute}
         onFind={(stackId, memberId) => {
           setPicked({ kind: "stack", id: stackId });
           setFound(memberId);
@@ -585,6 +962,7 @@ export function EnvironmentsMap(
 interface FleetSceneProps {
   readonly graph: FleetGraph;
   readonly stacks: ReadonlyArray<FleetStack>;
+  readonly expandedRoutes: ReadonlySet<string>;
   readonly layout: FleetLayout;
   readonly environments: ReadonlyArray<EnvironmentPresentation>;
   readonly selection: FleetFocus | null;
@@ -594,6 +972,8 @@ interface FleetSceneProps {
   readonly onTick: (ids: ReadonlyArray<string>, mode: "toggle" | "add") => void;
   readonly onLink: (sourceId: string, targetId: string | null) => void;
   readonly onToggleStack: (stackId: string) => void;
+  readonly onToggleRoutes: (nodeId: string) => void;
+  readonly onPromoteRoute: (nodeId: string, routeId: string) => boolean;
 }
 
 interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
@@ -604,6 +984,7 @@ interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
   readonly dropped: CodeOnlyDrop | null;
   readonly onLinkOne: (sourceId: string, targetId: string) => void;
   readonly onDismissDropped: () => void;
+  readonly onCollapseRoutes: () => void;
   /** A search landed on a machine drawn only inside a stack. */
   readonly onFind: (stackId: string, memberId: string) => void;
 }
@@ -615,19 +996,24 @@ function FleetCanvas({
   dropped,
   onLinkOne,
   onDismissDropped,
+  onCollapseRoutes,
   onFind,
   ...scene
 }: FleetCanvasProps) {
   const gt = useGT();
-  const { graph, stacks, selection, selected, onSelect, onTick } = scene;
+  const { graph, stacks, expandedRoutes, selection, selected, onSelect, onTick } = scene;
   const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState<number | null>(null);
-  const { key: layoutKey, layout } = useFleetLayout(graph, stacks, graphKey, width);
+  const {
+    key: layoutKey,
+    prepared,
+    layout,
+  } = useFleetLayout(graph, stacks, graphKey, width, expandedRoutes);
   const [query, setQuery] = useState("");
   // A held view lasts while the map keeps its shape, whatever the width; otherwise it fits itself.
   const [manual, setManual] = useState<FleetHeldView | null>(null);
-  // What was last drawn, to tell a stack opening or closing from any other change of shape.
-  const [drawn, setDrawn] = useState({ graphKey, layoutKey, layout, stacks });
+  // What was last drawn, to tell a stack or route group toggling from any other change of shape.
+  const [drawn, setDrawn] = useState({ graphKey, layoutKey, layout, stacks, expandedRoutes });
   const [dragging, setDragging] = useState(false);
   // The selection box, in canvas pixels, while Shift is held through a drag on empty canvas.
   const [box, setBox] = useState<FleetRect | null>(null);
@@ -643,11 +1029,15 @@ function FleetCanvas({
     moved: boolean;
   } | null>(null);
   if (drawn.layoutKey !== layoutKey) {
-    setDrawn({ graphKey, layoutKey, layout, stacks });
+    setDrawn({ graphKey, layoutKey, layout, stacks, expandedRoutes });
     if (drawn.graphKey !== graphKey) {
       const toggled = stacks.find((stack) =>
         drawn.stacks.some((was) => was.id === stack.id && was.expanded !== stack.expanded),
       );
+      const routesToggled =
+        toggled === undefined &&
+        (drawn.expandedRoutes.size !== expandedRoutes.size ||
+          [...expandedRoutes].some((id) => !drawn.expandedRoutes.has(id)));
       const before = toggled === undefined ? undefined : drawn.layout.stacks.get(toggled.id);
       const after = toggled === undefined ? undefined : layout.stacks.get(toggled.id);
       if (width !== null && before !== undefined && after !== undefined) {
@@ -672,6 +1062,9 @@ function FleetCanvas({
             bounds: CANVAS_HEIGHT,
           }),
         );
+      } else if (routesToggled && manual?.key === drawn.graphKey) {
+        // Keep the user's panned/zoomed view when fanning routes in or out.
+        setManual({ ...manual, key: graphKey, glide: false });
       } else if (manual !== null && manual.key !== "") {
         // Any other new shape drops the held view for good: returning to an old shape must
         // fit, not restore a pan made before the map changed.
@@ -733,6 +1126,7 @@ function FleetCanvas({
     };
   }, [canvas]);
 
+  const currentLayoutRef = useRef<FleetLayout | null>(null);
   // Reads the view inside the updater so the scene's props stay the same while panning.
   const reveal = useStableCallback((rect: FleetRect) => {
     if (size === null) return;
@@ -847,7 +1241,10 @@ function FleetCanvas({
     setBox(null);
     if (cancelled) return;
     if (!current.moved) {
-      if (current.mode === "pan") onSelect(null);
+      if (current.mode === "pan") {
+        onSelect(null);
+        onCollapseRoutes();
+      }
       return;
     }
     if (current.mode !== "box" || current.key !== layoutKey) return;
@@ -855,7 +1252,7 @@ function FleetCanvas({
     // The box is in screen space: a zoom made mid-drag moved the map under it.
     const origin = view ?? current.origin;
     onTick(
-      fleetNodesInBox(layout, {
+      fleetNodesInBox(currentLayoutRef.current ?? layout, {
         x: (drawn.x - origin.x) / origin.scale,
         y: (drawn.y - origin.y) / origin.scale,
         width: drawn.width / origin.scale,
@@ -869,10 +1266,22 @@ function FleetCanvas({
     if (event.key === "+" || event.key === "=") zoom(1.25);
     else if (event.key === "-") zoom(0.8);
     else if (event.key === "0") fit();
-    else if (event.key === "Escape" && selection !== null) {
+    else if (event.key === "Escape" && (selection !== null || expandedRoutes.size > 0)) {
       // Base UI's dialog closes on a document Esc listener.
       event.stopPropagation();
-      onSelect(null);
+      if (selection !== null) onSelect(null);
+      if (expandedRoutes.size > 0) {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.dataset.fleetRouteSecondary === "1") {
+          const targetId = active.dataset.fleetRouteTarget;
+          if (targetId !== undefined) {
+            event.currentTarget
+              .querySelector<HTMLElement>(`[data-fleet-route-primary="${CSS.escape(targetId)}"]`)
+              ?.focus({ preventScroll: true });
+          }
+        }
+        onCollapseRoutes();
+      }
     } else return;
     event.preventDefault();
   };
@@ -1057,7 +1466,14 @@ function FleetCanvas({
               transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
             }}
           >
-            <FleetScene {...scene} layout={layout} matches={matches} onReveal={reveal} />
+            <AnimatedFleetScene
+              {...scene}
+              prepared={prepared}
+              targetLayout={layout}
+              currentLayoutRef={currentLayoutRef}
+              matches={matches}
+              onReveal={reveal}
+            />
           </div>
         )}
         {box === null ? null : (
@@ -1361,9 +1777,42 @@ interface LinkDrag {
   readonly overId: string | null;
 }
 
+/** Drives the route fan-out spring directly on the scene DOM with zero per-frame React renders. */
+function AnimatedFleetScene({
+  prepared,
+  targetLayout,
+  currentLayoutRef,
+  ...props
+}: Omit<FleetSceneProps, "layout"> & {
+  readonly prepared: PreparedFleetLayout;
+  readonly targetLayout: FleetLayout;
+  readonly currentLayoutRef: RefObject<FleetLayout | null>;
+  readonly matches: ReadonlySet<string> | null;
+  readonly onReveal: (rect: FleetRect) => void;
+}) {
+  const sceneRef = useRef<HTMLDivElement | null>(null);
+  const { mountedRoutes, matchesTarget, syncIfAnimating } = useRouteFanAnimation({
+    sceneRef,
+    currentLayoutRef,
+    graph: props.graph,
+    stacks: props.stacks,
+    prepared,
+    expandedRoutes: props.expandedRoutes,
+  });
+  const layout = matchesTarget
+    ? targetLayout
+    : layoutFleetGraphPrepared(props.graph, props.stacks, prepared, mountedRoutes);
+  return (
+    <div ref={sceneRef}>
+      <FleetScene {...props} layout={layout} onAfterRender={syncIfAnimating} />
+    </div>
+  );
+}
+
 const FleetScene = memo(function FleetScene({
   graph,
   stacks,
+  expandedRoutes,
   layout,
   environments,
   selection,
@@ -1373,12 +1822,37 @@ const FleetScene = memo(function FleetScene({
   onTick,
   onLink,
   onToggleStack,
+  onToggleRoutes,
+  onPromoteRoute,
   onReveal,
+  onAfterRender,
 }: FleetSceneProps & {
   /** Machines a search names; the rest step back. Null when nothing is searched for. */
   readonly matches: ReadonlySet<string> | null;
   readonly onReveal: (rect: FleetRect) => void;
+  /** Re-applies active spring DOM positions before paint if hover/selection re-renders mid-flight. */
+  readonly onAfterRender: () => void;
 }) {
+  const fleetSceneRef = useRef<HTMLDivElement | null>(null);
+  const pendingPrimaryFocus = useRef<{
+    readonly nodeId: string;
+    readonly promotedEdgeId: string;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps mid-flight direct-DOM spring positions intact across hover/focus re-renders and restores focus to a newly promoted primary pill
+  useLayoutEffect(() => {
+    onAfterRender();
+    const pending = pendingPrimaryFocus.current;
+    if (
+      pending !== null &&
+      (layout.routes.get(pending.promotedEdgeId)?.primary === true ||
+        !expandedRoutes.has(pending.nodeId))
+    ) {
+      pendingPrimaryFocus.current = null;
+      fleetSceneRef.current
+        ?.querySelector<HTMLElement>(`[data-fleet-route-primary="${CSS.escape(pending.nodeId)}"]`)
+        ?.focus({ preventScroll: true });
+    }
+  });
   const gt = useGT();
   const m = useMessages();
   const [hover, setHover] = useState<FleetFocus | null>(null);
@@ -1407,7 +1881,15 @@ const FleetScene = memo(function FleetScene({
   /** The other link of the two-way link `edge` is drawn for. */
   const backOf = (edge: FleetLinkEdge) => pairs.get(edge.id)?.back;
   const routeEdges = graph.edges.filter(isRouteEdge);
-  const focusRects = fleetFocusRects(layout);
+  const focusRects = new Map(fleetFocusRects(layout));
+  for (const edge of routeEdges) {
+    const geometry = layout.routes.get(edge.id);
+    if (geometry === undefined) continue;
+    const isMulti = geometry.collapsedCount > 0 || geometry.spread > 0;
+    if (isMulti && (geometry.primary || expandedRoutes.has(edge.to))) {
+      focusRects.set(`route:${edge.id}`, geometry.pill);
+    }
+  }
   const tabStop = focusRects.has(roving) ? roving : FLEET_CLIENT_NODE_ID;
   const titles = COLUMN_TITLES(gt);
   const isSelected = (kind: FleetFocus["kind"], id: string) =>
@@ -1594,9 +2076,20 @@ const FleetScene = memo(function FleetScene({
 
   return (
     <div
+      ref={fleetSceneRef}
       role="group"
       aria-label={gt`Map of your machines`}
       aria-description={gt`Arrow keys move between machines. Enter opens a machine's details, with its routes and links. Space selects a machine for linking several at once. Tab from an environment reaches its link button. Plus and minus zoom, zero fits the map.`}
+      onFocusCapture={(event) => {
+        const pending = pendingPrimaryFocus.current;
+        if (
+          pending !== null &&
+          (!(event.target instanceof HTMLElement) ||
+            event.target.dataset.fleetRoute !== pending.promotedEdgeId)
+        ) {
+          pendingPrimaryFocus.current = null;
+        }
+      }}
       onKeyDown={onKeyDown}
     >
       {layout.columns.map((column) => (
@@ -1620,14 +2113,22 @@ const FleetScene = memo(function FleetScene({
           const geometry = layout.routes.get(edge.id);
           if (geometry === undefined) return null;
           const style = ROUTE_STYLES[edge.state];
+          const dimmed = !routeLit(edge);
+          const spreadOpacity = geometry.primary
+            ? undefined
+            : smoothstep(0.02, 0.6, geometry.spread) * (dimmed ? 0.25 : 1);
           return (
             <path
               key={edge.id}
+              data-fleet-route-wire={edge.id}
+              data-fleet-route-secondary={geometry.primary ? undefined : "1"}
+              data-fleet-route-dimmed={dimmed ? "1" : undefined}
               d={geometry.d}
               stroke="currentColor"
               strokeWidth={style.width}
               strokeDasharray={style.dash}
-              className={cn(style.wire, fadeLine(!routeLit(edge)))}
+              style={spreadOpacity === undefined ? undefined : { opacity: spreadOpacity }}
+              className={cn(style.wire, geometry.primary && fadeLine(dimmed))}
             />
           );
         })}
@@ -1641,6 +2142,7 @@ const FleetScene = memo(function FleetScene({
               return (
                 <path
                   key={`${stack.id}:routes`}
+                  data-fleet-stack-line={`${stack.id}:routes`}
                   d={line.d}
                   stroke="currentColor"
                   strokeWidth={ROUTE_STYLES.idle.width}
@@ -1657,9 +2159,15 @@ const FleetScene = memo(function FleetScene({
                 className={cn("text-foreground", fadeLine(lit !== null && !(onPath && mine)))}
                 opacity={lit !== null && onPath && mine ? 1 : ACCESS_STROKE_OPACITIES[level]}
               >
-                <path d={line.d} stroke="currentColor" strokeWidth={ACCESS_STROKE_WIDTHS[level]} />
+                <path
+                  data-fleet-stack-line={`${stack.id}:${line.sourceId}`}
+                  d={line.d}
+                  stroke="currentColor"
+                  strokeWidth={ACCESS_STROKE_WIDTHS[level]}
+                />
                 {line.arrow === null ? null : (
                   <path
+                    data-fleet-stack-arrow={`${stack.id}:${line.sourceId}`}
                     d={`M${line.arrow.x - 8} ${line.arrow.y - 4.5}L${line.arrow.x} ${line.arrow.y}L${line.arrow.x - 8} ${line.arrow.y + 4.5}Z`}
                     fill="currentColor"
                   />
@@ -1676,22 +2184,22 @@ const FleetScene = memo(function FleetScene({
           const back = backOf(edge);
           // A two-way link is drawn in halves, each leading into the machine its link reaches,
           // so a direction in trouble shows at its own end.
-          const parts: ReadonlyArray<readonly [string, FleetArrow, PeerLinkHealth]> =
+          const parts: ReadonlyArray<readonly [string, string, FleetArrow, PeerLinkHealth]> =
             geometry.twoWay !== null && back !== undefined
               ? [
-                  [geometry.twoWay.forward, geometry.arrow, edge.health],
-                  [geometry.twoWay.back, geometry.twoWay.backArrow, back.health],
+                  ["forward", geometry.twoWay.forward, geometry.arrow, edge.health],
+                  ["back", geometry.twoWay.back, geometry.twoWay.backArrow, back.health],
                 ]
-              : [[geometry.d, geometry.arrow, edge.health]];
+              : [["single", geometry.d, geometry.arrow, edge.health]];
           return (
             <g
               key={edge.id}
               className={cn("pointer-events-none", fadeLine(lit !== null && !linkLit(edge)))}
               opacity={linkLit(edge) ? 1 : ACCESS_STROKE_OPACITIES[level]}
             >
-              {parts.map(([d, arrow, health]) => (
+              {parts.map(([partKey, d, arrow, health]) => (
                 <g
-                  key={d}
+                  key={partKey}
                   className={
                     selected
                       ? "text-primary"
@@ -1701,6 +2209,7 @@ const FleetScene = memo(function FleetScene({
                   }
                 >
                   <path
+                    data-fleet-link-part={`${edge.id}:${partKey}`}
                     d={d}
                     stroke="currentColor"
                     // Selection also thickens the line, for when colour is forced.
@@ -1708,6 +2217,7 @@ const FleetScene = memo(function FleetScene({
                     strokeDasharray={healthDash(health)}
                   />
                   <path
+                    data-fleet-link-arrow={`${edge.id}:${partKey}`}
                     d={`M${arrow.x - arrow.dir * 7} ${arrow.y - 4}L${arrow.x} ${arrow.y}L${arrow.x - arrow.dir * 7} ${arrow.y + 4}Z`}
                     fill="currentColor"
                   />
@@ -1727,6 +2237,7 @@ const FleetScene = memo(function FleetScene({
               key={edge.id}
               aria-hidden
               data-fleet-item=""
+              data-fleet-link-wire={edge.id}
               d={geometry.d}
               stroke="transparent"
               strokeWidth="14"
@@ -1751,24 +2262,128 @@ const FleetScene = memo(function FleetScene({
       {routeEdges.map((edge) => {
         const geometry = layout.routes.get(edge.id);
         if (geometry === undefined) return null;
-        const { pill } = geometry;
-        return (
-          <span
-            key={edge.id}
-            aria-hidden
-            style={{ left: pill.x, top: pill.y, width: pill.width, height: pill.height }}
-            className={cn(
-              "absolute flex items-center justify-center rounded-full border bg-background px-1.5 text-2xs leading-none text-muted-foreground",
-              routeLit(edge) && ROUTE_STYLES[edge.state].pill,
-              // Lit routes sit over the others, whose wires pass beside them on the way in.
-              routeLit(edge) && "z-1",
-              fadeName(!routeLit(edge)),
-            )}
-          >
-            <span className="truncate">
-              {edge.routeLabel ?? routeKindLabel(edge.routeKind, gt)}
+        const { pill, collapsedCount, spread, primary } = geometry;
+        const label = edge.routeLabel ?? routeKindLabel(edge.routeKind, gt);
+        const isMulti = collapsedCount > 0 || spread > 0;
+        if (!isMulti) {
+          return (
+            <span
+              key={edge.id}
+              aria-hidden
+              data-fleet-route={edge.id}
+              style={{ left: pill.x, top: pill.y, width: pill.width, height: pill.height }}
+              className={cn(
+                "absolute flex items-center justify-center rounded-full border bg-background px-1.5 text-2xs leading-none text-muted-foreground",
+                routeLit(edge) && ROUTE_STYLES[edge.state].pill,
+                // Lit routes sit over the others, whose wires pass beside them on the way in.
+                routeLit(edge) && "z-1",
+                fadeName(!routeLit(edge)),
+              )}
+            >
+              <span className="truncate">{label}</span>
             </span>
-          </span>
+          );
+        }
+        const isExpanded = expandedRoutes.has(edge.to);
+        const pillOpacity = primary ? 1 : smoothstep(0.04, 0.55, spread);
+        const deckOpacity = primary && collapsedCount > 0 ? 1 - smoothstep(0.02, 0.45, spread) : 0;
+        const badgeOpacity = primary && collapsedCount > 0 ? 1 - smoothstep(0, 0.35, spread) : 0;
+        const hostLabel = labelOf(edge.to);
+        const ariaLabel = !isExpanded
+          ? gt`${{ label }}, ${plural(
+              { count: collapsedCount },
+              {
+                one: part`+${{ count: collapsedCount }} route`,
+                other: part`+${{ count: collapsedCount }} routes`,
+              },
+            )} for ${{ host: hostLabel }}. Show all routes`
+          : primary
+            ? gt`${{ label }}, ${{ state: routeStateLabel(edge.state, gt) }} for ${{ host: hostLabel }}. Collapse routes`
+            : gt`${{ label }}, ${{ state: routeStateLabel(edge.state, gt) }} for ${{ host: hostLabel }}. Prefer this route`;
+        return (
+          <div key={edge.id}>
+            {primary && collapsedCount > 0
+              ? [
+                  { dy: 5, inset: 8, scaleOpacity: 0.45 },
+                  { dy: 2.5, inset: 4, scaleOpacity: 0.75 },
+                ].map(({ dy, inset, scaleOpacity }) => (
+                  <span
+                    key={dy}
+                    aria-hidden
+                    data-fleet-route-deck={edge.id}
+                    data-fleet-deck-dy={dy}
+                    data-fleet-deck-op={scaleOpacity}
+                    style={{
+                      left: pill.x + inset / 2,
+                      top: pill.y + dy * deckOpacity,
+                      width: pill.width - inset,
+                      height: pill.height,
+                      opacity: deckOpacity * scaleOpacity,
+                    }}
+                    className={cn(
+                      "pointer-events-none absolute rounded-full border border-border bg-background",
+                      routeLit(edge) && "z-1",
+                    )}
+                  />
+                ))
+              : null}
+            <button
+              type="button"
+              data-fleet-item=""
+              data-fleet-node={`route:${edge.id}`}
+              data-fleet-route={edge.id}
+              data-fleet-route-secondary={primary ? undefined : "1"}
+              data-fleet-route-primary={primary ? edge.to : undefined}
+              data-fleet-route-target={edge.to}
+              tabIndex={tabStop === `route:${edge.id}` ? 0 : -1}
+              aria-label={ariaLabel}
+              aria-expanded={primary ? isExpanded : undefined}
+              style={{
+                left: pill.x,
+                top: pill.y,
+                width: pill.width,
+                height: pill.height,
+                opacity: pillOpacity,
+                pointerEvents: pillOpacity > 0.2 ? "auto" : "none",
+              }}
+              className={cn(
+                "absolute flex cursor-pointer items-center justify-center gap-1 rounded-full border bg-background px-1.5 text-2xs leading-none text-muted-foreground outline-none hover:border-foreground/45 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                routeLit(edge) && ROUTE_STYLES[edge.state].pill,
+                primary ? (routeLit(edge) ? "z-3" : "z-2") : routeLit(edge) && "z-1",
+                fadeName(!routeLit(edge)),
+              )}
+              onFocus={() => setRoving(`route:${edge.id}`)}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (!isExpanded || primary) {
+                  pendingPrimaryFocus.current = null;
+                  onToggleRoutes(edge.to);
+                } else {
+                  pendingPrimaryFocus.current = onPromoteRoute(edge.to, edge.routeId)
+                    ? { nodeId: edge.to, promotedEdgeId: edge.id }
+                    : null;
+                }
+              }}
+              {...hoverProps({ kind: "node", id: edge.to })}
+            >
+              <span className="truncate">{label}</span>
+              {primary && collapsedCount > 0 ? (
+                <span
+                  aria-hidden
+                  data-fleet-route-badge={edge.id}
+                  style={{ opacity: badgeOpacity }}
+                  className={cn(
+                    "shrink-0 rounded-full px-1 py-0.5 text-3xs leading-none font-semibold tabular-nums",
+                    edge.state === "in-use" && routeLit(edge)
+                      ? "bg-success/15 text-success"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  +{collapsedCount}
+                </span>
+              ) : null}
+            </button>
+          </div>
         );
       })}
       {links.map((edge) => {
@@ -1790,6 +2405,7 @@ const FleetScene = memo(function FleetScene({
             key={edge.id}
             type="button"
             data-fleet-item=""
+            data-fleet-link-badge={edge.id}
             tabIndex={-1}
             aria-pressed={isSelected("edge", edge.id)}
             aria-label={linkName(edge, back, labelOf, gt, m)}
@@ -1870,6 +2486,8 @@ const FleetScene = memo(function FleetScene({
               <div
                 key={lift}
                 aria-hidden
+                data-fleet-stack-lift={stack.id}
+                data-fleet-lift={lift}
                 style={{
                   left: face.x + lift,
                   top: face.y - lift,
@@ -1886,6 +2504,7 @@ const FleetScene = memo(function FleetScene({
             {tray === null ? null : (
               <div
                 aria-hidden
+                data-fleet-stack-tray={stack.id}
                 style={{ left: tray.x, top: tray.y, width: tray.width, height: tray.height }}
                 className={cn(
                   "absolute rounded-xl border border-border/70 bg-foreground/3",
@@ -1966,6 +2585,8 @@ const FleetScene = memo(function FleetScene({
             <button
               type="button"
               data-fleet-item=""
+              data-fleet-stack-toggle={stack.id}
+              data-fleet-partial-band={partialBand}
               tabIndex={stack.id === tabStop ? 0 : -1}
               aria-label={
                 stack.expanded
@@ -2247,6 +2868,7 @@ const FleetScene = memo(function FleetScene({
               <button
                 type="button"
                 data-fleet-item=""
+                data-fleet-handle={node.id}
                 tabIndex={node.id === tabStop ? 0 : -1}
                 aria-label={gt`Link ${{ label: node.label }} to another machine`}
                 style={{ left: handle.x - 9, top: handle.y - 9 }}
@@ -2276,6 +2898,7 @@ const FleetScene = memo(function FleetScene({
           <span
             key={id}
             aria-hidden
+            data-fleet-selected={id}
             style={{
               left: rect.x - 3,
               top: rect.y - 3,

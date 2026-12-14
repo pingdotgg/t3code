@@ -284,6 +284,13 @@ export function buildFleetGraph(input: {
 export const isLinkEdge = (edge: FleetEdge): edge is FleetLinkEdge => edge.kind === "link";
 export const isRouteEdge = (edge: FleetEdge): edge is FleetRouteEdge => edge.kind === "route";
 
+/** The route shown while an environment's routes are collapsed: the one in use, else preferred first. */
+export function fleetPrimaryRoute(routes: ReadonlyArray<FleetRouteEdge>): FleetRouteEdge | null {
+  return routes.find((edge) => edge.state === "in-use") ?? routes[0] ?? null;
+}
+
+const NO_EXPANDED_ROUTES: ReadonlySet<string> = new Set();
+
 /** Two machines linked to each other at the same access: two links the map draws as one line. */
 export interface FleetTwoWayLink {
   /** The one the line is drawn and selected as: from the machine listed first. */
@@ -723,17 +730,41 @@ export const fleetStackPartial = (stack: FleetStack) =>
   stack.kind === "targets" && stack.reachable < stack.memberIds.length;
 
 /** Changes exactly when the layout would: membership, labels, routes, wiring and open stacks. */
-export function fleetShapeKey(graph: FleetGraph, stacks: ReadonlyArray<FleetStack>): string {
+export function fleetShapeKey(
+  graph: FleetGraph,
+  stacks: ReadonlyArray<FleetStack>,
+  expandedRoutes: ReadonlySet<string> = NO_EXPANDED_ROUTES,
+): string {
+  const routesByTarget = new Map<string, Array<FleetRouteEdge>>();
+  for (const edge of graph.edges) {
+    if (edge.kind === "route") {
+      const list = routesByTarget.get(edge.to);
+      if (list === undefined) routesByTarget.set(edge.to, [edge]);
+      else list.push(edge);
+    }
+  }
+  const primaryByTarget = new Map<string, string>();
+  for (const [target, edges] of routesByTarget) {
+    if (edges.length > 1) {
+      const primary = fleetPrimaryRoute(edges);
+      if (primary !== undefined) primaryByTarget.set(target, primary.id);
+    }
+  }
   return [
     ...graph.nodes.map((node) => `${node.kind}\u0000${node.id}\u0000${node.label}`),
     ...graph.edges.map((edge) =>
-      edge.kind === "link" ? `${edge.id}\u0000${edge.link.access}` : edge.id,
+      edge.kind === "link"
+        ? `${edge.id}\u0000${edge.link.access}`
+        : primaryByTarget.get(edge.to) === edge.id
+          ? `${edge.id}\u00001`
+          : edge.id,
     ),
     // Which environments fold follows their state, which nothing above carries.
     ...stacks.map(
       (stack) =>
         `${stack.id}\u0000${stack.expanded}\u0000${fleetStackPartial(stack)}\u0000${stack.kind === "environments" ? stack.memberIds.join() : ""}`,
     ),
+    ...[...expandedRoutes].toSorted().map((id) => `routes\u0000${id}`),
   ].join("\n");
 }
 
@@ -753,6 +784,12 @@ export interface FleetRouteGeometry {
   readonly d: string;
   /** Where the route's kind is named, on the wire just before the environment. */
   readonly pill: FleetRect;
+  /** Extra saved routes folded under this pill when collapsed (0 for single-route or secondary pills). */
+  readonly collapsedCount: number;
+  /** 0 when collapsed into one pill, 1 when fully fanned out (fractional mid-spring). */
+  readonly spread: number;
+  /** True for the route representing its environment when collapsed (or its only route). */
+  readonly primary: boolean;
 }
 
 /**
@@ -861,7 +898,7 @@ interface FleetMetrics {
 const REGULAR: FleetMetrics = {
   app: 136,
   wire: 72,
-  pill: 82,
+  pill: 92,
   pillGap: 20,
   card: 164,
   target: 188,
@@ -874,7 +911,7 @@ const REGULAR: FleetMetrics = {
 const COMPACT: FleetMetrics = {
   app: 124,
   wire: 28,
-  pill: 72,
+  pill: 80,
   pillGap: 14,
   card: 148,
   target: 146,
@@ -887,7 +924,7 @@ const COMPACT: FleetMetrics = {
 const ROOMY: FleetMetrics = {
   app: 148,
   wire: 112,
-  pill: 88,
+  pill: 96,
   pillGap: 26,
   card: 180,
   target: 220,
@@ -1066,20 +1103,75 @@ export function layoutFleetGraph(
   graph: FleetGraph,
   stacks: ReadonlyArray<FleetStack> = [],
   canvasWidth?: number,
+  expandedRoutes: ReadonlySet<string> = NO_EXPANDED_ROUTES,
+  routeSpread?: ReadonlyMap<string, number>,
 ): FleetLayout {
-  // The measures follow the map with every stack closed, so opening one moves no column.
+  const prepared = prepareFleetLayout(graph, stacks, canvasWidth);
+  const hasSpread = routeSpread !== undefined && routeSpread.size > 0;
+  if (prepared.closed && expandedRoutes.size === 0 && !hasSpread) return prepared.baseLayout;
+  return layoutFleetGraphAt(
+    graph,
+    stacks,
+    prepared.metrics,
+    prepared.room,
+    expandedRoutes,
+    routeSpread,
+  );
+}
+
+/** Cached column metrics and tray room so spring frames skip `fitFleetMetrics`. */
+export interface PreparedFleetLayout {
+  readonly closed: boolean;
+  readonly metrics: FleetMetrics;
+  readonly room: FleetTrayRoom;
+  readonly baseLayout: FleetLayout;
+}
+
+export function prepareFleetLayout(
+  graph: FleetGraph,
+  stacks: ReadonlyArray<FleetStack> = [],
+  canvasWidth?: number,
+): PreparedFleetLayout {
+  // The measures follow the map with every stack and route group closed, so opening one moves no column.
   const closed = closedStacks(stacks);
   const { metrics, layout } = fitFleetMetrics(graph, closed, canvasWidth);
-  if (closed === stacks) return layout;
-  if (canvasWidth === undefined) {
-    const bayX = layout.columns.find((column) => column.id === "targets")?.x ?? null;
-    return layoutFleetGraphAt(graph, stacks, metrics, { width: Infinity, bayX });
-  }
   const bayX = layout.columns.find((column) => column.id === "targets")?.x ?? null;
+  if (canvasWidth === undefined) {
+    return {
+      closed: closed === stacks,
+      metrics,
+      room: { width: Infinity, bayX },
+      baseLayout: layout,
+    };
+  }
   // How much of the map the closed fit shows across: the room a tray has at that same scale.
   const room = canvasWidth - fleetFitPadding(canvasWidth) * 2;
   const shown = room / Math.min(FLEET_FIT_MAX_SCALE, room / layout.width);
-  return layoutFleetGraphAt(graph, stacks, metrics, { width: shown - (bayX ?? 0), bayX });
+  return {
+    closed: closed === stacks,
+    metrics,
+    room: { width: shown - (bayX ?? 0), bayX },
+    baseLayout: layout,
+  };
+}
+
+export function layoutFleetGraphPrepared(
+  graph: FleetGraph,
+  stacks: ReadonlyArray<FleetStack>,
+  prepared: PreparedFleetLayout,
+  expandedRoutes: ReadonlySet<string>,
+  routeSpread?: ReadonlyMap<string, number>,
+): FleetLayout {
+  const hasSpread = routeSpread !== undefined && routeSpread.size > 0;
+  if (prepared.closed && expandedRoutes.size === 0 && !hasSpread) return prepared.baseLayout;
+  return layoutFleetGraphAt(
+    graph,
+    stacks,
+    prepared.metrics,
+    prepared.room,
+    expandedRoutes,
+    routeSpread,
+  );
 }
 
 function fitFleetMetrics(
@@ -1113,6 +1205,8 @@ function layoutFleetGraphAt(
   stacks: ReadonlyArray<FleetStack>,
   metrics: FleetMetrics,
   room: FleetTrayRoom = { width: Infinity, bayX: null },
+  expandedRoutes: ReadonlySet<string> = NO_EXPANDED_ROUTES,
+  routeSpread?: ReadonlyMap<string, number>,
 ): FleetLayout {
   const CLIENT_SIZE = { width: metrics.app, height: CLIENT.height };
   const PILL_SIZE = { width: metrics.pill, height: PILL.height };
@@ -1257,6 +1351,11 @@ function layoutFleetGraphAt(
     ports.sort((left, right) => betweenLane.get(right.id)! - betweenLane.get(left.id)!);
   }
   const routesInto = (hostId: string) => routesOf.get(hostId)?.length ?? 0;
+  const spreadOf = (hostId: string) => {
+    if (routesInto(hostId) < 2) return 0;
+    const raw = routeSpread?.get(hostId);
+    return raw !== undefined ? raw : expandedRoutes.has(hostId) ? 1 : 0;
+  };
   // A card's size follows its name alone, so what attaches to it never stretches it. The name
   // is measured in characters against the narrowest card, so no height changes with the width.
   const cardHeight = (host: FleetNode) =>
@@ -1268,7 +1367,8 @@ function layoutFleetGraphAt(
   const routeEntryPitch = (hostId: string) =>
     routesInto(hostId) < 2
       ? 0
-      : Math.min(ROUTE_ENTRY.pitch, ROUTE_ENTRY.spread / (routesInto(hostId) - 1));
+      : Math.min(ROUTE_ENTRY.pitch, ROUTE_ENTRY.spread / (routesInto(hostId) - 1)) *
+        spreadOf(hostId);
   const routesExtent = (hostId: string) =>
     (Math.max(1, routesInto(hostId)) - 1) * routeEntryPitch(hostId) * 0.5;
   const linkPortPitch = (host: FleetNode, side: number) => {
@@ -1278,7 +1378,7 @@ function layoutFleetGraphAt(
     return ports < 2 ? 0 : Math.min(LINK_PORT.pitch, room / (ports - 1));
   };
   const pillsHeight = (hostId: string) =>
-    (Math.max(1, routesInto(hostId)) - 1) * FLEET_ROUTE_PITCH + PILL.height;
+    PILL.height + (Math.max(1, routesInto(hostId)) - 1) * FLEET_ROUTE_PITCH * spreadOf(hostId);
   const foldFace = { width: metrics.card - STACK.lift, height: STACK.height };
   const closedWidth = metrics.target + STACK.lift;
   /**
@@ -1596,16 +1696,52 @@ function layoutFleetGraphAt(
       edge: FleetRouteEdge | null;
       portY: number;
       entryY: number;
+      collapsedCount: number;
+      spread: number;
+      primary: boolean;
     }> => {
-      if (entry.kind === "fold") return [{ entry, edge: null, portY: center, entryY: center }];
+      if (entry.kind === "fold") {
+        return [
+          {
+            entry,
+            edge: null,
+            portY: center,
+            entryY: center,
+            collapsedCount: 0,
+            spread: 0,
+            primary: true,
+          },
+        ];
+      }
       const hostRoutes = routesOf.get(entry.id) ?? [];
+      if (hostRoutes.length === 0) return [];
+      const primary = fleetPrimaryRoute(hostRoutes);
+      const spread = spreadOf(entry.id);
+      if (hostRoutes.length === 1 || spread <= 0.005) {
+        if (primary === null) return [];
+        return [
+          {
+            entry,
+            edge: primary,
+            portY: center,
+            entryY: center,
+            collapsedCount: Math.max(0, hostRoutes.length - 1),
+            spread: 0,
+            primary: true,
+          },
+        ];
+      }
       return hostRoutes.map((edge, index) => {
         const offset = index - (hostRoutes.length - 1) / 2;
+        const isPrimary = edge.id === primary?.id;
         return {
           entry,
           edge,
-          portY: center + offset * FLEET_ROUTE_PITCH,
+          portY: center + offset * FLEET_ROUTE_PITCH * spread,
           entryY: center + offset * routeEntryPitch(entry.id),
+          collapsedCount: isPrimary ? hostRoutes.length - 1 : 0,
+          spread,
+          primary: isPrimary,
         };
       });
     },
@@ -1631,7 +1767,13 @@ function layoutFleetGraphAt(
       return;
     }
     const pill = { x: pillX, y: wire.portY - PILL.height / 2, ...PILL_SIZE };
-    routes.set(wire.edge.id, { d, pill });
+    routes.set(wire.edge.id, {
+      d,
+      pill,
+      collapsedCount: wire.collapsedCount,
+      spread: wire.spread,
+      primary: wire.primary,
+    });
     pillColumns.push(pill);
     height = Math.max(height, pill.y + pill.height);
   });

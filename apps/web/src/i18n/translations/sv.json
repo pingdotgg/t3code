@@ -23306,5 +23306,22 @@
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
-  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."]
+  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
+  "802d8bd977c02eb4": [
+    ["label"],
+    ", ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+", ["count"], " rutt"],
+        "other": ["+", ["count"], " rutter"]
+      }
+    ],
+    " för ",
+    ["host"],
+    ". Visa alla rutter"
+  ],
+  "52b2886c1e3a7364": [["label"], ", ", ["state"], " för ", ["host"], ". Fäll ihop rutter"],
+  "4b421cab4574a942": [["label"], ", ", ["state"], " för ", ["host"], ". Föredra den här rutten"]
 }

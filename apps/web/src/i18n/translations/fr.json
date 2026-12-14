@@ -23577,5 +23577,22 @@
     "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
     ["version"],
     "."
-  ]
+  ],
+  "802d8bd977c02eb4": [
+    ["label"],
+    ", ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+", ["count"], " route"],
+        "other": ["+", ["count"], " routes"]
+      }
+    ],
+    " pour ",
+    ["host"],
+    ". Afficher toutes les routes"
+  ],
+  "52b2886c1e3a7364": [["label"], ", ", ["state"], " pour ", ["host"], ". Réduire les routes"],
+  "4b421cab4574a942": [["label"], ", ", ["state"], " pour ", ["host"], ". Préférer cette route"]
 }

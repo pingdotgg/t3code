@@ -23540,5 +23540,22 @@
   "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
   "bfd4ecb7c3b3287e": "Downloads öffnen",
-  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."]
+  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."],
+  "802d8bd977c02eb4": [
+    ["label"],
+    ", ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+", ["count"], " Route"],
+        "other": ["+", ["count"], " Routen"]
+      }
+    ],
+    " für ",
+    ["host"],
+    ". Alle Routen anzeigen"
+  ],
+  "52b2886c1e3a7364": [["label"], ", ", ["state"], " für ", ["host"], ". Routen einklappen"],
+  "4b421cab4574a942": [["label"], ", ", ["state"], " für ", ["host"], ". Diese Route bevorzugen"]
 }

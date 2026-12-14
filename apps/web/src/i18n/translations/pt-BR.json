@@ -23478,5 +23478,22 @@
     "Atualize o T3 Code manualmente para a versão ",
     ["version"],
     " nesta máquina."
-  ]
+  ],
+  "802d8bd977c02eb4": [
+    ["label"],
+    ", ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+", ["count"], " rota"],
+        "other": ["+", ["count"], " rotas"]
+      }
+    ],
+    " para ",
+    ["host"],
+    ". Mostrar todas as rotas"
+  ],
+  "52b2886c1e3a7364": [["label"], ", ", ["state"], " para ", ["host"], ". Recolher rotas"],
+  "4b421cab4574a942": [["label"], ", ", ["state"], " para ", ["host"], ". Preferir esta rota"]
 }
