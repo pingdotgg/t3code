@@ -6,6 +6,7 @@ import {
   TextGeneratorConfig,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { minimaxTextGeneratorPresets } from "@t3tools/shared/minimaxTextGeneratorPresets";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -84,6 +85,29 @@ it.effect.each([
       run!(request).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
     );
     expect(failure.detail).toMatch(/rejected the API key: Incorrect API key provided$/);
+  }),
+);
+
+it.effect.each([
+  { id: "minimax-global", endpoint: "https://api.minimax.io/v1/chat/completions" },
+  { id: "minimax-cn", endpoint: "https://api.minimax.cn/v1/chat/completions" },
+] as const)("$id routes MiniMax-M4 to its regional endpoint", ({ id, endpoint }) =>
+  Effect.gen(function* () {
+    const preset = minimaxTextGeneratorPresets.find((entry) => entry.id === id)!;
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ kind: preset.kind, baseUrl: preset.baseUrl })),
+    );
+    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+      expect(String(url)).toBe(endpoint);
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body)).model).toBe("MiniMax-M4");
+      return Response.json({ choices: [{ message: { content: '{"title":"Fix login"}' } }] });
+    });
+    const run = yield* generators.runner(ID);
+    yield* run!({ ...request, modelSelection: { instanceId: ID, model: "MiniMax-M4" } }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+    );
+    expect(upstream).toHaveBeenCalledTimes(1);
   }),
 );
 

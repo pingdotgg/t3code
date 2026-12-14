@@ -1,7 +1,18 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { nextTextGeneratorId } from "./textGenerators";
+import { nextTextGeneratorId, TEXT_GENERATOR_PRESETS } from "./textGenerators";
+
+it("offers a separate text generator for each MiniMax region", () => {
+  expect(
+    TEXT_GENERATOR_PRESETS.filter((preset) => preset.id.startsWith("minimax")).map(
+      ({ label, baseUrl }) => [label, baseUrl],
+    ),
+  ).toEqual([
+    ["MiniMax (Global)", "https://api.minimax.io/v1"],
+    ["MiniMax (China)", "https://api.minimax.cn/v1"],
+  ]);
+});
 
 describe("nextTextGeneratorId", () => {
   it("skips ids that would make a selection name another target", () => {
