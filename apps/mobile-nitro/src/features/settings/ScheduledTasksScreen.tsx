@@ -10,7 +10,12 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  SCHEDULED_TASK_SEND_MODE_COPY,
+  SCHEDULED_TASK_SEND_MODES,
+} from "@t3tools/client-runtime/scheduled-task-send-mode";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -86,7 +91,6 @@ import {
   scheduleFromDraft,
   type ScheduleDraft,
   toggleWeekday,
-  weekdayLabel,
 } from "./scheduledTaskForm.ts";
 import {
   useScheduledTaskBranches,
@@ -509,6 +513,8 @@ function ScheduledTaskEditor(props: {
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
 
+  const deliveryLabel = m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`);
+  const deliveryMode = m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
   // Bound runs use the thread's current model, so the locked row shows that one.
@@ -666,6 +672,10 @@ function ScheduledTaskEditor(props: {
       threadId: currentDraft.threadId,
       ...(currentDraft.threadId === null && savedThreadId !== null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: currentDraft.threadMode } : {}),
+      // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
+      ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
+        ? {}
+        : { sendMode: currentDraft.sendMode }),
       workspaceStrategy:
         currentDraft.workspace === "root"
           ? { type: "root" }
@@ -885,53 +895,77 @@ function ScheduledTaskEditor(props: {
           }
         />
       </GroupedSection>
-      <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>
-        {offersThreadModes ? (
-          <ValueRow
-            key="thread-mode"
-            label={m(msg("Runs go to"))}
-            value={m(THREAD_MODE_LABELS[draft.threadMode])}
-            chevron="down"
-            disabled={disabled}
-            menu={
-              <MenuOverlay
-                items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                  (mode) => ({
+      {offersThreadModes || draft.threadMode !== "new_thread" ? (
+        <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>
+          {offersThreadModes ? (
+            <ValueRow
+              key="thread-mode"
+              label={m(msg("Runs go to"))}
+              value={m(THREAD_MODE_LABELS[draft.threadMode])}
+              chevron="down"
+              disabled={disabled}
+              menu={
+                <MenuOverlay
+                  items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
+                    (mode) => ({
+                      id: mode,
+                      title: m(THREAD_MODE_LABELS[mode]),
+                      group: "thread-mode",
+                      on: draft.threadMode === mode,
+                    }),
+                  )}
+                  onSelect={(id) => {
+                    if (id === "new_thread") {
+                      updateDraft((current) => ({
+                        ...unbindDraftFromThread(current),
+                        threadMode: id,
+                      }));
+                    } else if (id === "continue" || id === "fresh_session") {
+                      updateDraft((current) => ({ ...current, threadMode: id }));
+                    }
+                  }}
+                />
+              }
+            />
+          ) : null}
+          {draft.threadMode === "continue" &&
+          config?.environment.capabilities.scheduledTaskSendMode === true ? (
+            <ValueRow
+              key="send-mode"
+              label={deliveryLabel}
+              value={deliveryMode}
+              chevron="down"
+              disabled={disabled}
+              menu={
+                <MenuOverlay
+                  accessibilityTitle={`${deliveryLabel}, ${deliveryMode}`}
+                  items={SCHEDULED_TASK_SEND_MODES.map((mode) => ({
                     id: mode,
-                    title: m(THREAD_MODE_LABELS[mode]),
-                    group: "thread-mode",
-                    on: draft.threadMode === mode,
-                  }),
-                )}
-                onSelect={(id) => {
-                  if (id === "new_thread") {
-                    updateDraft((current) => ({
-                      ...unbindDraftFromThread(current),
-                      threadMode: id,
-                    }));
-                  } else if (id === "continue" || id === "fresh_session") {
-                    updateDraft((current) => ({ ...current, threadMode: id }));
-                  }
-                }}
-              />
-            }
-          />
-        ) : null}
-        {!offersThreadModes || draft.threadMode !== "new_thread" ? (
-          <ValueRow
-            key="thread"
-            label={m(msg("Thread"))}
-            value={
-              draft.threadId === null && draft.threadMode !== "new_thread"
-                ? m(msg("Started by the first run"))
-                : destinationLabel
-            }
-            chevron="right"
-            disabled={disabled || draft.projectId === null}
-            onPress={() => navigation.push("ScheduledTaskThread")}
-          />
-        ) : null}
-      </GroupedSection>
+                    title: m(SCHEDULED_TASK_SEND_MODE_COPY[mode].label),
+                    group: "send-mode",
+                    on: draft.sendMode === mode,
+                  }))}
+                  onSelect={(id) => {
+                    const mode = SCHEDULED_TASK_SEND_MODES.find((candidate) => candidate === id);
+                    if (mode) updateDraft((current) => ({ ...current, sendMode: mode }));
+                  }}
+                />
+              }
+            />
+          ) : null}
+          {draft.threadMode !== "new_thread" ? (
+            <ValueRow
+              key="thread"
+              label={m(msg("Thread"))}
+              value={destinationLabel}
+              chevron="right"
+              // Without thread modes there is no way back to a new thread each run, so stay read-only.
+              disabled={disabled || !offersThreadModes || draft.projectId === null}
+              onPress={() => navigation.push("ScheduledTaskThread")}
+            />
+          ) : null}
+        </GroupedSection>
+      ) : null}
       <GroupedSection title={m(msg("Workspace"))}>
         <ValueRow
           label={m(msg("Run in"))}
@@ -1089,7 +1123,7 @@ function ScheduledTaskEditor(props: {
                     style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
                   >
                     <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
-                      {weekdayLabel(day, locale)}
+                      {weekdayShortLabel(day, locale)}
                     </Text>
                   </Pressable>
                 );

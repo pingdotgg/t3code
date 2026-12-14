@@ -47,6 +47,7 @@ vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => (
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/attachments")>()),
   createAttachmentEnvironmentAtoms: () => ({}),
   runAttachmentUploadCycle,
+  verifyPersistedAttachmentUpload: () => Effect.succeed({ status: "verified" }),
 }));
 
 it("uploads a picked attachment once, after its environment has reconnected", async () => {
@@ -177,4 +178,38 @@ it("keeps a new chat queued when its upload hits a temporary server error", asyn
   // A missing cached file fails the same way on every attempt, whatever its name says.
   uploadCacheFile.mockRejectedValueOnce(new Error("file not found"));
   expect(await send()).toMatchObject({ _tag: "Failed", temporary: false });
+});
+
+it("keeps a refused send's finished upload when its attachments go back in the draft", async () => {
+  vi.resetModules();
+  registry.current = AtomRegistry.make();
+  phaseAtom.current = Atom.make("connected").pipe(Atom.keepAlive);
+  configAtom.current = Atom.make({ environment: { capabilities: {} } }).pipe(Atom.keepAlive);
+  runAttachmentUploadCycle.mockClear();
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
+  );
+  const { restoreDraftAttachments, takeDraftAttachments, uploadAttachmentsForSend } =
+    await import("./composerAttachments.ts");
+  const environmentId = EnvironmentId.make("env");
+  const photo = {
+    id: "attachment",
+    kind: "image",
+    path: "composer-attachments/photo.png",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  } as const;
+  restoreDraftAttachments("draft", environmentId, [photo]);
+  await uploadAttachmentsForSend(environmentId, [photo]);
+
+  // Composer releases a refused send's hold before it puts the attachments back.
+  takeDraftAttachments("draft", environmentId, [photo])();
+  restoreDraftAttachments("draft", environmentId, [photo]);
+
+  expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
+  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });
