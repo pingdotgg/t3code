@@ -162,14 +162,30 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
       delimiter = detected ?? detector.finish(false);
     }
+    const separator = delimiter?.charCodeAt(0);
     while (true) {
-      const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
+      const next = prefix ? { value: prefix, done: false as const } : await reader.read();
       prefix = undefined;
-      if (done) break;
+      if (next.done) break;
+      const value = next.value;
       if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
+        // Past the BOM, check the record limit once per run of ordinary bytes.
+        if (!cr && state === 0 && size + i >= 3 && value[i]! > 13) {
+          const lastAllowed = at(entries - 1) + MAX_RECORD_BYTES - size;
+          if (separator === undefined) {
+            while (i < value.length && value[i]! > 13) i++;
+          } else {
+            const start = i;
+            while (i < value.length && value[i]! > 13 && value[i] !== separator && value[i] !== 34)
+              i++;
+            if (i > start) fieldStart = false;
+          }
+          if (i - 1 > lastAllowed) throw new PreviewError({ code: "text-line-too-long" });
+          if (i === value.length) break;
+        }
         const byte = value[i]!;
         const pos = size + i;
         if (pos === bom && byte === [239, 187, 191][pos]) {
@@ -208,7 +224,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             fieldStart = false;
             continue;
           }
-          if (byte === delimiter.charCodeAt(0)) {
+          if (byte === separator) {
             rowColumns++;
             fieldStart = true;
             continue;
