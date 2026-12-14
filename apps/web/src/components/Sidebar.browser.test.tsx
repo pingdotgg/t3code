@@ -1451,3 +1451,111 @@ describe("sidebar thread hover card", () => {
     await expect.poll(() => cardLine()?.getAttribute("dir")).toBe("rtl");
   });
 });
+
+describe("sidebar send reorder", () => {
+  // regression: #56171 a send moved the open thread's project to the top of the boring sidebar and left its row out of view
+  it("keeps the open row in view when a send moves its project to the top", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+
+    const projects = ["alpha", "bravo", "charlie", "delta", "echo"].map(project);
+    const sentAt = (minute: number) => `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`;
+    // alpha was sent to longest ago, so it starts at the bottom.
+    const shells = projects.flatMap((proj, projectIndex) =>
+      [0, 1, 2].map((index) => ({
+        ...threadShell(proj.id, projectIndex * 3 + index),
+        latestUserMessageAt: sentAt(10 + projectIndex * 3 + index),
+        latestUserAuthoredMessageAt: sentAt(10 + projectIndex * 3 + index),
+      })),
+    );
+    const openThread = shells[0]!;
+    const routeThreadRef: ScopedThreadRef = {
+      environmentId: openThread.environmentId,
+      threadId: openThread.id,
+    };
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          openThread.environmentId,
+          { environment: { environmentId: openThread.environmentId } } as never,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: openThread.environmentId,
+        projectId: openThread.projectId,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+    });
+
+    const ui = () => (
+      <SidebarProvider>
+        <div className="flex h-[400px] w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+    const openKey = scopedThreadKey(scopeThreadRef(openThread.environmentId, openThread.id));
+    const openRow = () =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${openKey}"]`)!;
+    const scroller = () => {
+      let node = openRow().parentElement;
+      while (node !== null && !/auto|scroll/.test(getComputedStyle(node).overflowY)) {
+        node = node.parentElement;
+      }
+      return node!;
+    };
+    const rowInView = () => {
+      const row = openRow().getBoundingClientRect();
+      const view = scroller().getBoundingClientRect();
+      return row.top >= view.top && row.bottom <= view.bottom;
+    };
+    await expect.element(page.elementLocator(openRow())).toHaveAttribute("aria-current", "page");
+    // The user scrolls down to the open row at the bottom.
+    await act(() => openRow().scrollIntoView({ block: "nearest" }));
+    expect(scroller().scrollTop, "the sidebar does not scroll").toBeGreaterThan(0);
+    expect(rowInView()).toBe(true);
+
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      shells.map((shell) =>
+        shell === openThread
+          ? { ...shell, latestUserMessageAt: sentAt(59), latestUserAuthoredMessageAt: sentAt(59) }
+          : shell,
+      ),
+    );
+    await screen.rerender(ui());
+    // The send moved alpha to the top.
+    await vi.waitFor(() => {
+      const firstRow = scroller().querySelector("[data-sidebar-row]");
+      expect(firstRow?.textContent).toContain("alpha");
+    });
+    // Measure where the reorder leaves the row, not where its slide starts.
+    await act(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+    expect(rowInView(), "open row left the sidebar viewport").toBe(true);
+  });
+});
