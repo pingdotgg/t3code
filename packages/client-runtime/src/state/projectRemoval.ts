@@ -26,6 +26,8 @@ export function planProjectRemoval<
     readonly unloadedThreadCount?: number;
     /** The cut below which an environment's shell left settled threads out, when it did. */
     readonly olderSettledBefore?: (environmentId: EnvironmentId) => string | null | undefined;
+    /** Whether an environment's server advertises `projectDeleteConfirmedThreads`. */
+    readonly honorsConfirmedThreads?: (environmentId: EnvironmentId) => boolean;
   },
   resolve: M = mFallback,
 ) {
@@ -100,21 +102,28 @@ export function planProjectRemoval<
         [member.environmentId, options.olderSettledBefore?.(member.environmentId)] as const,
     ),
   );
-  const confirmedThreads = (member: {
+  /**
+   * What to send with one member's delete. A server that does not advertise the bound would drop
+   * it and refuse every project that has threads, so it gets the unconditional delete it knows.
+   */
+  const deleteAuthorization = (member: {
     readonly environmentId: EnvironmentId;
     readonly id: ProjectId;
-  }): ProjectDeleteConfirmedThreads => {
+  }): { readonly force: true } | { readonly confirmedThreads: ProjectDeleteConfirmedThreads } => {
+    if (options.honorsConfirmedThreads?.(member.environmentId) !== true) return { force: true };
     const before = olderSettledBefore.get(member.environmentId);
     return {
-      threadIds: projectThreads
-        .filter(
-          (thread) =>
-            thread.environmentId === member.environmentId && thread.projectId === member.id,
-        )
-        .map((thread) => thread.id),
-      ...(before == null ? {} : { olderSettledBefore: before }),
+      confirmedThreads: {
+        threadIds: projectThreads
+          .filter(
+            (thread) =>
+              thread.environmentId === member.environmentId && thread.projectId === member.id,
+          )
+          .map((thread) => thread.id),
+        ...(before == null ? {} : { olderSettledBefore: before }),
+      },
     };
   };
 
-  return { projectThreads, isWholeGroup, targetKind, confirmationMessage, confirmedThreads };
+  return { projectThreads, isWholeGroup, targetKind, confirmationMessage, deleteAuthorization };
 }

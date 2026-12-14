@@ -249,6 +249,9 @@ function ProjectOverviewContent(props: {
         threads,
         unloadedThreadCount: readUnloadedThreadCount(members, threads),
         olderSettledBefore: readOlderSettledBefore,
+        honorsConfirmedThreads: (environmentId) =>
+          props.environments.find((entry) => entry.environmentId === environmentId)?.serverConfig
+            ?.environment.capabilities.projectDeleteConfirmedThreads === true,
       },
       m,
     );
@@ -266,7 +269,7 @@ function ProjectOverviewContent(props: {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, confirmedThreads: plan.confirmedThreads(member) },
+              input: { projectId: member.id, ...plan.deleteAuthorization(member) },
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {

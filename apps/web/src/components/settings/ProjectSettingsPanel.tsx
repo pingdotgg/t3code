@@ -363,7 +363,7 @@ function ProjectDetail({
     if (!api) return;
 
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads } =
+    const { projectThreads, isWholeGroup, confirmationMessage, deleteAuthorization } =
       planProjectRemoval(
         {
           members,
@@ -373,6 +373,9 @@ function ProjectDetail({
           threads,
           unloadedThreadCount: readUnloadedThreadCount(members, threads),
           olderSettledBefore: readOlderSettledBefore,
+          honorsConfirmedThreads: (environmentId) =>
+            environmentById.get(environmentId)?.serverConfig?.environment.capabilities
+              .projectDeleteConfirmedThreads === true,
         },
         resolveMessage,
       );
@@ -400,7 +403,7 @@ function ProjectDetail({
           environmentId: member.environmentId,
           input: {
             projectId: member.id,
-            confirmedThreads: confirmedThreads(member),
+            ...deleteAuthorization(member),
           },
         }),
         () => undefined,

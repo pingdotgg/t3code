@@ -174,16 +174,19 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         threads,
         olderSettledBefore: (environmentId) =>
           appAtomRegistry.get(environmentSnapshotAtom(environmentId))?.olderSettled?.before,
+        honorsConfirmedThreads: (environmentId) =>
+          presentations.get(environmentId)?.serverConfig?.environment.capabilities
+            .projectDeleteConfirmedThreads === true,
       },
       m,
     );
   const remove = (targets: ReadonlyArray<EnvironmentProject>) => {
     // The plan of the render whose confirm text was pressed.
-    const { confirmedThreads } = plan(targets);
+    const { deleteAuthorization } = plan(targets);
     void runAll(targets, (member) =>
       runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
         environmentId: member.environmentId,
-        input: { projectId: member.id, confirmedThreads: confirmedThreads(member) },
+        input: { projectId: member.id, ...deleteAuthorization(member) },
       }),
     ).then((removed) => {
       if (removed && targets.length === members.length) navigation.goBack();

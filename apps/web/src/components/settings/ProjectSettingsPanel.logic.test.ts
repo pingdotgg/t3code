@@ -128,27 +128,34 @@ describe("project removal confirmation", () => {
       projectId: member.id,
       lineage,
     });
-    const plan = planProjectRemoval({
-      members: [local],
-      groupMemberCount: 2,
-      hasOtherMembers: false,
-      displayName: "Repo",
-      threads: [
-        thread("parent", local),
-        thread("subagent", local, { ...child, relationshipToParent: "subagent" }),
-        thread("side-chat", local, { ...child, relationshipToParent: "fork", sideChat: true }),
-        thread("remote", remote),
-      ],
-      olderSettledBefore: () => "2026-03-01T00:00:00.000Z",
-    });
+    const planFor = (honorsConfirmedThreads: boolean) =>
+      planProjectRemoval({
+        members: [local],
+        groupMemberCount: 2,
+        hasOtherMembers: false,
+        displayName: "Repo",
+        threads: [
+          thread("parent", local),
+          thread("subagent", local, { ...child, relationshipToParent: "subagent" }),
+          thread("side-chat", local, { ...child, relationshipToParent: "fork", sideChat: true }),
+          thread("remote", remote),
+        ],
+        olderSettledBefore: () => "2026-03-01T00:00:00.000Z",
+        honorsConfirmedThreads: () => honorsConfirmedThreads,
+      });
+    const plan = planFor(true);
     expect(plan.projectThreads).toHaveLength(3);
     expect(plan.confirmationMessage).toBe(
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
     // The delete is bounded to what this confirm showed, so a thread created later is refused.
-    expect(plan.confirmedThreads(local)).toEqual({
-      threadIds: ["parent", "subagent", "side-chat"],
-      olderSettledBefore: "2026-03-01T00:00:00.000Z",
+    expect(plan.deleteAuthorization(local)).toEqual({
+      confirmedThreads: {
+        threadIds: ["parent", "subagent", "side-chat"],
+        olderSettledBefore: "2026-03-01T00:00:00.000Z",
+      },
     });
+    // A server from before the bound would drop it and refuse, so it gets the delete it knows.
+    expect(planFor(false).deleteAuthorization(local)).toEqual({ force: true });
   });
 });
