@@ -14147,5 +14147,6 @@
   "a244ed9424fae977": "Wischaktionen zurücksetzen",
   "2e7e31ce49484ffa": ["Öffnet den Thread. Nach links wischen für ", ["actions"], "."],
   "21b356f469c39669": "Ungelesen",
-  "32f0cde520fa2f89": "Automatisierung öffnen"
+  "32f0cde520fa2f89": "Automatisierung öffnen",
+  "280f5129804c69ed": [["label"], " (optional)"]
 }
