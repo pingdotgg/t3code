@@ -334,18 +334,18 @@ const make = Effect.gen(function* () {
     >,
     expected?: { version: number; execution: WorkItemExecution },
   ) {
-    yield* writes.withPermits(1)(
+    const updatedExecution = yield* writes.withPermits(1)(
       sql.withTransaction(
         Effect.gen(function* () {
           const item = yield* get(itemId);
           const current = item.executions.find((entry) => entry.id === executionId);
-          if (!current) return;
+          if (!current) return false;
           if (
             expected !== undefined &&
             (item.version !== expected.version || !sameExecution(current, expected.execution))
           ) {
             yield* Queue.offer(pending, undefined);
-            return;
+            return false;
           }
           const next = { ...current, ...patch };
           if (
@@ -362,7 +362,7 @@ const make = Effect.gen(function* () {
             next.checkpointRef === current.checkpointRef &&
             next.codeEvidenceCapturedAt === current.codeEvidenceCapturedAt
           )
-            return;
+            return false;
           const now = yield* nowIso;
           const updated = {
             ...item,
@@ -374,10 +374,11 @@ const make = Effect.gen(function* () {
           if (next.runId !== current.runId && patch.stopRequested === false)
             yield* sql`DELETE FROM work_item_outbox WHERE execution_id = ${executionId} AND effect_type = 'stop'`;
           yield* save(updated, "execution.updated", { executionId, ...patch });
+          return true;
         }),
       ),
     );
-    yield* notify;
+    if (updatedExecution) yield* notify;
   }, Effect.mapError(persistenceError));
 
   const resumeIssueExecution = Effect.fn("WorkItemService.resumeIssueExecution")(function* (
@@ -498,9 +499,10 @@ const make = Effect.gen(function* () {
                 return;
               }
               const records = result.success;
-              const resumed = canResumeIssue
-                ? yield* resumeIssueExecution(item, execution, records)
-                : execution;
+              const resumed =
+                canResumeIssue && execution.sideChatOf !== undefined
+                  ? yield* resumeIssueExecution(item, execution, records)
+                  : execution;
               const root = records.runs.find((run) => run.id === resumed.runId);
               if (!root) {
                 if (executionIsActive(execution))
@@ -990,7 +992,15 @@ const make = Effect.gen(function* () {
                   code: "conflict",
                   message: "This command identifier was already used for another request.",
                 });
-              return { item: yield* decodeItem(prior[0].result_json) };
+              const item = yield* decodeItem(prior[0].result_json);
+              const pendingOutbox = yield* sql<{
+                found: number;
+              }>`SELECT 1 AS found FROM work_item_outbox WHERE work_item_id = ${item.id} LIMIT 1`;
+              return {
+                result: { item },
+                mutated: false,
+                hasPendingOutbox: pendingOutbox.length > 0,
+              };
             }
             if (
               callerThreadId !== undefined &&
@@ -1207,17 +1217,18 @@ const make = Effect.gen(function* () {
                 yield* sql`INSERT INTO work_item_issue_projects (work_item_id, project_id) VALUES (${next.id}, ${projectId})`;
             }
             yield* sql`INSERT INTO work_item_commands (command_id, input_json, result_json) VALUES (${input.commandId}, ${inputJson}, ${yield* encodeItem(next)})`;
-            return { item: next };
+            return { result: { item: next }, mutated: true, hasPendingOutbox: false };
           }),
         ),
       )
       .pipe(Effect.mapError(persistenceError));
     // Resuming a command must not reassign a stop already claimed by the worker.
-    const result = yield* input.type === "report" || input.type === "stop"
+    const { result, mutated, hasPendingOutbox } = yield* input.type === "report" ||
+    input.type === "stop"
       ? effects.withPermits(1)(operation)
       : operation;
-    yield* notify;
-    yield* Queue.offer(pending, undefined);
+    if (mutated) yield* notify;
+    if (mutated || hasPendingOutbox) yield* Queue.offer(pending, undefined);
     return result;
   });
 
@@ -1228,7 +1239,7 @@ const make = Effect.gen(function* () {
     title: string;
     automatic?: boolean;
   }) {
-    const result = yield* writes
+    const { item: result, changed: associatedChanged } = yield* writes
       .withPermits(1)(
         sql.withTransaction(
           Effect.gen(function* () {
@@ -1249,9 +1260,9 @@ const make = Effect.gen(function* () {
             }>`SELECT item_json FROM work_items WHERE json_extract(item_json, '$.delivery.issue.url') = ${normalized.url}`;
             const existing = rows[0] ? yield* decodeItem(rows[0].item_json) : undefined;
             if (input.automatic && existing?.delivery?.dismissedThreadIds?.includes(input.threadId))
-              return existing;
+              return { item: existing, changed: false };
             if (existing?.sources.some((source) => source.threadId === input.threadId))
-              return existing;
+              return { item: existing, changed: false };
             if (existing !== undefined && existing.sources.length >= 32)
               return yield* new WorkItemError({
                 code: "invalid_request",
@@ -1306,12 +1317,12 @@ const make = Effect.gen(function* () {
                 };
             yield* save(next, "issue.associated", { threadId: input.threadId, issue: normalized });
             yield* sql`INSERT OR IGNORE INTO work_item_issue_projects (work_item_id, project_id) VALUES (${next.id}, ${input.projectId})`;
-            return next;
+            return { item: next, changed: true };
           }),
         ),
       )
       .pipe(Effect.mapError(persistenceError));
-    yield* notify;
+    if (associatedChanged) yield* notify;
     const linked = result.delivery?.issue;
     if (linked && result.sources.some((source) => source.threadId === input.threadId)) {
       const ref = parseBranchIssueUrl(linked.url);
@@ -1428,7 +1439,7 @@ const make = Effect.gen(function* () {
     id: WorkItemId;
     archived: boolean;
   }) {
-    const result = yield* writes
+    const { item, changed: archivedChanged } = yield* writes
       .withPermits(1)(
         sql.withTransaction(
           Effect.gen(function* () {
@@ -1443,7 +1454,7 @@ const make = Effect.gen(function* () {
                 code: "invalid_request",
                 message: "Stop the running conversation before archiving this Todo.",
               });
-            if (item.archived === input.archived) return item;
+            if (item.archived === input.archived) return { item, changed: false };
             const next: WorkItem = {
               ...item,
               archived: input.archived,
@@ -1453,13 +1464,13 @@ const make = Effect.gen(function* () {
             yield* save(next, input.archived ? "todo.archived" : "todo.unarchived", {
               archived: input.archived,
             });
-            return next;
+            return { item: next, changed: true };
           }),
         ),
       )
       .pipe(Effect.mapError(persistenceError));
-    yield* notify;
-    return result;
+    if (archivedChanged) yield* notify;
+    return item;
   });
 
   const subscribeList = (input: WorkItemListInput) =>
