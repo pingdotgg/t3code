@@ -407,6 +407,11 @@ const shellKey = (thread: EnvironmentThreadShell) =>
   threadKey({ environmentId: thread.environmentId, threadId: thread.id });
 
 /** The server's side of `sameQuietThreadShell`. `running`: the run of `after` is active. */
+export interface ThreadWorkspace {
+  readonly projectId: OrchestrationV2ThreadShell["projectId"];
+  readonly worktreePath: OrchestrationV2ThreadShell["worktreePath"];
+}
+
 export function sameQuietThread(
   before: OrchestrationV2ThreadShell,
   after: OrchestrationV2ThreadShell,
@@ -754,6 +759,21 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-quiet-thread-shell:${key}`));
   });
 
+  // Workspace pickers read only where the thread's files live, so runs, visits and
+  // status changes leave them alone.
+  const threadWorkspaceAtomFamily = Atom.family((key: string) => {
+    let previous: ThreadWorkspace | null = null;
+    return Atom.make((get) => {
+      const shell = get(threadShellAtomFamily(key));
+      if (shell === null) return (previous = null);
+      if (previous?.projectId === shell.projectId && previous.worktreePath === shell.worktreePath) {
+        return previous;
+      }
+      previous = { projectId: shell.projectId, worktreePath: shell.worktreePath };
+      return previous;
+    }).pipe(Atom.withLabel(`environment-thread-workspace:${key}`));
+  });
+
   const hasChildThreadInputsAtom = Atom.make((get) => {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       if (get(environmentThreadsAtom(environmentId)).some(asksParent)) return true;
@@ -865,6 +885,7 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.title === next[index]?.title &&
             thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
             thread.hasPendingUserInput === next[index]?.hasPendingUserInput &&
+            thread.pendingGuestMessageCount === next[index]?.pendingGuestMessageCount &&
             thread.pendingSubagentRequest === next[index]?.pendingSubagentRequest,
         )
       ) {
@@ -1199,6 +1220,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
+    threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
