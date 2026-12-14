@@ -40,7 +40,12 @@ import { vi } from "vite-plus/test";
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
-import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
+import {
+  CURSOR_TEST_LAYER,
+  cursorRunResult,
+  makeCursorRunner,
+  openCursorHarness,
+} from "./fakeCursorRunner.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
@@ -784,12 +789,30 @@ describe("CursorAdapter", () => {
       const runEnds: Array<Deferred.Deferred<"finished" | "cancelled">> = [];
       const runDeltas: Array<(update: InteractionUpdate) => Effect.Effect<void>> = [];
 
-      const { harness, thread } = yield* openCursorHarness({
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-resume-mcp-" });
+      const commandConfig = path.join(workspace, "mcp.json");
+      yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
+      let workerAlive = true;
+      const runner = makeCursorRunner({
         agentId: "native-cursor-steer",
         runCheckpointed: (runId) =>
           Effect.succeed(checkpointedRuns.has(runId ?? `native-cursor-run-${sentMessages.length}`)),
         onSend: Effect.fn("CursorCarry.onSend")(function* ({ input, emitDelta, agentId, runId }) {
-          if (input.resume === true) resumedRuns.push(sentMessages.length + 1);
+          if (input.resume === true) {
+            resumedRuns.push(sentMessages.length + 1);
+            assert.deepEqual(
+              input.options?.mcpServers,
+              {},
+              "native resume supplies persisted MCP needs after worker reopen",
+            );
+          } else if (sentMessages.length < 2) {
+            assert.isUndefined(
+              input.options?.mcpServers,
+              "ordinary turns without MCPs still omit the override",
+            );
+          }
           sentMessages.push(typeof input.message === "string" ? input.message : input.message.text);
           const ended = yield* Deferred.make<"finished" | "cancelled">();
           runEnds.push(ended);
@@ -808,6 +831,27 @@ describe("CursorAdapter", () => {
             cancel: Deferred.succeed(ended, "cancelled"),
           };
         }),
+      });
+
+      const { harness, thread } = yield* openCursorHarness({
+        cwd: workspace,
+        environment: {
+          T3CODE_CURSOR_MCP_CONFIG_COMMAND: JSON.stringify([
+            process.execPath,
+            "-e",
+            "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))",
+            commandConfig,
+          ]),
+        },
+        open: (input) => {
+          workerAlive = true;
+          return runner.open(input).pipe(
+            Effect.map((session) => ({
+              ...session,
+              isAlive: () => workerAlive,
+            })),
+          );
+        },
       });
 
       const resume = (runOrdinal: number, selection?: ModelSelection) =>
@@ -875,6 +919,14 @@ describe("CursorAdapter", () => {
       assert.include(sentMessages[1]!, "<runtime_info>");
 
       yield* finishRun(1, 2);
+      yield* fileSystem.writeFileString(
+        commandConfig,
+        JSON.stringify({
+          mcpServers: {
+            ditto: { type: "http", url: "https://example.test/ditto" },
+          },
+        }),
+      );
       yield* thread.startTurn("Now a cow.", { runOrdinal: 3 });
       assert.notInclude(sentMessages[2]!, firstPrompt);
       assert.notInclude(sentMessages[2]!, "<runtime_info>");
@@ -888,6 +940,8 @@ describe("CursorAdapter", () => {
       // Stopped after a checkpoint: Cursor's own ResumeAction continues it, with no message.
       checkpointedRuns.add("native-cursor-run-4");
       yield* interruptRunning(4);
+      yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
+      workerAlive = false;
       yield* resume(5);
       assert.deepEqual(resumedRuns, [5]);
       assert.strictEqual(sentMessages[4], "");
@@ -1886,7 +1940,12 @@ describe("CursorAdapter", () => {
                   close: Effect.void,
                   send: (sendInput) => {
                     sentWith.push(sendInput.options?.mcpServers);
-                    return Effect.die("sent");
+                    return Effect.fail(
+                      new CursorAgentSdk.CursorAgentSdkRunnerError({
+                        method: "run.start",
+                        cause: "sent",
+                      }),
+                    );
                   },
                 };
               }),
@@ -1984,8 +2043,25 @@ describe("CursorAdapter", () => {
         assert.isTrue(error.refusedBeforePrompt);
         assert.equal(error.runId, RunId.make("cursor-mcp-run-8"));
         pauseCommand = false;
-        yield* sendTurn();
+        const submitted = yield* sendTurn();
         assert.lengthOf(sentWith, 8, "a later turn can start after Stop");
+        assert.ok(Exit.isFailure(submitted));
+        const submittedError = Cause.squash(submitted.cause);
+        assert.instanceOf(submittedError, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isNotTrue(submittedError.refusedBeforePrompt);
+
+        yield* fileSystem.writeFileString(commandConfig, "secret-invalid-json");
+        const refused = yield* sendTurn();
+        assert.ok(Exit.isFailure(refused));
+        const refusedError = Cause.squash(refused.cause);
+        assert.instanceOf(refusedError, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isTrue(refusedError.refusedBeforePrompt);
+        assert.equal(refusedError.runId, RunId.make("cursor-mcp-run-10"));
+        assert.notInclude(JSON.stringify(refusedError), "secret-invalid-json");
+        assert.lengthOf(sentWith, 8, "a resolver failure refuses the prompt before SDK send");
+        yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
+        yield* sendTurn();
+        assert.lengthOf(sentWith, 9, "a later turn can retry after resolver failure");
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 

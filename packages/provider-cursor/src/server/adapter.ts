@@ -3104,6 +3104,18 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             const additionalMcpServers = yield* loadAdditionalMcpServers(
               turnInput.threadId,
               turnInput.runtimePolicy.cwd,
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterTurnStartError({
+                    driver: CursorAgentSdk.CURSOR_PROVIDER,
+                    threadId: turnInput.threadId,
+                    providerThreadId: turnInput.providerThread.id,
+                    runId: turnInput.runId,
+                    refusedBeforePrompt: true,
+                    cause,
+                  }),
+              ),
             );
             const agent = yield* openAgent({
               operation: "resume",
@@ -3222,7 +3234,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                       adapterOptions.getSdkModels?.() ?? [],
                     ),
                     mode: turnInput.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
-                    ...(Object.keys(turnMcpServers).length === 0 &&
+                    // The SDK persists resume needs across workers, even after command servers disappear.
+                    ...(resume !== "native" &&
+                    Object.keys(turnMcpServers).length === 0 &&
                     !agent.commandMcpServersWereActive
                       ? {}
                       : { mcpServers: turnMcpServers }),
