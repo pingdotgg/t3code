@@ -3531,6 +3531,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -3614,6 +3615,9 @@
   "d6e16bc660376879": ["Executando · ", ["label"]],
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
+  "4b4347a583a51a97": "Precisa de você",
+  "2b33fbdee40824e8": "Precisa de você",
+  "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
   "b20c254fc4f4c948": "Executando um subagente",
   "70e182db5b885c48": "Aguardando um comando",
@@ -10140,8 +10144,6 @@
   "06eaa31e4413f4f0": "Abrir a thread principal",
   "54667f9a590bed16": "Carregar turnos anteriores",
   "95e434270986b514": "Carregando turnos anteriores…",
-  "d4f75b155683fe16": "Carregando turnos ignorados…",
-  "d97ed11658559960": "Carregar turnos ignorados",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "Não foi possível carregar o trabalho. Clique para tentar novamente.",
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
@@ -10461,6 +10463,7 @@
   "aae1e87a3919b642": "Talvez esteja com pouca memória. Forçar parada encerra os processos dele.",
   "e9d48e7c2bae2f68": "Forçando a parada...",
   "b9a547b1936fb658": "Forçar parada",
+  "b1ce6149856a7fd3": "Aguardando você",
   "3ec95125ff90f5aa": [
     "Aguardando · ",
     {
@@ -23393,6 +23396,12 @@
   "a045b52b2f442f74": "SHA do commit copiado",
   "04e228d8ab05eeb2": "Falha ao copiar o SHA do commit",
   "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
+  "cb6e80b32c4159b4": "Enfileirar",
+  "a49146194dd37d55": "Espera o turno atual terminar e então inicia um novo turno.",
+  "db00c929f2ff47c0": "Direcionar ou iniciar",
+  "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
+  "7434809c62781474": "Na fila",
+  "bbf04c5214fca9bb": "Entrega",
   "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
   "375a5129f8602c27": [["target"], " está desativado neste app."],
   "99cddd640ca89e9f": "Ative-o para vincular sem um código de pareamento.",
@@ -23477,5 +23486,13 @@
     "Atualize o T3 Code manualmente para a versão ",
     ["version"],
     " nesta máquina."
-  ]
+  ],
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "025dcc42eb22e58a": "Abrir conversas na sua última mensagem",
+  "3b2d9ef9d4799c03": "Abrir conversas",
+  "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim.",
+  "1b8cfc667adcf52e": "Redefinir abrir conversas na sua última mensagem para o padrão",
+  "e49e4b1059a2797c": "rolagem posição âncora pular baixo fim última mensagem resposta início ler",
+  "f2e105ed82b1ed6f": "Carregando itens ignorados…",
+  "6b499328e2821246": "Carregar itens ignorados"
 }

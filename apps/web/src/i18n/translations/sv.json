@@ -3500,6 +3500,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
   "9549028c19657d3b": "Arbetsflöde",
   "8d8b53f61fcb4f53": [
@@ -3583,6 +3584,9 @@
   "d6e16bc660376879": ["Kör · ", ["label"]],
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
+  "4b4347a583a51a97": "Behöver dig",
+  "2b33fbdee40824e8": "Behöver dig",
+  "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
   "b20c254fc4f4c948": "Kör en subagent",
   "70e182db5b885c48": "Väntar på ett kommando",
@@ -10060,8 +10064,6 @@
   "06eaa31e4413f4f0": "Öppna överordnad tråd",
   "54667f9a590bed16": "Läs in tidigare omgångar",
   "95e434270986b514": "Läser in tidigare omgångar…",
-  "d4f75b155683fe16": "Läser in överhoppade omgångar…",
-  "d97ed11658559960": "Läs in överhoppade omgångar",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "be8f34b3eb795bd9": "Kunde inte läsa in arbetet. Klicka för att försöka igen.",
   "af6bc7ae73374c91": "Läser in arbetshistorik",
@@ -10385,6 +10387,7 @@
   "aae1e87a3919b642": "Den kan ha ont om minne. Tvångsstopp dödar dess processer.",
   "e9d48e7c2bae2f68": "Tvångsstoppar...",
   "b9a547b1936fb658": "Tvångsstoppa",
+  "b1ce6149856a7fd3": "Väntar på dig",
   "3ec95125ff90f5aa": [
     "Väntar · ",
     {
@@ -23225,6 +23228,12 @@
   "a045b52b2f442f74": "Commit-SHA kopierat",
   "04e228d8ab05eeb2": "Kunde inte kopiera commit-SHA",
   "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
+  "cb6e80b32c4159b4": "Köa",
+  "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
+  "db00c929f2ff47c0": "Styr om eller starta",
+  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
+  "7434809c62781474": "I kö",
+  "bbf04c5214fca9bb": "Leverans",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
   "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
   "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
@@ -23305,5 +23314,13 @@
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
-  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."]
+  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
+  "280f5129804c69ed": [["label"], " (valfritt)"],
+  "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
+  "3b2d9ef9d4799c03": "Öppna trådar",
+  "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
+  "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
+  "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa",
+  "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
+  "6b499328e2821246": "Läs in överhoppade objekt"
 }

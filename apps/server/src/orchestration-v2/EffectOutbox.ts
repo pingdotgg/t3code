@@ -235,8 +235,10 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
+  /** With a message id, only the steers that deliver that message. */
   readonly listUnsettledSteerEffectIds: (
     threadId: ThreadId,
+    messageId?: MessageId,
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
@@ -510,13 +512,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       listUnsettledSteerEffectIds: Effect.fn("EffectOutbox.listUnsettledSteerEffectIds")(
-        (threadId) =>
+        (threadId, messageId) =>
           sql<{ readonly effect_id: string }>`
             SELECT effect_id
             FROM orchestration_v2_effect_outbox
             WHERE thread_id = ${threadId}
               AND status IN ('pending', 'running')
               AND effect_type = 'provider-turn.steer'
+              ${messageId === undefined ? sql`` : sql`AND json_extract(payload_json, '$.messageId') = ${messageId}`}
             ORDER BY created_at ASC, effect_id ASC
           `,
         (effect) =>
