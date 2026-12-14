@@ -4,7 +4,7 @@ import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  claudeAutoMemoryDirectories,
+  claudeAutoMemoryDirectory,
   claudeAutoMemoryRestores,
   isClaudeAutoMemoryPath,
   isUnchangedSinceRemovedWrite,
@@ -125,20 +125,22 @@ describe("claudeAutoMemoryRestores", () => {
   });
 });
 
-effectIt.layer(Path.layer)("configured auto-memory folders", (it) => {
-  it.effect("names only the folders Claude Code would accept", () =>
+effectIt.layer(Path.layer)("configured auto-memory folder", (it) => {
+  it.effect("takes the first source that sets it, and only a folder Claude Code accepts", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const settings = ["/notes/", "~/notes", "/notes", "~/", "~/../other", "notes", "/", 7].map(
-        (autoMemoryDirectory) => ({ autoMemoryDirectory }),
-      );
-      expect(
-        claudeAutoMemoryDirectories({
-          settings: [undefined, {}, ...settings],
+      const directory = (...values: ReadonlyArray<unknown>) =>
+        claudeAutoMemoryDirectory({
+          settings: values.map((autoMemoryDirectory) => ({ autoMemoryDirectory })),
           home: "/home/u",
           path,
-        }),
-      ).toEqual(["/notes", "/home/u/notes"]);
+        });
+      expect(directory(undefined, "/local/", "/user")).toBe("/local");
+      expect(directory("~/notes")).toBe("/home/u/notes");
+      // A refused value is not replaced by a lower source.
+      for (const refused of ["notes", "/", "~/", "~/../other", 7]) {
+        expect(directory(refused, "/user"), String(refused)).toBeUndefined();
+      }
     }),
   );
 
@@ -150,7 +152,7 @@ effectIt.layer(Path.layer)("configured auto-memory folders", (it) => {
         isClaudeAutoMemoryPath(filePath, {
           path,
           projectsDir: "/home/u/.claude/projects",
-          autoMemoryDirectories: ["/notes"],
+          autoMemoryDirectory: "/notes",
         });
       expect(
         ["/notes/a.md", "/notes/topic/a.md", "/home/u/.claude/projects/-repo/memory/a.md"].filter(

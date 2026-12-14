@@ -27,7 +27,7 @@ import {
   parseClaudeWorkflowRunHandles,
 } from "./claudeWorkflowProgress.ts";
 import {
-  claudeAutoMemoryDirectories,
+  claudeAutoMemoryDirectory,
   createClaudeAutoMemoryRestoreCollector,
   isClaudeAutoMemoryPath,
   isUnchangedSinceRemovedWrite,
@@ -15252,32 +15252,41 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return newest?.path;
         });
 
-        // The `autoMemoryDirectory` of every settings source Claude Code reads for this cwd:
-        // managed, --settings, local, project and user. An unreadable source names no folder.
-        const configuredAutoMemoryDirectories = Effect.gen(function* () {
+        // Claude Code takes `autoMemoryDirectory` from the first source that sets it: managed,
+        // --settings, local, project, user. Rewind must match only that folder: a file a removed
+        // turn wrote into an overridden one is not memory. An unreadable source sets nothing.
+        const configuredAutoMemoryDirectory = Effect.gen(function* () {
           const launchArgSettings = yield* readClaudeLaunchArgSettings({
             settings: adapterOptions.settings,
             cwd: session.cwd,
             fileSystem,
             path,
           }).pipe(Effect.orElseSucceed(() => undefined));
+          // resolveSettings leaves out the server-managed cache, so it is passed in whole.
+          const remote = yield* fileSystem
+            .readFileString(path.join(homePath, "remote-settings.json"))
+            .pipe(
+              Effect.flatMap(decodeClaudeLaunchArgSettings),
+              Effect.orElseSucceed(() => undefined),
+            );
           const managed = yield* Effect.tryPromise({
-            try: () => resolveSettings({ settingSources: [] }),
+            try: () =>
+              resolveSettings({
+                settingSources: [],
+                ...(remote === undefined
+                  ? {}
+                  : { serverManagedSettings: remote as ClaudeSdkSettings }),
+              }),
             catch: (cause) => queryRunnerError(cause, "resolveSettings"),
           }).pipe(
             Effect.map((resolved) => resolved.effective),
             Effect.orElseSucceed(() => undefined),
           );
-          // resolveSettings leaves out the server-managed cache, so it is read here.
-          const remote = yield* fileSystem
-            .readFileString(path.join(homePath, "remote-settings.json"))
-            .pipe(Effect.orElseSucceed(() => undefined));
           const { contents } = yield* readSettingsSnapshot(session.cwd, launchArgSettings);
-          const files = yield* Effect.forEach(
-            remote === undefined ? contents : [remote, ...contents],
-            (raw) => decodeClaudeLaunchArgSettings(raw).pipe(Effect.orElseSucceed(() => undefined)),
+          const files = yield* Effect.forEach(contents, (raw) =>
+            decodeClaudeLaunchArgSettings(raw).pipe(Effect.orElseSucceed(() => undefined)),
           );
-          return claudeAutoMemoryDirectories({
+          return claudeAutoMemoryDirectory({
             settings: [managed, launchArgSettings, ...files],
             home: hostHome,
             path,
@@ -15297,9 +15306,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const transcriptPath = yield* locateClaudeTranscript(input.nativeThreadId);
             if (transcriptPath === undefined) return;
             const projectsDir = yield* claudeProjectsDir;
-            const autoMemoryDirectories = yield* configuredAutoMemoryDirectories;
+            const autoMemoryDirectory = yield* configuredAutoMemoryDirectory;
             const collector = createClaudeAutoMemoryRestoreCollector((filePath) =>
-              isClaudeAutoMemoryPath(filePath, { path, projectsDir, autoMemoryDirectories }),
+              isClaudeAutoMemoryPath(filePath, { path, projectsDir, autoMemoryDirectory }),
             );
             yield* fileSystem.stream(transcriptPath).pipe(
               Stream.decodeText(),

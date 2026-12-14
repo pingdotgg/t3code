@@ -42,52 +42,47 @@ const relativeBelow = (path: Path.Path, directory: string, target: string) => {
 };
 
 /**
- * Every folder the given Claude Code settings name as `autoMemoryDirectory`, not only the one
- * Claude Code would pick: its pick also depends on workspace trust and file ownership, and
- * settings can change after a note is written. Refuses what Claude Code refuses: relative paths,
- * the filesystem root, and `~/` paths that leave the home folder.
+ * The folder Claude Code keeps auto-memory in when its settings name one. `settings` runs from
+ * the highest precedence down and the first source that sets `autoMemoryDirectory` decides, as in
+ * Claude Code: a value it refuses (a relative path, the filesystem root, a `~/` path that leaves
+ * the home folder) names no folder, and lower sources are not consulted.
  */
-export function claudeAutoMemoryDirectories(input: {
+export function claudeAutoMemoryDirectory(input: {
   readonly settings: ReadonlyArray<unknown>;
   readonly home: string;
   readonly path: Path.Path;
-}): ReadonlyArray<string> {
+}): string | undefined {
   const { path, home } = input;
-  const directories = new Set<string>();
-  for (const settings of input.settings) {
-    const configured = field(settings, "autoMemoryDirectory");
-    if (typeof configured !== "string") continue;
-    const inHome = configured.startsWith("~/") || configured.startsWith("~\\");
-    const directory = inHome ? path.resolve(home, configured.slice(2)) : path.resolve(configured);
-    if (
-      inHome ? relativeBelow(path, home, directory) === undefined : !path.isAbsolute(configured)
-    ) {
-      continue;
-    }
-    if (path.dirname(directory) !== directory) directories.add(directory);
+  const configured = input.settings
+    .map((settings) => field(settings, "autoMemoryDirectory"))
+    .find((value) => value !== undefined && value !== null);
+  if (typeof configured !== "string") return undefined;
+  const inHome = configured.startsWith("~/") || configured.startsWith("~\\");
+  const directory = inHome ? path.resolve(home, configured.slice(2)) : path.resolve(configured);
+  if (inHome ? relativeBelow(path, home, directory) === undefined : !path.isAbsolute(configured)) {
+    return undefined;
   }
-  return [...directories];
+  return path.dirname(directory) === directory ? undefined : directory;
 }
 
-/** Whether a written file is auto-memory: `<projectsDir>/<project>/memory/**` or a configured folder. */
+/** Whether a written file is auto-memory: `<projectsDir>/<project>/memory/**` or the configured folder. */
 export function isClaudeAutoMemoryPath(
   filePath: string,
   roots: {
     readonly path: Path.Path;
     readonly projectsDir: string;
-    readonly autoMemoryDirectories: ReadonlyArray<string>;
+    readonly autoMemoryDirectory: string | undefined;
   },
 ): boolean {
-  const { path } = roots;
+  const { path, autoMemoryDirectory } = roots;
   if (!path.isAbsolute(filePath)) return false;
   const target = path.resolve(filePath);
   const [, folder, ...rest] =
     relativeBelow(path, path.resolve(roots.projectsDir), target)?.split(path.sep) ?? [];
   return (
     (folder === "memory" && rest.length > 0) ||
-    roots.autoMemoryDirectories.some(
-      (directory) => relativeBelow(path, directory, target) !== undefined,
-    )
+    (autoMemoryDirectory !== undefined &&
+      relativeBelow(path, autoMemoryDirectory, target) !== undefined)
   );
 }
 
