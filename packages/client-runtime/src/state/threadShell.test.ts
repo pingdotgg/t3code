@@ -23,7 +23,11 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
-import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import {
+  childThreadInputsTitle,
+  createEnvironmentThreadShellAtoms,
+  resolveListedAncestorThreadRef,
+} from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
@@ -862,6 +866,67 @@ describe("v2 thread shell lists", () => {
     registry.set(catalogValueAtom, { ...catalog, entries });
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
     disposeInputs();
+    disposeParent();
+    disposeNavigation();
+    registry.dispose();
+  });
+
+  it("keeps a pinned task a linked environment runs for a listed thread in its own row", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const parent = v2ThreadShell;
+    const task = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-task"),
+      creationSource: "mcp" as const,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("cat-file"),
+        kind: "command" as const,
+        createdAt: v2Now,
+      },
+      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...task, pinnedAt: v2Now }],
+    });
+    const parentRef = { environmentId, threadId: parent.id };
+    const taskRef = { environmentId: remoteEnvironmentId, threadId: task.id };
+    const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
+    const disposeParent = registry.mount(threads.threadShellAtom(parentRef));
+    const keyOf = (thread: { environmentId: EnvironmentId; id: ThreadId }) =>
+      `${thread.environmentId}/${thread.id}`;
+    const listed = () => registry.get(threads.navigationThreadShellsAtom).map(keyOf);
+
+    expect(listed()).toEqual([
+      `${environmentId}/${parent.id}`,
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
+    const visible = filterVisibleThreadListThreads(registry.get(threads.threadShellsAtom), {
+      delegatedUnderParent: registry.get(threads.delegatedUnderParentAtom),
+    });
+    expect(visible.map(keyOf)).toContain(`${remoteEnvironmentId}/${task.id}`);
+    // An open pinned task marks its own row, not its parent's.
+    expect(resolveListedAncestorThreadRef(taskRef, registry.get(threads.threadShellsAtom))).toEqual(
+      taskRef,
+    );
+    // Its approval shows on its own row only, not on its parent's too.
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+
+    // Unpinned, it goes back under its parent, and the parent hears of its approval.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...task, pinnedAt: null }],
+    });
+    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+    expect(resolveListedAncestorThreadRef(taskRef, registry.get(threads.threadShellsAtom))).toEqual(
+      parentRef,
+    );
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
+      "approval",
+    );
     disposeParent();
     disposeNavigation();
     registry.dispose();

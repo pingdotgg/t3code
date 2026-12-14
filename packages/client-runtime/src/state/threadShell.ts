@@ -67,11 +67,16 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "running" ||
       thread.status === "waiting";
 
+// The thread a delegated task shows under. A pinned task keeps its own row, so its
+// work and requests stay on that row instead of rolling up to the delegating thread.
+const delegatingParent = (thread: Pick<OrchestrationV2ThreadShell, "delegatedFrom" | "pinnedAt">) =>
+  thread.pinnedAt == null ? thread.delegatedFrom : undefined;
+
 /**
  * Whether a thread shows under its parent rather than in thread lists: a
- * subagent, a side chat, or a task a linked environment delegated here whose parent the
- * client lists (`delegatedUnderParent`, by thread key). A task whose parent
- * the client cannot list stays in the lists, so its work is never out of reach.
+ * subagent, a side chat, or an unpinned task a linked environment delegated here whose parent
+ * the client lists (`delegatedUnderParent`, by thread key). A pinned task, or a task whose
+ * parent the client cannot list, stays in the lists, so its work is never out of reach.
  */
 export function isShownUnderParent(
   ref: ScopedThreadRef,
@@ -118,14 +123,14 @@ export function movedThreadCopyKeys(
   return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
 }
 
-// Subagents, side chats and tasks delegated from a listed parent have no list row,
+// Subagents, side chats and unpinned tasks delegated from a listed parent have no list row,
 // so an open one is represented by its nearest listed ancestor. A broken chain
 // (missing or archived parent, cycle) resolves to the thread itself, which then matches no row.
 export function resolveListedAncestorThreadRef(
   ref: ScopedThreadRef,
   threads: readonly Pick<
     EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt"
+    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "pinnedAt"
   >[],
 ): ScopedThreadRef {
   const findThread = (target: ScopedThreadRef) =>
@@ -140,12 +145,12 @@ export function resolveListedAncestorThreadRef(
     if (!isListedThreadLineage(thread.lineage)) {
       if (thread.lineage.parentThreadId === null) return ref;
       parent = { environmentId: thread.environmentId, threadId: thread.lineage.parentThreadId };
-    } else if (thread.delegatedFrom != null) {
+    } else if (thread.delegatedFrom != null && thread.pinnedAt == null) {
       parent = {
         environmentId: thread.delegatedFrom.environmentId,
         threadId: thread.delegatedFrom.threadId,
       };
-      // Mirrors delegatedUnderParent: a task whose parent is not listed keeps its own row.
+      // Mirrors delegatedUnderParent: a pinned task, or one whose parent is not listed, keeps its own row.
       if (findThread(parent)?.archivedAt !== null) return current;
     } else {
       return current;
@@ -530,7 +535,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       if (get(input.connectionPhaseAtom(environmentId)) !== "connected") continue;
       for (const thread of get(environmentThreadsAtom(environmentId))) {
-        const parent = thread.delegatedFrom;
+        const parent = delegatingParent(thread);
         if (
           parent &&
           parent.environmentId !== environmentId &&
@@ -605,7 +610,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     >();
     for (const runsIn of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       for (const thread of get(environmentThreadsAtom(runsIn))) {
-        const from = thread.delegatedFrom;
+        const from = delegatingParent(thread);
         if (from === undefined || from.environmentId === runsIn) continue;
         const task = { runsIn, thread, parentThreadId: from.threadId };
         const tasks = tasksByDelegator.get(from.environmentId);
@@ -792,8 +797,9 @@ export function createEnvironmentThreadShellAtoms(input: {
             (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
           ) {
             addChild({ environmentId, threadId: parent }, environmentId, thread);
-          } else if (thread.delegatedFrom !== undefined) {
-            addChild(thread.delegatedFrom, environmentId, thread);
+          } else {
+            const delegatedFrom = delegatingParent(thread);
+            if (delegatedFrom !== undefined) addChild(delegatedFrom, environmentId, thread);
           }
         }
       }
@@ -1060,7 +1066,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const next = new Set<string>();
     for (const environmentId of environmentIds) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
-        const parent = thread.delegatedFrom;
+        const parent = delegatingParent(thread);
         if (
           parent !== undefined &&
           environmentIds.has(parent.environmentId) &&

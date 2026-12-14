@@ -256,6 +256,36 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
   expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok"]);
 });
 
+it("keeps pinned remote delegates searchable, since they keep their own row", () => {
+  const listedLineage = {
+    rootThreadId: ThreadId.make("root"),
+    parentThreadId: null,
+    relationshipToParent: null,
+  } as const;
+  const delegatedFrom = {
+    environmentId: envB,
+    threadId: ThreadId.make("parent"),
+    title: "Parent",
+  };
+  const threads = [
+    {
+      id: "pinned-delegate",
+      archivedAt: null,
+      lineage: listedLineage,
+      delegatedFrom,
+      pinnedAt: "2026-10-01T00:00:00.000Z",
+    },
+    {
+      id: "unpinned-delegate",
+      archivedAt: null,
+      lineage: listedLineage,
+      delegatedFrom,
+      pinnedAt: null,
+    },
+  ];
+  expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["pinned-delegate"]);
+});
+
 it("skips environments outside projectIdsByEnvironment", () => {
   const envC = EnvironmentId.make("env-c");
   const projA = ProjectId.make("proj-a");

@@ -102,6 +102,29 @@ it("ranks thread mentions like the palette and leaves out subagent, remote-deleg
   expect(items.map((item) => item.thread.threadId)).toEqual(["word", "newer-mid-word"]);
 });
 
+it("offers a pinned remote delegate, which keeps its own row", () => {
+  const delegatedFrom = {
+    environmentId: EnvironmentId.make("env-parent"),
+    threadId: ThreadId.make("parent"),
+    title: "Parent",
+  };
+  const items = matchComposerThreadItems({
+    shells: [
+      shell("pinned-delegate", "Model judge", {
+        delegatedFrom,
+        pinnedAt: "2026-10-02T00:00:00.000Z",
+      }),
+      shell("unpinned-delegate", "Model task", { delegatedFrom, pinnedAt: null }),
+    ],
+    environmentId,
+    linkedEnvironments: new Map(),
+    excludeThreadId: null,
+    query: "model",
+    now: Date.parse("2026-10-23T00:00:00.000Z"),
+  });
+  expect(items.map((item) => item.thread.threadId)).toEqual(["pinned-delegate"]);
+});
+
 it("also offers threads on linked machines, naming the machine, but no other machine's", () => {
   const vps = EnvironmentId.make("env-vps");
   const items = matchComposerThreadItems({

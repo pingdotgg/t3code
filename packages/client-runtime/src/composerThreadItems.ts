@@ -93,7 +93,7 @@ export function matchComposerThreadItems(
       !(shell.environmentId === input.environmentId && shell.id === input.excludeThreadId) &&
       shell.archivedAt === null &&
       shell.handoff?.state !== "departed" &&
-      shell.delegatedFrom == null &&
+      (shell.delegatedFrom == null || shell.pinnedAt != null) &&
       (isListedThreadLineage(shell.lineage) || isOwnSideChat(shell)),
   );
   return rankSearchItems(candidates, (shell, options) =>
