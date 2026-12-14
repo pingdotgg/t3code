@@ -55,8 +55,7 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
   readonly definitions?: boolean;
   readonly file?: string | undefined;
-  /** Unset on landing so the page picks Needs you when something waits on you. */
-  readonly view?: "queue" | "all" | undefined;
+  readonly view?: "queue" | "approvals" | "all" | undefined;
 }
 
 export function WorkflowsPage() {
@@ -110,7 +109,6 @@ export function WorkflowsPage() {
   useEffect(() => {
     if (namesRun && arrival !== undefined) useRightPanelStore.getState().show(WORKFLOWS_PANEL_REF);
   }, [arrival, namesRun]);
-  const queue = search.view === "queue" && !editing;
   const viewParam = search.view === undefined ? {} : { view: search.view };
 
   const select = (next: WorkflowsSearch) =>
@@ -590,7 +588,8 @@ export function WorkflowsPage() {
         ) : (
           <WorkflowInbox
             environmentIds={[firstWorkflowId, ...otherWorkflowIds]}
-            scope={queue ? "needs-you" : "all"}
+            scope={search.view === "queue" ? "needs-you" : (search.view ?? "all")}
+            onChangeView={(view) => go({ view })}
             selectedRun={
               search.run === undefined
                 ? null

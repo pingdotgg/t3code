@@ -64,7 +64,7 @@ t3 workflow store set <key> '<json>'
 
 ## Questions, tags, and subjects
 
-- **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `t3 workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
+- **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs approval** (and `t3 workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
 - **Rich choices & links**: Pass `links: [{ label, url }]` and choice objects `{ value, description, requireReason }` to require an explanation before answering. Answers record `answeredAt` and `answeredBy`.
 - **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `t3 workflow list --subject <url>`. An issue or pull request view, and `--subject`, also show the runs that opened or touched that item, not only the run it is the subject of.
 
@@ -82,7 +82,11 @@ t3 workflow store set <key> '<json>'
 
 ## Follow runs, agent threads, and failures
 
-Switch to **Workflows** under the T3 Code mark, or use **Open workflows** in the command palette (web/desktop). The list holds runs from every connected environment with workflows on, and opens on **Needs you** when something waits on you. **Needs you** lists the questions and paused runs waiting on you and moves to the next one once you answer or resume; **All** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter) or resume it (Enter), open its linked issue, pull request or agent thread in a tab beside it with L (Esc goes back to the run), read its steps, or cancel it. J and K move through the list.
+Switch to **Workflows** under the T3 Code mark, or use **Open workflows** in the command palette (web/desktop). **All runs** lists recent runs and older ones that still need you across connected environments. Pick a run to answer a question, resume it (Enter), inspect its steps or cancel it. Press L to open a linked issue, pull request or agent thread and Esc to return.
+
+Choose **Needs approval** (A with the list focused) to work through open questions with choices, oldest first. Read the question and recent results, then click a choice. With the list focused, press a number to select a choice and Enter to send it. If a reason is required, type it and press Enter. Shift+Enter adds a line. Esc cancels the selection and keeps the draft. A successful answer opens the next question.
+
+J and K move between open questions without sending an answer. Your draft reason stays with its question. Choose **View run** to revisit the last decision or **All runs** to leave the queue.
 
 - **Agent steps**: Each `agent` step runs in a regular thread (hidden from sidebar lists) that you can open live from the run. Supports custom `workspace`, `runtimeMode`, `interactionMode`, `title`, typed `returns`, and [linked environments](./remote-access.md#link-another-environment).
 - **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently.

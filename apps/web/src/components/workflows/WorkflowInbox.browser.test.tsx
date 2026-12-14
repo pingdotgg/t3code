@@ -225,28 +225,47 @@ describe("WorkflowInbox", () => {
     await using _ = await desktop();
     state.snapshot = {
       workflows: [],
-      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
-      questions: [question("a", 1), question("b", 2)],
+      runs: [
+        run("a", "#1 Crash"),
+        run("b", "#2 Slow"),
+        { ...run("c", "#3 Paused"), status: "paused" },
+      ],
+      questions: [
+        question("a", 1),
+        {
+          ...question("b", 2),
+          request: {
+            title: "b: bug or intended?",
+            choices: ["Bug", "Intended"],
+            choiceDetails: [{ value: "Intended", requireReason: true }],
+          },
+        },
+      ],
     };
     state.commands = [];
     state.fail = "This question is no longer open";
-    await using screen = await render(
-      <WorkflowInbox
-        environmentIds={[environmentId]}
-        scope="needs-you"
-        selectedRun={null}
-        onOpenRun={vi.fn()}
-        pane={{}}
-        onPaneChange={vi.fn()}
-        onOpenDefinitions={vi.fn()}
-      />,
-    );
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await using screen = await render(<QueueWithPane scope="all" />);
+    await screen.getByRole("button", { name: /Needs approval.*2/ }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
+    await expect.element(screen.getByText("1 of 2")).toBeVisible();
+    const reason = screen.getByRole("textbox", { name: /Reason for/ });
+    await reason.fill("Seen in build 12");
+    await screen.getByRole("button", { name: "Next question" }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "b: bug or intended?" }))
+      .toBeVisible();
+    await expect.element(reason).toHaveValue("");
+    await userEvent.keyboard("k");
+    await expect.element(reason).toHaveValue("Seen in build 12");
 
     // A number arms the choice; nothing is sent until Enter.
     await userEvent.keyboard("1");
     expect(state.commands).toEqual([]);
-    await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /1 Bug/ }))
+      .toHaveAttribute("aria-pressed", "true");
 
     await userEvent.keyboard("{Enter}");
     await expect
@@ -257,16 +276,25 @@ describe("WorkflowInbox", () => {
     state.fail = null;
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "b: bug or intended?" }))
+      .toBeVisible();
     // The answered row keeps its place, showing what was said.
     expect(document.querySelector("[role=option]")?.textContent).toContain("Bug");
 
     await screen.getByRole("button", { name: /Intended/ }).click();
+    await expect.element(reason).toHaveFocus();
+    await expect
+      .element(screen.getByRole("button", { name: "Intended", exact: true }))
+      .toBeDisabled();
+    await userEvent.keyboard("See spec{Shift>}{Enter}{/Shift}Section 2");
+    expect(state.commands).toHaveLength(2);
+    await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByText("Queue clear.")).toBeVisible();
     expect(state.commands).toEqual([
-      { runId: "a", name: "triage", choice: "Bug" },
-      { runId: "a", name: "triage", choice: "Bug" },
-      { runId: "b", name: "triage", choice: "Intended" },
+      { runId: "a", name: "triage", choice: "Bug", reason: "Seen in build 12" },
+      { runId: "a", name: "triage", choice: "Bug", reason: "Seen in build 12" },
+      { runId: "b", name: "triage", choice: "Intended", reason: "See spec\nSection 2" },
     ]);
   });
 });
@@ -302,7 +330,7 @@ function QueueWithPane({
   readonly deepLink?: string | null;
   /** A run a link followed later names, as from a notification. */
   readonly linkTo?: string | null;
-  readonly scope?: "needs-you" | "all";
+  readonly scope?: "needs-you" | "approvals" | "all";
   readonly pane?: WorkflowPaneState;
 }) {
   const [pane, setPane] = useState<WorkflowPaneState>(initialPane);
@@ -333,6 +361,10 @@ function QueueWithPane({
         onPaneChange={(target, next) => {
           setRunId(target.runId);
           setPane(next);
+        }}
+        onChangeView={(view) => {
+          setScope(view);
+          setRunId(null);
         }}
         onOpenDefinitions={vi.fn()}
       />
@@ -381,11 +413,22 @@ describe("WorkflowInbox linked items", () => {
       startedAt: at(minute),
       endedAt: at(minute + 1),
     });
-    state.steps = { a: [agentStep("reproduce", 0), agentStep("fix", 1)] };
+    state.steps = {
+      a: [
+        { ...agentStep("reproduce", 0), said: "Reproduced on startup." },
+        { ...agentStep("fix", 1), result: "Fixed after the question was asked." },
+      ],
+    };
     state.commands = [];
     state.fail = null;
     await using screen = await render(<QueueWithPane />);
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
+
+    const focus = screen.getByRole("region", { name: "Run focus" });
+    await expect.element(focus.getByText("Reproduced on startup.")).toBeVisible();
+    expect(focus.getByText("Fixed after the question was asked.").query()).toBeNull();
 
     // A link the app has no view for opens on the web, and says so.
     const spec = screen.getByRole("link", { name: "Spec" });
@@ -397,7 +440,7 @@ describe("WorkflowInbox linked items", () => {
 
     // Typing in a field never reaches the queue: a 1 in the filter arms no choice.
     await screen.getByRole("searchbox", { name: "Search questions" }).fill("crash 1");
-    expect(screen.getByText("Answer Bug? Press", { exact: false }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: /Cancel/ }).query()).toBeNull();
     await screen.getByRole("searchbox", { name: "Search questions" }).fill("crash");
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByRole("listbox", { name: "Questions" })).toHaveFocus();
@@ -430,7 +473,7 @@ describe("WorkflowInbox linked items", () => {
     await expect.element(screen.getByRole("button", { name: "Close issue" })).toHaveFocus();
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
-    expect(screen.getByText("Answer Bug? Press", { exact: false }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: /Cancel/ }).query()).toBeNull();
 
     // Esc goes back to the run; the tab stays open beside it.
     await userEvent.keyboard("{Escape}");
@@ -508,10 +551,12 @@ describe("WorkflowInbox keys after ordinary clicks", () => {
     state.fail = null;
     // Opened on a run the address names, as after a reload or from Runs.
     await using screen = await render(<QueueWithPane deepLink="b" />);
-    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "b: bug or intended?" }))
+      .toBeVisible();
 
     // A plain click in the question puts focus on its scroll area; J still moves.
-    await screen.getByText("b: bug or intended?").click();
+    await screen.getByRole("heading", { name: "b: bug or intended?" }).click();
     expect(document.activeElement?.closest('[aria-label="The picked question"]')).not.toBeNull();
     await userEvent.keyboard("k");
     expect(selectedRow()).toContain("#101 Crash on start");
@@ -519,7 +564,7 @@ describe("WorkflowInbox keys after ordinary clicks", () => {
     // On a button, J moves too, but a number stays the button's: nothing is answered.
     screen.getByRole("button", { name: "Stop" }).element().focus();
     await userEvent.keyboard("1");
-    expect(screen.getByText("Answer Bug? Press", { exact: false }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: /Cancel/ }).query()).toBeNull();
     await userEvent.keyboard("j");
     expect(selectedRow()).toContain("PR #7 Fix the crash");
 
@@ -601,7 +646,9 @@ describe("WorkflowInbox selection", () => {
     };
     await using screen = await render(<QueueWithPane scope="all" />);
     // All runs leads with the latest to wait on you; Needs you with the oldest, but keeps the pick.
-    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "b: bug or intended?" }))
+      .toBeVisible();
     await screen.getByRole("button", { name: "Switch scope" }).click();
     await screen.getByRole("button", { name: "Switch scope" }).click();
     expect(selectedRow()).toContain("#2 Newer");
@@ -630,7 +677,9 @@ describe("WorkflowInbox selection", () => {
     const reply = Promise.withResolvers<void>();
     state.reply = reply.promise;
     await using screen = await render(<QueueWithPane />);
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
     await screen.getByRole("button", { name: "Switch scope" }).click();
@@ -659,10 +708,14 @@ describe("WorkflowInbox selection", () => {
       };
     };
     await using screen = await render(<QueueWithPane deepLink="b" />);
-    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "b: bug or intended?" }))
+      .toBeVisible();
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
     expect(selectedRow()).toContain("#1 Older");
   });
 
@@ -696,11 +749,17 @@ describe("WorkflowInbox selection", () => {
     };
     state.references = {};
     await using screen = await render(<QueueWithPane linkTo="b" />);
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
     await screen.getByRole("button", { name: "Follow link" }).click();
-    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "b: bug or intended?" }))
+      .toBeVisible();
     await screen.getByRole("button", { name: "Switch scope" }).click();
-    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "b: bug or intended?" }))
+      .toBeVisible();
     expect(selectedRow()).toContain("#2 Newer");
   });
 
@@ -839,7 +898,9 @@ describe("WorkflowInbox all runs", () => {
 
     // The waiting run is decided where it stands, with the same keys as under Needs you.
     await expect.element(screen.getByRole("listbox", { name: "Runs" })).toHaveFocus();
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByText("Answered Bug.", { exact: false })).toBeVisible();
@@ -893,12 +954,15 @@ describe("WorkflowInbox across environments", () => {
           onOpenRun={vi.fn()}
           pane={{}}
           onPaneChange={vi.fn()}
+          onChangeView={vi.fn()}
           onOpenDefinitions={onOpenDefinitions}
         />
       </div>,
     );
 
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
     const listed = () => document.querySelectorAll('[aria-label="Questions"] [role=option]');
     const rows = [...listed()].map((row) => row.textContent);
     expect(rows).toHaveLength(2);
@@ -935,6 +999,7 @@ describe("WorkflowInbox paused runs and slow environments", () => {
     onOpenRun: vi.fn(),
     pane: {},
     onPaneChange: vi.fn(),
+    onChangeView: vi.fn(),
     onOpenDefinitions: vi.fn(),
   };
 
@@ -1055,7 +1120,9 @@ describe("WorkflowInbox paused runs and slow environments", () => {
       </div>,
     );
 
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
     await expect.element(screen.getByText("Loading the runs on Server…")).toBeVisible();
     expect(screen.getByRole("status", { name: "Loading workflow runs" }).query()).toBeNull();
   });
@@ -1068,6 +1135,7 @@ describe("WorkflowInbox priority list", () => {
     onOpenRun: vi.fn(),
     pane: {},
     onPaneChange: vi.fn(),
+    onChangeView: vi.fn(),
     onOpenDefinitions: vi.fn(),
   };
   const runs: ReadonlyArray<WorkflowRun> = [

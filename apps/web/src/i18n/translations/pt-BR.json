@@ -22523,21 +22523,6 @@
     },
     ". Nada mudou; tente novamente."
   ],
-  "0dba2de5d251a13e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " precisa de um motivo. Escreva-o e pressione"
-  ],
-  "6e6338dff630da85": [
-    "Responder ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "? Pressione"
-  ],
   "5dcc608130058a91": "Você pode ler esta pergunta, mas não pode respondê-la aqui.",
   "6bc7d41e095831d3": "Mostrar tudo",
   "115c69de3202f664": "Abrir",
@@ -23641,8 +23626,6 @@
   "69b47838e1d3eadf": "Rodada",
   "d4bf3b5545b39978": "Total",
   "3ce4851580da4396": "Subetapas",
-  "a1afe5aa366ed523": "Última etapa antes da pergunta",
-  "1bc1fa3fe353a705": "Aguardando sua resposta abaixo.",
   "04a9e4f748394e74": "Nenhum detalhe adicional registrado.",
   "07acad53db29789b": "Deslocamento",
   "782a066f61e98287": "Horário",
@@ -23668,5 +23651,20 @@
   ],
   "fa04db605a873228": "Arquivos de fluxo de trabalho",
   "bc11029e29f2b1db": "Não carrega",
-  "cb6af3b1f18e1069": "Voltar às execuções"
+  "cb6af3b1f18e1069": "Voltar às execuções",
+  "af52301cc40d02ae": [["current"], " de ", ["total"]],
+  "a29147111fc8ab3b": "Ver execução",
+  "4320e58d36ca42f0": "Todas as execuções",
+  "513b0e9632c47365": "Em espera",
+  "d1d97ab3eb5e3f7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Dados de ", ["count"], " etapa"],
+        "other": ["Dados de ", ["count"], " etapas"]
+      }
+    ]
+  ],
+  "4166053018a69725": "Resultados recentes"
 }

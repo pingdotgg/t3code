@@ -22357,21 +22357,6 @@
     },
     ". Inget ändrades; försök igen."
   ],
-  "0dba2de5d251a13e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kräver en motivering. Skriv den och tryck sedan på"
-  ],
-  "6e6338dff630da85": [
-    "Svara ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "? Tryck på"
-  ],
   "5dcc608130058a91": "Du kan läsa frågan men inte besvara den här.",
   "6bc7d41e095831d3": "Visa alla",
   "115c69de3202f664": "Öppna",
@@ -23470,8 +23455,6 @@
   "69b47838e1d3eadf": "Omgång",
   "d4bf3b5545b39978": "Totalt",
   "3ce4851580da4396": "Delsteg",
-  "a1afe5aa366ed523": "Senaste steget före frågan",
-  "1bc1fa3fe353a705": "Väntar på ditt svar nedan.",
   "04a9e4f748394e74": "Inga ytterligare detaljer registrerade.",
   "07acad53db29789b": "Förskjutning",
   "782a066f61e98287": "Klockslag",
@@ -23497,5 +23480,20 @@
   ],
   "fa04db605a873228": "Arbetsflödesfiler",
   "bc11029e29f2b1db": "Laddas inte",
-  "cb6af3b1f18e1069": "Tillbaka till körningar"
+  "cb6af3b1f18e1069": "Tillbaka till körningar",
+  "af52301cc40d02ae": [["current"], " av ", ["total"]],
+  "a29147111fc8ab3b": "Visa körning",
+  "4320e58d36ca42f0": "Alla körningar",
+  "513b0e9632c47365": "Pausad",
+  "d1d97ab3eb5e3f7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Underlag från ", ["count"], " steg"],
+        "other": ["Underlag från ", ["count"], " steg"]
+      }
+    ]
+  ],
+  "4166053018a69725": "Senaste resultat"
 }

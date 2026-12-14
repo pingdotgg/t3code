@@ -24,8 +24,11 @@ import {
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
+  ArrowUpRightIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
+  CirclePauseIcon,
   CircleStopIcon,
   FileCode2Icon,
   ListFilterIcon,
@@ -41,6 +44,7 @@ import { isElectron } from "~/env";
 import { useClosedViewStore } from "../../closedViewStore";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindings";
+import { observeResize } from "../../lib/observeResize";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import {
@@ -56,19 +60,19 @@ import { useEnvironments } from "../../state/environments";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { cn, isMacPlatform } from "../../lib/utils";
+import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import { formatRelativeTime } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
+import { ComposerSurface } from "../chat/ComposerSurface";
 import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 import { RightPanelTabs, type RightPanelTabsHandle } from "../RightPanelTabs";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Kbd } from "../ui/kbd";
 import {
   Menu,
@@ -86,6 +90,7 @@ import {
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInput, useSidebarMobile, useSidebarOpen } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
+import { Textarea } from "../ui/textarea";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { useWorkflowSidebarHost } from "../sidebar/workflowSidebarSlot";
 import {
@@ -133,6 +138,7 @@ import {
   workflowInboxStep,
   workflowInboxTags,
   workflowInboxTier,
+  workflowQuestionEvidence,
   WORKFLOW_INBOX_FILTER,
   WORKFLOW_INBOX_PAUSED_KIND,
   WORKFLOW_INBOX_TIERS,
@@ -237,9 +243,10 @@ interface Answered {
   /** The question's row as Needs you lists it, so it keeps its place there once answered. */
   readonly row: WorkflowInboxRow;
   readonly choice: string;
+  readonly reason: string;
 }
 
-export type WorkflowsScope = "needs-you" | "all";
+export type WorkflowsScope = "needs-you" | "approvals" | "all";
 
 /** A run on one environment. The address can name a run without its environment. */
 export interface WorkflowRunTarget {
@@ -264,6 +271,7 @@ const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubje
 export function WorkflowInbox({
   environmentIds,
   scope,
+  onChangeView,
   selectedRun,
   onOpenRun,
   pane,
@@ -272,6 +280,7 @@ export function WorkflowInbox({
 }: {
   readonly environmentIds: readonly [EnvironmentId, ...EnvironmentId[]];
   readonly scope: WorkflowsScope;
+  readonly onChangeView: (view: "approvals" | "all") => void;
   /** The run the address names: the list opens on it, and moves to it when it changes. */
   readonly selectedRun: {
     readonly environmentId: EnvironmentId | null;
@@ -287,6 +296,13 @@ export function WorkflowInbox({
 }) {
   const gt = useGT();
   const wide = useMediaQuery("md");
+  const [split, setSplit] = useState(false);
+  const measureDetail = useStableCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    const measure = () => setSplit(element.clientWidth >= 920);
+    measure();
+    return observeResize(element, measure);
+  });
   const sources = useWorkflowSnapshots(environmentIds);
   const { environments } = useEnvironments();
   const environmentLabel = (id: EnvironmentId) =>
@@ -327,7 +343,7 @@ export function WorkflowInbox({
   const sidebarHost = useWorkflowSidebarHost();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const filterInput = useRef<HTMLInputElement | null>(null);
-  const reasonInput = useRef<HTMLInputElement | null>(null);
+  const reasonInput = useRef<HTMLTextAreaElement | null>(null);
   // A sibling tab's whole box, and its scrolling body that takes focus to be read.
   const viewerBox = useRef<HTMLDivElement | null>(null);
   const viewerScroll = useRef<HTMLDivElement | null>(null);
@@ -358,9 +374,20 @@ export function WorkflowInbox({
   );
   const snapshot = loaded.length > 0 ? loaded : undefined;
   const allRuns = scope === "all";
-  const open = (snapshot ?? []).flatMap(({ environmentId, snapshot: entry }) =>
+  const approvals = scope === "approvals";
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) {
+    setPreviousScope(scope);
+    if (approvals) setPicked(null);
+  }
+  const waitingRows = (snapshot ?? []).flatMap(({ environmentId, snapshot: entry }) =>
     workflowInboxRows(environmentId, entry),
   );
+  const decisions = waitingRows.filter(
+    (row) => row.ask !== null && row.ask.view.choices.length > 0,
+  );
+  const approvalCount = decisions.filter((row) => !answered.has(row.key)).length;
+  const open = approvals ? decisions : waitingRows;
   const openKeys = new Set(open.map((row) => row.key));
   /** A question still to decide here: open on the server and not answered in this session. */
   const askOpen = (ask: WorkflowInboxAsk | null): ask is WorkflowInboxAsk =>
@@ -550,6 +577,7 @@ export function WorkflowInbox({
         : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
+  const position = !approvals || current === null ? -1 : queue.indexOf(current);
   // What shows is kept as picked, so the list reordering under it, an answer closing its question
   // or a switch of scope never moves the detail to another run, including one a link opened.
   const shownRow = current ?? selected;
@@ -757,7 +785,12 @@ export function WorkflowInbox({
   const keepFocusInQueue = (next: WorkflowInboxRow | null) => {
     const active = document.activeElement;
     if (!detailSection.current?.contains(active)) return;
-    if (runBox.current?.contains(active) && active !== reasonInput.current && next !== null) {
+    if (
+      !approvals &&
+      runBox.current?.contains(active) &&
+      active !== reasonInput.current &&
+      next !== null
+    ) {
       runFocusPending.current = true;
     }
     focusList();
@@ -786,6 +819,24 @@ export function WorkflowInbox({
     }
   };
 
+  const changeView = (view: "approvals" | "all") => {
+    if (scope === view) return;
+    picks.current += 1;
+    setNamed(null);
+    setInspected(null);
+    setArmed(null);
+    setReading(view === "approvals");
+    if (view === "approvals") setQueueFilter(WORKFLOW_INBOX_FILTER);
+    if (sidebarHost.managed && isMobile) setOpenMobile(false);
+    useRightPanelStore.getState().show(WORKFLOWS_PANEL_REF);
+    focusList();
+    onChangeView(view);
+  };
+
+  const move = (step: 1 | -1) => {
+    const next = workflowInboxStep(queue, current?.key ?? null, step, stops);
+    if (next !== current?.key) pick(next);
+  };
   // Move on after answer/resume only if the user hasn't picked another row (key may already be gone).
   const advance = useStableCallback((from: string, picksAtAnswer: number) => {
     if (allRuns || picks.current !== picksAtAnswer) return;
@@ -797,7 +848,10 @@ export function WorkflowInbox({
     const question = row.ask;
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
     const reason = reasonFor(question.key);
-    if (choice.requireReason && reason === "") {
+    if (
+      choice.requireReason &&
+      (reason === "" || armed?.key !== question.key || armed.choice !== choice.value)
+    ) {
       setArmed({ key: question.key, choice: choice.value });
       reasonInput.current?.focus();
       return;
@@ -823,7 +877,9 @@ export function WorkflowInbox({
     }
     // Kept as Needs you lists it, whichever scope it was answered in.
     const listed = open.find((candidate) => candidate.key === question.key) ?? row;
-    setAnswered((current) => setIn(current, question.key, { row: listed, choice: choice.value }));
+    setAnswered((current) =>
+      setIn(current, question.key, { row: listed, choice: choice.value, reason }),
+    );
     setReasons((current) => setIn(current, question.key, undefined));
     // Needs you is worked through, so it moves on; All runs stays on the run, which goes on.
     if (!allRuns) advance(question.key, picksAtAnswer);
@@ -837,28 +893,25 @@ export function WorkflowInbox({
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (event.defaultPrevented || event.isComposing || isCommandPaletteOpen()) return;
+    if (event.repeat && (event.key === "Enter" || event.key === "a" || /^[1-9]$/.test(event.key)))
+      return;
     const area = focusAreaOf(event.target);
-    if (event.metaKey || event.ctrlKey || event.altKey) {
-      // The reason field's own way to send the choice it is armed with.
-      if (
-        event.key === "Enter" &&
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.target === reasonInput.current &&
-        selected !== null &&
-        ask !== null &&
-        armed?.key === ask.key
-      ) {
-        const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
-        if (choice !== undefined) {
-          event.preventDefault();
-          void submit(selected, choice);
-        }
-      }
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.target === reasonInput.current &&
+      selected !== null &&
+      ask !== null &&
+      armed?.key === ask.key
+    ) {
+      event.preventDefault();
+      const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
+      if (choice) void submit(selected, choice);
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     // A dialog keeps its keys. Not "any dialog on the page": the pull request view keeps a
     // non-modal composer popup mounted, and modals hold focus, so the target says enough.
     if (
@@ -873,7 +926,7 @@ export function WorkflowInbox({
     const navigate = () => {
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
-        pick(workflowInboxStep(queue, current?.key ?? null, event.key === "j" ? 1 : -1, stops));
+        move(event.key === "j" ? 1 : -1);
         return true;
       }
       if (event.key === "l" && links !== null && links.inApp.length > 0) {
@@ -902,6 +955,12 @@ export function WorkflowInbox({
       case "viewer-control":
         if (escape) {
           event.preventDefault();
+          if (
+            armed !== null &&
+            event.target instanceof Node &&
+            runBox.current?.contains(event.target)
+          )
+            setArmed(null);
           back(event.target);
         } else navigate();
         return;
@@ -936,16 +995,20 @@ export function WorkflowInbox({
       case "list":
         break;
     }
-    const move = (step: 1 | -1) => {
-      event.preventDefault();
-      pick(workflowInboxStep(queue, current?.key ?? null, step, stops));
-    };
     switch (event.key) {
+      case "a":
+        if (allRuns && approvalCount > 0) {
+          event.preventDefault();
+          changeView("approvals");
+        }
+        return;
       case "j":
       case "ArrowDown":
+        event.preventDefault();
         return move(1);
       case "k":
       case "ArrowUp":
+        event.preventDefault();
         return move(-1);
       // The detail is no Tab stop of its own: the list's Page keys scroll it.
       case "PageDown":
@@ -1002,7 +1065,7 @@ export function WorkflowInbox({
       event.preventDefault();
       // A number only arms the choice; Enter sends it, so a stray key never answers.
       setArmed({ key: ask.key, choice: choice.value });
-      if (choice.requireReason && reasonFor(ask.key) === "") {
+      if (choice.requireReason) {
         reasonInput.current?.focus();
       }
     }
@@ -1334,6 +1397,8 @@ export function WorkflowInbox({
           html: ask.view.html,
           kindLabel: kindLabel(ask.kind),
           askedAt: ask.question.askedAt,
+          evidence: workflowQuestionEvidence(detail.data?.steps ?? [], ask.question.askedAt),
+          environmentLabel: severalEnvironments ? environmentLabel(environmentId) : null,
         };
   const backHere = wide
     ? undefined
@@ -1360,9 +1425,9 @@ export function WorkflowInbox({
         links={links ?? { inApp: [], external: [] }}
         isShown={isShown}
         shownThread={shownTab !== null && "thread" in shownTab ? shownTab : null}
-        inspectedKey={wide ? activeInspectedKey : null}
-        onInspectKey={wide ? handleInspectKey : undefined}
-        inspectorHost={wide && shownTab === null ? inspectorHost : null}
+        inspectedKey={split ? activeInspectedKey : null}
+        onInspectKey={split ? handleInspectKey : undefined}
+        inspectorHost={split && shownTab === null ? inspectorHost : null}
         onSelect={(runId) => onOpenRun({ environmentId, runId })}
         onOpenThread={openThread}
         onOpenReference={openLink}
@@ -1388,6 +1453,7 @@ export function WorkflowInbox({
         <T>Loading the run…</T>
       </p>
     );
+  const previousAnswer = approvals ? [...answered.values()].at(-1) : undefined;
   const actionBar =
     selected === null ? null : ask !== null ? (
       <DecisionBar
@@ -1403,7 +1469,10 @@ export function WorkflowInbox({
         onReason={(value) =>
           setReasons((current) => setIn(current, ask.key, value === "" ? undefined : value))
         }
-        onArm={(choice) => setArmed(choice === null ? null : { key: ask.key, choice })}
+        onCancel={() => {
+          setArmed(null);
+          focusList();
+        }}
         hint={wide}
         onSubmit={(choice) => void submit(selected, choice)}
       />
@@ -1455,22 +1524,29 @@ export function WorkflowInbox({
         ) : null}
       </>
     );
-  const desktopInspector = !wide ? null : (
-    <div
-      ref={viewerBox}
-      data-workflows-inspector=""
-      className="flex min-h-0 w-[460px] shrink-0 flex-col overflow-hidden border-s border-border bg-card/25 xl:w-[520px]"
-    >
-      {siblingBody}
+  const desktopInspector =
+    !split ||
+    (askSummary !== null &&
+      (detail.data !== null || detail.error !== null) &&
+      askSummary.evidence.length === 0 &&
+      runReferences.length === 0 &&
+      activeInspectedKey === null &&
+      shownTab === null) ? null : (
       <div
-        ref={setInspectorHost}
-        hidden={shownTab !== null}
-        className="flex min-h-0 flex-1 flex-col"
-      />
-    </div>
-  );
+        ref={viewerBox}
+        data-workflows-inspector=""
+        className="flex min-h-0 w-[44%] max-w-[520px] shrink-0 flex-col overflow-hidden border-s border-border"
+      >
+        {siblingBody}
+        <div
+          ref={setInspectorHost}
+          hidden={shownTab !== null}
+          className="flex min-h-0 flex-1 flex-col"
+        />
+      </div>
+    );
   const mobileSibling =
-    wide || siblingBody === null ? null : (
+    split || siblingBody === null ? null : (
       <div ref={viewerBox} data-workflows-inspector="" className="flex min-h-0 flex-1 flex-col">
         {siblingBody}
       </div>
@@ -1479,14 +1555,15 @@ export function WorkflowInbox({
     snapshot === undefined ? null : namedMissing ? (
       notHere
     ) : selected === null ? null : (
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        {/* Fixed left-aligned run column paired with a persistent Focus / Record inspector on desktop. */}
+      <div ref={measureDetail} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {/* Keep the question and its actions together when the inspector moves inline. */}
         <div
           ref={runBox}
-          hidden={!wide && shownTab !== null}
+          hidden={!split && shownTab !== null}
           className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
           <div
+            key={approvals ? ask?.key : undefined}
             ref={attachRunScroll}
             role="region"
             tabIndex={-1}
@@ -1496,7 +1573,31 @@ export function WorkflowInbox({
             <div className="w-full min-w-0">{runBody}</div>
           </div>
           {actionBar === null ? null : (
-            <div className="shrink-0 border-t border-border bg-card/35 px-6 py-3">{actionBar}</div>
+            <div className="max-h-[50%] shrink-0 overflow-y-auto border-t border-border bg-card/35">
+              <div className="px-4 py-3 sm:px-6">
+                {previousAnswer && previousAnswer.row.key !== current?.key ? (
+                  <div role="status" className="mb-1 flex min-w-0 items-center gap-2 text-xs">
+                    <AnswerMark choice={previousAnswer.choice} />
+                    <span className="max-w-1/3 shrink-0 truncate font-medium">
+                      <AnswerLabel choice={previousAnswer.choice} />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                      {previousAnswer.row.run?.title ?? previousAnswer.row.ask?.view.title}
+                      {previousAnswer.reason ? ` · ${previousAnswer.reason}` : null}
+                    </span>
+                    <Button
+                      size="compact"
+                      variant="ghost"
+                      onClick={() => onOpenRun(previousAnswer.row)}
+                    >
+                      <T>View run</T>
+                      <ArrowUpRightIcon aria-hidden />
+                    </Button>
+                  </div>
+                ) : null}
+                {actionBar}
+              </div>
+            </div>
           )}
         </div>
         {desktopInspector}
@@ -1601,7 +1702,7 @@ export function WorkflowInbox({
         key={row.key}
         row={row}
         node={nodeOf(row.environmentId, row.runId) ?? null}
-        kindLabel={kindLabel(row.ask?.kind ?? "")}
+        approvals={approvals}
         environmentLabel={severalEnvironments ? environmentLabel(row.environmentId) : null}
         asks={askOpen(row.ask)}
         current={row.key === current?.key}
@@ -1616,6 +1717,14 @@ export function WorkflowInbox({
     );
   };
   const panelShown = panelSurface !== null && !previewHidden && panelOpen;
+  const clearQueue =
+    snapshot !== undefined && !allRuns && selected === null && !namedMissing ? (
+      <QueueClear
+        answered={answered.size}
+        hiddenWaiting={hiddenWaiting}
+        onShowAll={() => setQueueFilter({ ...WORKFLOW_INBOX_FILTER, sort: queueFilter.sort })}
+      />
+    ) : null;
   const listSectionEl = (
     <section
       ref={listSection}
@@ -1935,6 +2044,32 @@ export function WorkflowInbox({
             : null}
         </div>
       </div>
+      <div className="mx-(--sidebar-content-inset) mb-2 flex shrink-0 gap-0.5 rounded-lg bg-sidebar-row-hover p-0.5">
+        <Button
+          variant={allRuns ? "outline" : "ghost-muted"}
+          size="compact"
+          aria-pressed={allRuns}
+          className="min-w-0 flex-1"
+          onClick={() => changeView("all")}
+        >
+          <span className="truncate">
+            <T>All runs</T>
+          </span>
+        </Button>
+        <Button
+          variant={approvals ? "outline" : "ghost-muted"}
+          size="compact"
+          className="min-w-0 flex-[2]"
+          aria-pressed={approvals}
+          aria-keyshortcuts={allRuns && approvalCount > 0 ? "A" : undefined}
+          onClick={() => changeView("approvals")}
+        >
+          <span className="truncate">
+            <T>Needs approval</T>
+          </span>
+          <span className="tabular-nums">{approvalCount}</span>
+        </Button>
+      </div>
       {activeFilters.length > 0 ? (
         <div className="flex shrink-0 flex-wrap items-center gap-1 px-(--sidebar-content-inset) pb-1.5">
           {activeFilters.map((chip) => (
@@ -2053,14 +2188,7 @@ export function WorkflowInbox({
               : queue.map(renderRow)}
           </ul>
         )}
-        {/* Needs you worked through: said under what was answered, in the list's own column. */}
-        {snapshot !== undefined && !allRuns && selected === null && !namedMissing ? (
-          <QueueClear
-            answered={answered.size}
-            hiddenWaiting={hiddenWaiting}
-            onShowAll={() => setQueueFilter({ ...WORKFLOW_INBOX_FILTER, sort: queueFilter.sort })}
-          />
-        ) : null}
+        {sidebarHost.managed && approvals ? null : clearQueue}
       </ScrollArea>
     </section>
   );
@@ -2091,6 +2219,7 @@ export function WorkflowInbox({
                 <div className="mr-px flex shrink-0 items-center gap-1">{layoutControls}</div>
               ) : null}
             </WorkspacePageHeader>
+            {approvals ? clearQueue : null}
           </div>
         ) : null
       ) : (
@@ -2103,12 +2232,35 @@ export function WorkflowInbox({
               siblings.length === 0 ? (
                 <WorkspacePageHeader data-chat-header electron={isElectron}>
                   <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
-                    <WorkspaceBreadcrumbItem current={selected?.run?.workflow === undefined}>
-                      <WorkspaceBreadcrumbText>
-                        <T>Workflows</T>
-                      </WorkspaceBreadcrumbText>
+                    <WorkspaceBreadcrumbItem
+                      current={!approvals && selected?.run?.workflow === undefined}
+                    >
+                      {approvals ? (
+                        <button
+                          type="button"
+                          className="cursor-pointer hover:text-foreground"
+                          onClick={() => changeView("all")}
+                        >
+                          <WorkspaceBreadcrumbText>
+                            <T>Workflows</T>
+                          </WorkspaceBreadcrumbText>
+                        </button>
+                      ) : (
+                        <WorkspaceBreadcrumbText>
+                          <T>Workflows</T>
+                        </WorkspaceBreadcrumbText>
+                      )}
                     </WorkspaceBreadcrumbItem>
-                    {selected?.run?.workflow === undefined ? null : (
+                    {approvals ? (
+                      <>
+                        <WorkspaceBreadcrumbSeparator />
+                        <WorkspaceBreadcrumbItem current>
+                          <WorkspaceBreadcrumbText>
+                            <T>Needs approval</T>
+                          </WorkspaceBreadcrumbText>
+                        </WorkspaceBreadcrumbItem>
+                      </>
+                    ) : selected?.run?.workflow === undefined ? null : (
                       <>
                         <WorkspaceBreadcrumbSeparator>
                           <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
@@ -2119,6 +2271,49 @@ export function WorkflowInbox({
                       </>
                     )}
                   </WorkspaceBreadcrumb>
+                  {approvals && position >= 0 ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span
+                        aria-hidden
+                        className="me-1 hidden h-1 w-10 overflow-hidden rounded-full bg-muted sm:block"
+                      >
+                        <span
+                          className="block h-full bg-info"
+                          style={{ width: `${((position + 1) / queue.length) * 100}%` }}
+                        />
+                      </span>
+                      <span
+                        role="status"
+                        className="me-1 text-xs text-muted-foreground tabular-nums"
+                      >
+                        {gt`${{ current: position + 1 }} of ${{ total: queue.length }}`}
+                      </span>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        disabled={!queue.slice(0, position).some(rowWaits)}
+                        aria-label={gt`Previous question`}
+                        onClick={() => {
+                          move(-1);
+                          focusList();
+                        }}
+                      >
+                        <ChevronUpIcon aria-hidden />
+                      </Button>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        disabled={!queue.slice(position + 1).some(rowWaits)}
+                        aria-label={gt`Next question`}
+                        onClick={() => {
+                          move(1);
+                          focusList();
+                        }}
+                      >
+                        <ChevronDownIcon aria-hidden />
+                      </Button>
+                    </div>
+                  ) : null}
                   {wide && panelOpen ? (
                     <div className="mr-px flex shrink-0 items-center gap-1">{layoutControls}</div>
                   ) : null}
@@ -2258,16 +2453,10 @@ function TierHeader({
 }
 
 type RowTone = "input" | "failed" | "working" | "quiet";
-const ROW_TONE_TEXT: Record<RowTone, string> = {
-  input: "text-warning-foreground",
-  failed: "text-destructive-foreground",
-  working: "text-sidebar-muted-foreground",
-  quiet: "text-sidebar-muted-foreground",
-};
 const ROW_TONE_DOT: Record<Exclude<RowTone, "quiet">, string> = {
   input: "bg-warning",
   failed: "bg-destructive",
-  working: "bg-info",
+  working: "bg-sidebar-foreground/60",
 };
 // Waiting on you reads at full contrast, work under way slightly softer, ended work quietest.
 const TIER_TITLE: Record<WorkflowInboxTier, string> = {
@@ -2285,7 +2474,7 @@ const retryingNode = (node: WorkflowRunNode): WorkflowRunNode | undefined =>
 
 function useRowState({
   node,
-  kindLabel,
+  questionTitle,
   asks,
   answered,
   pending,
@@ -2293,7 +2482,7 @@ function useRowState({
   nowMs,
 }: {
   readonly node: WorkflowRunNode | null;
-  readonly kindLabel: string;
+  readonly questionTitle: string;
   readonly asks: boolean;
   readonly answered: string | null;
   readonly pending: string | null;
@@ -2307,7 +2496,7 @@ function useRowState({
   );
   if (answered !== null) {
     return {
-      indicator: <CheckIcon aria-hidden className="size-3 shrink-0 text-success" />,
+      indicator: <AnswerMark choice={answered} />,
       text: answered,
       tone: "quiet",
     };
@@ -2317,7 +2506,7 @@ function useRowState({
   }
   if (asks) {
     const tone = failed ? "failed" : "input";
-    return { indicator: dot(tone), text: kindLabel, tone };
+    return { indicator: dot(tone), text: questionTitle, tone };
   }
   if (node === null) return { indicator: null, text: "", tone: "quiet" };
   const { run } = node;
@@ -2417,10 +2606,29 @@ function displayChoiceLabel(value: string): string {
     : value;
 }
 
+function AnswerLabel({ choice }: { readonly choice: string }) {
+  switch (choice.toLowerCase()) {
+    case "approve":
+      return <T>Approved</T>;
+    case "hold":
+      return <T>Held</T>;
+    default:
+      return displayChoiceLabel(choice);
+  }
+}
+
+function AnswerMark({ choice }: { readonly choice: string }) {
+  return choice.toLowerCase() === "hold" ? (
+    <CirclePauseIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+  ) : (
+    <CheckIcon aria-hidden className="size-3 shrink-0 text-success" />
+  );
+}
+
 function InboxRowItem({
+  approvals,
   row,
   node,
-  kindLabel,
   environmentLabel,
   asks,
   current,
@@ -2431,8 +2639,8 @@ function InboxRowItem({
 }: {
   readonly row: WorkflowInboxRow;
   readonly node: WorkflowRunNode | null;
-  readonly kindLabel: string;
   readonly environmentLabel: string | null;
+  readonly approvals: boolean;
   /** A question is open on it, to decide here. */
   readonly asks: boolean;
   readonly current: boolean;
@@ -2443,7 +2651,15 @@ function InboxRowItem({
 }) {
   const gt = useGT();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
-  const state = useRowState({ node, kindLabel, asks, answered, pending, failed, nowMs });
+  const state = useRowState({
+    node,
+    questionTitle: row.ask?.view.title ?? "",
+    asks,
+    answered,
+    pending,
+    failed,
+    nowMs,
+  });
   const rawTitle = row.run?.title ?? row.ask?.view.title ?? row.runId;
   const title = cleanRunTitle(rawTitle, row.run?.workflow);
   const subject = row.run?.subject;
@@ -2462,24 +2678,11 @@ function InboxRowItem({
           : subjectText;
   const redundantSubject = subjectLabel !== null && title.includes(subjectLabel);
   const since = rowSince(row);
-  // Title-first 2-line sidebar row: line 1 shows status dot, title, and age; line 2 shows activity/context.
-  const secondaryText =
-    answered !== null || pending !== null || failed
-      ? state.text
-      : row.tier === "needs-you"
-        ? state.text !== ""
-          ? state.text
-          : row.ask !== null
-            ? cleanRunTitle(row.ask.view.title, row.run?.workflow)
-            : ""
-        : row.tier === "running"
-          ? state.text
-          : state.text !== ""
-            ? state.text
-            : (row.run?.workflow ?? "");
+  const secondaryText = state.text || (row.tier === "finished" ? row.run?.workflow : "") || "";
+  const showSecondaryText = secondaryText !== "" && secondaryText !== title;
   const tags = row.run?.tags ?? [];
   const hasSecondaryLine =
-    secondaryText !== "" ||
+    showSecondaryText ||
     (!redundantSubject && subjectLabel !== null) ||
     tags.length > 0 ||
     environmentLabel !== null;
@@ -2494,15 +2697,15 @@ function InboxRowItem({
       className={cn(
         "flex cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-1.5 select-none",
         current
-          ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+          ? "bg-info/15 text-sidebar-foreground ring-1 ring-info/30 ring-inset group-focus-visible/list:ring-info/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
           : "hover:bg-sidebar-row-hover",
       )}
       onClick={onPick}
     >
       <span className="flex min-w-0 items-center gap-2">
-        {state.indicator === null ? null : (
-          <span className="flex shrink-0 items-center">{state.indicator}</span>
-        )}
+        <span className="flex w-2 shrink-0 items-center justify-center">
+          {approvals && state.tone === "input" ? null : state.indicator}
+        </span>
         <span
           data-row-title
           className={cn(
@@ -2511,28 +2714,24 @@ function InboxRowItem({
               ? current
                 ? "font-medium text-sidebar-foreground"
                 : TIER_TITLE[row.tier]
-              : "text-sidebar-muted-foreground line-through",
+              : "text-sidebar-muted-foreground",
           )}
         >
           {title}
         </span>
-        <RowAge
-          value={since}
-          nowMs={nowMs}
-          tone={row.tier === "needs-you" && answered === null ? "input" : "quiet"}
-        />
+        <RowAge value={since} nowMs={nowMs} />
       </span>
       {hasSecondaryLine ? (
         <span className="flex min-w-0 items-center gap-1.5 overflow-hidden ps-3.5 text-xs text-sidebar-muted-foreground/85">
-          {secondaryText !== "" ? (
+          {showSecondaryText ? (
             <span
               data-row-status
               className={cn(
                 "min-w-0 flex-1 truncate",
-                (state.tone === "input" || state.tone === "failed") && ROW_TONE_TEXT[state.tone],
+                state.tone === "failed" && "text-destructive-foreground",
               )}
             >
-              {secondaryText}
+              {answered === null ? secondaryText : <AnswerLabel choice={answered} />}
             </span>
           ) : null}
           {!redundantSubject && subjectLabel !== null ? (
@@ -2552,23 +2751,12 @@ function InboxRowItem({
   );
 }
 
-function RowAge({
-  value,
-  nowMs,
-  tone = "quiet",
-}: {
-  readonly value: string | null;
-  readonly nowMs: number;
-  readonly tone?: "input" | "quiet";
-}) {
+function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowMs: number }) {
   const age = value === null ? null : formatRelativeTime(value, nowMs);
   return (
     <span
       data-row-age
-      className={cn(
-        "shrink-0 text-right text-xs whitespace-nowrap tabular-nums",
-        tone === "input" ? "text-warning-foreground" : "text-sidebar-muted-foreground",
-      )}
+      className="shrink-0 text-right text-xs whitespace-nowrap text-sidebar-muted-foreground tabular-nums"
     >
       {age?.value}
     </span>
@@ -2587,7 +2775,7 @@ function QueueClear({
   const gt = useGT();
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-      <CheckIcon aria-hidden className="size-6 text-success" />
+      <CheckIcon aria-hidden className="size-6 text-muted-foreground" />
       <p className="text-sm font-medium">
         {answered === 0 ? gt`Nothing here waits on you.` : gt`Queue clear.`}
       </p>
@@ -2668,8 +2856,6 @@ function siblingSurface(
   };
 }
 
-const enterKey = () => (isMacPlatform(navigator.platform) ? "⌘ Enter" : "Ctrl Enter");
-
 /** The keys that move on from the action bar, quiet beside what it decides. */
 function TriageHint({ choiceCount }: { readonly choiceCount?: number | undefined }) {
   return (
@@ -2686,7 +2872,6 @@ function TriageHint({ choiceCount }: { readonly choiceCount?: number | undefined
   );
 }
 
-/** The question's choices side by side, the reason under them, and what happens next. */
 function DecisionBar({
   ask,
   answered,
@@ -2698,7 +2883,7 @@ function DecisionBar({
   reasonRef,
   hint,
   onReason,
-  onArm,
+  onCancel,
   onSubmit,
 }: {
   readonly ask: WorkflowInboxAsk;
@@ -2708,16 +2893,15 @@ function DecisionBar({
   readonly error: string | null;
   readonly armed: string | null;
   readonly canAnswer: boolean;
-  readonly reasonRef: React.RefObject<HTMLInputElement | null>;
+  readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
   /** The keys that move on are told beside the status. */
   readonly hint: boolean;
   readonly onReason: (value: string) => void;
-  readonly onArm: (choice: string | null) => void;
+  readonly onCancel: () => void;
   readonly onSubmit: (choice: WorkflowQuestionChoice) => void;
 }) {
   const gt = useGT();
   const reason = useAtomValue(workflowReasonsAtom).get(ask.key) ?? "";
-  const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   if (closedElsewhere) {
     return (
@@ -2732,7 +2916,7 @@ function DecisionBar({
   if (answered !== null) {
     return (
       <p className="flex items-center gap-2 text-sm">
-        <CheckIcon aria-hidden className="size-4 text-success" />
+        <CheckIcon aria-hidden className="size-4 text-muted-foreground" />
         <T>
           Answered <Var>{answered}</Var>. The run goes on without you.
         </T>
@@ -2742,7 +2926,6 @@ function DecisionBar({
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = pending !== null || !canAnswer;
-  if (locked && reasonFocused) setReasonFocused(false);
   return (
     <div>
       <div className="-mx-2.5 flex flex-col gap-0.5">
@@ -2754,10 +2937,12 @@ function DecisionBar({
               type="button"
               disabled={locked}
               aria-pressed={isArmed}
-              onClick={() => onSubmit(choice)}
+              onClick={(event) => {
+                if (event.detail <= 1) onSubmit(choice);
+              }}
               className={cn(
-                "flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
-                isArmed ? "bg-accent ring-1 ring-ring/50" : "hover:bg-accent/50",
+                "flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
+                isArmed ? "bg-info/15" : "hover:bg-accent/50",
               )}
             >
               <Kbd variant="outline" className="mt-0.5 w-5 shrink-0 justify-center">
@@ -2765,7 +2950,7 @@ function DecisionBar({
               </Kbd>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="text-sm font-medium text-foreground">
+                  <span className="text-sm font-medium wrap-anywhere text-foreground">
                     {displayChoiceLabel(choice.value)}
                   </span>
                   {choice.value === pending ? <Spinner className="size-3.5 self-center" /> : null}
@@ -2785,71 +2970,66 @@ function DecisionBar({
           );
         })}
       </div>
-      <InputGroup className="mt-2">
-        <InputGroupInput
-          ref={reasonRef}
-          size="sm"
-          value={reason}
-          dir={textDirection(reason) ?? "auto"}
-          onFocus={() => setReasonFocused(true)}
-          onBlur={() => setReasonFocused(false)}
-          disabled={locked}
-          aria-label={gt`Reason for ${{ title: view.title }}`}
-          placeholder={
-            armedChoice?.requireReason === true
-              ? gt`Reason required for ${{ choice: displayChoiceLabel(armedChoice.value) }}`
-              : gt`Add a reason…`
-          }
-          onChange={(event) => onReason(event.currentTarget.value)}
-        />
-        <InputGroupAddon align="inline-end">
-          <Kbd>R</Kbd>
-        </InputGroupAddon>
-      </InputGroup>
-      <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
-        {pending !== null ? (
-          <span className="text-muted-foreground">
-            <T>
-              Sending <Var>{pending}</Var>…
-            </T>
-          </span>
-        ) : error !== null ? (
-          <span className="text-destructive-foreground">
-            <T>
-              Not answered: <Var>{error}</Var>. Nothing changed; try again.
-            </T>
-          </span>
-        ) : armedChoice !== null ? (
-          <>
-            <span>
-              {needsReason ? (
-                <T>
-                  <Var>{displayChoiceLabel(armedChoice.value)}</Var> needs a reason. Write it, then
-                  press
-                </T>
-              ) : (
-                <T>
-                  Answer <Var>{displayChoiceLabel(armedChoice.value)}</Var>? Press
-                </T>
-              )}
-            </span>
-            <Kbd>{needsReason || reasonFocused ? enterKey() : "Enter"}</Kbd>
-            <Button size="xs" variant="ghost" onClick={() => onArm(null)}>
-              <T>Cancel</T>
-              <Kbd>Esc</Kbd>
-            </Button>
-          </>
-        ) : !canAnswer ? (
-          <span className="text-muted-foreground">
-            <T>You can read this question but not answer it here.</T>
-          </span>
-        ) : null}
-        {hint ? (
-          <TriageHint
-            choiceCount={armedChoice === null && canAnswer ? view.choices.length : undefined}
+      <ComposerSurface.Shell className="mt-2">
+        <ComposerSurface.Host className="flex flex-col p-2 text-sm focus-within:ring-1 focus-within:ring-ring focus-within:ring-inset [&_textarea]:max-h-24 [&_textarea]:resize-none">
+          <Textarea
+            ref={reasonRef}
+            unstyled
+            rows={1}
+            size="sm"
+            className="flex"
+            value={reason}
+            dir={textDirection(reason) ?? "auto"}
+            disabled={locked}
+            aria-label={gt`Reason for ${{ title: view.title }}`}
+            placeholder={
+              armedChoice?.requireReason === true
+                ? gt`Reason required for ${{ choice: displayChoiceLabel(armedChoice.value) }}`
+                : gt`Add a reason…`
+            }
+            onChange={(event) => onReason(event.currentTarget.value)}
           />
-        ) : null}
-      </div>
+          <div
+            className="mt-1 flex min-h-6 flex-wrap items-center gap-1 ps-2 text-xs text-muted-foreground"
+            aria-live="polite"
+          >
+            {pending !== null ? (
+              <T>
+                Sending <Var>{pending}</Var>…
+              </T>
+            ) : error !== null && armedChoice === null ? (
+              <span className="text-destructive-foreground">
+                <T>
+                  Not answered: <Var>{error}</Var>. Nothing changed; try again.
+                </T>
+              </span>
+            ) : !canAnswer ? (
+              <T>You can read this question but not answer it here.</T>
+            ) : armedChoice !== null ? (
+              <>
+                <Button size="xs" variant="ghost-muted" className="ms-auto" onClick={onCancel}>
+                  <Kbd>Esc</Kbd>
+                  <T>Cancel</T>
+                </Button>
+                <Button
+                  size="xs"
+                  className="max-w-full"
+                  disabled={needsReason}
+                  onClick={() => onSubmit(armedChoice)}
+                >
+                  <span className="truncate">{displayChoiceLabel(armedChoice.value)}</span>
+                  <span aria-hidden>↵</span>
+                </Button>
+              </>
+            ) : hint ? (
+              <>
+                <Kbd>R</Kbd>
+                <TriageHint choiceCount={Math.min(9, view.choices.length)} />
+              </>
+            ) : null}
+          </div>
+        </ComposerSurface.Host>
+      </ComposerSurface.Shell>
     </div>
   );
 }
@@ -2922,7 +3102,7 @@ function ReturnBar({
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{ask.title}</p>
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="flex shrink-0 items-center gap-1 font-medium text-warning-foreground">
+          <span className="flex shrink-0 items-center gap-1 font-medium text-foreground">
             <MessageCircleQuestionMarkIcon aria-hidden className="size-3.5" />
             {ask.kindLabel}
           </span>

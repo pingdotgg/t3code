@@ -12,6 +12,7 @@ import {
   type WorkflowRun,
   type WorkflowRunReference,
   type WorkflowRunSubject,
+  type WorkflowStep,
 } from "@t3tools/contracts";
 import {
   HTML_RENDER_MAX_HEIGHT,
@@ -259,37 +260,24 @@ function RelativeLabel({ value }: { readonly value: string }) {
   return formatRelativeTimeLabel(value, useNowMs());
 }
 
-const CHIP_TONES = [
-  "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-  "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-  "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  "bg-rose-500/15 text-rose-700 dark:text-rose-300",
-] as const;
-
-/** Which workflow a run is of, at a glance: the same letters and colour wherever it shows. */
 export function WorkflowChip({ name }: { readonly name: string }) {
   const chip = workflowChip(name);
   return (
     <span
       aria-hidden
-      className={cn(
-        "grid size-4 shrink-0 place-items-center rounded-sm text-4xs leading-none font-bold",
-        CHIP_TONES[chip.tone],
-      )}
+      className="grid size-4 shrink-0 place-items-center rounded-sm bg-muted text-4xs leading-none font-bold text-muted-foreground"
     >
       {chip.letters}
     </span>
   );
 }
 
-// The thread list's own colours for the same states, so a run reads like a thread does.
 const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
-  input: "text-warning-foreground",
+  input: "text-info-foreground",
   failed: "text-destructive",
   working: "text-info-foreground",
   quiet: "text-muted-foreground",
-  done: "text-success-foreground",
+  done: "text-muted-foreground",
 };
 
 export function WorkflowStateWord({ node }: { readonly node: WorkflowRunNode }) {
@@ -344,6 +332,8 @@ export interface WorkflowRunFeedAsk {
   readonly html?: string | null | undefined;
   readonly kindLabel: string;
   readonly askedAt: string;
+  readonly evidence: ReadonlyArray<WorkflowStep>;
+  readonly environmentLabel: string | null;
 }
 
 /** Resume and Stop for a run, shared by the panel's header and its action bar. */
@@ -451,6 +441,30 @@ function RunStopButton({
     >
       {gt`Stop`}
     </Button>
+  );
+}
+
+function QuestionEvidence({
+  steps,
+  environmentId,
+  onOpenThread,
+}: {
+  readonly steps: ReadonlyArray<WorkflowStep>;
+  readonly environmentId: EnvironmentId;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  return (
+    <ul className="divide-y divide-border/60 [&>li]:py-4 [&>li:first-child]:pt-0 [&>li:last-child]:pb-0">
+      {steps.map((step) => (
+        <QuickStepItem
+          key={step.name}
+          step={step}
+          displayName={cleanStepName(step.name)}
+          environmentId={environmentId}
+          onOpenThread={onOpenThread}
+        />
+      ))}
+    </ul>
   );
 }
 
@@ -605,40 +619,8 @@ export function WorkflowRunFeed({
             ended,
             questions: node.questions.map((question) => question.name),
           });
-  // While a question waits, the step opened is what led up to it: the latest agent's reply, or
-  // failing that the last step that left something behind. A sleep or a wait has nothing to say.
-  const asking =
-    focus !== null &&
-    (focus.startsWith("question:") ||
-      beats.some(
-        (beat) =>
-          `step:${beat.name}` === focus &&
-          (questionOf(beat) !== null || (beat.kind === "ask" && beat.status === "running")),
-      ));
-  const before = asking
-    ? (latest(beats.filter((beat) => beat.kind === "agent" && beat.status !== "running")) ??
-      beats.findLast(
-        (beat) =>
-          beat.status !== "running" &&
-          beat.kind !== "ask" &&
-          beat.kind !== "sleep" &&
-          beat.kind !== "wait" &&
-          beat.kind !== "queue" &&
-          stepHasMeaningfulDetails(
-            beat,
-            references.length > 1 ? workflowStepReferences(references, beat.name).length : 0,
-          ),
-      ) ??
-      null)
-    : null;
   const inspectOnRight = onInspectKey !== undefined;
-  const automatic = inspectOnRight
-    ? null
-    : asking
-      ? before === null
-        ? null
-        : `step:${before.name}`
-      : focus;
+  const automatic = inspectOnRight || ask !== null ? null : focus;
   const isOpen = (key: string, defaultOpen = false): boolean =>
     toggled.get(key) ?? (defaultOpen || key === automatic);
   const toggle = (key: string, defaultOpen = false) =>
@@ -743,14 +725,16 @@ export function WorkflowRunFeed({
         : cleanRunTitle(run.title, run.workflow);
   const status =
     ask !== null ? (
-      <MetaStatus tone="input" word={ask.kindLabel}>
-        <T>
-          waiting{" "}
-          <Var>
-            <WorkflowAge value={ask.askedAt} />
-          </Var>
-        </T>
-      </MetaStatus>
+      <>
+        {ask.environmentLabel ? (
+          <span className="font-medium text-foreground">{ask.environmentLabel}</span>
+        ) : null}
+        {run.title !== headline && run.title !== run.workflow ? (
+          <span className="font-medium text-foreground">
+            {cleanRunTitle(run.title, run.workflow)}
+          </span>
+        ) : null}
+      </>
     ) : held ? (
       <MetaStatus tone="failed" word={gt({ context: "a workflow run is paused" })`Paused`}>
         <T>waiting for you</T>
@@ -758,7 +742,6 @@ export function WorkflowRunFeed({
     ) : !ended && activeBeatCount > 0 ? (
       <span className="inline-flex items-center gap-2">
         <span className="inline-flex items-center gap-1.5 font-medium text-info-foreground">
-          <span aria-hidden className="size-1.5 rounded-full bg-info" />
           {gt`Running · ${{ count: activeBeatCount }} live`}
         </span>
         <span className="tabular-nums">
@@ -783,7 +766,10 @@ export function WorkflowRunFeed({
       </span>
     );
   const [linksOpen, setLinksOpen] = useState(() => ask !== null);
-  const showNowStrip = tree !== null && tree.jumps.length > 0;
+  const showNowStrip =
+    tree !== null &&
+    tree.jumps.length > 0 &&
+    (tree.jumps.length > 1 || (tree.hasFoldableGroups && ask === null));
   const inspectableKeys = tree === null ? [] : collectInspectableKeys(tree.nodes);
 
   return (
@@ -828,7 +814,7 @@ export function WorkflowRunFeed({
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {status}
-          {beats.length > 0 ? (
+          {ask === null && beats.length > 0 ? (
             <span className="inline-flex items-center gap-2 tabular-nums">
               {completedBeatCount > 0 ? (
                 <span>{gt`${{ count: completedBeatCount }} done`}</span>
@@ -872,6 +858,18 @@ export function WorkflowRunFeed({
         />
       ) : null}
       {ask?.html ? <WorkflowHtmlBlock key={ask.html} html={ask.html} title={headline} /> : null}
+      {ask !== null && ask.evidence.length > 0 && !inspectOnRight ? (
+        <section className="mt-4 border-t pt-3">
+          <h3 className="mb-2 text-xs font-medium text-muted-foreground">
+            <T>Recent results</T>
+          </h3>
+          <QuestionEvidence
+            steps={ask.evidence}
+            environmentId={environmentId}
+            onOpenThread={onOpenThread}
+          />
+        </section>
+      ) : null}
       {held && ask === null ? (
         <div className="mt-4 space-y-2 text-sm">
           {/* A failed step's own log opens under it; only a pause with no such step says why here. */}
@@ -967,7 +965,6 @@ export function WorkflowRunFeed({
                 held={held}
                 ended={ended}
                 headline={headline}
-                beforeBeat={before}
                 pausedAt={pausedAt}
                 rawResult={rawResult}
                 resultValue={resultValue}
@@ -1192,44 +1189,22 @@ function RunNowStrip({
   const shown = ordered.slice(0, 5);
   const overflow = ordered.length - shown.length;
   const formatPool = (pool: string) => gt`Waited for ${{ pool }}`;
-  const topCategory = ordered[0]?.category ?? "running";
-  const labelClass =
-    topCategory === "asking"
-      ? "text-warning-foreground"
-      : topCategory === "failed"
-        ? "text-destructive"
-        : "text-info-foreground";
-
   return (
     <div className="sticky top-0 z-20 -mx-6 mt-3 flex items-center gap-2 border-y border-border/60 bg-background/95 px-6 py-1.5 backdrop-blur-xs">
-      <span className={cn("shrink-0 text-2xs font-semibold tracking-wider uppercase", labelClass)}>
+      <span className="shrink-0 text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
         <T context="sticky strip showing currently active workflow steps">Now</T>
       </span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {shown.map((jump) => {
           const cleaned = cleanStepName(jump.beatName, formatPool);
           const shortName = cleaned.split(" · ").at(-1) ?? cleaned;
-          const dotClass =
-            jump.category === "asking"
-              ? "bg-warning"
-              : jump.category === "failed"
-                ? "bg-destructive"
-                : "bg-info";
-          const pillTone =
-            jump.category === "asking"
-              ? "bg-warning/10 text-warning-foreground hover:bg-warning/20"
-              : jump.category === "failed"
-                ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
-                : "bg-info/10 text-info-foreground hover:bg-info/20";
+          const dotClass = jump.category === "failed" ? "bg-destructive" : "bg-info";
           return (
             <button
               key={jump.key}
               type="button"
               onClick={() => onJump(jump)}
-              className={cn(
-                "inline-flex max-w-[180px] cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
-                pillTone,
-              )}
+              className="inline-flex max-w-[180px] cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
             >
               <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
               <span className="truncate">{shortName}</span>
@@ -1269,7 +1244,7 @@ function WorkflowReferenceLink({
     <button
       type="button"
       aria-pressed={open}
-      className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-info-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+      className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
       onClick={(event) => onOpen(event.currentTarget)}
     >
       <WorkflowReferenceMark reference={reference} />
@@ -1299,10 +1274,9 @@ function PauseReason({ run, nowMs }: { readonly run: WorkflowRun; readonly nowMs
 
 type StepTone = "working" | "input" | "quiet" | "done" | "failed" | "ended";
 
-// Colour says what is live: blue for work under way, amber for a person's turn. Done is quiet.
 const RING: Record<StepTone, string> = {
   working: "stroke-info",
-  input: "stroke-warning",
+  input: "stroke-info",
   quiet: "stroke-muted-foreground/60",
   done: "stroke-muted-foreground/45",
   failed: "stroke-destructive",
@@ -1311,7 +1285,7 @@ const RING: Record<StepTone, string> = {
 
 const VERB_TONE = {
   working: "text-info-foreground",
-  input: "text-warning-foreground",
+  input: "text-info-foreground",
   quiet: "text-muted-foreground",
   failed: "text-destructive",
 } as const;
@@ -1351,12 +1325,7 @@ function StepMark({
   return (
     <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
       {live && pulse ? (
-        <span
-          className={cn(
-            "absolute inset-0.5 rounded-full border-2 opacity-0 motion-safe:animate-step-ping",
-            tone === "input" ? "border-warning" : "border-info",
-          )}
-        />
+        <span className="absolute inset-0.5 rounded-full border-2 border-info opacity-0 motion-safe:animate-step-ping" />
       ) : null}
       <svg viewBox="0 0 20 20" className="size-5 overflow-visible">
         <circle
@@ -1372,13 +1341,7 @@ function StepMark({
             cx="10"
             cy="10"
             r="3.4"
-            className={
-              tone === "input"
-                ? "fill-warning"
-                : tone === "quiet"
-                  ? "fill-muted-foreground/60"
-                  : "fill-info"
-            }
+            className={tone === "quiet" ? "fill-muted-foreground/60" : "fill-info"}
           />
         ) : tone === "failed" ? (
           <path
@@ -1473,11 +1436,9 @@ function TimelineRow({
             ? "bg-muted-foreground/45"
             : tone === "failed"
               ? "bg-destructive"
-              : tone === "input"
-                ? "bg-warning"
-                : tone === "working"
-                  ? "bg-info"
-                  : "border border-muted-foreground/60 bg-background",
+              : live
+                ? "bg-info"
+                : "border border-muted-foreground/60 bg-background",
         )}
       />
     </span>
@@ -1546,7 +1507,7 @@ function TimelineRow({
           aria-hidden
           className={cn(
             "pointer-events-none absolute inset-y-0 -end-2 -z-10 rounded-lg transition-colors",
-            selected ? "bg-accent/80" : "group-hover/row:bg-accent/55",
+            selected || live ? "bg-info/15" : "group-hover/row:bg-accent/55",
             sub ? "-start-1" : "start-6",
           )}
         />
@@ -1572,7 +1533,12 @@ function TimelineRow({
           {verb}
         </span>
       ) : null}
-      <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+      <span
+        className={cn(
+          "min-w-12 shrink-0 text-right text-xs tabular-nums",
+          live ? "text-info-foreground" : "text-muted-foreground",
+        )}
+      >
         {duration ?? ""}
       </span>
     </div>
@@ -1672,11 +1638,9 @@ function WorkflowCycleMatrix({
   const dotClass = (tone: StepTone) =>
     tone === "failed"
       ? "bg-destructive"
-      : tone === "input"
-        ? "bg-warning"
-        : tone === "working"
-          ? "bg-info"
-          : "bg-muted-foreground/45";
+      : tone === "input" || tone === "working"
+        ? "bg-info"
+        : "bg-muted-foreground/45";
 
   return (
     <div className="ms-[9.5px] border-s border-border/60 ps-4 pt-1 pb-2">
@@ -1992,7 +1956,6 @@ function WorkflowFocusPane({
   held,
   ended,
   headline,
-  beforeBeat,
   pausedAt,
   rawResult,
   resultValue,
@@ -2010,7 +1973,6 @@ function WorkflowFocusPane({
   readonly held: boolean;
   readonly ended: boolean;
   readonly headline: string;
-  readonly beforeBeat: WorkflowBeat | null;
   readonly pausedAt: WorkflowBeat | null;
   readonly rawResult: unknown;
   readonly resultValue: WorkflowValue | null;
@@ -2040,9 +2002,21 @@ function WorkflowFocusPane({
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-sm font-medium text-foreground">{focusTitle}</h3>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {gt`Click any step or matrix cell to inspect it here.`}
-          </p>
+          {ask && ask.evidence.length > 0 ? (
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              {gt`${plural(
+                { count: ask.evidence.length },
+                {
+                  one: gtPart`Evidence from ${{ count: ask.evidence.length }} step`,
+                  other: gtPart`Evidence from ${{ count: ask.evidence.length }} steps`,
+                },
+              )}`}
+            </p>
+          ) : ask === null ? (
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              {gt`Click any step or matrix cell to inspect it here.`}
+            </p>
+          ) : null}
         </div>
         {showingStructuredResult && canToggleRawJson(resultValue) ? (
           <RawJsonToggle
@@ -2053,21 +2027,11 @@ function WorkflowFocusPane({
       </header>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
         {ask !== null ? (
-          beforeBeat !== null ? (
-            <div className="space-y-2">
-              <h4 className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
-                <T>Latest step before question</T>
-              </h4>
-              <p className="text-sm font-medium text-foreground">
-                {cleanStepName(beforeBeat.name, formatPool)}
-              </p>
-              {renderBeatDetail(beforeBeat)}
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              <T>Waiting on your answer below.</T>
-            </p>
-          )
+          <QuestionEvidence
+            steps={ask.evidence}
+            environmentId={environmentId}
+            onOpenThread={onOpenThread}
+          />
         ) : held && pausedAt !== null ? (
           <div className="space-y-2">
             <p className="text-sm font-medium text-destructive">
@@ -2090,12 +2054,7 @@ function WorkflowFocusPane({
           <ul className="space-y-1.5">
             {jumps.map((jump) => {
               const cleaned = cleanStepName(jump.beatName, formatPool);
-              const dotClass =
-                jump.category === "asking"
-                  ? "bg-warning"
-                  : jump.category === "failed"
-                    ? "bg-destructive"
-                    : "bg-info";
+              const dotClass = jump.category === "failed" ? "bg-destructive" : "bg-info";
               return (
                 <li key={jump.key}>
                   <button
@@ -2922,7 +2881,7 @@ function WorkflowTimeline({
           enters={Date.parse(asked.askedAt) > openedAtMs}
           draw={false}
           name={asked.name}
-          verb={gt({ context: "a workflow step waits on a person's answer" })`Asks you`}
+          verb={null}
           verbTone="input"
           expanded={false}
           onPick={() => onToggle(`question:${asked.name}`, false)}
@@ -3140,10 +3099,7 @@ function WorkflowBeatRow({
           ? gt`starting`
           : gt`working`;
       case "ask":
-        // Without its question it was just answered, and the step is about to say so.
-        return asks
-          ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
-          : null;
+        return null;
       case "sleep":
         return <LiveSleepCountdown wakesMs={wakes} />;
       case "wait":
@@ -3459,7 +3415,7 @@ function CopyIdValue({ text }: { readonly text: string }) {
           <span className="truncate">{truncateMiddleId(text)}</span>
           {isCopied ? (
             <span className="inline-flex items-center gap-0.5 font-sans text-xs text-muted-foreground">
-              <CheckIcon aria-hidden className="size-3 text-success-foreground" />
+              <CheckIcon aria-hidden className="size-3 text-muted-foreground" />
               {gt`Copied`}
             </span>
           ) : null}
@@ -3494,7 +3450,7 @@ function WorkflowResultThreadLink({
   return (
     <button
       type="button"
-      className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-sm text-info-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+      className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-sm text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
       onClick={() => onOpenThread(thread)}
     >
       <BotIcon aria-hidden className="size-3.5 shrink-0" />
@@ -4024,7 +3980,8 @@ function QuickStepItem({
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const [showJson, setShowJson] = useState(false);
-  const value = workflowResultValue(step.result);
+  const raw = step.result ?? step.said;
+  const value = workflowResultValue(raw);
   if (value === null) {
     return hideTitle ? null : <li className="text-xs text-muted-foreground">{displayName}</li>;
   }
@@ -4078,7 +4035,7 @@ function QuickStepItem({
         ) : null}
       </div>
       {showJson ? (
-        <RawJsonBlock raw={step.result} />
+        <RawJsonBlock raw={raw} />
       ) : (
         <div className="mt-1">
           <WorkflowValueView

@@ -22618,21 +22618,6 @@
     },
     ". Rien n'a changé ; réessayez."
   ],
-  "0dba2de5d251a13e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " nécessite un motif. Saisissez-le, puis appuyez sur"
-  ],
-  "6e6338dff630da85": [
-    "Répondre ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ? Appuyez sur"
-  ],
   "5dcc608130058a91": "Vous pouvez lire cette question, mais pas y répondre ici.",
   "6bc7d41e095831d3": "Tout afficher",
   "115c69de3202f664": "Ouvrir",
@@ -23740,8 +23725,6 @@
   "69b47838e1d3eadf": "Tour",
   "d4bf3b5545b39978": "Total",
   "3ce4851580da4396": "Sous-étapes",
-  "a1afe5aa366ed523": "Dernière étape avant la question",
-  "1bc1fa3fe353a705": "En attente de votre réponse ci-dessous.",
   "04a9e4f748394e74": "Aucun détail supplémentaire enregistré.",
   "07acad53db29789b": "Décalage",
   "782a066f61e98287": "Heure",
@@ -23767,5 +23750,20 @@
   ],
   "fa04db605a873228": "Fichiers de workflow",
   "bc11029e29f2b1db": "Ne se charge pas",
-  "cb6af3b1f18e1069": "Retour aux exécutions"
+  "cb6af3b1f18e1069": "Retour aux exécutions",
+  "af52301cc40d02ae": [["current"], " sur ", ["total"]],
+  "a29147111fc8ab3b": "Voir l’exécution",
+  "4320e58d36ca42f0": "Toutes les exécutions",
+  "513b0e9632c47365": "En attente",
+  "d1d97ab3eb5e3f7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Éléments issus de ", ["count"], " étape"],
+        "other": ["Éléments issus de ", ["count"], " étapes"]
+      }
+    ]
+  ],
+  "4166053018a69725": "Résultats récents"
 }

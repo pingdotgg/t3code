@@ -19,8 +19,26 @@ import {
   type WorkflowRun,
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
+  type WorkflowStep,
 } from "@t3tools/contracts";
 import { parseUrl } from "@t3tools/shared/url";
+
+/** Timeline grouping hides quick steps, and parallel steps may finish after the question. */
+export function workflowQuestionEvidence(steps: ReadonlyArray<WorkflowStep>, askedAt: string) {
+  const recent: WorkflowStep[] = [];
+  let previous = "";
+  for (const step of steps) {
+    const { endedAt } = step;
+    if (step.status !== "completed" || endedAt === null || endedAt > askedAt) continue;
+    if (step.kind === "ask" && endedAt > previous) previous = endedAt;
+    if ((step.kind !== "step" && step.kind !== "agent") || (step.result === null && !step.said))
+      continue;
+    const index = recent.findIndex((other) => endedAt >= (other.endedAt ?? ""));
+    recent.splice(index === -1 ? recent.length : index, 0, step);
+    if (recent.length > 3) recent.pop();
+  }
+  return recent.filter((step) => (step.endedAt ?? "") > previous);
+}
 
 /** A question open on a run: what a row is decided by. */
 export interface WorkflowInboxAsk {
