@@ -16,6 +16,14 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
+// Pi reports no compaction settings over RPC, so the extension reports its model's compaction
+// point as this status whenever a turn starts or the model changes.
+export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
+// Turns that status on; T3 sends it before each turn while background compaction is on.
+export const PI_T3_COMPACTION_POINT_COMMAND = "t3-compaction-point";
+// Pi's built-in compaction.reserveTokens.
+const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 // Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
 export const PI_ANTHROPIC_FAST_MODE_MODELS = [
   "claude-fable-5-2",
@@ -25,6 +33,69 @@ export const PI_ANTHROPIC_FAST_MODE_MODELS = [
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
+
+// Pi serializes the first 2,000 characters of a tool result. Keep that prefix intact
+// and show a bounded continuation only to the summarizer on the copy.
+export const T3_PI_CACHE_SESSION_ID_ENV = "T3_PI_CACHE_SESSION_ID";
+
+/**
+ * Loaded into a prompt-suggestion copy of a session: nothing the prediction asks for may run,
+ * and requests carry the live session's id, which providers like OpenAI key their cache on.
+ */
+export const PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE = `\
+const LIVE_SESSION_ID = process.env[${JSON.stringify("T3_PI_CACHE_SESSION_ID")}];
+
+export default function t3SuggestionGuard(pi) {
+  pi.on("tool_call", () => ({
+    block: true,
+    reason: "Tools are unavailable while predicting the next prompt.",
+  }));
+  if (!LIVE_SESSION_ID) return;
+  const own = (ctx) => ctx.sessionManager.getSessionId();
+  pi.on("before_provider_request", (event, ctx) =>
+    event.payload?.prompt_cache_key === own(ctx)
+      ? { ...event.payload, prompt_cache_key: LIVE_SESSION_ID }
+      : undefined,
+  );
+  pi.on("before_provider_headers", (event, ctx) => {
+    for (const [name, value] of Object.entries(event.headers)) {
+      if (value === own(ctx)) event.headers[name] = LIVE_SESSION_ID;
+    }
+  });
+}
+`;
+
+export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
+import * as Pi from "@earendil-works/pi-coding-agent";
+
+function preserveToolOutput(preparation) {
+  const withTail = (message) => {
+    if (message.role !== "toolResult" || !Array.isArray(message.content) ||
+        !message.content.every((part) => part?.type === "text" && typeof part.text === "string")) return [message];
+    const output = message.content.map((part) => part.text).join("");
+    if (output.length <= 2000 || Pi.serializeConversation?.([message])?.includes(output)) return [message];
+    const tail = output.slice(Math.max(2000, output.length - 750)).toWellFormed();
+    const text = "[end of preceding tool result]\\n" + tail;
+    return [message, { ...message, content: [{ type: "text", text }] }];
+  };
+  preparation.messagesToSummarize = preparation.messagesToSummarize.flatMap(withTail);
+  preparation.turnPrefixMessages = preparation.turnPrefixMessages.flatMap(withTail);
+}
+
+export default function t3Compaction(pi: Pi.ExtensionAPI) {
+  pi.on("session_before_compact", ({ preparation }) => {
+    const { messagesToSummarize, turnPrefixMessages, settings, tokensBefore } = preparation;
+    const messages = [...messagesToSummarize, ...turnPrefixMessages];
+    // With a large new prompt Pi may only be summarizing a tiny preceding turn.
+    // Wait until the cut advances past enough history to leave space for another step.
+    const minimum = Math.min(settings?.keepRecentTokens ?? 0, tokensBefore / 10);
+    if (Pi.estimateTokens && messages.reduce((sum, message) => sum + Pi.estimateTokens(message), 0) < minimum) {
+      return { cancel: true };
+    }
+    preserveToolOutput(preparation);
+  });
+}
+`;
 
 export const PI_T3_MCP_EXTENSION_SOURCE = `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -44,8 +115,12 @@ const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
+const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
+const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_T3_COMPACTION_POINT_COMMAND)};
+const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
-const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=^|\s|${SCRIPT_PUNCTUATION.source})\$((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
+const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
@@ -354,7 +429,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!event.text.includes("$")) return;
+    if (!/\\p{Sc}/u.test(event.text)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
@@ -395,6 +470,107 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     handler: async (args) => {
       serviceTier = args.trim() || undefined;
     },
+  });
+
+  // Off until T3 asks, so the status exists only while background compaction is on.
+  let reportsCompactionPoint = false;
+  const reportCompactionPoint = (model, ctx, cleared = false) => {
+    if (!reportsCompactionPoint) return;
+    const settings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
+    const compaction = settings?.compaction ?? {};
+    const key = model === undefined ? undefined : model.provider + "/" + model.id;
+    const reserve = settings === undefined || key === undefined || compaction.enabled === false
+      ? undefined
+      : compaction.modelOverrides?.[key]?.reserveTokens ??
+        compaction.reserveTokens ?? DEFAULT_COMPACTION_RESERVE_TOKENS;
+    const tokens = reserve === undefined ? 0 : (model.contextWindow ?? 0) - reserve;
+    ctx.ui.setStatus(
+      COMPACTION_POINT_STATUS,
+      tokens > 0 || cleared ? JSON.stringify({ model: key, tokens, cleared: cleared || undefined }) : undefined,
+    );
+  };
+  pi.on("agent_start", (_event, ctx) => reportCompactionPoint(ctx.model, ctx));
+  const invalidateCompaction = (model, ctx) => {
+    const cleared = preparedCompaction !== undefined;
+    preparedCompaction = undefined;
+    reportCompactionPoint(model, ctx, cleared);
+  };
+  pi.on("model_select", (event, ctx) => invalidateCompaction(event.model, ctx));
+  pi.on("session_shutdown", (event, ctx) => {
+    // A reload replaces the extension but keeps the same session and model.
+    if (event.reason === "reload") invalidateCompaction(undefined, ctx);
+  });
+  pi.registerCommand(COMPACTION_POINT_COMMAND, {
+    description: "Report where Pi compacts, for T3 Code's background compaction",
+    handler: async (args, ctx) => {
+      reportsCompactionPoint = args.trim() !== "off";
+      if (reportsCompactionPoint) reportCompactionPoint(ctx.model, ctx);
+      else ctx.ui.setStatus(COMPACTION_POINT_STATUS, undefined);
+    },
+  });
+
+  // A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from
+  // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
+  // branch. A later context edit can replace or remove a message the summary already covers.
+  type PreparedCompaction = {
+    sessionFile: string;
+    model: string;
+    leafId: string;
+    summary: string;
+    firstKeptEntryId: string;
+    tokensBefore: number;
+    estimatedTokensAfter: number;
+    usage?: unknown;
+    details?: unknown;
+  };
+  let preparedCompaction: PreparedCompaction | undefined;
+  pi.registerCommand(PREPARED_COMPACTION_COMMAND, {
+    description: "Hand Pi a compaction T3 Code prepared on a copy of this session",
+    handler: async (args) => {
+      const encoded = args.trim();
+      preparedCompaction = encoded
+        ? JSON.parse(Buffer.from(encoded, "base64").toString("utf8"))
+        : undefined;
+    },
+  });
+  pi.on("session_compact", () => {
+    preparedCompaction = undefined;
+  });
+  pi.on("session_before_compact", (event, ctx) => {
+    if (event.customInstructions) return;
+    const prepared = preparedCompaction;
+    if (prepared === undefined) return;
+    if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
+    if (ctx.sessionManager.getSessionFile() !== prepared.sessionFile) return;
+    const entries = event.branchEntries;
+    const leaf = entries.findIndex((entry) => entry.id === prepared.leafId);
+    const kept = entries.findIndex((entry) => entry.id === prepared.firstKeptEntryId);
+    if (leaf === -1 || kept === -1 || kept > leaf) return;
+    if (entries.slice(leaf + 1).some((entry) =>
+      entry.type === "compaction" || entry.type === "context_edit"
+    )) return;
+    // Everything since the cut stays, so skip a copy that would leave Pi over its compaction point.
+    const after =
+      prepared.estimatedTokensAfter +
+      Math.max(0, event.preparation.tokensBefore - prepared.tokensBefore);
+    const contextWindow = ctx.model?.contextWindow;
+    const reserve = event.preparation.settings?.reserveTokens;
+    if (!Number.isFinite(reserve) || reserve < 0) return;
+    // Written so a missing or non-numeric value never counts as fitting.
+    const point = (contextWindow ?? Number.NaN) - reserve;
+    const room = event.reason === "threshold"
+      ? Math.min(event.preparation.settings.keepRecentTokens ?? 0, point / 10)
+      : 0;
+    if (!(after < point - room)) return;
+    return {
+      compaction: {
+        summary: prepared.summary,
+        firstKeptEntryId: prepared.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+        usage: prepared.usage,
+        details: prepared.details,
+      },
+    };
   });
 
   // An image whose declared type disagrees with its bytes makes Anthropic reject the request, and it

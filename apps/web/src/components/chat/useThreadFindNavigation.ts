@@ -303,6 +303,7 @@ export function useThreadFindNavigation({
     query,
     activeRowId: match?.entryId ?? null,
     activeOccurrence: match?.occurrence ?? 0,
+    navigationId,
     onActiveRange: (range) => reveal(range, readInputs()),
   });
   // Positioning also depends on the list: a loaded page or a shifted row must
