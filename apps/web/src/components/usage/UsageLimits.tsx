@@ -168,13 +168,17 @@ function WindowBar({
         ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
         : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
 
+  const sharedNote = shared
+    ? gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}% of this, shown lighter.`
+    : null;
+
   return (
     <SharedTooltipTrigger
       render={
         <div
           ref={barRef}
           role="img"
-          aria-label={summary}
+          aria-label={sharedNote ? `${summary}. ${sharedNote}` : summary}
           tabIndex={0}
           className="relative h-6 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         />
@@ -196,11 +200,7 @@ function WindowBar({
                 <T>The line is where even spending would be.</T>
               </span>
             ) : null}
-            {shared ? (
-              <span className="text-muted-foreground">
-                {gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}% of this, shown lighter.`}
-              </span>
-            ) : null}
+            {sharedNote ? <span className="text-muted-foreground">{sharedNote}</span> : null}
             {resetsAt ? (
               <span className="text-muted-foreground">
                 {resetsIn
