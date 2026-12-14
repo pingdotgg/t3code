@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   type HeldWorktreeSetup,
   resolveVisibleWorktreeSetup,
@@ -32,6 +33,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
 
 export interface WorktreeSetupCardProps {
+  readonly environmentId: EnvironmentId;
   readonly snapshot: WorktreeSetupSnapshot;
   readonly turnStarted: boolean;
   readonly onCancel: () => void;
@@ -89,17 +91,20 @@ function Elapsed({
   startedAt,
   endedAt,
   live,
+  environmentId,
 }: {
   startedAt: string | null;
   endedAt: string | null;
   live: boolean;
+  environmentId?: EnvironmentId;
 }) {
   const m = useMessages();
   const theme = useTheme();
   const start = Date.parse(startedAt ?? "");
   const running = live && !endedAt;
   const now = useElapsedClock(running && Number.isFinite(start) ? start : null);
-  const duration = (running ? now : Date.parse(endedAt ?? "")) - start;
+  const hostNow = environmentId ? toServerClock(environmentId, now) : now;
+  const duration = (running ? hostNow : Date.parse(endedAt ?? "")) - start;
   if (!Number.isFinite(duration)) return null;
   return (
     <Text fontSize={11} color={theme.secondary}>
@@ -245,7 +250,12 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
           color={failed ? theme.danger : running ? theme.muted : theme.secondary}
           running={running}
         />
-        <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={running} />
+        <Elapsed
+          startedAt={snapshot.startedAt}
+          endedAt={snapshot.endedAt}
+          live={running}
+          environmentId={props.environmentId}
+        />
         <Pressable
           onPress={() => openWorktreeSetupDetails(props)}
           layout={{
@@ -274,6 +284,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
               stage={stage}
               scriptName={snapshot.setupScript?.name ?? null}
               setupEndedAt={snapshot.endedAt}
+              environmentId={props.environmentId}
               compact
             />
           ))}
@@ -420,6 +431,7 @@ function SetupDetailsSheet(props: WorktreeSetupCardProps & { readonly onClose: (
               stage={stage}
               scriptName={snapshot.setupScript?.name ?? null}
               setupEndedAt={snapshot.endedAt}
+              environmentId={props.environmentId}
             />
             {stage.id === "setup-script" &&
             (stage.status === "running" || stage.status === "failed" || stage.tail.length > 0) ? (
@@ -467,9 +479,10 @@ function StageRow(props: {
   readonly stage: WorktreeSetupStage;
   readonly scriptName: string | null;
   readonly setupEndedAt: string | null;
+  readonly environmentId?: EnvironmentId;
   readonly compact?: boolean;
 }) {
-  const { stage, scriptName, setupEndedAt, compact = false } = props;
+  const { stage, scriptName, setupEndedAt, environmentId, compact = false } = props;
   const theme = useTheme();
   const m = useMessages();
   const label =
@@ -539,6 +552,7 @@ function StageRow(props: {
           startedAt={stage.startedAt}
           endedAt={stage.endedAt ?? setupEndedAt}
           live={stage.status === "running"}
+          environmentId={environmentId}
         />
       ) : null}
     </View>
