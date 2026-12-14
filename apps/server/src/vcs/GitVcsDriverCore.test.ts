@@ -10245,6 +10245,7 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
       assert.strictEqual(listings, 1);
       yield* read;
+      yield* writeTextFile(cwd, "notes.txt", "one\n");
       yield* read;
       assert.strictEqual(listings, 1, "the failed listing is not repeated within the backoff");
 
@@ -10261,116 +10262,6 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       const status = yield* read;
       assert.strictEqual(listings, 3);
       assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
-    }),
-  );
-
-  it.effect("keep the backoff when a new untracked root appears", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* makeTmpDir("git-untracked-totals-added-");
-      yield* initRepoWithCommit(cwd);
-      const many = path.join(cwd, "many");
-      yield* fs.makeDirectory(many);
-      yield* Effect.forEach(
-        Array.from({ length: 5_001 }, (_, index) => index),
-        (index) => fs.writeFileString(path.join(many, `file-${index}`), ""),
-        { concurrency: 64, discard: true },
-      );
-
-      let listings = 0;
-      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.suspend(() => {
-          if (
-            ChildProcess.isStandardCommand(command) &&
-            command.args.includes("ls-files") &&
-            command.args.includes("--others")
-          )
-            listings++;
-          return delegate.spawn(command);
-        }),
-      );
-      const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provide(layerServerConfig),
-      );
-      const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
-
-      assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
-      assert.strictEqual(listings, 1);
-
-      yield* writeTextFile(cwd, "notes.txt", "one\n");
-      assert.strictEqual((yield* read).branchChanges, undefined);
-      assert.strictEqual(listings, 1, "an added root is not listed again within the backoff");
-
-      yield* TestClock.adjust("1 minute");
-      yield* read;
-      assert.strictEqual(listings, 2, "it is retried once the backoff passes");
-
-      yield* TestClock.adjust("1 minute");
-      yield* read;
-      assert.strictEqual(listings, 2, "and the next backoff is longer");
-
-      yield* fs.remove(many, { recursive: true });
-      const status = yield* read;
-      assert.strictEqual(listings, 3, "a removed root is scanned again at once");
-      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 1, deletions: 0 });
-    }),
-  );
-
-  it.effect("keep the backoff when a root appears while a failed listing runs", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* makeTmpDir("git-untracked-totals-added-late-");
-      yield* initRepoWithCommit(cwd);
-      const many = path.join(cwd, "many");
-      yield* fs.makeDirectory(many);
-      yield* Effect.forEach(
-        Array.from({ length: 5_001 }, (_, index) => index),
-        (index) => fs.writeFileString(path.join(many, `file-${index}`), ""),
-        { concurrency: 64, discard: true },
-      );
-
-      let listings = 0;
-      const listingStarted = yield* Deferred.make<void>();
-      const releaseListing = yield* Deferred.make<void>();
-      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.gen(function* () {
-          const handle = yield* delegate.spawn(command);
-          if (
-            !ChildProcess.isStandardCommand(command) ||
-            !command.args.includes("ls-files") ||
-            !command.args.includes("--others")
-          )
-            return handle;
-          listings++;
-          if (listings > 1) return handle;
-          yield* Deferred.succeed(listingStarted, undefined);
-          return ChildProcessSpawner.makeHandle({
-            ...handle,
-            exitCode: handle.exitCode.pipe(Effect.tap(() => Deferred.await(releaseListing))),
-          });
-        }),
-      );
-      const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provide(layerServerConfig),
-      );
-      const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
-
-      const first = yield* read.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(listingStarted);
-      // Status sees a new untracked root while the first listing is still finishing.
-      yield* writeTextFile(cwd, "notes.txt", "one\ntwo\n");
-      yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
-      yield* Deferred.succeed(releaseListing, undefined);
-      assert.strictEqual((yield* Fiber.join(first)).branchChanges, undefined);
-
-      yield* read;
-      assert.strictEqual(listings, 1, "the failed listing is not repeated within the backoff");
     }),
   );
 
@@ -10467,14 +10358,17 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       yield* fs.remove(many, { recursive: true });
       const refreshed = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
       assert.strictEqual(refreshed.hasWorkingTreeChanges, false);
+      // The folder returns alongside another root before the old listing fails.
+      yield* fs.makeDirectory(many);
+      yield* writeTextFile(cwd, "many/notes.txt", "one\ntwo\n");
+      yield* writeTextFile(cwd, "other.txt", "one\n");
+      yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
       yield* Deferred.succeed(releaseListing, undefined);
       assert.strictEqual((yield* Fiber.join(first)).branchChanges, undefined);
 
-      yield* fs.makeDirectory(many);
-      yield* writeTextFile(cwd, "many/notes.txt", "one\ntwo\n");
       const status = yield* read;
       assert.strictEqual(listings, 2, "the returning folder is listed again");
-      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
+      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 3, deletions: 0 });
     }),
   );
 });

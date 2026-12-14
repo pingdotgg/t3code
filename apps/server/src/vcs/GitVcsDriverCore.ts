@@ -2837,11 +2837,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly detail: string;
     }
   >();
-  // Bumped when status sees a cwd's untracked roots change, so a listing that overlapped the change
-  // cannot store a failure for roots that are gone.
+  // Bumped when status sees a cwd's untracked roots change. `keptSince` is the generation since which
+  // no root was removed, so a listing that overlapped a removal cannot store a stale failure.
   const untrackedRootsGenerations = new Map<
     string,
-    { readonly roots: string; readonly generation: number }
+    { readonly roots: string; readonly generation: number; readonly keptSince: number }
   >();
   let untrackedRootsGeneration = 0;
   // A failed scan keeps its backoff while every root it scanned is still untracked; a removed root
@@ -4536,7 +4536,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     let rootsGeneration = untrackedRootsGenerations.get(totalsCwd);
     if (rootsGeneration?.roots !== untrackedRootsKey) {
-      rootsGeneration = { roots: untrackedRootsKey, generation: ++untrackedRootsGeneration };
+      const generation = ++untrackedRootsGeneration;
+      rootsGeneration = {
+        roots: untrackedRootsKey,
+        generation,
+        keptSince:
+          rootsGeneration !== undefined &&
+          untrackedRootsKeyIncludes(untrackedRootsKey, rootsGeneration.roots)
+            ? rootsGeneration.keptSince
+            : generation,
+      };
       untrackedRootsGenerations.delete(totalsCwd);
       untrackedRootsGenerations.set(totalsCwd, rootsGeneration);
       if (untrackedRootsGenerations.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
@@ -6387,13 +6396,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
     if ("unavailable" in untracked) {
       const latestRoots = untrackedRootsGenerations.get(cwd);
-      // A listing that overlapped a removed root is stale; roots that were only added still fail.
-      const rootsStillListed =
+      // A listing that overlapped a removed root is stale, even if the root came back.
+      if (
         latestRoots !== undefined &&
-        (latestRoots.roots === rootsKey
-          ? latestRoots.generation === options?.untrackedRootsGeneration
-          : untrackedRootsKeyIncludes(latestRoots.roots, rootsKey));
-      if (rootsStillListed) {
+        options !== undefined &&
+        latestRoots.keptSince <= options.untrackedRootsGeneration &&
+        untrackedRootsKeyIncludes(latestRoots.roots, rootsKey)
+      ) {
         const count =
           remembered !== undefined && untrackedRootsKeyIncludes(rootsKey, remembered.roots)
             ? remembered.count + 1
