@@ -94,7 +94,8 @@ function restartContinuationBlockReason(
     (item) =>
       item.runId === source.id &&
       (item.type === "user_input_request"
-        ? item.status === "pending" || item.status === "waiting" || item.status === "running"
+        ? item.responseMode !== "message" &&
+          (item.status === "pending" || item.status === "waiting" || item.status === "running")
         : item.type === "dynamic_tool" &&
           (item.toolName === "question" || item.toolName === "ask") &&
           (item.status === "pending" ||

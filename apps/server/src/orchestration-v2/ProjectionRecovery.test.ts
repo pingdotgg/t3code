@@ -821,6 +821,26 @@ it.effect("does not continue a run cut short while waiting on an interactive que
         true,
       ),
     );
+
+    const messageBackedProjection = {
+      ...projection,
+      turnItems: [
+        {
+          type: "user_input_request",
+          runId,
+          responseMode: "message",
+          status: "waiting",
+        },
+      ],
+    };
+    assert.isFalse(
+      restartContinuationBlocked(
+        messageBackedProjection as unknown as OrchestrationV2ThreadProjection,
+        source,
+        now,
+        true,
+      ),
+    );
   }),
 );
 
