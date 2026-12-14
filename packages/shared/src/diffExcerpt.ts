@@ -30,12 +30,20 @@ export function findDiffExcerpt(
       const line = lines[index + offset];
       return line !== undefined && `${diffChangeMarker(line.change)}${line.content}` === text;
     });
-  let match = nearIndex >= 0 && matchesAt(nearIndex) ? nearIndex : -1;
-  for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
-    if (!matchesAt(index)) continue;
-    if (match < 0 || Math.abs(index - nearIndex) < Math.abs(match - nearIndex)) match = index;
+  const last = lines.length - quoted.length;
+  if (last < 0) return null;
+  const center = Math.max(0, Math.min(nearIndex, last));
+  for (let distance = 0; center - distance >= 0 || center + distance <= last; distance++) {
+    const left = center - distance;
+    const right = center + distance;
+    if (left >= 0 && matchesAt(left)) {
+      return { startIndex: left, endIndex: left + quoted.length - 1 };
+    }
+    if (distance > 0 && right <= last && matchesAt(right)) {
+      return { startIndex: right, endIndex: right + quoted.length - 1 };
+    }
   }
-  return match < 0 ? null : { startIndex: match, endIndex: match + quoted.length - 1 };
+  return null;
 }
 
 function diffRange(
