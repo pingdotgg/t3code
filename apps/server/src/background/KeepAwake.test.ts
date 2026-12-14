@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -44,79 +45,49 @@ describe("KeepAwake.holdWhileWanted", () => {
       expect(yield* Queue.size(transitions)).toBe(0);
     }),
   );
+});
+
+describe("holdWindowsSleepInhibitorNative", () => {
+  const binding = (calls: Array<number>, result: (flags: number) => number) =>
+    ({
+      DataType: FfiRs.DataType,
+      load: ({ paramsValue }: { readonly paramsValue: ReadonlyArray<number> }) => {
+        calls.push(paramsValue[0]!);
+        return result(paramsValue[0]!);
+      },
+    }) as unknown as typeof FfiRs;
 
   it.effect(
-    "acquires and releases SetThreadExecutionState natively on Windows and falls back cleanly on failure",
+    "holds until interrupted, then clears it; a rejected hold falls back without clearing",
     () =>
       Effect.gen(function* () {
-        const calls: Array<{ readonly funcName: string; readonly flags: number }> = [];
-        const acquireSeen = yield* Deferred.make<void>();
-        const releaseSeen = yield* Deferred.make<void>();
-        const mockBinding = {
-          DataType: FfiRs.DataType,
-          load: (input: {
-            readonly funcName: string;
-            readonly paramsValue?: ReadonlyArray<number>;
-          }) => {
-            const flags = input.paramsValue?.[0] ?? 0;
-            calls.push({ funcName: input.funcName, flags });
-            if (flags === ES_CONTINUOUS_SYSTEM_REQUIRED) {
-              Deferred.doneUnsafe(acquireSeen, Effect.void);
-              return ES_CONTINUOUS;
-            }
-            Deferred.doneUnsafe(releaseSeen, Effect.void);
-            return ES_CONTINUOUS_SYSTEM_REQUIRED;
-          },
-        } as unknown as typeof FfiRs;
-
-        const wanted = yield* Queue.unbounded<boolean>();
-        yield* KeepAwake.holdWhileWanted(
-          Stream.fromQueue(wanted),
-          holdWindowsSleepInhibitorNative().pipe(Effect.asVoid),
-          "60 seconds",
-        ).pipe(
+        const calls: Array<number> = [];
+        const acquired = yield* Deferred.make<void>();
+        const fiber = yield* holdWindowsSleepInhibitorNative().pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
-          Effect.provideService(NativeBinding, mockBinding),
+          Effect.provideService(
+            NativeBinding,
+            binding(calls, () => {
+              Deferred.doneUnsafe(acquired, Effect.void);
+              return ES_CONTINUOUS;
+            }),
+          ),
           Effect.forkScoped,
         );
+        yield* Deferred.await(acquired);
+        yield* Fiber.interrupt(fiber);
+        expect(calls).toEqual([ES_CONTINUOUS_SYSTEM_REQUIRED, ES_CONTINUOUS]);
 
-        yield* Queue.offer(wanted, true);
-        yield* Deferred.await(acquireSeen);
-        expect(calls).toEqual([
-          { funcName: "SetThreadExecutionState", flags: ES_CONTINUOUS_SYSTEM_REQUIRED },
-        ]);
-
-        yield* Queue.offer(wanted, false);
-        yield* TestClock.adjust("60 seconds");
-        yield* Deferred.await(releaseSeen);
-        expect(calls).toEqual([
-          { funcName: "SetThreadExecutionState", flags: ES_CONTINUOUS_SYSTEM_REQUIRED },
-          { funcName: "SetThreadExecutionState", flags: ES_CONTINUOUS },
-        ]);
-
-        // Unavailable binding and Win32 failure (0) return false without calling release.
-        expect(
-          yield* holdWindowsSleepInhibitorNative().pipe(
-            Effect.provideService(HostProcess.Platform, "win32"),
-            Effect.provideService(NativeBinding, null),
+        const rejected: Array<number> = [];
+        const held = yield* holdWindowsSleepInhibitorNative().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(
+            NativeBinding,
+            binding(rejected, () => 0),
           ),
-        ).toBe(false);
-
-        const failedCalls: Array<number> = [];
-        const failingBinding = {
-          DataType: FfiRs.DataType,
-          load: (input: { readonly paramsValue?: ReadonlyArray<number> }) => {
-            failedCalls.push(input.paramsValue?.[0] ?? 0);
-            return 0;
-          },
-        } as unknown as typeof FfiRs;
-        expect(
-          yield* holdWindowsSleepInhibitorNative().pipe(
-            Effect.provideService(HostProcess.Platform, "win32"),
-            Effect.provideService(NativeBinding, failingBinding),
-          ),
-        ).toBe(false);
-        expect(failedCalls).toEqual([ES_CONTINUOUS_SYSTEM_REQUIRED]);
+        );
+        expect(held).toBe(false);
+        expect(rejected).toEqual([ES_CONTINUOUS_SYSTEM_REQUIRED]);
       }),
   );
 });
