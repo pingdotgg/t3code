@@ -3359,10 +3359,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly turnItem: OrchestrationV2TurnItem;
           readonly sessionScoped?: boolean;
         }
-        // Call inside the tracking Ref update. Ingestion checks pending work on the final
-        // event, and an update can close the app-server as soon as the tool is untracked.
+        // A run checks pending work as soon as its final event arrives, but the process
+        // must stay alive through delivery. Late results can reuse a settled item's id.
+        const undeliveredResults = new Set<OrchestrationV2TurnItem>();
         const queueToolCompletion = ({ node, turnItem, sessionScoped }: ToolCompletion) => {
-          Queue.offerAllUnsafe(events, [
+          const rejected = Queue.offerAllUnsafe(events, [
             { type: "node.updated", driver: CODEX_PROVIDER, node },
             {
               type: "turn_item.updated",
@@ -3371,6 +3372,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(sessionScoped ? { sessionScoped: true } : {}),
             },
           ]);
+          if (rejected.length === 0) undeliveredResults.add(turnItem);
         };
 
         const clearRunningCommandItem = (
@@ -3459,6 +3461,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (commands !== undefined && commands.size > 0) {
               return true;
             }
+            const tools = (yield* Ref.get(runningDynamicToolsByTurn)).get(nativeTurnId);
             if ((yield* Ref.get(pendingMcpAppCaptures)).has(nativeTurnId)) {
               return true;
             }
@@ -3466,7 +3469,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (images !== undefined && (images.running.size > 0 || images.saved.size > 0)) {
               return true;
             }
-            const tools = (yield* Ref.get(runningDynamicToolsByTurn)).get(nativeTurnId);
             if (tools === undefined) {
               return false;
             }
@@ -9477,6 +9479,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return withStartupPhase(session);
           },
           events: Stream.fromEffectRepeat(Queue.take(events)),
+          onTurnItemDelivered: (item) => {
+            undeliveredResults.delete(item);
+          },
           canReuseContextUsage: canReuseCodexContextUsage,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
@@ -9505,6 +9510,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return true;
               }
             }
+            if (undeliveredResults.size > 0) return true;
             // Start-Process can finish while its worker still belongs to the app-server's kill job.
             if (client.windowsShellThreads !== undefined) {
               const threads = yield* client.windowsShellThreads;
