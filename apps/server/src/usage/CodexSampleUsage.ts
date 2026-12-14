@@ -9,7 +9,20 @@ import * as Schema from "effect/Schema";
 
 import { ServerConfig } from "../config.ts";
 
-export const DIRECTORY = "codex-samples";
+// Instance IDs differ only by case on case-insensitive volumes, so name folders by hex bytes.
+export const instanceDirectory = (
+  path: Pick<Path.Path, "join">,
+  stateDir: string,
+  instanceId: string,
+) =>
+  path.join(
+    stateDir,
+    "usage",
+    "codex-samples",
+    Array.from(new TextEncoder().encode(instanceId), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join(""),
+  );
 
 const Tokens = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const SampleUsage = Schema.Struct({
@@ -51,12 +64,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
   const record = Effect.fn("CodexSampleUsage.record")(function* (sample: Sample) {
-    const directory = path.join(
-      config.stateDir,
-      "usage",
-      DIRECTORY,
-      encodeURIComponent(sample.instanceId),
-    );
+    const directory = instanceDirectory(path, config.stateDir, sample.instanceId);
     const usage = yield* decodeUsage(sample.response).pipe(
       Effect.mapError((cause) => new CodexSampleUsageWriteError({ stage: "usage.decode", cause })),
     );

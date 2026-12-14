@@ -524,7 +524,8 @@ describe("UsageService", () => {
           const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
             Effect.provide(CodexSampleUsage.layer),
           );
-          const hiddenId = ProviderInstanceId.make("codex-hidden");
+          // Differs from the allowed "codex" only by case.
+          const hiddenId = ProviderInstanceId.make("Codex");
           const hidden = {
             driver: ProviderDriverKind.make("codex"),
             enabled: true,
@@ -555,6 +556,10 @@ describe("UsageService", () => {
               },
             });
           }
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const folded = (id: string) =>
+            CodexSampleUsage.instanceDirectory(NodePath, stateDir, id).toLowerCase();
+          assert.notStrictEqual(folded("codex"), folded(hiddenId));
           const service = yield* UsageService.make;
           yield* setHidden(hidden);
           const unasked = yield* service.readSummary(WINDOW);
@@ -609,10 +614,7 @@ describe("UsageService", () => {
         const { stateDir } = yield* ServerConfig.ServerConfig;
         const receipt = yield* fs.readFileString(
           NodePath.join(
-            stateDir,
-            "usage",
-            CodexSampleUsage.DIRECTORY,
-            "codex",
+            CodexSampleUsage.instanceDirectory(NodePath, stateDir, "codex"),
             "sample-session.jsonl",
           ),
         );
