@@ -4,7 +4,7 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 
-const FORK_RELEASES_URL = "https://api.github.com/repos/kargnas/t3code/releases?per_page=30";
+const FORK_RELEASES_URL = "https://api.github.com/repos/kargnas/t3code/releases?per_page=100";
 const FORK_APK_TAG_PREFIX = "android-dev-";
 const FORK_BUILD_VERSION = /^\d+\.\d+\.\d+-fork\.\d{8}\.\d+$/;
 
