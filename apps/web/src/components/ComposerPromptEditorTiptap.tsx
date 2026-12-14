@@ -1621,7 +1621,14 @@ function ComposerPromptEditorTiptapInner(
         handleKeyDown: (view, event) => {
           if (isTimelineScrollKey(event.key)) {
             const { onPageScrollKeyDown, onPageScrollRelease } = readCallbacks();
+            const { selection, doc } = view.state;
             const key = getTimelinePageScrollKey({
+              caretAtBoundary:
+                event.key === "Home"
+                  ? selection.empty && selection.from === Selection.atStart(doc).from
+                  : event.key === "End" &&
+                    selection.empty &&
+                    selection.to === Selection.atEnd(doc).to,
               altKey: event.altKey,
               clientHeight: view.dom.clientHeight,
               ctrlKey: event.ctrlKey,
