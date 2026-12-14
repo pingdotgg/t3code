@@ -34,6 +34,7 @@ import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
+  visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -233,6 +234,29 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // The project root is shared: its branch says where a thread runs, not what it worked on.
+  // Tracked repositories have their own branches and are linked separately.
+  // Sweeps trust the last answer: a new checkpoint refreshes its own thread, which reads again.
+  const threadsWithoutRootChanges = new Set<ThreadId>();
+  const changedProjectRootFiles = Effect.fn("ThreadPullRequestServiceV2.changedProjectRootFiles")(
+    function* (threadId: ThreadId, sweep: boolean) {
+      if (sweep && threadsWithoutRootChanges.has(threadId)) return false;
+      const { checkpoints, checkpointScopes } = yield* orchestrator.getThreadRecords(threadId, [
+        "checkpoints",
+        "checkpointScopes",
+      ]);
+      const repositoryScopes = new Set(
+        checkpointScopes.flatMap((scope) => (scope.repositoryPath === undefined ? [] : [scope.id])),
+      );
+      const changed = checkpoints.some(
+        (checkpoint) => checkpoint.files.length > 0 && !repositoryScopes.has(checkpoint.scopeId),
+      );
+      if (changed) threadsWithoutRootChanges.delete(threadId);
+      else threadsWithoutRootChanges.add(threadId);
+      return changed;
+    },
+  );
+
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
@@ -364,10 +388,32 @@ export const make = Effect.gen(function* () {
             group.some(isHistoricalFor) &&
             !(yield* git.checkedOutPullRequest({ cwd, branch: first.branch, url: detected.url }));
 
+          const detectedKey =
+            detected === null
+              ? undefined
+              : sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
+          const linksDetected = (thread: (typeof group)[number]) =>
+            samePullRequest(thread.linkedPullRequest, detectedReference) ||
+            (detectedKey !== undefined &&
+              visibleThreadPullRequests(thread.pullRequests ?? []).some((link) =>
+                threadPullRequestKeysEqual(link, detectedKey),
+              ));
+
           const plans = yield* Effect.forEach(group, (thread) =>
             Effect.gen(function* () {
               let branchPullRequest =
                 dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
+              // A thread at the project root gains the shared checkout's PR only once it linked
+              // that PR or changed files there; starting on the branch is not working on it.
+              if (
+                branchPullRequest !== null &&
+                thread.worktreePath === null &&
+                !samePullRequest(thread.branchPullRequest, branchPullRequest) &&
+                !linksDetected(thread) &&
+                !(yield* changedProjectRootFiles(thread.id, request.threadId === null))
+              ) {
+                branchPullRequest = null;
+              }
               if (
                 branchPullRequest === null &&
                 thread.branch !== null &&
@@ -515,7 +561,13 @@ export const make = Effect.gen(function* () {
         ),
       );
     }
-    if (request.threadId === null) noPullRequestRechecks.retain(groups);
+    if (request.threadId === null) {
+      noPullRequestRechecks.retain(groups);
+      const swept = new Set(threads.map((thread) => thread.id));
+      for (const threadId of threadsWithoutRootChanges) {
+        if (!swept.has(threadId)) threadsWithoutRootChanges.delete(threadId);
+      }
+    }
   });
 
   // At most one queued request per thread, so a turn end's events share one lookup.

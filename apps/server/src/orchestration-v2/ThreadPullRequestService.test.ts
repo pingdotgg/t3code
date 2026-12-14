@@ -11,6 +11,7 @@ import {
   ThreadId,
   type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
+  type OrchestrationV2CheckpointFileSummary,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
@@ -113,6 +114,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   const checkpointCapturedEvent = (
     threadId: ThreadId,
     eventId = `event:${threadId}:checkpoint`,
+    files: ReadonlyArray<OrchestrationV2CheckpointFileSummary> = [],
   ): OrchestrationV2DomainEvent => ({
     type: "checkpoint.captured",
     id: EventId.make(eventId),
@@ -129,10 +131,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       appRunOrdinal: 1,
       ref: CheckpointRef.make("refs/t3/checkpoints/1"),
       status: "ready",
-      files: [],
+      files,
       capturedAt: NOW,
     },
   });
+
+  const changedFiles = [{ path: "src/work.ts", kind: "modified", additions: 1, deletions: 0 }];
 
   const acmeIdentity = {
     canonicalKey: "github.com/acme/project",
@@ -150,6 +154,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
     readonly threads?: ReadonlyArray<OrchestrationV2AppThread>;
     readonly checkpointScopes?: ReadonlyArray<OrchestrationV2CheckpointScope>;
+    /** Threads whose own turns changed files in their checkout. */
+    readonly threadsWithChangedFiles?: ReadonlyArray<ThreadId>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly gitManager?: Partial<GitManager.GitManager["Service"]>;
     readonly pullRequestService?: Partial<PullRequestService.PullRequestService["Service"]>;
@@ -234,6 +240,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 occurredAt: scope.createdAt,
                 payload: scope,
               },
+            ],
+          });
+        }
+        for (const threadId of options.threadsWithChangedFiles ?? []) {
+          yield* eventSink.write({
+            events: [
+              checkpointCapturedEvent(threadId, `seed:checkpoint:${threadId}`, changedFiles),
             ],
           });
         }
@@ -627,6 +640,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           makeThread("new"),
           makeThread("saved", { branchPullRequest: reference }),
           makeThread("explicit", { linkedPullRequest: reference }),
+          makeThread("read-only", { createdAt: DateTime.makeUnsafe("2026-09-18T00:00:00Z") }),
         ].map((thread) => ({ ...thread, branch: "staging" }));
         const project = defaultProject({ id: reference.projectId });
         const activation = yield* Deferred.make<void>();
@@ -635,6 +649,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const dependencies = makeHarnessLayer({
           projects: [project],
           threads,
+          // A root thread gains the shared checkout's PR by changing files or linking it.
+          threadsWithChangedFiles: threads
+            .filter((thread) => thread.id !== "read-only" && thread.id !== "explicit")
+            .map((thread) => thread.id),
           onPullRequestSnapshot: () =>
             Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
           onDispatch: (command) => {
@@ -886,6 +904,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const dependencies = makeHarnessLayer({
         projects: [project],
         threads: [thread],
+        threadsWithChangedFiles: [thread.id],
         onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
         onDispatch: (command) => {
           commands.push(command);
