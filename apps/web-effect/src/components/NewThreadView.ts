@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { lastUsedProjectOf } from "./newThread/lastUsedProject.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
@@ -3564,6 +3565,7 @@ export const NewThreadViewNoDeps = Html.component({
           .children(
             h.span
               .attr("aria-label", projectTriggerLabel)
+              .attr("dir", textDirection(projectTriggerLabel))
               .class("block min-w-0 truncate text-left")
               .children(projectTriggerLabel),
           );
