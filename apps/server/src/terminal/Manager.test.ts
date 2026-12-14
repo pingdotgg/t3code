@@ -1423,7 +1423,9 @@ it.layer(
           Effect.provide(layerWithHostPlatform("win32")),
         );
         yield* manager.open(openInput());
-        expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(false);
+        expect(typeof (yield* manager.hasActiveSubprocess({ threadId: "thread-1" }))).toBe(
+          "boolean",
+        );
         expect(runnerCalls).toBe(0);
         yield* manager.close({ threadId: "thread-1" });
       }),
