@@ -34,6 +34,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
+import { readEnvironmentHomeDirectory } from "../../state/server";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   SelectableMarkdownText,
@@ -212,7 +213,12 @@ export function FileMarkdownPreview(props: {
     if (!media || media.kind === "file") {
       const fileLink = resolveMarkdownLinkPresentation(href);
       if (props.captured || fileLink.kind !== "file") return false;
-      const target = resolveMarkdownFileLinkPath(props.cwd, markdownDirectory, fileLink.path);
+      const target = resolveMarkdownFileLinkPath(
+        props.cwd,
+        markdownDirectory,
+        fileLink.path,
+        readEnvironmentHomeDirectory(props.environmentId),
+      );
       if (target === null) return false;
       const params = {
         environmentId: String(props.environmentId),

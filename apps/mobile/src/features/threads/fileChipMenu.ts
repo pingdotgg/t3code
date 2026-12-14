@@ -31,10 +31,11 @@ export function fileChipClipboardPath(
 export function resolveFileChipTarget(
   href: string,
   workspaceRoot: string | null | undefined,
+  home?: string,
 ): FileChipTarget | null {
   const presentation = resolveMarkdownLinkPresentation(href);
   if (presentation.kind !== "file") return null;
-  const path = resolveFileLinkPath(workspaceRoot, presentation.path);
+  const path = resolveFileLinkPath(workspaceRoot, presentation.path, home);
   if (path === null) return null;
   const relativePath = resolveWorkspaceRelativeFilePath(workspaceRoot, path);
   const fullPath = isAbsolutePath(path)

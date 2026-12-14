@@ -452,12 +452,18 @@ export function isTerminalUrl(value: string): boolean {
 
 /**
  * Explicit OSC 8 targets may be `file://` URIs; everything else is a path relative to `cwd`.
- * `hostname` is the terminal's environment's, which producers such as GNU `ls` put in the URI.
+ * `hostname` is the terminal's environment's, which producers such as GNU `ls` put in the URI,
+ * and `home` its home folder, which `~/` names.
  * A URI's path is the exact filename, so only its `#L12C3` hash is a position.
  */
-export function resolveTerminalLinkTarget(text: string, cwd: string, hostname?: string): string {
+export function resolveTerminalLinkTarget(
+  text: string,
+  cwd: string,
+  hostname?: string,
+  home?: string,
+): string {
   const fileUrl = /^file:\/\//iu.test(text) ? parseFileUrlHref(text, hostname) : null;
-  if (!fileUrl) return resolvePathLinkTarget(text, cwd);
+  if (!fileUrl) return resolvePathLinkTarget(text, cwd, home);
   // Keep URI identity until consumers decode the filename, separately from its position.
   const uri = new URL(text);
   if (!fileUrl.path.startsWith("\\")) uri.hostname = "";

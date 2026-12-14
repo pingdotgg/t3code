@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentCatalog } from "../connection/catalog";
 import {
   connectionAtomRuntime,
@@ -37,6 +38,10 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
   omitRefreshedProviders: true,
 });
+/** The environment's home folder, which `~/` file links name. Older servers do not say. */
+export function readEnvironmentHomeDirectory(environmentId: EnvironmentId): string | undefined {
+  return appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.homeDirectory;
+}
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
   serverEnvironment.updateStateAtom,

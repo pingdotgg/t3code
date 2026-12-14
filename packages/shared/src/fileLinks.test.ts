@@ -129,6 +129,13 @@ describe("resolvePathLinkTarget", () => {
     expect(resolvePathLinkTarget("~/.claude/CLAUDE.md", "/home/acme/alice/code/agent")).not.toBe(
       "/home/acme/.claude/CLAUDE.md",
     );
+    expect(
+      resolvePathLinkTarget(
+        "~/.claude/CLAUDE.md",
+        "/home/acme/alice/code/agent",
+        "/home/acme/alice",
+      ),
+    ).toBe("/home/acme/alice/.claude/CLAUDE.md");
   });
 
   it("keeps Windows absolute paths with forward slashes unchanged", () => {

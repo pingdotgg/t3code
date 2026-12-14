@@ -9,10 +9,10 @@ import {
 
 describe("resolveFileLinkPath", () => {
   it.each([
-    ["/home/maria/project", "~/.agents/AGENTS.md", "/home/maria/.agents/AGENTS.md"],
+    ["/home/maria/project", "~/.agents/AGENTS.md", "/home/maria/.agents/AGENTS.md", "/home/maria"],
     ["C:\\Users\\maria\\project", "~\\.agents\\AGENTS.md", "C:\\Users\\maria\\.agents\\AGENTS.md"],
-  ])("expands a home link from %s", (cwd, path, expected) => {
-    expect(resolveFileLinkPath(cwd, path)).toBe(expected);
+  ])("expands a home link from %s", (cwd, path, expected, home?: string) => {
+    expect(resolveFileLinkPath(cwd, path, home)).toBe(expected);
     expect(fileRoutePathSegments(expected).join("/")).toBe(expected);
   });
 });

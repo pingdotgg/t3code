@@ -1779,7 +1779,7 @@ function FilePreviewPanelContent({
     breadcrumbPath === ""
       ? cwd
       : relativePath && attachment === undefined
-        ? resolvePathLinkTarget(relativePath, cwd)
+        ? resolvePathLinkTarget(relativePath, cwd, serverConfig?.homeDirectory)
         : null;
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.

@@ -231,12 +231,12 @@ function cdOperands(script: string): Array<string> {
   return operands;
 }
 
-function literalDirectory(operand: string, workspaceRoot: string): string | null {
+function literalDirectory(operand: string, workspaceRoot: string, home?: string): string | null {
   // The shell keeps a quoted `~/` as written, so only a bare one means the home folder.
   const path = /^["']/.test(operand)
     ? operand.slice(1, -1)
     : operand.startsWith("~/")
-      ? (expandHomePath(operand, workspaceRoot) ?? operand)
+      ? (expandHomePath(operand, workspaceRoot, home) ?? operand)
       : operand;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
@@ -254,6 +254,7 @@ interface TimelineItemSource {
  * The folders the commands above `reply` in a thread's timeline changed into, the latest first.
  * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
  * Rows below the reply, a fork's own commands under an inherited one included, came after it.
+ * `home` is the environment's home folder, which a bare `~/` names.
  */
 export function agentWorkingDirectories(
   items: ReadonlyArray<
@@ -261,6 +262,7 @@ export function agentWorkingDirectories(
   >,
   reply: TimelineItemSource,
   workspaceRoot: string,
+  home?: string,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
   const replyIndex = items.findIndex(
@@ -270,7 +272,7 @@ export function agentWorkingDirectories(
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
     for (const operand of cdOperands(item.input).reverse()) {
-      const directory = literalDirectory(operand, workspaceRoot);
+      const directory = literalDirectory(operand, workspaceRoot, home);
       if (directory !== null) directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
     }

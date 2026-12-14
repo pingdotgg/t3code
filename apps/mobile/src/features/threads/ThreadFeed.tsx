@@ -363,6 +363,7 @@ import {
   useThreadChipIcons,
 } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
+import { readEnvironmentHomeDirectory } from "../../state/server";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -3769,6 +3770,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           )?.projection.visibleTurnItems ?? [],
           reply,
           workspaceRoot,
+          readEnvironmentHomeDirectory(props.environmentId),
         ).filter((root) => root !== workspaceRoot);
         const agentPaths = agentRoots.map((root) => resolveWorkspaceFilePath(root, relativePath));
         if (agentPaths.length === 0) return relativePath;
@@ -3880,7 +3882,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
     const presentation = resolveMarkdownLinkPresentation(href);
     if (presentation.kind === "file") {
-      const path = resolveFileLinkPath(props.workspaceRoot, presentation.path);
+      const path = resolveFileLinkPath(
+        props.workspaceRoot,
+        presentation.path,
+        readEnvironmentHomeDirectory(props.environmentId),
+      );
       if (path === null) return;
       void findFileLinkTarget(presentation.path, path, request.signal, reply).then((target) => {
         if (request.signal.aborted) return;
@@ -3967,7 +3973,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ],
         };
       }
-      const target = resolveFileChipTarget(href, props.workspaceRoot);
+      const target = resolveFileChipTarget(
+        href,
+        props.workspaceRoot,
+        readEnvironmentHomeDirectory(props.environmentId),
+      );
       return target ? fileChipMenu(target, m, mediaLibraryKind) : undefined;
     },
     onFileContextMenuAction: (href, actionId, reply) => {
@@ -4004,7 +4014,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         }
         return;
       }
-      const target = resolveFileChipTarget(href, props.workspaceRoot);
+      const target = resolveFileChipTarget(
+        href,
+        props.workspaceRoot,
+        readEnvironmentHomeDirectory(props.environmentId),
+      );
       if (!target) return;
       switch (actionId) {
         case "copy-full-path":
@@ -4012,7 +4026,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           const presentation = resolveMarkdownLinkPresentation(href);
           const path =
             presentation.kind === "file"
-              ? resolveFileLinkPath(props.workspaceRoot, presentation.path)
+              ? resolveFileLinkPath(
+                  props.workspaceRoot,
+                  presentation.path,
+                  readEnvironmentHomeDirectory(props.environmentId),
+                )
               : null;
           if (presentation.kind !== "file" || path === null) return;
           cancelPendingWorkRowCopy();
