@@ -43,6 +43,12 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
 );
 `;
 
+const unusedAgents = WorkflowAgents.of({
+  start: () => Effect.die(new Error("Unexpected call to WorkflowAgents.start")),
+  result: () => Effect.die(new Error("Unexpected call to WorkflowAgents.result")),
+  interrupt: () => Effect.die(new Error("Unexpected call to WorkflowAgents.interrupt")),
+});
+
 /**
  * A folder holding `hold.ts`, and the workflow runtime over it on a fresh database. `engine`
  * stands in for the real one, which needs the clock to run for as long as it is up.
@@ -82,11 +88,7 @@ const setup = Effect.fn("setup")(function* (
       (definitions: ReadonlyArray<WorkflowDefinition>) =>
         engine?.(definitions) ??
         WorkflowEngine.layer(definitions, store).pipe(
-          Layer.provide(
-            agents === undefined
-              ? Layer.mock(WorkflowAgents)({})
-              : Layer.succeed(WorkflowAgents, agents),
-          ),
+          Layer.provide(Layer.succeed(WorkflowAgents, agents ?? unusedAgents)),
           Layer.provide(database),
           Layer.provide(NodeCrypto.layer),
         ),

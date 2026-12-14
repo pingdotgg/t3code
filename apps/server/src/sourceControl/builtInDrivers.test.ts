@@ -1,9 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
@@ -16,26 +14,6 @@ import { FetchHttpClient } from "effect/http";
 
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
-
-const mock = vi.hoisted(() => ({
-  make: undefined as
-    | ((
-        kind: string,
-      ) => Effect.Effect<
-        SourceControlDriverInstance,
-        never,
-        Scope.Scope | FeatureFlags.FeatureFlags
-      >)
-    | undefined,
-}));
-vi.mock("@t3tools/source-control-github/server/driver", async () => {
-  const Effect = await import("effect/Effect");
-  return { driver: { make: Effect.suspend(() => mock.make!("github")) } };
-});
-vi.mock("@t3tools/source-control-gitlab/server/driver", async () => {
-  const Effect = await import("effect/Effect");
-  return { driver: { make: Effect.suspend(() => mock.make!("gitlab")) } };
-});
 
 const kind = SourceControlProviderKind.make;
 const layerTest = Layer.mergeAll(
@@ -51,7 +29,7 @@ function setup() {
   const built: string[] = [];
   const closed: string[] = [];
   const failing = new Set<string>();
-  mock.make = (name) =>
+  const makeDriver = (name: string) =>
     Effect.gen(function* () {
       const flags = yield* FeatureFlags.FeatureFlags;
       assert.isFalse(flags.tanstackSource);
@@ -64,16 +42,28 @@ function setup() {
       );
       return fakeSourceControlDriverInstance(name);
     });
-  return { built, closed, failing };
+  return {
+    built,
+    closed,
+    failing,
+    loaders: {
+      ...BuiltInDrivers.DriverLoaders.defaultValue(),
+      github: async () => ({ driver: { make: makeDriver("github") } }),
+      gitlab: async () => ({ driver: { make: makeDriver("gitlab") } }),
+    },
+  };
 }
 
 it.effect(
   "loads selected drivers once, retries failed loads, and exposes loaded instances in order",
   () => {
-    const { built, closed, failing } = setup();
+    const { built, closed, failing, loaders } = setup();
     return Effect.gen(function* () {
       const scope = yield* Scope.make();
-      const drivers = yield* BuiltInDrivers.make.pipe(Effect.provideService(Scope.Scope, scope));
+      const drivers = yield* BuiltInDrivers.make.pipe(
+        Effect.provideService(Scope.Scope, scope),
+        Effect.provideService(BuiltInDrivers.DriverLoaders, loaders),
+      );
       assert.deepStrictEqual(
         drivers.kinds,
         sourceControlDefinitions.definitions

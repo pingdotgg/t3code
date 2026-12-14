@@ -1,6 +1,7 @@
 import {
   type PullRequestActionInput,
   type PullRequestDetail,
+  type PullRequestSummary,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
@@ -76,6 +77,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -636,6 +638,71 @@ function preparePullRequestThread(
   return manager.preparePullRequestThread(input);
 }
 
+function makePullRequestSummary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
+  return {
+    provider: SourceControlProviderKind.make("github"),
+    projectId: ProjectId.make("project-1"),
+    repository: "pingdotgg/codething-mvp",
+    number: 7,
+    title: "Feature",
+    url: "https://github.com/pingdotgg/codething-mvp/pull/7",
+    state: "open",
+    isDraft: false,
+    headBranch: "feature/unpushed",
+    baseBranch: "main",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makePullRequestDetail(overrides: Partial<PullRequestDetail> = {}): PullRequestDetail {
+  return {
+    provider: SourceControlProviderKind.make("github"),
+    capabilities: {
+      diff: true,
+      comment: true,
+      actions: [],
+      mergeMethods: [],
+      search: false,
+      review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+      reviewers: { request: false, listCandidates: false },
+    },
+    viewerPermissions: {
+      actions: [],
+      comment: true,
+      resolve: false,
+      verdicts: [],
+      requestReviewers: false,
+    },
+    projectId: ProjectId.make("project"),
+    projectTitle: "Project",
+    workspaceRoot: "/workspace",
+    repository: "acme/app",
+    number: 1,
+    title: "Pull request",
+    body: "",
+    url: "https://github.com/acme/app/pull/1",
+    author: null,
+    state: "open",
+    isDraft: false,
+    mergeability: "unknown",
+    additions: 0,
+    deletions: 0,
+    changedFiles: 0,
+    headBranch: "feature",
+    baseBranch: "main",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    mergedAt: null,
+    closedAt: null,
+    reviewers: [],
+    labels: [],
+    checks: [],
+    mergeCapabilities: { merge: true, squash: true, rebase: true },
+    ...overrides,
+  };
+}
+
 function makeManager(input?: {
   providerScenario?: FakeProviderScenario;
   pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
@@ -763,12 +830,20 @@ function makeManager(input?: {
     ),
   );
 
+  const layerProviderRegistry = Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+      ProviderRegistry.ProviderRegistry.of({
+        ...empty,
+        getProviders: Effect.succeed(input?.providers ?? []),
+      }),
+    ),
+  ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+
   const layerManager = Layer.mergeAll(
     Layer.succeed(TextGeneration.TextGeneration, textGeneration),
-    Layer.mock(PullRequestService.PullRequestService)(input?.pullRequests ?? {}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed(input?.providers ?? []),
-    }),
+    pullRequestServiceTestLayer(input?.pullRequests),
+    layerProviderRegistry,
     Layer.succeed(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
       input?.setupScriptRunner ?? {
@@ -1218,12 +1293,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             Effect.map(Clock.currentTimeMillis, (observedAt) => {
               if (held === undefined) {
                 hostReads += 1;
-                held = {
+                held = makePullRequestDetail({
                   state: "open",
                   headBranch: "feature",
                   headSha: hostHead,
                   observedAt,
-                } as unknown as PullRequestDetail;
+                });
               }
               return held;
             }),
@@ -3984,7 +4059,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const retried = yield* makeManager({
         providerScenario: { prListSequence: [[open]] },
         pullRequests: {
-          summary: () => Effect.succeed({ isDraft: false } as never),
+          summary: () => Effect.succeed(makePullRequestSummary({ isDraft: false })),
           runAction: (action) => Effect.sync(() => void actions.push(action)),
         },
       });
@@ -4085,7 +4160,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const fresh = yield* makeManager({
         providerScenario: { prListSequence: [[], [open]] },
         pullRequests: {
-          summary: () => Effect.succeed({ isDraft: false } as never),
+          summary: () => Effect.succeed(makePullRequestSummary({ isDraft: false })),
           runAction: (action) => Effect.sync(() => void newActions.push(action)),
         },
       });
