@@ -134,6 +134,7 @@
   "5fc83e63e028cfed": "Podgląd w przeglądarce",
   "9a977b37cce7d9ea": "Klucz dostępu bez nazwy",
   "8cfcc2b2943aae3e": "Wybierz klucz dostępu",
+  "1cf3eda3c00343a1": "Jeśli plik AppImage został rozpakowany, zmień cel skrótu na oryginalny plik AppImage lub zainstaluj pakiet .deb w Ubuntu lub Debianie. Jeśli do instalacji użyto menedżera pakietów, użyj go też do aktualizacji.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabilna",
   "401d077e95c45668": "Masz najnowszą wersję!",
@@ -230,5 +231,8 @@
   "699e785bd8e7ccee": "Kopiuj adres e-mail",
   "7b82ecc522028dbb": "Kopiuj obraz",
   "a99041bf11de0677": "Konfiguracja pulpitu",
-  "4188ef53a7b02ef1": "Obrazy"
+  "4188ef53a7b02ef1": "Obrazy",
+  "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
+  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
+  "9836bb67559ddebc": "Otwórz stronę pobierania"
 }
