@@ -150,6 +150,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("subagent.updated"),
     driver: ProviderDriverKind,
     subagent: OrchestrationV2Subagent,
+    /** Persist a change seen after the run settled, when no run subscriber receives it. */
+    sessionScoped: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("message.updated"),
@@ -200,7 +202,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     /** Replace any retained live tail before appending (e.g., cursor-zero shell recovery). */
     replace: Schema.optional(Schema.Boolean),
   }),
-  /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
+  /** Unpersisted predicted next prompt for the run; empty `text` withdraws it. */
   Schema.Struct({
     type: Schema.Literal("prompt_suggestion.updated"),
     driver: ProviderDriverKind,
@@ -1010,6 +1012,12 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
 }
 
+export interface ViewedIdlePolicy {
+  readonly timeoutMs: number;
+  /** Completes when keeping this session warm would reuse stale state. */
+  readonly invalidated: Effect.Effect<void>;
+}
+
 export class ProviderAdapterV2 extends Context.Service<
   ProviderAdapterV2,
   {
@@ -1025,6 +1033,8 @@ export class ProviderAdapterV2 extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    /** Captured before opening each shared runtime. */
+    readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error
