@@ -377,6 +377,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
+    olderSettledFailed,
   } = useThreadListV2({
     threads: launchingThreads,
     pendingTasks,
@@ -432,7 +433,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             hiddenCount: threadListV2Layout.hiddenSettledCount,
             ...(olderSettledShelf.loading
               ? { state: "loading" as const }
-              : olderSettledShelf.failed
+              : olderSettledFailed
                 ? { state: "failed" as const }
                 : {}),
           },
@@ -563,6 +564,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <ThreadListV2PendingRow
             pendingTask={item.pendingTask}
+            rowLayout={rowLayout}
             selected={
               activeNewTask?.pendingKey === item.pendingTask.key ||
               (item.pendingTask.kind === "pending" &&
@@ -750,7 +752,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             pane="sidebar"
             hiddenCount={item.hiddenCount}
             {...(item.state === undefined ? {} : { state: item.state })}
-            onPress={() => showMoreOlderSettled(olderSettledShelf, showMoreSettled)}
+            onPress={() =>
+              showMoreOlderSettled(olderSettledShelf, olderSettledFailed, showMoreSettled)
+            }
           />
         );
     }

@@ -2,6 +2,12 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.16-pr.16076.62] - 2026-12-14
+
+- Merged 297 upstream commits through `9516158934` and bumped workspace/desktop/CLI release versions to `0.1.16-pr.16076.62` (mobile `2.6.0`).
+- Rebuilt mobile `AccountView` on OpenConnect (`useCloudAuth`, `OpenConnectProfileView`, `OpenConnectAuthView`) to adopt upstream's account sheet navigation without `@clerk/*`, while preserving Clerk-free welcome and auth settings screens.
+- Preserved fork integrations across server and provider adapters: scheduled task creation/generation guards, Codex `visible`/`inferenceServerId`/`viewedIdlePolicy`, Antigravity macOS Keychain & unified token probing, OpenCode `loadsProjectConfig`/`disableBackgroundCompaction`/`fullAccessBorrowers`, Pi `linkedToInferenceServer` session restarts, ACP dynamic `capabilitiesMeta`, and 3-way merged web/mobile i18n catalogs.
+
 ## [0.1.16-pr.16076.61] - 2026-12-12
 
 - Merged 343 upstream commits through `91b7eff524`, including background compaction, mobile terminal input changes and desktop packaging updates.

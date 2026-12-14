@@ -119,6 +119,8 @@ function renumberFollowingItems(
 ): { end: number; text: string } | null {
   const baseWidth = indentWidth(marker.indent);
   const parts: string[] = [];
+  // Track the original content columns: a tab after a marker can absorb a width change.
+  const parents: Array<{ column: number; shift: number }> = [];
   let expected = startExpected;
   let position = afterLineEnd;
   let copiedUntil = afterLineEnd;
@@ -139,7 +141,24 @@ function renumberFollowingItems(
     const line = value.slice(lineStart, lineEnd);
     const width = indentWidth(line);
     if (line.trim() === "" || width < baseWidth) break;
-    if (width > baseWidth) continue;
+    while (parents.length && parents[parents.length - 1]!.column > width) parents.pop();
+    if (width > baseWidth) {
+      const parent = parents.at(-1);
+      if (!parent?.shift) continue;
+      const indent = line.match(/^[ \t]*/)?.[0] ?? "";
+      const moved = " ".repeat(width + parent.shift);
+      parts.push(value.slice(copiedUntil, lineStart), moved);
+      copiedUntil = lineStart + indent.length;
+      const child = parseListMarker(line);
+      if (child) {
+        const after = parseListMarker(moved + line.slice(indent.length))!;
+        parents.push({
+          column: child.contentColumn,
+          shift: after.contentColumn - child.contentColumn,
+        });
+      }
+      continue;
+    }
     const parsed = parseListMarker(line);
     if (parsed?.marker.kind !== "ordered" || parsed.marker.delimiter !== marker.delimiter) break;
 
@@ -152,6 +171,15 @@ function renumberFollowingItems(
     if (replacement !== current.numberText) {
       parts.push(value.slice(copiedUntil, numberStart), replacement);
       copiedUntil = numberEnd;
+      if (replacement.length !== current.numberText.length) {
+        const after = parseListMarker(
+          current.indent + replacement + value.slice(numberEnd, lineEnd),
+        )!;
+        parents.push({
+          column: parsed.contentColumn,
+          shift: after.contentColumn - parsed.contentColumn,
+        });
+      }
     }
     expected += 1;
   }
@@ -335,33 +363,45 @@ function editSelectedLines(
   }
   let next = value;
   const shifts = new Map<number, number>();
-  const editAt = (index: number, width: number) => {
+  // Children follow their parent's content column, which moves further than its indent when
+  // renumbering widens or narrows the marker (9. -> 10.).
+  const contentColumnAt = (lineStart: number) =>
+    parseListMarker(currentLine(next, lineStart).text)?.contentColumn ?? 0;
+  const editAt = (index: number) => {
     const lineStart = lineStartAt(next, index);
+    const before = contentColumnAt(lineStart);
     const edit = editLine(next, lineStart);
     if (!edit) return;
     next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
-    shifts.set(index, indentWidth(next.slice(lineStart)) - width);
+    shifts.set(index, contentColumnAt(lineStart) - before);
   };
   const moveChild = (child: (typeof children)[number]) => {
-    const shift = shifts.get(child.parent) ?? 0;
+    const shift = shifts.get(child.parent);
+    if (shift === undefined) {
+      editAt(child.index);
+      return;
+    }
     if (shift === 0) {
-      editAt(child.index, child.width);
+      shifts.set(child.index, 0);
       return;
     }
     const lineStart = lineStartAt(next, child.index);
+    const before = contentColumnAt(lineStart);
     const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
     next =
       next.slice(0, lineStart) +
       " ".repeat(Math.max(0, child.width + shift)) +
       next.slice(indentEnd);
-    shifts.set(child.index, shift);
+    // Tab padding after the marker can widen or narrow as the line moves, so descendants
+    // follow this line's own content column rather than its parent's shift.
+    shifts.set(child.index, contentColumnAt(lineStart) - before);
   };
   // Children follow a root moved deeper at once, so a later sibling does not take one for
   // its previous sibling; after a root moves shallower they wait, so none looks like a parent.
   const movedDeeper = (root: number) => (shifts.get(root) ?? 0) > 0;
   roots.sort((left, right) => left.width - right.width || left.index - right.index);
   for (const root of roots) {
-    editAt(root.index, root.width);
+    editAt(root.index);
     if (!movedDeeper(root.index)) continue;
     for (const child of children) if (child.root === root.index) moveChild(child);
   }

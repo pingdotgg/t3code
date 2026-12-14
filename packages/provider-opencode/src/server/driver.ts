@@ -393,6 +393,15 @@ export const OpenCodeDriver: ProviderDriver<
     const openCode2Client = yield* OpenCode2Client.make.pipe(
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
+    // Read at spawn, including after idle expiry. A shared server keeps its
+    // setting until it exits so a toggle cannot interrupt another thread.
+    const disableBackgroundCompaction = Effect.gen(function* () {
+      const runtime = yield* runtimeProbe.lastSuccess;
+      if (Option.isNone(runtime) || compareSemverVersions(runtime.value.version, "2.3.1") < 0) {
+        return false;
+      }
+      return !(yield* host.settings.get).backgroundCompactionEnabled;
+    }).pipe(Effect.orElseSucceed(() => true));
     const makeOpenCode2Server = (loadsProjectConfig: boolean) =>
       OpenCode2Server.make({
         binaryPath: effectiveConfig.binaryPath,
@@ -403,6 +412,7 @@ export const OpenCodeDriver: ProviderDriver<
         prepareEnvironment: gateway.forProcess,
         environmentKey: gateway.processKey,
         loadsProjectConfig,
+        disableBackgroundCompaction,
       }).pipe(
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
         Effect.provideService(OpenCode2Client.OpenCode2Client, openCode2Client),

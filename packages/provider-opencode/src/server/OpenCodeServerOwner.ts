@@ -38,7 +38,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   readonly binaryPath: string;
   readonly directory: string;
   readonly serverPassword?: string;
-  readonly environment?: NodeJS.ProcessEnv;
+  readonly environment?: NodeJS.ProcessEnv | Effect.Effect<NodeJS.ProcessEnv>;
   readonly prepareEnvironment?: PrepareEnvironment;
   /** When this changes, an idle server is replaced so new sessions see the new environment. */
   readonly environmentKey?: Effect.Effect<string>;
@@ -109,6 +109,9 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
         yield* closeServer(state.server);
       }
 
+      const baseEnvironment = Effect.isEffect(input.environment)
+        ? yield* input.environment
+        : input.environment;
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const serverScope = yield* Scope.make();
@@ -117,8 +120,8 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
               Effect.gen(function* () {
                 const environment =
                   input.prepareEnvironment === undefined
-                    ? input.environment
-                    : yield* input.prepareEnvironment(input.environment ?? process.env);
+                    ? baseEnvironment
+                    : yield* input.prepareEnvironment(baseEnvironment ?? process.env);
                 return yield* runtime.startOpenCodeServerProcess({
                   binaryPath: input.binaryPath,
                   directory: input.directory,

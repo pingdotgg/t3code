@@ -60,7 +60,11 @@ export function cancelledTurnItemWork(
               ? ` (id ${nativeId}; resume it with SendMessage to '${nativeId}')`
               : ` (id ${nativeId})`,
         ),
-        id: item.id,
+        // Resuming a native child can give it a new turn item on each restart.
+        id:
+          item.origin === "provider_native" && resumeId !== undefined
+            ? `resume:${item.driver}:${resumeId}`
+            : item.id,
       };
     }
     case "command_execution":
@@ -528,7 +532,7 @@ function continuationNote(
   { runsById, completedAttempts, cancelledAttempts, completedRuns }: ContinuationLookup,
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
   let current = source;
-  let work = current.restartCancelledBackgroundWork ?? [];
+  const work = [current.restartCancelledBackgroundWork ?? []];
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
@@ -539,10 +543,10 @@ function continuationNote(
     if (previous === undefined || visited.has(previous.id)) break;
     visited.add(previous.id);
     current = previous;
-    work = mergeRestartCancelledBackgroundWork(current.restartCancelledBackgroundWork ?? [], work);
+    work.push(current.restartCancelledBackgroundWork ?? []);
   }
   return {
-    work,
+    work: mergeRestartCancelledBackgroundWork(...work.reverse()),
     settled: isNoteSource(current, (attemptId) => cancelledAttempts.has(attemptId)),
   };
 }
@@ -647,17 +651,27 @@ export function pendingRestartCancelledBackgroundWork(input: {
 }
 
 export function mergeRestartCancelledBackgroundWork(
-  current: ReadonlyArray<Work>,
-  added: ReadonlyArray<Work>,
+  ...groups: ReadonlyArray<ReadonlyArray<Work>>
 ): ReadonlyArray<Work> {
-  const identity = (entry: Work) => entry.id ?? `${entry.kind}\u0000${entry.label}`;
-  const seen = new Set(current.map(identity));
-  const merged = [...current];
-  for (const entry of added) {
-    const key = identity(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(entry);
+  const identity = ({ kind, id, label }: Work) => {
+    if (id === undefined) return `label:${kind}:${label}`;
+    if (kind !== "subagent") return `work:${id}`;
+    // Older Codex records stored the turn item for "<call id>:<child thread id>".
+    const subagentId = id.replace(
+      /^turn-item:provider:codex:native-item:[^:]+%3A([\w-]+)$/,
+      "resume:codex:$1",
+    );
+    return `subagent:${subagentId}`;
+  };
+  const seen = new Set<string>();
+  const merged: Work[] = [];
+  for (const group of groups) {
+    for (const entry of group) {
+      const key = identity(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(entry);
+    }
   }
   return merged;
 }

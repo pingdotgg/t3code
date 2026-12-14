@@ -54,9 +54,29 @@ const generatePassword = Effect.gen(function* () {
 const serverEnvironment = (
   environment: NodeJS.ProcessEnv,
   password: Redacted.Redacted,
+  disableBackgroundCompaction: boolean,
 ): NodeJS.ProcessEnv => {
   const { OPENCODE_SERVER_PASSWORD: _inherited, ...rest } = environment;
-  return { ...rest, OPENCODE_PASSWORD: Redacted.value(password) };
+  const env: NodeJS.ProcessEnv = { ...rest, OPENCODE_PASSWORD: Redacted.value(password) };
+  // OpenCode 2.3.1+ precomputes by default. When enabled, leave its own config
+  // (including explicit opt-outs) alone. Never replace unrecognized inline config.
+  if (disableBackgroundCompaction) {
+    try {
+      const config: unknown = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}");
+      if (
+        P.isReadonlyObject(config) &&
+        (config.compaction === undefined || P.isReadonlyObject(config.compaction))
+      ) {
+        env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+          ...config,
+          compaction: { ...config.compaction, background: false },
+        });
+      }
+    } catch {
+      // OpenCode also accepts JSONC and substitutions. Let it parse those.
+    }
+  }
+  return env;
 };
 
 export const httpFailureOf = (cause: unknown): HttpClientError.HttpClientError | undefined => {
@@ -129,6 +149,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly prepareEnvironment?: OpenCodeServerOwner.PrepareEnvironment;
   readonly environmentKey?: Effect.Effect<string>;
   readonly loadsProjectConfig?: boolean;
+  readonly disableBackgroundCompaction?: Effect.Effect<boolean>;
 }) {
   const opencode = yield* OpenCode2Client.OpenCode2Client;
   const connectTo = Effect.fn("OpenCode2Server.connectTo")(function* (
@@ -175,7 +196,9 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
     directory: input.directory,
-    environment: serverEnvironment(input.environment, password),
+    environment: Effect.map(input.disableBackgroundCompaction ?? Effect.succeed(false), (disable) =>
+      serverEnvironment(input.environment, password, disable),
+    ),
     ...(input.prepareEnvironment === undefined
       ? {}
       : { prepareEnvironment: input.prepareEnvironment }),
