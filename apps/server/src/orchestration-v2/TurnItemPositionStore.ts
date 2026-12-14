@@ -40,6 +40,12 @@ export class TurnItemPositionStoreV2 extends Context.Service<
   TurnItemPositionStoreV2Shape
 >()("t3/orchestration-v2/TurnItemPositionStore/TurnItemPositionStoreV2") {}
 
+/** Each run's items take positions in its own range (see `preparePosition`); items ahead of every run use the first. */
+export const RUN_POSITION_RANGE = 1_000_000;
+
+/** The run whose range holds this position; 0 for a position ahead of every run. */
+export const runOrdinalOfPosition = (ordinal: number) => Math.floor(ordinal / RUN_POSITION_RANGE);
+
 // Standalone allocations and complete provider mutations use the same SQL.
 // Keep the range lookup inside SQLite so no writer waits on Node to choose an ordinal.
 export function preparePosition(

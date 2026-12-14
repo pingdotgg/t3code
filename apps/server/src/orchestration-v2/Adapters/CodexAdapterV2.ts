@@ -585,6 +585,7 @@ const readCodexMessagesAfterTurn = Effect.fn("CodexAdapterV2.readCodexMessagesAf
                 .map(encodeURIComponent)
                 .join(":"),
             }),
+            nativeTurnId: turn.id,
             role: user ? "user" : "assistant",
             text,
             createdAt: codexTimestamp(user ? turn.startedAt : (turn.completedAt ?? turn.startedAt)),

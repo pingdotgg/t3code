@@ -686,6 +686,8 @@ export interface ProviderAdapterV2ReadThreadSnapshotInput {
 export interface ProviderAdapterV2OutsideMessage {
   /** The same on every read, so a message is appended once. */
   readonly id: OrchestrationV2ConversationMessage["id"];
+  /** The turn it belongs to, so a turn T3 ran meanwhile is told apart from one it did not. */
+  readonly nativeTurnId: string;
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly createdAt: OrchestrationV2ConversationMessage["createdAt"];

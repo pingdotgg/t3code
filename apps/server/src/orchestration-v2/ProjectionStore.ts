@@ -127,6 +127,7 @@ import {
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isFoldableTurnItemCandidate,
   isFoldableWorkItem,
@@ -1951,11 +1952,16 @@ function makeForkMarkerTurnItem(input: {
 function isTurnItemAtOrBeforeRun(input: {
   readonly historyOrigin: OrchestrationV2ThreadProjection["thread"]["historyOrigin"];
   readonly itemRunId: OrchestrationV2TurnItem["runId"];
+  readonly itemOrdinal: OrchestrationV2TurnItem["ordinal"];
   readonly runOrdinalById: ReadonlyMap<NonNullable<OrchestrationV2TurnItem["runId"]>, number>;
   readonly sourceRunOrdinal: number;
 }): boolean {
   if (input.itemRunId === null) {
-    return input.historyOrigin === "v1_import";
+    // A run-less item is imported history ahead of every run, or follows the run it is placed after.
+    const followsRun = TurnItemPositionStore.runOrdinalOfPosition(input.itemOrdinal);
+    return followsRun === 0
+      ? input.historyOrigin === "v1_import"
+      : followsRun < input.sourceRunOrdinal;
   }
   const ordinal = input.runOrdinalById.get(input.itemRunId);
   return ordinal !== undefined && ordinal <= input.sourceRunOrdinal;
@@ -2047,6 +2053,7 @@ function visibleTurnItemsThroughRun(input: {
         isTurnItemAtOrBeforeRun({
           historyOrigin: input.sourceProjection.thread.historyOrigin,
           itemRunId: item.runId,
+          itemOrdinal: item.ordinal,
           runOrdinalById,
           sourceRunOrdinal: sourceRun.ordinal,
         }),
@@ -4014,11 +4021,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ${window.requiredRunId ?? null} IS NULL
                       OR (
                         item.run_id IS NULL
+                        AND item.ordinal < ${TurnItemPositionStore.RUN_POSITION_RANGE}
                         AND EXISTS (
                           SELECT 1
                           FROM orchestration_v2_projection_threads AS source_thread
                           WHERE source_thread.thread_id = item.thread_id
                             AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
+                        )
+                      )
+                      -- A run-less item placed after a run follows that run.
+                      OR (
+                        item.run_id IS NULL
+                        AND item.ordinal >= ${TurnItemPositionStore.RUN_POSITION_RANGE}
+                        AND item.ordinal / ${TurnItemPositionStore.RUN_POSITION_RANGE} < (
+                          SELECT required_run.ordinal
+                          FROM orchestration_v2_projection_runs AS required_run
+                          WHERE required_run.thread_id = item.thread_id
+                            AND required_run.run_id = ${window.requiredRunId ?? null}
+                          LIMIT 1
                         )
                       )
                       OR (
@@ -8310,7 +8330,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
                 : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${threadId} AND run_id IS NULL
-              AND ordinal >= ${Math.max(targetOrdinal, 1) * 1_000_000}
+              AND ordinal >= ${Math.max(targetOrdinal, 1) * TurnItemPositionStore.RUN_POSITION_RANGE}
             ORDER BY ordinal ASC`,
             ]);
             return {
@@ -9038,6 +9058,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 isTurnItemAtOrBeforeRun({
                   historyOrigin: source.records.thread.historyOrigin,
                   itemRunId: row.item.runId,
+                  itemOrdinal: row.item.ordinal,
                   runOrdinalById: ordinals,
                   sourceRunOrdinal: sourceRun.ordinal,
                 }),

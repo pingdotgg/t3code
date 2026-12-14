@@ -868,9 +868,9 @@ const make = Effect.gen(function* () {
     }
   };
 
-  // Turns made outside T3 have to land ahead of the message being sent, so a send waits for them,
-  // but only briefly: a read that is still going finishes in the background and then appends
-  // nothing, because the thread is running. An open never waits.
+  // Turns made outside T3 belong ahead of the message being sent, so a send waits for them, but
+  // only briefly: a read that is still going finishes in the background and places them ahead of
+  // the new run then. An open never waits.
   const syncNativeHistory = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
     const sent = command.type === "message.dispatch";
     if (!sent && !(command.type === "thread.visit" && command.opened === true)) return;

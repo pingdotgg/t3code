@@ -28,6 +28,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import { runOrdinalOfPosition } from "./TurnItemPositionStore.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -172,12 +173,17 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
           : run,
       );
     const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
-      turnItemRunIds: [
-        ...throughRuns.map((run) => run.id),
-        ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
-      ],
+      turnItemRunIds: [...throughRuns.map((run) => run.id), null],
     });
-    const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
+    // A run-less item is imported history ahead of every run, or follows the run it is placed after.
+    const inherited = turnItems.filter((item) => {
+      if (item.runId !== null) return true;
+      const followsRun = runOrdinalOfPosition(item.ordinal);
+      return followsRun === 0
+        ? source.thread.historyOrigin === "v1_import"
+        : followsRun < throughRun.ordinal;
+    });
+    const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems: inherited });
     return {
       items: visibleConversationItems(
         { runs: throughRuns, attempts: source.attempts },

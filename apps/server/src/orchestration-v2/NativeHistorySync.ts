@@ -90,27 +90,48 @@ const make = Effect.gen(function* () {
       );
       if (outside === undefined || outside.length === 0) return 0;
 
-      // A new run or a provider switch can overtake the read. Append only to the same idle tail.
+      // A send does not wait long for this read, so its run can be under way by now. The messages
+      // still belong after the run that was last when the read began, unless the conversation was
+      // switched or rewound meanwhile.
       return yield* threadCommands.withLock(
         threadId,
         Effect.gen(function* () {
-          const current = yield* lastTurn(threadId);
+          const current = yield* projections.getThread(threadId);
+          if (current.activeProviderThreadId !== providerThread.id || current.deletedAt !== null)
+            return 0;
+          const { providerThreads, providerTurns, runs } = yield* projections.getThreadRecords(
+            threadId,
+            ["providerThreads", "providerTurns", "runs"],
+            {
+              providerThreadIds: [providerThread.id],
+              providerTurnThreadIds: [providerThread.id],
+              runStatuses: ["rolled_back"],
+            },
+          );
+          const turns = new Map(
+            providerTurns.flatMap((turn) =>
+              turn.nativeTurnRef?.nativeId == null ? [] : [[turn.nativeTurnRef.nativeId, turn]],
+            ),
+          );
           if (
-            current?.afterNativeTurnId !== afterNativeTurnId ||
-            current.providerThread.id !== providerThread.id ||
-            current.providerThread.nativeThreadRef?.nativeId !==
-              providerThread.nativeThreadRef?.nativeId
+            providerThreads[0]?.nativeThreadRef?.nativeId !==
+              providerThread.nativeThreadRef?.nativeId ||
+            turns.get(afterNativeTurnId)?.status !== "completed" ||
+            runs.some((run) => run.ordinal > anchor.lastRunOrdinal)
           )
             return 0;
           const existing = yield* projections.getMessagesById(
             threadId,
             outside.map((message) => message.id),
           );
-          const added = outside.filter((message) => !existing.has(message.id));
+          // The read can also return the turn of a run that finished meanwhile.
+          const added = outside.filter(
+            (message) => !existing.has(message.id) && !turns.has(message.nativeTurnId),
+          );
           if (added.length === 0) return 0;
           yield* eventSink.write({
-            // They happened after the last run, and run-less items otherwise sort ahead of every run.
-            runlessTurnItemsAfterRun: current.lastRunOrdinal,
+            // Run-less items otherwise sort ahead of every run.
+            runlessTurnItemsAfterRun: anchor.lastRunOrdinal,
             events: added.flatMap((message, index) =>
               ImportedHistory.importedMessageEvents({
                 prefix: EVENT_PREFIX,
