@@ -156,6 +156,7 @@ import {
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
   type DeferredWorkMode,
+  type DetachedPrompt,
   type SelectTimelinePageResult,
   type ThreadHistoryPagePolicy,
   type ThreadHistoryPrefix,
@@ -1075,12 +1076,19 @@ export interface ProjectionStoreV2Shape {
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
+      /** Look up the prompt of a turn too long for the window; see `detachedPrompt`. */
+      readonly detachPrompt?: boolean | undefined;
     },
   ) => Effect.Effect<
     {
       readonly schemaVersion: number;
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
+      /**
+       * The newest user turn's prompt when the window holds only rows after it. Set only
+       * with `detachPrompt`, on a thread of its own rows.
+       */
+      readonly detachedPrompt?: DetachedPrompt | undefined;
     },
     ProjectionStoreV2Error
   >;
@@ -10504,6 +10512,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
+    // A window from inside one long turn starts after its prompt. Rows before the window are
+    // read from older pages; the prompt joins the window on its own, so the open shows it.
+    const readDetachedPrompt = Effect.fn("ProjectionStore.readDetachedPrompt")(function* (
+      threadId: ThreadId,
+      projection: OrchestrationV2ThreadProjection,
+      options: Parameters<ProjectionStoreV2Shape["getThreadSnapshotWindow"]>[1],
+    ) {
+      const visible = projection.visibleTurnItems;
+      const first = visible[0];
+      if (
+        options.detachPrompt !== true ||
+        options.anchorItemId !== undefined ||
+        options.requiredRunId !== undefined ||
+        first === undefined ||
+        inheritedRunFork(projection.thread) !== null ||
+        visible.some((row) => row.visibility !== "local" || isThreadHistoryUserTurn(row.item))
+      ) {
+        return undefined;
+      }
+      const rows = yield* sql<PayloadRow & { readonly has_earlier: number }>`
+        SELECT item.payload_json, EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items AS earlier
+          WHERE earlier.thread_id = ${threadId} AND earlier.ordinal < item.ordinal
+        ) AS has_earlier
+        FROM orchestration_v2_projection_turn_items AS item
+          INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
+        LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+        WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
+          AND item.ordinal < ${first.item.ordinal}
+          AND json_extract(item.payload_json, '$.createdBy') = 'user'
+          AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+          AND (run.status IS NULL OR run.status NOT IN ('rolled_back', 'queued', 'cancelled'))
+        ORDER BY item.ordinal DESC
+        LIMIT 1
+      `;
+      const row = rows[0];
+      if (row === undefined) return undefined;
+      const [item] = yield* decodeRows(decodeTurnItemPayload, threadId)([row]);
+      return item === undefined ? undefined : { item, hasEarlier: row.has_earlier === 1 };
+    });
+
     const getThreadSnapshotWindow: ProjectionStoreV2Shape["getThreadSnapshotWindow"] = (
       threadId,
       options,
@@ -10538,6 +10587,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             });
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+            const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
             // Pending requests outlive their turn's window; clients read their prompt from the card.
             const retainedIds = new Set(projection.turnItems.map((item) => item.id));
             const pendingCards = (yield* decodeRows(
@@ -10576,6 +10626,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
+              ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
             };
           }),
         )

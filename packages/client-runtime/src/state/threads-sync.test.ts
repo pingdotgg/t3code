@@ -1711,6 +1711,96 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("a snapshot's prompt gap fills up to the prompt and passes older rows to the top", () =>
+    Effect.gen(function* () {
+      const command = (id: string, ordinal: number) => ({
+        id,
+        threadId: THREAD_ID,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: "2026-06-20T00:00:00.000Z",
+        updatedAt: "2026-06-20T00:00:00.000Z",
+        type: "command_execution",
+        input: "pwd",
+        output: "",
+        exitCode: 0,
+      });
+      const projected = (item: ReturnType<typeof command>) => ({
+        position: 0,
+        visibility: "local",
+        sourceThreadId: THREAD_ID,
+        sourceItemId: item.id,
+        item,
+      });
+      const [older, prompt, middle, recent] = [
+        command("item:older", 5),
+        command("item:prompt", 10),
+        command("item:middle", 20),
+        command("item:recent", 50),
+      ];
+      const cursors: Array<string | null> = [];
+      const harness = yield* makeHarness({
+        historyHttpClient: HttpClient.make((request, url) => {
+          cursors.push(url.searchParams.get("cursor"));
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                items: [projected(older), projected(prompt), projected(middle)],
+                nextCursor: "before-older",
+                hasMoreHistory: true,
+                snapshotSequence: 14,
+              }),
+            ),
+          );
+        }),
+      });
+      const shownItems = yield* Effect.forEach([prompt, recent], (item) =>
+        decodeProjectedTurnItem(projected(item)),
+      ).pipe(Effect.orDie);
+      yield* Queue.offer(harness.inputs, {
+        ...snapshot(
+          {
+            ...BASE_PROJECTION,
+            turnItems: shownItems.map((row) => row.item),
+            visibleTurnItems: shownItems,
+          },
+          14,
+        ),
+        historyCursor: "before-prompt",
+        historyGapCursor: "before-recent",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 50,
+      });
+      const opened = yield* awaitThreadState(
+        harness.observed,
+        (state) => state.history.historyCursor === "before-prompt",
+      );
+      expect(opened.history.gaps).toEqual([
+        { cursor: "before-recent", seamItemId: recent.id, ordinal: 50, afterOrdinal: 10 },
+      ]);
+
+      expect(yield* harness.loadEarlier(undefined, { gapSeamItemId: recent.id })).toEqual({
+        _tag: "loaded",
+      });
+      const filled = yield* SubscriptionRef.get(harness.threadState);
+      expect(
+        Option.getOrThrow(filled.data).visibleTurnItems.map((row) => row.sourceItemId),
+      ).toEqual([older.id, prompt.id, middle.id, recent.id]);
+      expect(filled.history.gaps).toBeUndefined();
+      expect(filled.history).toMatchObject({ historyCursor: "before-older", hasMoreHistory: true });
+      expect(cursors).toEqual(["before-recent"]);
+    }),
+  );
+
   it.effect("restores compact socket snapshot turnItems before reducing and caching", () =>
     Effect.gen(function* () {
       const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
