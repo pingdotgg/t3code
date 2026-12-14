@@ -345,7 +345,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         {
           ...liveOptions[0]!,
           role: "reasoning",
-          options: [...levelChoices.slice(0, 63), { id: ACP_EMPTY_OPTION_VALUE, label: "Off" }],
+          options: [...levelChoices.slice(0, 64), { id: ACP_EMPTY_OPTION_VALUE, label: "Off" }],
           currentValue: ACP_EMPTY_OPTION_VALUE,
         },
       ],

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import {
+  buildExplicitProviderOptionSelectionsFromDescriptors,
+  createModelCapabilities,
+  getProviderOptionDescriptors,
+} from "@t3tools/shared/model";
+
 import { ACP_SESSION_MODE_OPTION_ID, acpProviderOptionDescriptors } from "./sessionConfig.ts";
 
 describe("acpProviderOptionDescriptors", () => {
@@ -106,7 +112,7 @@ describe("acpProviderOptionDescriptors", () => {
   });
 
   it("keeps an active choice past the display cap without duplicating mirrored modes", () => {
-    const ids = Array.from({ length: 70 }, (_, index) => `level-${index}`);
+    const ids = Array.from({ length: 65 }, (_, index) => `level-${index + 1}`);
     const descriptors = acpProviderOptionDescriptors({
       configOptions: [
         {
@@ -114,22 +120,27 @@ describe("acpProviderOptionDescriptors", () => {
           name: "Effort",
           category: "thought_level",
           type: "select",
-          currentValue: "level-69",
+          currentValue: "level-65",
           options: ids.map((id) => ({ value: id, name: id })),
         },
       ],
       modeState: {
-        currentModeId: "level-0",
+        currentModeId: "level-1",
         availableModes: ids.map((id) => ({ id, name: id })),
       },
     });
 
     expect(descriptors).toHaveLength(1);
     const [effort] = descriptors;
-    expect(effort?.type === "select" && effort.currentValue).toBe("level-69");
-    expect(effort?.type === "select" && effort.options.map((choice) => choice.id)).toEqual([
-      ...ids.slice(0, 63),
-      "level-69",
-    ]);
+    expect(effort?.type === "select" && effort.currentValue).toBe("level-65");
+    expect(effort?.type === "select" && effort.options.map((choice) => choice.id)).toEqual(ids);
+
+    // A saved pick of the last row under the cap is still sent, not replaced by the active value.
+    const saved = [{ id: "effort", value: "level-64" }];
+    const resolved = getProviderOptionDescriptors({
+      caps: createModelCapabilities({ optionDescriptors: descriptors }),
+      selections: saved,
+    });
+    expect(buildExplicitProviderOptionSelectionsFromDescriptors(resolved, saved)).toEqual(saved);
   });
 });

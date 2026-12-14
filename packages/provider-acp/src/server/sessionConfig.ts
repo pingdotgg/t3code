@@ -65,11 +65,8 @@ function selectChoices(
   for (const candidate of candidates) {
     const id = acpChoiceId(candidate.value);
     if (id === undefined || seen.has(id)) continue;
-    // After the cap only the active choice can displace the last row.
-    if (choices.length === MAX_OPTION_CHOICES) {
-      if (id !== currentValue) continue;
-      choices.pop();
-    }
+    // Past the cap only the active choice is added; evicting a row would invalidate a saved pick.
+    if (choices.length >= MAX_OPTION_CHOICES && id !== currentValue) continue;
     seen.add(id);
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
     choices.push({
@@ -78,7 +75,7 @@ function selectChoices(
       ...(description ? { description } : {}),
     });
     if (
-      choices.length === MAX_OPTION_CHOICES &&
+      choices.length >= MAX_OPTION_CHOICES &&
       (currentValue === undefined || seen.has(currentValue))
     )
       break;
