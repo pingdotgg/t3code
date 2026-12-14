@@ -1,6 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
+import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -74,17 +75,20 @@ export class DatabaseCompactError extends Schema.TaggedError<DatabaseCompactErro
   {
     path: Schema.String,
     cause: Schema.Defect(),
-    walState: Schema.optional(RepairWalState),
+    repairState: Schema.optional(Schema.Union([RepairWalState, Schema.Literal("vacuumed")])),
   },
 ) {
   override get message() {
-    if (this.walState === "committed") {
+    if (this.repairState === "vacuumed") {
+      return "SQLite compacted the database, but rebuilding the search index failed. Keep the database and its log together. Check free disk space and test search after restarting. Another repair may skip this database.";
+    }
+    if (this.repairState === "committed") {
       return "SQLite committed the repair, but the final checks or checkpoint failed. Keep the database and its write-ahead log together. Close other apps using the database and check free disk space before restarting.";
     }
-    if (this.walState === "unconfirmed") {
+    if (this.repairState === "unconfirmed") {
       return "The repair could not sync the write-ahead log. The commit is unconfirmed. Keep the database and its log together. Check the disk and start the T3 Code server normally so SQLite can recover.";
     }
-    if (this.walState === "linked") {
+    if (this.repairState === "linked") {
       return "Repair stopped before commit. An incomplete write-ahead log may still take up disk space. Keep it with the database. Start the T3 Code server normally so SQLite can recover before you retry.";
     }
     return "Database compaction failed. Check that no other process has the database open and enough disk space is available.";
@@ -335,7 +339,7 @@ const checkpoint = Effect.fn("DatabaseMaintenance.checkpoint")(function* (
   }
 });
 
-const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
+const stageRepairWal = Effect.fn("DatabaseMaintenance.stageRepairWal")(function* (
   databasePath: string,
   resolved: string,
   target: FileSystem.File.Info,
@@ -410,6 +414,24 @@ const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
   if (current.ctimeNs !== source.ctimeNs || !sameDatabase(target, yield* fs.stat(databasePath))) {
     return yield* new DatabaseRepairChangedError({ path: databasePath });
   }
+  return { work, wal, source, staged, summary };
+});
+
+const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
+  databasePath: string,
+  resolved: string,
+  target: FileSystem.File.Info,
+  storage: Effect.Success<typeof readStorage>,
+  onStep: (step: DatabaseCompactStep) => Effect.Effect<void>,
+) {
+  // Until we switch journals the copy is disposable. The scope keeps its owner
+  // locked through publication and removes the copy on cancellation.
+  const { work, wal, source, staged, summary } = yield* Effect.interruptible(
+    stageRepairWal(databasePath, resolved, target, storage, onStep),
+  );
+  const sql = yield* SqlClient.SqlClient;
+  const fs = yield* FileSystem.FileSystem;
+  const failed = (cause: unknown) => new DatabaseCompactError({ path: databasePath, cause });
   // Close the old WAL only after verification. The rollback pager retains the
   // EXCLUSIVE lock and will leave the new WAL for the next opener to recover.
   yield* sql`PRAGMA journal_size_limit = 0`;
@@ -421,7 +443,8 @@ const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
       publishRepairWal(databasePath, resolved, source, wal, staged, (state) => {
         walState = state;
       }),
-    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause, walState }),
+    catch: (cause) =>
+      new DatabaseCompactError({ path: databasePath, cause, repairState: walState }),
   });
   yield* fs
     .remove(wal)
@@ -534,27 +557,41 @@ const make = Effect.gen(function* () {
         }
         return { storage, useWal };
       });
+      const committedFailure = (cause: unknown) =>
+        new DatabaseCompactError({ path: databasePath, cause, repairState: "committed" });
       const result = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const { storage, useWal } = yield* Effect.interruptible(prepare);
-        const rewrite = Effect.gen(function* () {
-          if (useWal) {
-            return yield* repairWithWal(databasePath, resolved, target.file, storage, onStep);
-          }
+        if (useWal) {
+          const summary = yield* repairWithWal(
+            databasePath,
+            resolved,
+            target.file,
+            storage,
+            onStep,
+          );
+          return { ...summary, useWal };
+        }
+        const prune = Effect.gen(function* () {
           const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
           yield* onStep("prune-events");
           const summary = yield* maintenance.pruneEventStore();
           yield* onStep("vacuum");
-          // VACUUM is required to enable incremental auto_vacuum on existing databases.
-          yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
-          yield* sql`VACUUM`;
-          yield* onStep("rebuild-search");
-          yield* rebuildMessageSearch(sql);
-          yield* onStep("checkpoint");
-          yield* checkpoint(databasePath);
           return summary;
         });
-        const summary = yield* onExit || useWal ? rewrite : Effect.interruptible(rewrite);
+        const summary = yield* onExit ? prune : Effect.interruptible(prune);
+        // VACUUM commits before search is rebuilt. Finish both under the lock.
+        yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+        yield* sql`VACUUM`;
+        yield* onStep("rebuild-search");
+        yield* rebuildMessageSearch(sql).pipe(
+          Effect.mapError(
+            (cause) =>
+              new DatabaseCompactError({ path: databasePath, cause, repairState: "vacuumed" }),
+          ),
+        );
+        yield* onStep("checkpoint");
+        yield* checkpoint(databasePath).pipe(Effect.mapError(committedFailure));
         return { ...summary, useWal };
       }).pipe(
         Effect.provide(
@@ -578,17 +615,27 @@ const make = Effect.gen(function* () {
           return (useWal ? finish : Effect.void).pipe(
             Effect.andThen(fs.stat(databasePath)),
             Effect.map((after) => ({ ...summary, afterBytes: Number(after.size) })),
-            Effect.mapError(
-              (cause) =>
-                new DatabaseCompactError({
-                  path: databasePath,
-                  cause,
-                  walState: useWal ? "committed" : undefined,
-                }),
-            ),
+            Effect.mapError(committedFailure),
           );
         }),
-        Effect.uninterruptible,
+        // A pending stop replaces the outcome when the mask lifts. Report it
+        // before propagating the interrupt so a failed sync cannot look cancelled.
+        (work) =>
+          Effect.uninterruptibleMask((restore) =>
+            Effect.flatMap(Effect.result(work), (outcome) =>
+              restore(Effect.fromResult(outcome)).pipe(
+                Effect.onInterrupt(() => {
+                  const message =
+                    outcome._tag === "Success"
+                      ? "The database repair completed despite the stop request."
+                      : outcome.failure._tag === "DatabaseCompactError"
+                        ? outcome.failure.message
+                        : "Database repair failed. Start T3 Code normally before retrying.";
+                  return onExit ? Effect.logWarning(message) : Console.error(message);
+                }),
+              ),
+            ),
+          ),
       );
       return {
         beforeBytes: Number(file.size),
