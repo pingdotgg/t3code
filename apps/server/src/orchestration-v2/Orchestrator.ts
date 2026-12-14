@@ -13363,8 +13363,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : { modelSelection: command.modelSelection }),
           dispatchMode,
         };
-        yield* dispatchMessage(answer, events, effects, command.requestId);
-        return yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
+        const cancellation = yield* dispatchMessage(answer, events, effects, command.requestId);
+        yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
+        return cancellation;
       }
       if (providerSessionId === null) return;
       if (runtimeRequest.kind === "user_input" && resolvedNodeStatus === "completed") {
@@ -18378,7 +18379,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchPreparedRunRetry(command, events);
         break;
       case "runtime-request.respond":
-        yield* dispatchRuntimeRequestRespond(command, events, effects);
+        cancelUnsettledEffects = yield* dispatchRuntimeRequestRespond(command, events, effects);
         break;
       case "thread.user-input.dismiss":
         yield* dispatchThreadUserInputDismiss(command, events, effects);

@@ -418,7 +418,7 @@ export function usePendingThreadRequests(input: {
       const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
       const providerAnswers = { ...answers };
       const store = useComposerDraftStore.getState();
-      const threadDraft = store.getComposerDraft({ environmentId, threadId: activeThreadId });
+      const threadDraft = store.getComposerDraft(composerDraftTarget);
       const pick =
         threadDraft?.modelSelectionExplicit && threadDraft.activeProvider
           ? threadDraft.modelSelectionByProvider[threadDraft.activeProvider]
@@ -439,7 +439,7 @@ export function usePendingThreadRequests(input: {
         if (Object.hasOwn(answers, question.id)) {
           providerAnswers[question.id] = projectPendingUserInputAnswer(
             answers[question.id],
-            answerContextRecords(draft, store.getComposerDraft(composerDraftTarget)),
+            answerContextRecords(draft, threadDraft),
           );
         }
         const attachments = draft ? [...draft.images, ...draft.files] : [];

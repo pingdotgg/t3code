@@ -91,6 +91,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.when(Thread.create(t1, { modelSelection: claudeModel })),
       Story.when(Thread.send(t1, "Update the theme")),
       Story.turnStarts(t1, "Update the theme", { provider: claude }),
+      Story.when(Thread.steer(t1, "Use the dark theme")),
+      Story.call(claude.steerTurn, { threadId: t1 }),
       Story.emit(Provider.userInputRequest(t1, { id: "theme" })),
       Story.emit(Provider.turnItem(t1, { ...themeQuestion, id: "theme-question" })),
       Story.emit(Provider.userInputRequest(t1, { id: "other" })),

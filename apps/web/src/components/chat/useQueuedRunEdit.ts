@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -247,7 +248,12 @@ export function useQueuedRunEdit(input: {
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
-  const editing = activeThreadId === null ? null : storedEdit;
+  // A queued draft has its own provider pick. Keep it aside while the thread needs an answer.
+  const answeringQuestion =
+    storedEdit !== null &&
+    serverProjection !== null &&
+    derivePendingThreadRequests(serverProjection).userInputs.length > 0;
+  const editing = activeThreadId === null || answeringQuestion ? null : storedEdit;
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);

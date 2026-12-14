@@ -31,7 +31,7 @@ import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
-import { ProviderSessionManagerV2 } from "../../src/orchestration-v2/ProviderSessionManager.ts";
+import * as ProviderSessionManager from "../../src/orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
@@ -298,7 +298,7 @@ const run = Effect.fn("Story.run")(function* (
         const afterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
         yield* Queue.offerAll(turn.session, built.events);
         if (built.sessionUnavailable) {
-          const sessions = Context.get(runtime, ProviderSessionManagerV2);
+          const sessions = Context.get(runtime, ProviderSessionManager.ProviderSessionManagerV2);
           vi.spyOn(sessions, "get").mockReturnValueOnce(Effect.succeedNone);
         }
         if (built.end === "eof") yield* Queue.end(turn.session);
