@@ -176,10 +176,11 @@ export function unloadedOlderSettledCount(input: {
     } else {
       for (const projectId of scope.projectIds) unloaded += older.counts.get(projectId) ?? 0;
     }
+    const projects = scope.projectIds === null ? null : new Set(scope.projectIds);
     for (const thread of input.threads) {
       if (
         thread.environmentId === scope.environmentId &&
-        (scope.projectIds === null || scope.projectIds.includes(thread.source.projectId)) &&
+        (projects === null || projects.has(thread.source.projectId)) &&
         isOlderSettledThreadShell(thread.source, older.beforeMs)
       ) {
         unloaded -= 1;
