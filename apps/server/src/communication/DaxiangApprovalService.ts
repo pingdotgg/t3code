@@ -595,6 +595,14 @@ const make = Effect.gen(function* () {
         ...current,
         enhancementFailed: enhance && enhanced === undefined,
       }));
+      // Periodically invoke a lightweight api.neixin.cn HTTP call while watching over WebSocket
+      // so dumbo-web captures rotated dx-sso headers and refreshes dx-sign / xsid before expiry.
+      yield* Effect.forever(
+        Effect.sleep("6 hours").pipe(
+          Effect.andThen(runDumbo(["whoami"], "20 seconds")),
+          Effect.ignoreCause({ log: true }),
+        ),
+      ).pipe(Effect.forkScoped);
       yield* attempt(enhanced ? { ...invocation, prefix: [enhanced] } : invocation).pipe(
         Effect.forever,
         Effect.asVoid,

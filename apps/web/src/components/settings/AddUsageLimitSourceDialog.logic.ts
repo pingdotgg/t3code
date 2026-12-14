@@ -2,6 +2,7 @@ import { type UnifiedSettings, UsageLimitSourceId } from "@t3tools/contracts";
 
 export const DEFAULT_OPENAI_COSTS_URL = "https://api.openai.com/v1/organization/costs";
 export const DEFAULT_OPENAI_MONTHLY_BUDGET_USD = "200";
+export const DEFAULT_MEITUAN_OIDC_URL = "https://ssosv.sankuai.com";
 
 export function parseCookieDomainsInput(raw: string): ReadonlyArray<string> {
   const seen = new Set<string>();

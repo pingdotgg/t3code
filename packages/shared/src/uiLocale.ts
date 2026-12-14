@@ -3437,6 +3437,12 @@ const zhCN: Readonly<Record<string, string>> = {
   "Source type": "来源类型",
   "HTTP quota endpoint": "HTTP 配额接口",
   "OpenAI Costs (Codex API)": "OpenAI 账单（Codex API）",
+  "Meituan OIDC (CatPaw & FRIDAY)": "美团 OIDC（CatPaw 与 FRIDAY）",
+  "Meituan OIDC": "美团 OIDC",
+  "Reads CatPaw Console and FRIDAY personal quotas locally via Meituan OIDC with automatic renewal. No browser cookies or proxy endpoint needed.":
+    "在本地通过美团 OIDC 自动续期直查 CatPaw Console 与 FRIDAY 个人额度，无需浏览器 Cookie 或远端 proxy。",
+  "Reads CatPaw Console and FRIDAY personal quotas locally via Meituan OIDC with automatic renewal.":
+    "在本地通过美团 OIDC 自动续期直查 CatPaw Console 与 FRIDAY 个人额度。",
   "Codex API": "Codex API",
   "Endpoint URL": "端点 URL",
   "Bearer token (optional)": "Bearer 令牌（可选）",

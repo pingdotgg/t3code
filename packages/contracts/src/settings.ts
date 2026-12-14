@@ -997,7 +997,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
-export const HttpUsageLimitSourceFormat = Schema.Literals(["quota", "openaiCosts"]);
+export const HttpUsageLimitSourceFormat = Schema.Literals(["quota", "openaiCosts", "meituanOidc"]);
 export type HttpUsageLimitSourceFormat = typeof HttpUsageLimitSourceFormat.Type;
 
 export const UsageLimitSourceConfig = Schema.Struct({
@@ -1006,6 +1006,7 @@ export const UsageLimitSourceConfig = Schema.Struct({
    * Optional HTTP source format:
    * - `"quota"` (default): T3 HTTP quota contract (`version: 1, accounts: [...]`).
    * - `"openaiCosts"`: OpenAI Organization Costs API (`/v1/organization/costs`) compared against `monthlyBudgetUsd`.
+   * - `"meituanOidc"`: Local Meituan OIDC quota reader (CatPaw Console + FRIDAY AI Credit via TokenExchange).
    */
   format: Schema.optional(HttpUsageLimitSourceFormat),
   label: Schema.optional(TrimmedNonEmptyString),

@@ -178,6 +178,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as MeituanOidc from "./meituan/MeituanOidcService.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -993,7 +994,15 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
   Layer.provideMerge(layerPersistence),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
-  Layer.provideMerge(ProviderRegistry.layer),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      ProviderRegistry.layer,
+      MeituanOidc.layer.pipe(
+        Layer.provide(ProcessRunner.layer),
+        Layer.provide(layerServerSettings),
+      ),
+    ),
+  ),
   Layer.provideMerge(
     ProviderInstanceRegistryHydration.layer.pipe(
       Layer.provide(SqlitePersistence.layerConfig),
@@ -1567,9 +1576,14 @@ const layerMakeServer = Layer.unwrap(
           const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
           const wechat = yield* WechatBridge.WechatBridge;
           const daxiangApproval = yield* DaxiangApproval.DaxiangApprovalService;
+          const meituanOidc = yield* MeituanOidc.MeituanOidcService;
           yield* startup.awaitCommandReady.pipe(Effect.andThen(wechat.start), Effect.forkScoped);
           yield* startup.awaitCommandReady.pipe(
             Effect.andThen(daxiangApproval.start),
+            Effect.forkScoped,
+          );
+          yield* startup.awaitCommandReady.pipe(
+            Effect.andThen(meituanOidc.startKeepalive),
             Effect.forkScoped,
           );
         }),

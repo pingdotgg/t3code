@@ -32,6 +32,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { MeituanOidcService } from "../meituan/MeituanOidcService.ts";
 import { BrowserCookieReader } from "../preview/BrowserCookieReader.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -39,6 +40,7 @@ import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { readMeituanOidcAccounts } from "./meituanOidcUsage.ts";
 
 import { usageLimitLoginProfile, usageLimitLoginUrls } from "./usageLimitLoginTargets.ts";
 
@@ -383,6 +385,7 @@ function watchedUsageLimitSettings(
       config.enabled &&
       config.kind === "http" &&
       config.format !== "openaiCosts" &&
+      config.format !== "meituanOidc" &&
       (config.cookieDomains?.length ?? 0) > 0,
   );
   return {
@@ -451,6 +454,7 @@ export const make = Effect.gen(function* () {
   const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const cookieReader = yield* BrowserCookieReader;
+  const meituanOidc = yield* MeituanOidcService;
   const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function* (
     config: UsageLimitSourceConfig,
   ) {
@@ -582,6 +586,29 @@ export const make = Effect.gen(function* () {
       });
       const managementKey = yield* readManagementKey(config);
       if (config.kind === "http") {
+        if (config.format === "meituanOidc") {
+          const rawAccounts = yield* readMeituanOidcAccounts({ http, oidc: meituanOidc });
+          const quotaAccounts = rawAccounts.map((account) => {
+            const binding =
+              config.accountBindings && Object.hasOwn(config.accountBindings, account.id)
+                ? config.accountBindings[account.id]
+                : undefined;
+            if (binding === undefined) {
+              const providerInstanceId =
+                account.providerInstanceId ??
+                providerNamedAs(account.label, options?.providerInstances);
+              return providerInstanceId === undefined
+                ? account
+                : { ...account, providerInstanceId };
+            }
+            const { providerInstanceId: _providerInstanceId, ...unbound } = account;
+            return binding === null ? unbound : { ...unbound, providerInstanceId: binding };
+          });
+          yield* Ref.update(lastHttpQuotaReadings, (current) =>
+            new Map(current).set(id, { config, quotaAccounts }),
+          );
+          return { ...base, accounts: [], quotaAccounts };
+        }
         if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
           return yield* httpFailure("Invalid HTTP quota source URL.");
         }

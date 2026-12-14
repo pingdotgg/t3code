@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { MEITUAN_OIDC_AUDIENCE_MCM, MeituanOidcService } from "../meituan/MeituanOidcService.ts";
 import { makeSkillInstallerNode } from "../skills/skillInstallerNode.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
@@ -105,6 +106,7 @@ export const makeResolveMCodeCommand = Effect.gen(function* () {
 export const makeRecoverMcmAuthentication = Effect.gen(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const resolveCommand = yield* makeResolveMCodeCommand;
+  const meituanOidc = yield* MeituanOidcService;
   return Effect.fn("MCodeRuntime.recoverMcmAuthentication")(function* (
     input: ProcessRunner.ProcessRunInput & { readonly operation: string; readonly cwd: string },
     result: ProcessRunner.ProcessRunOutput,
@@ -154,9 +156,21 @@ export const makeRecoverMcmAuthentication = Effect.gen(function* () {
     )
       return refreshed;
     if (refreshed.code !== 0) {
-      const login = yield* run(["login"]);
-      if (login.code !== 0 || login.timedOut || login.stdoutTruncated || login.stderrTruncated)
-        return login;
+      // Fallback: exchange a fresh MCM token from the shared universal Meituan OIDC root session
+      // so MCM recovers without browser cookies or interactive re-login (including headless servers).
+      const exchangedToken = yield* meituanOidc
+        .tokenExchange(MEITUAN_OIDC_AUDIENCE_MCM, { forceRefresh: true })
+        .pipe(Effect.orElseSucceed(() => null));
+      let injected = false;
+      if (exchangedToken) {
+        const tokenLogin = yield* run(["login", "--token", exchangedToken]);
+        injected = tokenLogin.code === 0 && !tokenLogin.timedOut;
+      }
+      if (!injected) {
+        const login = yield* run(["login"]);
+        if (login.code !== 0 || login.timedOut || login.stdoutTruncated || login.stderrTruncated)
+          return login;
+      }
     }
     return yield* run(input.args);
   });
