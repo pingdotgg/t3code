@@ -47,4 +47,11 @@ describe("composerTextDirections", () => {
       "rtl",
     ]);
   });
+
+  it("keeps a leading Arabic-Indic year right to left until letters decide", () => {
+    expect(directions("۱۴۰۵ ")).toEqual(["rtl"]);
+    expect(directions("١٤٠٥ کال")).toEqual(["rtl"]);
+    expect(directions("۱۴۰۵ was the year")).toEqual(["ltr"]);
+    expect(directions("2024 ")).toEqual([null]);
+  });
 });
