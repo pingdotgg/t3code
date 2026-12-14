@@ -102,7 +102,12 @@ export function ThreadLinkPicker({
                   }
                   description={
                     projectName ? (
-                      <span className="truncate text-xs text-muted-foreground">{projectName}</span>
+                      <span
+                        className="truncate text-xs text-muted-foreground"
+                        dir={textDirection(projectName)}
+                      >
+                        {projectName}
+                      </span>
                     ) : null
                   }
                 />

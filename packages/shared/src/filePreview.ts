@@ -79,6 +79,8 @@ export function filePreviewKind(
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
   if (richDocuments && mime.startsWith("font/")) return "font";
+  // Chromium labels picked and dropped .woff files with the older application/font-woff type.
+  if (richDocuments && mime === "application/font-woff") return "font";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
   // FontFace validates the actual bytes before a specimen is shown.
   if (
@@ -108,6 +110,7 @@ export function filePreviewKind(
       /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|r|lua|ex|exs|erl|hs|clj|dart|diff|patch|srt|lock|properties|gradle|ps1|bat|cmd)$/.test(
         extension,
       ) ||
+      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|codeowners)$/.test(basename) ||
       /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
         basename,
       )

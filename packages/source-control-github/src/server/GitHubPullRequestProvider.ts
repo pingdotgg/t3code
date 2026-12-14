@@ -25,8 +25,10 @@ import {
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { toMergeability } from "./gitHubPullRequestJson.ts";
+import * as Arr from "effect/Array";
 import type {
-  GitHubRepositoryAccess,
+  GitHubPullRequestListItem,
   GitHubViewerAccess,
   GitHubWorkflowRunApproval,
 } from "./gitHubPullRequestJson.ts";
@@ -91,9 +93,7 @@ const UNAVAILABLE_REQUIREMENT = {
  * cannot do on their own pull request: GitHub shows an outside contributor the reviewer control
  * and refuses the request behind it.
  */
-export function gitHubViewerPermissions(
-  access: GitHubViewerAccess & Pick<GitHubRepositoryAccess, "autoMergeAllowed">,
-): PullRequestViewerPermissions {
+export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequestViewerPermissions {
   return {
     ...(access.canWrite ? { stackRebase: true } : {}),
     actions: [
@@ -270,6 +270,40 @@ const rendersEmpty = (body: string): boolean =>
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
+  // A cold list can start GitHub's calculation. Recheck just unresolved IDs once,
+  // without fetching reviews, checks and diff stats or forking a fiber per row.
+  const resolveMergeability = Effect.fn("GitHubPullRequestProvider.resolveMergeability")(function* <
+    Item extends GitHubPullRequestListItem,
+  >(input: { readonly cwd: string; readonly host: string }, items: ReadonlyArray<Item>) {
+    const pending = (item: Item) => item.state === "open" && item.mergeability === "unknown";
+    const ids = new Set<string>();
+    for (const item of items) {
+      if (pending(item) && item.nodeId) ids.add(item.nodeId);
+    }
+    if (ids.size === 0) return items;
+    yield* Effect.sleep("350 millis");
+    const batches = yield* Effect.forEach(
+      Arr.chunksOf([...ids], 100),
+      (batch) =>
+        cli.listMergeability({ cwd: input.cwd, host: input.host, ids: batch }).pipe(
+          Effect.timeout("2 seconds"),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: "unbounded" },
+    );
+    const byId = new Map(batches.flat().map((pr) => [pr.id, pr]));
+    return items.map((item) => {
+      const pr = pending(item) && item.nodeId && byId.get(item.nodeId);
+      return pr &&
+        pr.state === "OPEN" &&
+        pr.headRefName === item.headBranch &&
+        pr.baseRefName === item.baseBranch &&
+        pr.updatedAt === item.updatedAt
+        ? { ...item, mergeability: toMergeability(pr.mergeable) }
+        : item;
+    });
+  });
+
   // GitHub does not index every repository for search: a renamed one answers for its old name
   // with silence rather than with an error. Where search has any pull request for a repository it
   // covers it, so its silence on a page is a real empty answer; any other the caller reads on its
@@ -434,13 +468,17 @@ export const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(fail("listChangeRequests")),
-          Effect.map((page) => ({
-            ...page,
-            items: page.items.map((item) => ({
-              ...(page.continues ? withViewerRequested(item, input) : item),
-              author: withAvatar(item.author, new Map<string, string>(), input.host),
-            })),
-          })),
+          Effect.flatMap((page) =>
+            resolveMergeability(input, page.items).pipe(
+              Effect.map((items) => ({
+                ...page,
+                items: items.map((item) => ({
+                  ...(page.continues ? withViewerRequested(item, input) : item),
+                  author: withAvatar(item.author, new Map<string, string>(), input.host),
+                })),
+              })),
+            ),
+          ),
         ),
 
     listChangeRequestsAcross: (input) =>
@@ -460,14 +498,19 @@ export const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(fail("listChangeRequestsAcross")),
           Effect.flatMap((batch) =>
-            Effect.map(unresolvedBySearch(input, batch), (unresolved) => ({
-              truncated: batch.truncated,
-              items: batch.items.map((item) => ({
-                ...withViewerRequested(item, input),
-                author: withAvatar(item.author, new Map<string, string>(), input.host),
+            Effect.all(
+              [unresolvedBySearch(input, batch), resolveMergeability(input, batch.items)],
+              { concurrency: 2 },
+            ).pipe(
+              Effect.map(([unresolved, items]) => ({
+                truncated: batch.truncated,
+                items: items.map((item) => ({
+                  ...withViewerRequested(item, input),
+                  author: withAvatar(item.author, new Map<string, string>(), input.host),
+                })),
+                unresolved,
               })),
-              unresolved,
-            })),
+            ),
           ),
         ),
 
