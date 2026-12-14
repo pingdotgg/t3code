@@ -601,10 +601,13 @@ describe("settings transfer", () => {
     expect(file.clientSettings.diffCustomColors?.conflict).toBe("#a16207");
     expect(file.keybindings).toEqual([{ key: "mod+j", command: "terminal.toggle" }]);
     expect(applicationSettingsImportPatch(file, source)).toEqual({
-      ...file.server,
+      ...Struct.omit(file.server, ["requireConnectDeviceApproval"]),
       promptSuggestionPreference: null,
     });
-    expect(applicationSettingsImportPatch(file, source).requireConnectDeviceApproval).toBe(true);
+    expect(
+      applicationSettingsImportPatch(file, { ...source, requireConnectDeviceApproval: false })
+        .requireConnectDeviceApproval,
+    ).toBe(true);
     const sameApprovalTarget = { ...source, requireConnectDeviceApproval: true };
     expect(applicationSettingsImportPatch(file, sameApprovalTarget)).toEqual({
       ...Struct.omit(file.server, ["requireConnectDeviceApproval"]),

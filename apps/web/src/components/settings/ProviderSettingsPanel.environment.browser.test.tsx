@@ -848,10 +848,10 @@ describe("EnvironmentProviderSettings health check interval", () => {
       state.updateSettings.mock.calls.map(([patch]) =>
         Duration.toSeconds(patch.backgroundActivity.overrides.providerHealthRefreshInterval),
       ),
-    ).toEqual([330, 300]);
+    ).toEqual([210, 180]);
     state.updateSettings.mockClear();
 
-    // Replacing 300 with 120 passes through 30, 3, an empty field, 1 and 12.
+    // Replacing 180 with 120 passes through 18, 1, an empty field, 1 and 12.
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}120");
     await expect.element(input).toHaveValue("120");
     expect(state.updateSettings).not.toHaveBeenCalled();
@@ -864,7 +864,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
     ).toEqual([120]);
 
     await act(() => state.updateSettings.mock.calls.at(-1)?.[1]?.onFailed?.());
-    await expect.element(input).toHaveValue("300");
+    await expect.element(input).toHaveValue("180");
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}120");
     // An Enter that confirms an IME candidate must not commit.
     for (const composition of [
@@ -905,7 +905,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}");
     await userEvent.tab();
 
-    await expect.element(input).toHaveValue("300");
+    await expect.element(input).toHaveValue("180");
     expect(state.updateSettings).not.toHaveBeenCalled();
   });
 });
@@ -1609,5 +1609,77 @@ describe("EnvironmentProviderSettings provider ordering", () => {
       ...screen.container.querySelectorAll('button[aria-label^="Select "]'),
     ].map((element) => element.getAttribute("aria-label"));
     expect(reorderedLabels).toEqual(["Select Claude", "Select Codex", "Select Work"]);
+  });
+
+  it("keeps the reorder hint unclipped inside the provider card and settings viewport at 800px height", async () => {
+    await setup();
+    await page.viewport(1280, 800);
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: {
+          capabilities: { providerInstanceDeletion: true, providerInstanceOrder: true },
+        },
+      }),
+    );
+    const ids = Array.from({ length: 12 }, (_, index) =>
+      ProviderInstanceId.make(`custom-${index}`),
+    );
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: Object.fromEntries(
+        ids.map((id, index) => [
+          id,
+          {
+            driver: ProviderDriverKind.make("codex"),
+            displayName: `Provider ${index}`,
+            enabled: true,
+          },
+        ]),
+      ),
+    };
+    await setProviders(
+      ids.map((id) => ({
+        instanceId: id,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "0.100.0",
+        status: "ready" as const,
+        auth: { status: "authenticated" as const },
+        checkedAt: "2026-03-17T19:12:28.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      })),
+    );
+
+    await using _screen = await render(
+      <div className="box-border flex h-dvh flex-col p-10">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden border">
+          <div className="h-[49px] shrink-0 border-b" />
+          <div
+            data-testid="settings-scroll-container"
+            className="min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-12"
+          >
+            {panel({ targetInstanceId: ids[0]! })}
+          </div>
+        </div>
+      </div>,
+    );
+    const hint = page.getByText("Long-press and drag to reorder providers.");
+    await expect.element(hint).toBeVisible();
+
+    const hintEl = hint.element();
+    const cardEl = hintEl.closest(".overflow-hidden");
+    const scrollEl = page.getByTestId("settings-scroll-container").element();
+    expect(cardEl).not.toBeNull();
+    const hintRect = hintEl.getBoundingClientRect();
+    const cardRect = cardEl!.getBoundingClientRect();
+    const scrollRect = scrollEl.getBoundingClientRect();
+    expect(hintRect.top).toBeGreaterThanOrEqual(cardRect.top);
+    expect(hintRect.bottom).toBeLessThanOrEqual(cardRect.bottom + 0.5);
+    expect(hintRect.bottom).toBeLessThanOrEqual(scrollRect.bottom + 0.5);
+    expect(hintRect.bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(cardRect.height).toBeLessThanOrEqual(584.5);
   });
 });

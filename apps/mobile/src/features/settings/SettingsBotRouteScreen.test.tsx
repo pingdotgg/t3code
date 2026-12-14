@@ -547,7 +547,7 @@ describe("SettingsBotRouteScreen", () => {
     expect(writes()[2]).toEqual([{ environmentId: id("a"), patch: { botName: "Renamed" } }]);
   });
 
-  it("shows the semantic stall inspection switch off by default", () => {
+  it("shows the semantic stall inspection switch on by default", () => {
     mocks.availableTargets = [machineA];
     mocks.selectedTargets = [machineA];
     renderScreen("a");
@@ -555,7 +555,7 @@ describe("SettingsBotRouteScreen", () => {
     const row = [...container.querySelectorAll<HTMLElement>('[data-row="switch"]')].find(
       (candidate) => candidate.textContent?.trim() === "Semantic stall inspection",
     );
-    expect(row?.dataset.value).toBe("false");
+    expect(row?.dataset.value).toBe("true");
   });
 
   it("keeps the name field editable and rolls an unapplied toggle back to the server value", async () => {

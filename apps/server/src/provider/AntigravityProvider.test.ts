@@ -123,7 +123,16 @@ const makeLayerTest = (runBackgroundWork: boolean) =>
         shouldRunScopeWork: () => Effect.succeed(runBackgroundWork),
       }),
     ),
-    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provideMerge(
+      ServerSettings.layerTest({
+        backgroundActivity: {
+          schemaVersion: 1,
+          profile: "balanced",
+          baseProfile: "balanced",
+          overrides: {},
+        },
+      }),
+    ),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-antigravity-provider-test-" }).pipe(

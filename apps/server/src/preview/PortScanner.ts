@@ -18,6 +18,7 @@ import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@t3tools/shared/preview"
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -705,7 +706,13 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   })(function* (terminalOwners: ReadonlyMap<number, ServerOwner>, pids: ReadonlyArray<number>) {
     // Runs only once a listener snapshot exists, so a failed read leaves the scan pending.
     agentScanPending = false;
-    const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
+    const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid))).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          agentScanPending = true;
+        }),
+      ),
+    );
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
@@ -986,17 +993,19 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     return withoutLsof ?? emptyUnixScanResult();
   });
 
+  // A server an agent started can outlive the agent, so listeners are read while the last scan
+  // still found one or an agent is running / has since finished.
+  const hasPossibleAgents = Effect.gen(function* () {
+    if (runningAgents > 0 || agentScanPending) return true;
+    return [...(yield* Ref.get(agentThreadsRef)).values()].some((listener) => listener !== null);
+  });
+
   // Routine polling helpers share operation/probe spans instead of tracing every tick.
   const scanUnlocked = Effect.fnUntraced(function* (configuredUrls: ReadonlyArray<string>) {
     if (!listenerDiscovery) return yield* probeWebServers([], configuredUrls);
     const state = yield* Ref.get(stateRef);
     const terminalOwners = terminalOwnersOf(state);
-    // A server an agent started can outlive the agent, so listeners are read while the last scan
-    // still found one.
-    const agentsPossible =
-      runningAgents > 0 ||
-      agentScanPending ||
-      [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null);
+    const agentsPossible = yield* hasPossibleAgents;
     if (terminalOwners.size === 0 && configuredUrls.length === 0 && !agentsPossible) {
       return { discovered: [], configured: new Map() } satisfies WebProbeSnapshot;
     }
@@ -1046,35 +1055,82 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     if ([...threads.values()].some((listener) => listener !== null)) agentScanPending = true;
   });
 
+  const emptyThreadSet: ReadonlySet<ThreadId> = new Set();
+  let activeAgentServerScan: Deferred.Deferred<Option.Option<ReadonlySet<ThreadId>>> | null = null;
+
+  const hasMatchingAgentThread = (
+    liveThreads: ReadonlySet<ThreadId>,
+    threadIds: ReadonlySet<ThreadId>,
+  ) => [...threadIds].some((threadId) => liveThreads.has(threadId));
+
   const hasAgentServerForThreads: PortDiscovery["Service"]["hasAgentServerForThreads"] = Effect.fn(
     "PortDiscovery.hasAgentServerForThreads",
   )(function* (threadIds) {
     if (threadIds.size === 0 || !listenerDiscovery) return false;
-    return yield* scanSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const state = yield* Ref.get(stateRef);
-        const terminalOwners = terminalOwnersOf(state);
-        const resolveOwners = (pids: ReadonlyArray<number>) =>
-          withAgentOwners(terminalOwners, pids);
-        // Re-read ownership even while retained: a PID reused between polls must not pin a session.
-        yield* clearOwnerCaches;
-        // Inspect per-PID owners before presentation port deduplication so two listeners sharing
-        // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
-        const { owners } = yield* scanUnixListeners(resolveOwners);
-        return [...owners.values()].some(
-          (owner) =>
-            owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
-        );
-      }).pipe(
-        Effect.ensuring(
-          Effect.gen(function* () {
-            // Unretained caches are not polled, so leave nothing for the next check to trust.
-            if ((yield* Ref.get(stateRef)).retainCount !== 0) return;
-            yield* clearOwnerCaches;
-          }),
-        ),
-      ),
-    );
+    while (true) {
+      if (activeAgentServerScan !== null) {
+        const shared = yield* Deferred.await(activeAgentServerScan);
+        if (Option.isSome(shared)) return hasMatchingAgentThread(shared.value, threadIds);
+        continue;
+      }
+      if (!(yield* hasPossibleAgents)) return false;
+
+      const outcome = yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          if (activeAgentServerScan !== null) {
+            return { _tag: "join" as const, deferred: activeAgentServerScan };
+          }
+          const scanDeferred = Deferred.makeUnsafe<Option.Option<ReadonlySet<ThreadId>>>();
+          activeAgentServerScan = scanDeferred;
+          const result = yield* restore(
+            scanSemaphore.withPermits(1)(
+              Effect.gen(function* () {
+                if (!(yield* hasPossibleAgents)) return emptyThreadSet;
+                const state = yield* Ref.get(stateRef);
+                const terminalOwners = terminalOwnersOf(state);
+                const resolveOwners = (pids: ReadonlyArray<number>) =>
+                  withAgentOwners(terminalOwners, pids);
+                // Re-read ownership even while retained: a PID reused between polls must not pin a session.
+                yield* clearOwnerCaches;
+                // Inspect per-PID owners before presentation port deduplication so two listeners sharing
+                // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
+                const { owners } = yield* scanUnixListeners(resolveOwners);
+                const liveThreads = new Set<ThreadId>();
+                for (const owner of owners.values()) {
+                  if (owner.terminal === null && owner.agent != null) {
+                    liveThreads.add(owner.agent.threadId);
+                  }
+                }
+                return liveThreads;
+              }).pipe(
+                Effect.ensuring(
+                  Effect.gen(function* () {
+                    // Unretained caches are not polled, so leave nothing for the next check to trust.
+                    if ((yield* Ref.get(stateRef)).retainCount !== 0) return;
+                    yield* clearOwnerCaches;
+                  }),
+                ),
+              ),
+            ),
+          ).pipe(
+            Effect.tap((liveThreads) => Deferred.succeed(scanDeferred, Option.some(liveThreads))),
+            Effect.ensuring(
+              Effect.gen(function* () {
+                if (activeAgentServerScan === scanDeferred) activeAgentServerScan = null;
+                yield* Deferred.succeed(scanDeferred, Option.none());
+              }),
+            ),
+          );
+          return { _tag: "done" as const, result };
+        }),
+      );
+      if (outcome._tag === "join") {
+        const shared = yield* Deferred.await(outcome.deferred);
+        if (Option.isSome(shared)) return hasMatchingAgentThread(shared.value, threadIds);
+        continue;
+      }
+      return hasMatchingAgentThread(outcome.result, threadIds);
+    }
   });
   const scanSnapshot = (configuredUrls: ReadonlyArray<string>) =>
     scanSemaphore.withPermits(1)(scanUnlocked(configuredUrls));

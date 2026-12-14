@@ -623,7 +623,7 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "b
               suppressReleaseNotesFocusOpen.current = false;
               return;
             }
-            flushSync(() => releaseNotesPopoverHandle.open(releaseNotesTriggerId));
+            releaseNotesPopoverHandle.open(releaseNotesTriggerId);
           }}
           onKeyDown={(event) => {
             if (!showReleaseNotesPopover) return;

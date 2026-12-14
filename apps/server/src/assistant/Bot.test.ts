@@ -7383,6 +7383,497 @@ describe("BotWatchReactor supervision routing", () => {
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "delivers held completed-run wake once delegated completion delivery clears pendingBackgroundTasks (router and watched-PR lane)",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(WATCHDOG_NOW_MS);
+        const botThreadId = ThreadId.make("bot:router-held");
+        const workerThreadId = ThreadId.make("thread:worker-held");
+        const prThreadId = ThreadId.make("thread:worker-pr-held");
+        const projectId = ProjectId.make("project:app");
+        const settings: ServerSettingsType = {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        };
+        const bypassRef = yield* Ref.make(0);
+        const dispatchesRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionLaneDispatchInput>
+        >([]);
+        const escalationsRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionRecordEscalationInput>
+        >([]);
+        const resolvedRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
+        >([]);
+        const laneServiceLayer = makeLaneMock({
+          bypassRef,
+          dispatchesRef,
+          escalationsRef,
+          resolvedRef,
+          botThreadId,
+        });
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [botThreadId, makeThreadShell({ id: botThreadId, projectId, title: "Router" })],
+          [
+            workerThreadId,
+            makeThreadShell({
+              id: workerThreadId,
+              projectId,
+              title: "Worker",
+              pendingBackgroundTasks: [
+                { taskId: TrimmedNonEmptyString.make("sub:1"), kind: "subagent" },
+              ],
+            }),
+          ],
+          [
+            prThreadId,
+            makeThreadShell({
+              id: prThreadId,
+              projectId,
+              title: "PR Worker",
+              pendingBackgroundTasks: [
+                { taskId: TrimmedNonEmptyString.make("sub:1"), kind: "subagent" },
+              ],
+              pullRequests: [makePullRequestLink(17, "open", { watched: true })],
+            }),
+          ],
+        ]);
+        const harness = yield* makeReactorRoutingHarness({
+          settings,
+          shells,
+          laneServiceLayer,
+        });
+
+        const makeDeliveryClearedEvent = (
+          threadId: ThreadId,
+          runId: RunId,
+          suffix: string,
+        ): OrchestrationV2DomainEvent => ({
+          id: EventId.make(`evt:delivery-cleared:${suffix}`),
+          type: "run.updated",
+          threadId,
+          occurredAt: NOW_UTC,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: PositiveInt.make(1),
+            providerInstanceId: CODEX_INSTANCE_ID,
+            modelSelection: { instanceId: CODEX_INSTANCE_ID, model: "gpt-5.4" },
+            providerThreadId: null,
+            userMessageId: MessageId.make(`msg:${suffix}`),
+            rootNodeId: NodeId.make(`node:${suffix}`),
+            activeAttemptId: RunAttemptId.make(`attempt:${suffix}`),
+            status: "completed",
+            requestedAt: NOW_UTC,
+            startedAt: NOW_UTC,
+            completedAt: NOW_UTC,
+            checkpointId: null,
+            contextHandoffId: null,
+            delegatedCompletion: {
+              disposition: "disposed",
+              nextGeneration: PositiveInt.make(2),
+              delivery: null,
+            },
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const hub = yield* MilestoneHub.MilestoneHub;
+          const reactor = yield* BotWatchReactor.BotWatchReactor;
+          yield* reactor.start();
+
+          const workerRunId = RunId.make("run:worker-held-1");
+          yield* hub.publish({
+            id: MilestoneId.make("m:held-worker"),
+            type: "thread.run_settled",
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: workerThreadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            runId: workerRunId,
+            outcome: "completed",
+          });
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+          assert.equal(yield* Queue.size(harness.wakes), 0);
+          assert.equal((yield* Ref.get(escalationsRef)).length, 0);
+
+          // Now finalizeDelegatedCompletionDelivery clears pendingBackgroundTasks and emits delivery: null.
+          shells.set(
+            workerThreadId,
+            makeThreadShell({
+              id: workerThreadId,
+              projectId,
+              title: "Worker",
+              latestRunId: workerRunId,
+            }),
+          );
+          yield* Queue.offer(
+            harness.domainEvents,
+            makeDeliveryClearedEvent(workerThreadId, workerRunId, "worker"),
+          );
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+
+          assert.equal(yield* Queue.size(harness.wakes), 1);
+          yield* Queue.take(harness.wakes);
+          const workerCards = (yield* Ref.get(escalationsRef)).filter(
+            (item) => item.targetThreadId === workerThreadId && item.kind === "milestone_ready",
+          );
+          assert.equal(workerCards.length, 1);
+
+          // Watched PR route takes the supervision lane instead of the global router.
+          const prRunId = RunId.make("run:pr-held-1");
+          yield* hub.publish({
+            id: MilestoneId.make("m:held-pr"),
+            type: "thread.run_settled",
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: prThreadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            runId: prRunId,
+            outcome: "completed",
+          });
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+          assert.equal((yield* Ref.get(dispatchesRef)).length, 0);
+
+          shells.set(
+            prThreadId,
+            makeThreadShell({
+              id: prThreadId,
+              projectId,
+              title: "PR Worker",
+              latestRunId: prRunId,
+              pullRequests: [makePullRequestLink(17, "open", { watched: true })],
+            }),
+          );
+          yield* Queue.offer(
+            harness.domainEvents,
+            makeDeliveryClearedEvent(prThreadId, prRunId, "pr"),
+          );
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+          assert.equal((yield* Ref.get(dispatchesRef)).length, 1);
+          assert.equal(yield* Queue.size(harness.wakes), 0);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "deduplicates dual-fiber store-then-recheck so concurrent settlement wakes at most once",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(WATCHDOG_NOW_MS);
+        const botThreadId = ThreadId.make("bot:router-interleave");
+        const workerThreadId = ThreadId.make("thread:worker-interleave");
+        const projectId = ProjectId.make("project:app");
+        const runId = RunId.make("run:interleave-1");
+        const settings: ServerSettingsType = {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        };
+        const recheckPaused = yield* Deferred.make<void>();
+        const releaseRecheck = yield* Deferred.make<void>();
+        let workerReads = 0;
+        const heldShell = makeThreadShell({
+          id: workerThreadId,
+          projectId,
+          title: "Interleave Worker",
+          latestRunId: runId,
+          pendingBackgroundTasks: [
+            { taskId: TrimmedNonEmptyString.make("sub:1"), kind: "subagent" },
+          ],
+        });
+        const clearedShell = makeThreadShell({
+          id: workerThreadId,
+          projectId,
+          title: "Interleave Worker",
+          latestRunId: runId,
+        });
+        const botShell = makeThreadShell({ id: botThreadId, projectId, title: "Router" });
+        const harness = yield* makeReactorBaseHarness({
+          settings,
+          shells: [],
+          getThreadShell: (threadId) =>
+            Effect.gen(function* () {
+              if (threadId === botThreadId) return botShell;
+              if (threadId !== workerThreadId) return null;
+              workerReads++;
+              if (workerReads === 1) return heldShell;
+              if (workerReads === 2) {
+                yield* Deferred.succeed(recheckPaused, undefined);
+                yield* Deferred.await(releaseRecheck);
+              }
+              return clearedShell;
+            }),
+        });
+
+        yield* Effect.gen(function* () {
+          const hub = yield* MilestoneHub.MilestoneHub;
+          const reactor = yield* BotWatchReactor.BotWatchReactor;
+          yield* reactor.start();
+
+          yield* hub.publish({
+            id: MilestoneId.make("m:interleave"),
+            type: "thread.run_settled",
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: workerThreadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            runId,
+            outcome: "completed",
+          });
+          yield* Deferred.await(recheckPaused);
+
+          yield* Queue.offer(harness.domainEvents, {
+            id: EventId.make("evt:interleave-cleared"),
+            type: "run.updated",
+            threadId: workerThreadId,
+            occurredAt: NOW_UTC,
+            payload: {
+              id: runId,
+              threadId: workerThreadId,
+              ordinal: PositiveInt.make(1),
+              providerInstanceId: CODEX_INSTANCE_ID,
+              modelSelection: { instanceId: CODEX_INSTANCE_ID, model: "gpt-5.4" },
+              providerThreadId: null,
+              userMessageId: MessageId.make("msg:interleave"),
+              rootNodeId: NodeId.make("node:interleave"),
+              activeAttemptId: RunAttemptId.make("attempt:interleave"),
+              status: "completed",
+              requestedAt: NOW_UTC,
+              startedAt: NOW_UTC,
+              completedAt: NOW_UTC,
+              checkpointId: null,
+              contextHandoffId: null,
+              delegatedCompletion: {
+                disposition: "disposed",
+                nextGeneration: PositiveInt.make(2),
+                delivery: null,
+              },
+            },
+          });
+          yield* Deferred.succeed(releaseRecheck, undefined);
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+          assert.equal(yield* Queue.size(harness.wakes), 1);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "keeps held milestone suppressed when real running subagents remain or a newer run supersedes it",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(WATCHDOG_NOW_MS);
+        const botThreadId = ThreadId.make("bot:router-suppress");
+        const workerThreadId = ThreadId.make("thread:worker-suppress");
+        const projectId = ProjectId.make("project:app");
+        const settings: ServerSettingsType = {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        };
+        const run1 = RunId.make("run:suppress-1");
+        const run2 = RunId.make("run:suppress-2");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [botThreadId, makeThreadShell({ id: botThreadId, projectId, title: "Router" })],
+          [
+            workerThreadId,
+            makeThreadShell({
+              id: workerThreadId,
+              projectId,
+              title: "Worker",
+              latestRunId: run1,
+              pendingBackgroundTasks: [
+                { taskId: TrimmedNonEmptyString.make("sub:1"), kind: "subagent" },
+              ],
+            }),
+          ],
+        ]);
+        const harness = yield* makeReactorBaseHarness({ settings, shells });
+        const makeDeliveryCleared = (runId: RunId, suffix: string): OrchestrationV2DomainEvent => ({
+          id: EventId.make(`evt:sup:${suffix}`),
+          type: "run.updated",
+          threadId: workerThreadId,
+          occurredAt: NOW_UTC,
+          payload: {
+            id: runId,
+            threadId: workerThreadId,
+            ordinal: PositiveInt.make(1),
+            providerInstanceId: CODEX_INSTANCE_ID,
+            modelSelection: { instanceId: CODEX_INSTANCE_ID, model: "gpt-5.4" },
+            providerThreadId: null,
+            userMessageId: MessageId.make(`msg:${suffix}`),
+            rootNodeId: NodeId.make(`node:${suffix}`),
+            activeAttemptId: RunAttemptId.make(`attempt:${suffix}`),
+            status: "completed",
+            requestedAt: NOW_UTC,
+            startedAt: NOW_UTC,
+            completedAt: NOW_UTC,
+            checkpointId: null,
+            contextHandoffId: null,
+            delegatedCompletion: {
+              disposition: "disposed",
+              nextGeneration: PositiveInt.make(2),
+              delivery: null,
+            },
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const hub = yield* MilestoneHub.MilestoneHub;
+          const reactor = yield* BotWatchReactor.BotWatchReactor;
+          yield* reactor.start();
+
+          yield* hub.publish({
+            id: MilestoneId.make("m:sup-1"),
+            type: "thread.run_settled",
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: workerThreadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            runId: run1,
+            outcome: "completed",
+          });
+          yield* TestClock.adjust(0);
+
+          // Case 1: real runningSubagentCount keeps completion held.
+          shells.set(
+            workerThreadId,
+            makeThreadShell({
+              id: workerThreadId,
+              projectId,
+              title: "Worker",
+              latestRunId: run1,
+              runningSubagentCount: 1,
+            }),
+          );
+          yield* Queue.offer(harness.domainEvents, makeDeliveryCleared(run1, "sub-running"));
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+          assert.equal(yield* Queue.size(harness.wakes), 0);
+
+          // Case 2: once superseded by a newer run (run.created / latestRunId change), stale held entry is cleared and never wakes.
+          shells.set(
+            workerThreadId,
+            makeThreadShell({
+              id: workerThreadId,
+              projectId,
+              title: "Worker",
+              latestRunId: run2,
+            }),
+          );
+          yield* Queue.offer(harness.domainEvents, {
+            id: EventId.make("evt:sup:run2-created"),
+            type: "run.created",
+            threadId: workerThreadId,
+            occurredAt: NOW_UTC,
+            payload: {
+              id: run2,
+              threadId: workerThreadId,
+              ordinal: PositiveInt.make(2),
+              providerInstanceId: CODEX_INSTANCE_ID,
+              modelSelection: { instanceId: CODEX_INSTANCE_ID, model: "gpt-5.4" },
+              providerThreadId: null,
+              userMessageId: MessageId.make("msg:run2"),
+              rootNodeId: NodeId.make("node:run2"),
+              activeAttemptId: null,
+              status: "preparing",
+              requestedAt: NOW_UTC,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          });
+          yield* Queue.offer(harness.domainEvents, makeDeliveryCleared(run1, "after-run2"));
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+          assert.equal(yield* Queue.size(harness.wakes), 0);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "isolates unexpected defects in a single milestone without breaking later milestones",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(WATCHDOG_NOW_MS);
+        const botThreadId = ThreadId.make("bot:router-isolate");
+        const boomThreadId = ThreadId.make("thread:boom");
+        const okThreadId = ThreadId.make("thread:ok");
+        const projectId = ProjectId.make("project:app");
+        const settings: ServerSettingsType = {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        };
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [botThreadId, makeThreadShell({ id: botThreadId, projectId, title: "Router" })],
+          [okThreadId, makeThreadShell({ id: okThreadId, projectId, title: "Healthy Thread" })],
+        ]);
+        const harness = yield* makeReactorBaseHarness({
+          settings,
+          shells,
+          getThreadShell: (threadId) =>
+            threadId === boomThreadId
+              ? Effect.die(new Error("boom milestone failure"))
+              : Effect.succeed(shells.get(threadId) ?? null),
+        });
+
+        yield* Effect.gen(function* () {
+          const hub = yield* MilestoneHub.MilestoneHub;
+          const reactor = yield* BotWatchReactor.BotWatchReactor;
+          yield* reactor.start();
+
+          yield* hub.publish({
+            id: MilestoneId.make("m:boom"),
+            type: "thread.run_settled",
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: boomThreadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            runId: RunId.make("run:boom"),
+            outcome: "completed",
+          });
+          yield* hub.publish({
+            id: MilestoneId.make("m:ok"),
+            type: "thread.run_settled",
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: okThreadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            runId: RunId.make("run:ok"),
+            outcome: "completed",
+          });
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+          assert.equal(yield* Queue.size(harness.wakes), 1);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
 });
 
 function makeReactorBaseHarness(input: {
@@ -7390,6 +7881,7 @@ function makeReactorBaseHarness(input: {
   readonly shells:
     | ReadonlyArray<OrchestrationV2ThreadShell>
     | ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
+  readonly getThreadShell?: ProjectionStore.ProjectionStoreV2["Service"]["getThreadShell"];
 }) {
   return Effect.gen(function* () {
     const shells: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> =
@@ -7416,7 +7908,8 @@ function makeReactorBaseHarness(input: {
       ),
       Layer.provide(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+          getThreadShell:
+            input.getThreadShell ?? ((threadId) => Effect.succeed(shells.get(threadId) ?? null)),
         }),
       ),
       Layer.provide(

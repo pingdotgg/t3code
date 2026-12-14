@@ -11,6 +11,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,6 +22,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
@@ -162,9 +164,10 @@ describe("branch subscriptions", () => {
             Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
         const runtime = Atom.runtime(
-          Layer.merge(
+          Layer.mergeAll(
             Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
             Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+            Layer.succeed(Clock.Clock, yield* Clock.Clock),
           ),
         );
         const atoms = createVcsEnvironmentAtoms(runtime);
@@ -795,9 +798,10 @@ describe("shared VCS status streams", () => {
           followStream,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
         const runtime = Atom.runtime(
-          Layer.merge(
+          Layer.mergeAll(
             Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
             Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+            Layer.succeed(Clock.Clock, yield* Clock.Clock),
           ),
         );
         const atoms = createVcsEnvironmentAtoms(runtime);
@@ -936,6 +940,31 @@ describe("shared VCS status streams", () => {
             .then(() => Promise.resolve())
             .then(() => Promise.resolve()),
         );
+        // Transient unmount + remount within VCS_STATUS_IDLE_TTL_MS keeps the full-files stream warm.
+        yield* TestClock.adjust(5_000);
+        expect(subscriptions).toEqual([
+          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          { cwd: "/repo", omitWorkingTreeFiles: true },
+          { cwd: "/repo", omitWorkingTreeFiles: false },
+        ]);
+        const unmountFullFilesBrief = registry.mount(fullFilesAtom);
+        yield* Effect.promise(() =>
+          Promise.resolve()
+            .then(() => Promise.resolve())
+            .then(() => Promise.resolve()),
+        );
+        expect(subscriptions).toEqual([
+          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          { cwd: "/repo", omitWorkingTreeFiles: true },
+          { cwd: "/repo", omitWorkingTreeFiles: false },
+        ]);
+        unmountFullFilesBrief();
+        yield* Effect.promise(() =>
+          Promise.resolve()
+            .then(() => Promise.resolve())
+            .then(() => Promise.resolve()),
+        );
+        yield* TestClock.adjust(10_000);
         yield* Queue.offer(fullEvents, {
           _tag: "snapshot",
           local: localSnapshot("feature/full-after-commit"),
@@ -953,13 +982,14 @@ describe("shared VCS status streams", () => {
         expect(liveStreams).toBe(1);
         expect(maxLiveStreams).toBe(1);
 
-        // 4. Git actions closes: downgrades back to local, immediately cancels the full stream, and retains the last value.
+        // 4. Git actions closes: downgrades back to local after the idle grace window and retains the last value.
         unmountFull();
         yield* Effect.promise(() =>
           Promise.resolve()
             .then(() => Promise.resolve())
             .then(() => Promise.resolve()),
         );
+        yield* TestClock.adjust(10_000);
         expect(AsyncResult.isSuccess(registry.get(localAtom))).toBe(true);
         yield* Queue.offer(localEvents, {
           _tag: "snapshot",

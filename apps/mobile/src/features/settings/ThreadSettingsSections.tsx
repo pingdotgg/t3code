@@ -163,32 +163,26 @@ export function AutoSettleSettingsRows(props: {
   );
 }
 
-export function WorkingSectionSettings() {
+export function WorkingSectionRow(props: { readonly disabled?: boolean }) {
   const t = useUiTranslation();
-  const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
 
   return (
-    <View className="gap-3">
-      <SettingsSection title={gt`Sidebar`}>
-        <SettingsSwitchRow
-          icon="bolt.circle"
-          label={t("Working section")}
-          value={workingShelfEnabled}
-          onValueChange={(value) => {
-            void savePreferences({ workingShelfEnabled: value });
-          }}
-        />
-      </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted android:px-4">
-        {t(
-          "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
-        )}
-      </Text>
-    </View>
+    <SettingsSwitchRow
+      icon="bolt.circle"
+      label={t("Working section")}
+      subtitle={t(
+        "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
+      )}
+      value={workingShelfEnabled}
+      disabled={props.disabled}
+      onValueChange={(value) => {
+        void savePreferences({ workingShelfEnabled: value });
+      }}
+    />
   );
 }
 

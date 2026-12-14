@@ -364,7 +364,7 @@ function providerEnvironmentDetail(
 }
 
 const providerCardHeightClassName =
-  "@min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem]";
+  "@min-[48rem]/providers:h-[min(44rem,calc(100dvh-13.5rem))] @min-[48rem]/providers:min-h-[28rem]";
 
 function ProviderSettingsPlaceholder({
   deviceTabs,
@@ -1366,7 +1366,7 @@ export function EnvironmentProviderSettings({
           divided={false}
           className={cn(
             providerCardHeightClassName,
-            "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]",
+            "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)] @min-[48rem]/providers:grid-rows-[minmax(0,1fr)]",
           )}
         >
           <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
@@ -1435,7 +1435,7 @@ export function EnvironmentProviderSettings({
               ) : null}
             </ScrollArea>
             {canReorder ? (
-              <p className="border-t border-border/50 px-3 py-2 text-2xs text-muted-foreground/80 sm:px-4">
+              <p className="shrink-0 border-t border-border/50 px-3 py-2 text-2xs text-muted-foreground/80 sm:px-4">
                 {gt`Long-press and drag to reorder providers.`}
               </p>
             ) : null}

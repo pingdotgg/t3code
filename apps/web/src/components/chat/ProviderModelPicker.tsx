@@ -7,6 +7,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
+import { refreshModelCatalogWithCooldown } from "@t3tools/client-runtime/state/model-catalog-refresh";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { useGT, plural, part } from "gt-react";
 import {
@@ -156,7 +157,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       );
     }
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
-    void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
+    void refreshModelCatalogWithCooldown(environmentId, () =>
+      refreshProviders({ environmentId, input: { modelCatalogOnly: true } }),
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes server models and quotas on open, including when a parent, keybinding or palette opens the picker
   useEffect(() => {

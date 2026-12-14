@@ -436,16 +436,16 @@ it("carries an explicit Bot supervision choice into the queued creation", async 
   expect(screen.current.botSupervision).toBe(true);
   expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.botSupervision).toBe(true);
 
+  // Switching back to the environment default (false) clears the override.
   act(() => screen.current.setBotSupervision(false));
-  expect(screen.current.botSupervision).toBe(false);
-  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.botSupervision).toBe(false);
-
-  // Switching back to the environment default (true) clears the override.
-  act(() => screen.current.setBotSupervision(true));
   expect(screen.current.botSupervision).toBeUndefined();
   expect(
     screen.current.buildPendingTaskMessage(metadata)?.creation?.botSupervision,
   ).toBeUndefined();
+
+  act(() => screen.current.setBotSupervision(true));
+  expect(screen.current.botSupervision).toBe(true);
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.botSupervision).toBe(true);
 });
 
 it("owns a status stream only while the draft is active, retaining draft choices on reopen", async () => {

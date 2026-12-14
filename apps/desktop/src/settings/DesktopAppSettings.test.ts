@@ -167,7 +167,10 @@ describe("DesktopSettings", () => {
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
         yield* fileSystem.writeFileString(environment.desktopSettingsPath, "{not-json");
 
-        assert.deepEqual(yield* settings.load, DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS);
+        assert.deepEqual(yield* settings.load, {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          serverExposureMode: "local-only",
+        });
       }),
     ),
   );
@@ -261,7 +264,9 @@ describe("DesktopSettings", () => {
           `{ "localEnvironmentEnabled": false, "serverExposureMode": "tailnet" }\n`,
         );
 
-        assert.isFalse((yield* settings.load).localEnvironmentEnabled);
+        const loaded = yield* settings.load;
+        assert.isFalse(loaded.localEnvironmentEnabled);
+        assert.equal(loaded.serverExposureMode, "local-only");
         yield* settings.setMainWindowBounds({ x: 10, y: 20, width: 800, height: 600 }, false);
         assert.include(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
@@ -279,7 +284,7 @@ describe("DesktopSettings", () => {
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
 
         yield* settings.setMainWindowBounds({ x: -1200, y: 40, width: 400, height: 360 }, true);
-        yield* settings.setServerExposureMode("network-accessible");
+        yield* settings.setServerExposureMode("local-only");
 
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
@@ -287,7 +292,7 @@ describe("DesktopSettings", () => {
         assert.deepEqual(persisted, {
           mainWindowBounds: { x: -1200, y: 40, width: 400, height: 360 },
           mainWindowMaximized: true,
-          serverExposureMode: "network-accessible",
+          serverExposureMode: "local-only",
         } satisfies typeof DesktopSettingsPatch.Type);
 
         const restored = yield* Effect.gen(function* () {
@@ -374,5 +379,38 @@ describe("DesktopSettings", () => {
         assert.notProperty(loaded, "wslOnly");
       }),
     ),
+  );
+
+  it.effect(
+    "defaults missing serverExposureMode to network-accessible and degrades unknown or malformed values to local-only",
+    () =>
+      withSettings(
+        Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
+          assert.equal((yield* settings.load).serverExposureMode, "network-accessible");
+
+          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+          yield* fileSystem.writeFileString(environment.desktopSettingsPath, "{}\n");
+          assert.equal((yield* settings.load).serverExposureMode, "network-accessible");
+
+          yield* fileSystem.writeFileString(
+            environment.desktopSettingsPath,
+            `{ "serverExposureMode": "unexpected-mode" }\n`,
+          );
+          assert.equal((yield* settings.load).serverExposureMode, "local-only");
+
+          yield* fileSystem.writeFileString(
+            environment.desktopSettingsPath,
+            `{ "serverExposureMode": 123 }\n`,
+          );
+          assert.equal((yield* settings.load).serverExposureMode, "local-only");
+
+          yield* fileSystem.writeFileString(environment.desktopSettingsPath, "{corrupt");
+          assert.equal((yield* settings.load).serverExposureMode, "local-only");
+        }),
+      ),
   );
 });

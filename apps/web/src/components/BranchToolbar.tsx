@@ -29,10 +29,10 @@ import {
   type ReactNode,
   memo,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
@@ -598,10 +598,21 @@ function useLabelsOverflow(): readonly [
   overflows: boolean,
 ] {
   const [overflows, setOverflows] = useState(false);
+  const labelAnimationsRef = useRef(new Map<HTMLElement, Animation>());
+  const pendingPreviousRectsRef = useRef<Map<HTMLElement, DOMRect> | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- FLIP-animates label widths immediately after overflows commits without nesting flushSync inside observeResize
+  useLayoutEffect(() => {
+    const previousRects = pendingPreviousRectsRef.current;
+    if (!previousRects) return;
+    pendingPreviousRectsRef.current = null;
+    animateLabelWidths(previousRects, labelAnimationsRef.current);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- only animate when overflows commits a compact-mode transition
+  }, [overflows]);
 
   const attach = (current: HTMLDivElement | null) => {
     if (!current) return;
-    const labelAnimations = new Map<HTMLElement, Animation>();
+    const labelAnimations = labelAnimationsRef.current;
 
     const measure = () => {
       // The committed attribute, not render state, so a stale closure cannot misread it.
@@ -652,13 +663,12 @@ function useLabelsOverflow(): readonly [
         availableWidth: available,
       });
       if (nextOverflows === compact) return;
-      const previousRects = new Map(
+      pendingPreviousRectsRef.current = new Map(
         Array.from(current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR)).map(
           (label) => [label, label.getBoundingClientRect()] as const,
         ),
       );
-      flushSync(() => setOverflows(nextOverflows));
-      animateLabelWidths(previousRects, labelAnimations);
+      setOverflows(nextOverflows);
     };
 
     let stopResize = () => {};
@@ -691,6 +701,8 @@ function useLabelsOverflow(): readonly [
       mutations.disconnect();
       document.fonts.removeEventListener("loadingdone", measure);
       for (const animation of labelAnimations.values()) animation.cancel();
+      labelAnimations.clear();
+      pendingPreviousRectsRef.current = null;
     };
   };
 

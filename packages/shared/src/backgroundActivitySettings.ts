@@ -4,6 +4,9 @@ import {
   DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+  DEFAULT_SERVER_AUTOMATIC_GIT_FETCH_INTERVAL,
+  DEFAULT_SERVER_HOST_POWER_MONITOR_ACTIVE_INTERVAL,
+  DEFAULT_SERVER_PROVIDER_HEALTH_REFRESH_INTERVAL,
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
@@ -185,25 +188,49 @@ export function normalizeBackgroundActivitySettings(
   };
 }
 
+function isDefaultServerBackgroundActivity(
+  backgroundActivity: BackgroundActivitySettings,
+): boolean {
+  const { overrides } = backgroundActivity;
+  return (
+    backgroundActivity.profile === "custom" &&
+    backgroundActivity.baseProfile === DEFAULT_BACKGROUND_ACTIVITY_PROFILE &&
+    overrides.automaticGitFetchInterval !== undefined &&
+    durationsEqual(
+      overrides.automaticGitFetchInterval,
+      DEFAULT_SERVER_AUTOMATIC_GIT_FETCH_INTERVAL,
+    ) &&
+    overrides.providerHealthRefreshInterval !== undefined &&
+    durationsEqual(
+      overrides.providerHealthRefreshInterval,
+      DEFAULT_SERVER_PROVIDER_HEALTH_REFRESH_INTERVAL,
+    ) &&
+    overrides.hostPowerMonitorActiveInterval !== undefined &&
+    durationsEqual(
+      overrides.hostPowerMonitorActiveInterval,
+      DEFAULT_SERVER_HOST_POWER_MONITOR_ACTIVE_INTERVAL,
+    ) &&
+    overrides.hostPowerMonitorIdleInterval === undefined &&
+    overrides.pauseWhenHostLocked === undefined &&
+    overrides.pauseWhenHostLowPower === undefined &&
+    overrides.pauseWhenClientLowPower === undefined &&
+    overrides.pauseWhenOnBattery === undefined
+  );
+}
+
 export function resolveServerBackgroundActivitySettings(
   settings: ServerSettings,
 ): ResolvedBackgroundActivitySettings {
-  const defaultBackgroundActivity: BackgroundActivitySettings = {
-    schemaVersion: 1,
-    profile: DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
-    overrides: {},
-  };
-  const backgroundActivityIsDefault =
-    settings.backgroundActivity.profile === defaultBackgroundActivity.profile &&
-    settings.backgroundActivity.baseProfile === undefined &&
-    Object.keys(settings.backgroundActivity.overrides).length === 0;
+  const backgroundActivityIsDefault = isDefaultServerBackgroundActivity(
+    settings.backgroundActivity,
+  );
   const legacyProfile = settings.backgroundActivityProfile;
   const hasLegacyOverrides =
     legacyProfile !== DEFAULT_BACKGROUND_ACTIVITY_PROFILE ||
     Duration.toMillis(settings.automaticGitFetchInterval) !==
-      Duration.toMillis(DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL) ||
+      Duration.toMillis(DEFAULT_SERVER_AUTOMATIC_GIT_FETCH_INTERVAL) ||
     Duration.toMillis(settings.providerHealthRefreshInterval) !==
-      Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
+      Duration.toMillis(DEFAULT_SERVER_PROVIDER_HEALTH_REFRESH_INTERVAL);
   if (backgroundActivityIsDefault && hasLegacyOverrides) {
     return resolveBackgroundActivitySettings({
       schemaVersion: 1,

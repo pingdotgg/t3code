@@ -51,6 +51,7 @@ const withService = <A, E>(
     readonly relayFails?: boolean;
     readonly failActivityRead?: boolean;
     readonly failHoldRead?: boolean;
+    readonly requireConnectDeviceApproval?: boolean;
     readonly holdFirstRelayCall?: {
       readonly started: () => void;
       readonly released: Promise<void>;
@@ -98,7 +99,11 @@ const withService = <A, E>(
       { preconnect: () => {} },
     );
     const layerDependencies = Layer.mergeAll(
-      ServerSettings.ServerSettingsService.layerTest(),
+      ServerSettings.ServerSettingsService.layerTest(
+        options.requireConnectDeviceApproval === undefined
+          ? undefined
+          : { requireConnectDeviceApproval: options.requireConnectDeviceApproval },
+      ),
       Layer.mock(ServerSecretStore.ServerSecretStore)({
         get: (name) =>
           (options.failActivityRead && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
@@ -226,37 +231,51 @@ it.effect("keeps both settings unchanged when the relay refuses the hold change"
 );
 
 it.effect("mints a T3 Connect credential under the host's device approval setting", () =>
-  withService({}, ({ mintCredential, connectCredentialRequests, stored }) =>
-    Effect.gen(function* () {
-      const before = new Set(stored.keys());
-      const proof = yield* signRelayJwt({
-        privateKey: cloudMintKeys.privateKey,
-        typ: RELAY_MINT_REQUEST_TYP,
-        payload: {
-          iss: "https://relay.test",
-          aud: "t3-env:environment-1",
-          sub: "cloud-user-1",
-          // Longer than a file name can be, and not one: the marker is named by a digest.
-          jti: "../mint-jti-1".padEnd(300, "x"),
-          iat: 0,
-          exp: 60,
-          environmentId: "environment-1",
-          clientProofKeyThumbprint: "client-jkt",
-          cnf: { jkt: "client-jkt" },
-          nonce: "mint-nonce-1",
-          scope: ["environment:connect"],
-        },
-      }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
-      yield* mintCredential({ proof });
-      assert.deepEqual(connectCredentialRequests, [
-        { proofKeyThumbprint: "client-jkt", requireApproval: false },
-      ]);
-      const markers = [...stored.keys()].filter((name) => !before.has(name)).toSorted();
-      assert.lengthOf(markers, 2);
-      assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
-      assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
-    }),
-  ),
+  Effect.gen(function* () {
+    const mint = (
+      requireConnectDeviceApproval: boolean | undefined,
+      jtiPrefix: string,
+      nonce: string,
+      expectedRequireApproval: boolean,
+    ) =>
+      withService(
+        requireConnectDeviceApproval === undefined ? {} : { requireConnectDeviceApproval },
+        ({ mintCredential, connectCredentialRequests, stored }) =>
+          Effect.gen(function* () {
+            const before = new Set(stored.keys());
+            const proof = yield* signRelayJwt({
+              privateKey: cloudMintKeys.privateKey,
+              typ: RELAY_MINT_REQUEST_TYP,
+              payload: {
+                iss: "https://relay.test",
+                aud: "t3-env:environment-1",
+                sub: "cloud-user-1",
+                // Longer than a file name can be, and not one: the marker is named by a digest.
+                jti: jtiPrefix.padEnd(300, "x"),
+                iat: 0,
+                exp: 60,
+                environmentId: "environment-1",
+                clientProofKeyThumbprint: "client-jkt",
+                cnf: { jkt: "client-jkt" },
+                nonce,
+                scope: ["environment:connect"],
+              },
+            }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+            yield* mintCredential({ proof });
+            assert.deepEqual(connectCredentialRequests, [
+              { proofKeyThumbprint: "client-jkt", requireApproval: expectedRequireApproval },
+            ]);
+            const markers = [...stored.keys()].filter((name) => !before.has(name)).toSorted();
+            assert.lengthOf(markers, 2);
+            assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
+            assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
+          }),
+      );
+
+    yield* mint(undefined, "../mint-jti-1", "mint-nonce-1", true);
+    yield* mint(false, "../mint-jti-2", "mint-nonce-2", false);
+    yield* mint(true, "../mint-jti-3", "mint-nonce-3", true);
+  }),
 );
 
 it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>

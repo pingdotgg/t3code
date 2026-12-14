@@ -3397,6 +3397,7 @@ describe("subagent worktree ownership", () => {
           worktreeOnMerge: true,
           worktreeOnDelete: true,
           worktreeAfterDays: 30,
+          worktreeSettledAfterDays: null,
         });
         const { repo, worktree, command, fs } = fixture;
         const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });

@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -410,6 +411,9 @@ export const make = Effect.gen(function* () {
     Scope.close(scope, Exit.void),
   );
   const detailedSubscribers = new Map<string, number>();
+  // Avoid immediate full `git status` reloads during transient UI mode switches (e.g. local:slim <-> full:files).
+  const DETAILED_SUBSCRIBER_RECONNECT_GRACE_MS = 5_000;
+  const lastDetailedSubscriberEndedAt = new Map<string, number>();
   const branches = new Map<
     string,
     {
@@ -488,10 +492,25 @@ export const make = Effect.gen(function* () {
       // mistake an older result for a later request.
       localRefreshResults.delete(candidate);
       upstreamReads.delete(candidate);
+      lastDetailedSubscriberEndedAt.delete(candidate);
     }
     return cache;
   };
-  const trimCachedStatuses = Ref.update(cacheRef, (cache) => evictExcessStatuses(new Map(cache)));
+  const pruneExpiredDetailedSubscriberTimestamps = (nowMs: number) => {
+    for (const [candidate, endedAt] of lastDetailedSubscriberEndedAt) {
+      if (nowMs - endedAt >= DETAILED_SUBSCRIBER_RECONNECT_GRACE_MS) {
+        lastDetailedSubscriberEndedAt.delete(candidate);
+      }
+    }
+  };
+  const trimCachedStatuses = Clock.currentTimeMillis.pipe(
+    Effect.flatMap((nowMs) =>
+      Ref.update(cacheRef, (cache) => {
+        pruneExpiredDetailedSubscriberTimestamps(nowMs);
+        return evictExcessStatuses(new Map(cache));
+      }),
+    ),
+  );
   const retainCachedStatus = (
     cache: ReadonlyMap<string, CachedVcsStatus>,
     cwd: string,
@@ -699,6 +718,7 @@ export const make = Effect.gen(function* () {
             return shared.local;
           }
           const startedAt = localRefreshRequests.get(cwd) ?? requestedAt;
+          lastDetailedSubscriberEndedAt.delete(cwd);
           yield* workflow.invalidateLocalStatus(cwd);
           const observation = ++branchObservation;
           const read = yield* readLocalStatus(cwd);
@@ -1264,6 +1284,7 @@ export const make = Effect.gen(function* () {
           const { observation, refName, isRepo } = yield* readHeadBranch(cwd);
           // HEAD cannot certify working-tree totals, even when it has not moved.
           localRefreshResults.delete(cwd);
+          lastDetailedSubscriberEndedAt.delete(cwd);
           yield* workflow.invalidateLocalStatus(cwd);
           yield* Ref.update(cacheRef, (cache) => {
             const previous = cache.get(cwd);
@@ -1457,6 +1478,7 @@ export const make = Effect.gen(function* () {
         Stream.tap(() =>
           Effect.sync(() => {
             branchConfirmedUnder.delete(cwd);
+            lastDetailedSubscriberEndedAt.delete(cwd);
             headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
           }),
         ),
@@ -1538,26 +1560,48 @@ export const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-        const firstSubscriber = yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const previous = detailedSubscribers.get(cwd) ?? 0;
-            detailedSubscribers.set(cwd, previous + 1);
-            return previous === 0;
-          }),
+        const reload = yield* Effect.acquireRelease(
+          Clock.currentTimeMillis.pipe(
+            Effect.map((nowMs) => {
+              const previous = detailedSubscribers.get(cwd) ?? 0;
+              detailedSubscribers.set(cwd, previous + 1);
+              if (previous > 0) return false;
+              const endedAt = lastDetailedSubscriberEndedAt.get(cwd);
+              lastDetailedSubscriberEndedAt.delete(cwd);
+              return (
+                endedAt === undefined || nowMs - endedAt >= DETAILED_SUBSCRIBER_RECONNECT_GRACE_MS
+              );
+            }),
+          ),
           () =>
-            Effect.sync(() => {
-              const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
-              if (remaining === 0) detailedSubscribers.delete(cwd);
-              else detailedSubscribers.set(cwd, remaining);
-            }).pipe(Effect.andThen(trimCachedStatuses)),
+            Clock.currentTimeMillis.pipe(
+              Effect.tap((nowMs) =>
+                Ref.get(cacheRef).pipe(
+                  Effect.tap((cache) =>
+                    Effect.sync(() => {
+                      const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
+                      if (remaining === 0) {
+                        detailedSubscribers.delete(cwd);
+                        if (cache.has(cwd)) {
+                          lastDetailedSubscriberEndedAt.set(cwd, nowMs);
+                        }
+                      } else {
+                        detailedSubscribers.set(cwd, remaining);
+                      }
+                    }),
+                  ),
+                ),
+              ),
+              Effect.andThen(trimCachedStatuses),
+            ),
         );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
         const subscription = yield* PubSub.subscribe(changesPubSub);
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
-        // Nothing reconciled index or worktree edits while no subscriber was open, so totals
-        // cached here or in GitManager may predate them.
-        const loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
+        // Nothing reconciled index or worktree edits while no subscriber was open beyond the
+        // reconnect grace window, so totals cached here or in GitManager may predate them.
+        const loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload });
         // Read the snapshot and the last published revision together: every earlier change is
         // already in this cache, so replaying it could only roll the snapshot back.
         const [snapshotRevision, cachedStatus] = yield* Ref.modify(cacheRef, (cache) => {

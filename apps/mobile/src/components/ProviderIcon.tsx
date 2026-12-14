@@ -1,6 +1,6 @@
 import { Image } from "expo-image";
 import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
-import { View } from "react-native";
+import { Image as RNImage, View } from "react-native";
 import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
@@ -83,10 +83,12 @@ export function ProviderIcon(props: ProviderIconProps) {
 
   if (props.provider?.trim().toLowerCase() === "antigravity") {
     return (
-      <Image
+      <RNImage
+        accessibilityIgnoresInvertColors
+        fadeDuration={0}
+        resizeMode="contain"
         source={require("../../assets/antigravity.png")}
         style={{ width: size, height: size }}
-        contentFit="contain"
       />
     );
   }

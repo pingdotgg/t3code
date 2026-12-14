@@ -42,6 +42,19 @@ describe("client settings hydration", () => {
   const onboardingCompletedAt = "2026-09-05T12:00:00.000Z";
   const complete = (current: ClientSettings) => ({ ...current, onboardingCompletedAt });
 
+  it("hydrates new default client settings when storage is empty", async () => {
+    persistenceMocks.getClientSettings.mockResolvedValueOnce(null);
+
+    await ensureClientSettingsHydrated();
+
+    expect(getClientSettings()).toMatchObject({
+      showTerminalDrawerButton: false,
+      fontSizeInterface: 16,
+      environmentIdentificationMode: "artwork",
+      threadPopoutWindowsEnabled: true,
+    });
+  });
+
   it("waits for saved model preferences before applying the first server edit", async () => {
     const provider = ProviderInstanceId.make("codex_work");
     let finishRead!: (settings: ClientSettings) => void;

@@ -9,7 +9,7 @@
   "cf52c8d1ae0fb151": "创建需求",
   "f38af02444b12ce8": "新需求",
   "2511766c65226760": "正在准备",
-  "5fd3e9d8430ef53c": "Queued",
+  "5fd3e9d8430ef53c": "排队中",
   "ca61934875e62c42": "正在启动",
   "8e87a705b94895b2": "进行中",
   "522d9cf03359e241": "等待中",
@@ -65,7 +65,7 @@
   "7f077a6f7a5a8548": [
     "在智能体运行期间为 ",
     ["providers"],
-    " 预先准备上下文压缩。在 Codex 测试中，停顿时间从 7–8 秒降至约 20 毫秒。Codex 需要 remote compaction v2，并在下一轮生效。"
+    " 预先准备上下文压缩。在 Codex 测试中，停顿时间从 7–8 秒降至约 20 毫秒。Codex 需要远程压缩 v2，并在下一轮生效。"
   ],
   "5d32a2f2dc3fa825": "使用默认值",
   "9166fb07e13f1ba7": "返回时",
@@ -226,7 +226,7 @@
   "961568ec31c542e9": [["first"], " 和 ", ["second"]],
   "ece098da718ddc46": [["first"], "，以及", ["last"]],
   "4a6cef2560bb9a7d": [["first"], "、", ["rest"]],
-  "9a2b73e0ace4bb6b": "Thinking intensity",
+  "9a2b73e0ace4bb6b": "思考强度",
   "ecc6d3027eee509d": "普通",
   "4d4fa2e9cff279f9": [["label"], " 开启"],
   "c3ebf54d06929c29": [["label"], " 关闭"],
@@ -2740,12 +2740,12 @@
   ],
   "c81b5fc1ee2bc0e6": ["当前无法创建 ", ["shortLabel"], "。"],
   "12ebc88b678d7a97": "暂时无法浏览此托管平台的 issue。",
-  "7f0bd99882e1869d": "Not connected. Add a personal api key to list its issues.",
+  "7f0bd99882e1869d": "未连接。请添加个人 API 密钥以列出其 issue。",
   "15054a99a0bf2e22": "保存的凭据被拒绝。",
   "3e9c4e186d544972": [
-    "Connected as ",
+    "已连接为 ",
     ["account"],
-    " · no projects linked yet. Pick a team for a project to list its issues."
+    " · 尚未关联任何项目。请为项目选择一个团队以列出其 issue。"
   ],
   "38eeb45ad3f80152": [
     [
@@ -4839,9 +4839,9 @@
   "69643c4709fff61e": [["hours"], " 小时 ", ["minutes"], " 分 ", ["seconds"], " 秒"],
   "49be54dbb30869ff": [["hours"], " 小时 ", ["seconds"], " 秒"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "议题",
   "419f0d628cf40808": "分支",
   "ade9e61c4ba82bd0": "项目",
-  "c58b93a7d1fc5b54": "issue",
   "bbb46141e6b2842e": "ID 或链接",
   "b6696b946a92478c": [["name"], "（设置，标为已结束时）"],
   "28876a1af0f91aaf": [["name"], "（设置）"],
@@ -6455,9 +6455,9 @@
       "list",
       "select",
       {
-        "other": "Saved issue views",
-        "pullRequest": "Saved pull request views",
-        "requirement": "Saved requirement views"
+        "other": "已保存的 issue 视图",
+        "pullRequest": "已保存的拉取请求视图",
+        "requirement": "已保存的需求视图"
       }
     ]
   ],
@@ -6466,9 +6466,9 @@
       "list",
       "select",
       {
-        "other": "Could not save issue views",
-        "pullRequest": "Could not save PR views",
-        "requirement": "Could not save requirement views"
+        "other": "无法保存 issue 视图",
+        "pullRequest": "无法保存 PR 视图",
+        "requirement": "无法保存需求视图"
       }
     ]
   ],
@@ -6480,9 +6480,9 @@
       "list",
       "select",
       {
-        "other": "Rename issue view",
-        "pullRequest": "Rename PR view",
-        "requirement": "Rename requirement view"
+        "other": "重命名 issue 视图",
+        "pullRequest": "重命名 PR 视图",
+        "requirement": "重命名需求视图"
       }
     ]
   ],
@@ -6491,9 +6491,9 @@
       "list",
       "select",
       {
-        "other": "Save issue view",
-        "pullRequest": "Save PR view",
-        "requirement": "Save requirement view"
+        "other": "保存 issue 视图",
+        "pullRequest": "保存 PR 视图",
+        "requirement": "保存需求视图"
       }
     ]
   ],
@@ -7901,7 +7901,6 @@
   "77c0f975e83753fb": "议题",
   "2cf53413dd70e157": ["含历史 (", ["count"], ")"],
   "7239f580049cef8d": "含历史",
-  "c58b93a7d1fc5b54": "议题",
   "703f8a045112e432": "确认范围",
   "91d4bb5c268624f3": "刷新",
   "e327ecc8b1eb9cfb": "需刷新",
@@ -8328,7 +8327,7 @@
   "8e06c110d8bdbf7b": ["使用 ", ["model"]],
   "2609a5de095121e5": "关闭备用模型提示",
   "3054a3b9fe618eeb": ["位于分组 ", ["name"]],
-  "90f531e74be9f1ea": ["我们要在", ["project"], "中构建什么？"],
+  "90f531e74be9f1ea": ["我们要在 ", ["project"], " 中构建什么？"],
   "2c283e575bd29741": "媒体",
   "b03fcaabf3fbb5a4": "显示截图",
   "f25f86888fdd2484": "显示无障碍 JSON",
@@ -9144,6 +9143,7 @@
   "4a6f2a7f22f6edd4": "推理强度",
   "2021121537d174f1": "推理强度",
   "58d130323d1dea57": "推理",
+  "8254b64ed2450c83": "服务等级",
   "9d12409279d83ea5": ["无法运行脚本“", ["name"], "”。"],
   "0a58171324dc365f": "无法打开预览",
   "422734bb99eac85f": ["每条消息最多可附加 ", ["max"], " 个文件。"],
@@ -11879,7 +11879,7 @@
   "0c70ebf758b7d37a": "继承父智能体模型",
   "263a68303cccdf1c": [["name"], " 的操作"],
   "be53fcb88a74fd09": "编辑",
-  "dda0b75fc5854fda": "Delete",
+  "dda0b75fc5854fda": "删除",
   "7d4bed0d7392ee9e": "编辑智能体配置",
   "9eb6acc743bae286": ["保存到 ", ["environment"]],
   "36f4b0a45b0ba936": "智能体配置名称",
@@ -13422,8 +13422,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " empty placeholder"],
-        "other": [["count"], " empty placeholders"]
+        "one": [["count"], " 个空占位符"],
+        "other": [["count"], " 个空占位符"]
       }
     ]
   ],
@@ -14408,7 +14408,7 @@
   "b708198b57dd1531": "快速",
   "a2095e1dd5ceb0a2": "最高",
   "21c4783f565470ea": "快速模式",
-  "cb68793da3337543": "Thinking intensity",
+  "cb68793da3337543": "思考强度",
   "3b240ec4e6df5717": "关闭",
   "a520461deea14bce": "最低",
   "9c53bd6985434b6b": "构建",

@@ -15,6 +15,36 @@ interface Target {
 
 let observer: ResizeObserver | null = null;
 const targets = new Map<Element, Target>();
+let isFlushingResize = false;
+
+function runBatches(batches: ReadonlyMap<Subscription, ResizeObserverEntry[]>) {
+  for (const [subscription, batch] of batches) {
+    if (!subscription.active) continue;
+    try {
+      subscription.callback(batch);
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
+}
+
+function flushBatches(batches: ReadonlyMap<Subscription, ResizeObserverEntry[]>) {
+  if (batches.size === 0) return;
+  if (isFlushingResize) {
+    queueMicrotask(() => flushBatches(batches));
+    return;
+  }
+  isFlushingResize = true;
+  try {
+    flushSync(() => {
+      runBatches(batches);
+    });
+  } finally {
+    isFlushingResize = false;
+  }
+}
 
 function deliver(entries: readonly ResizeObserverEntry[]) {
   const batches = new Map<Subscription, ResizeObserverEntry[]>();
@@ -40,19 +70,7 @@ function deliver(entries: readonly ResizeObserverEntry[]) {
       else batches.set(subscription, [entry]);
     }
   }
-  if (batches.size === 0) return;
-  flushSync(() => {
-    for (const [subscription, batch] of batches) {
-      if (!subscription.active) continue;
-      try {
-        subscription.callback(batch);
-      } catch (error) {
-        queueMicrotask(() => {
-          throw error;
-        });
-      }
-    }
-  });
+  flushBatches(batches);
 }
 
 /** Flushes callbacks together before paint; ordinary React updates would leave a stale frame. */

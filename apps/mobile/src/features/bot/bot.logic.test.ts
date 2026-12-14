@@ -465,7 +465,7 @@ describe("Bot icon mapping", () => {
     }
     expect(BOT_SYMBOL_BY_ICON.bot).toBe("robot");
     expect(botSymbolName("bot")).toBe("robot");
-    expect(botSymbolName(undefined)).toBe(BOT_SYMBOL_BY_ICON.cat);
+    expect(botSymbolName(undefined)).toBe(BOT_SYMBOL_BY_ICON.paw);
     // The custom "robot" glyph has no SF Symbol, so iOS uses the system cpu icon.
     expect(botNativeIosSfSymbol("bot")).toBe("cpu");
     expect(botNativeIosSfSymbol("cat")).toBe("cat");

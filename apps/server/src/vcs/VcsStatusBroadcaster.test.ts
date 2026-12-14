@@ -1789,12 +1789,18 @@ describe("VcsStatusBroadcaster", () => {
         yield* Fiber.interrupt(first);
         yield* Fiber.interrupt(second);
         const localCalls = state.localStatusCalls;
+        // Brief disconnect -> reconnect within the 5s grace window reuses the cached snapshot.
+        const brief = yield* subscribe;
+        assert.strictEqual(state.localStatusCalls, localCalls);
+        yield* Fiber.interrupt(brief);
+
+        yield* TestClock.adjust("5 seconds");
         yield* subscribe;
         yield* subscribe;
-        assert.strictEqual(state.headPathCalls, 2);
-        // Nothing watched the index in between, so the first subscriber reads status again.
+        assert.strictEqual(state.headPathCalls, 3);
+        // After the reconnect grace window expires, the first subscriber reads status again.
         assert.strictEqual(state.localStatusCalls, localCalls + 1);
-        assert.strictEqual(branchReads, 0);
+        assert.strictEqual(branchReads, 1);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
   );

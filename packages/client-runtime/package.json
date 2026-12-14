@@ -435,6 +435,10 @@
       "types": "./src/state/usage.ts",
       "default": "./src/state/usage.ts"
     },
+    "./state/model-catalog-refresh": {
+      "types": "./src/state/modelCatalogRefresh.ts",
+      "default": "./src/state/modelCatalogRefresh.ts"
+    },
     "./state/usage-progress": {
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"

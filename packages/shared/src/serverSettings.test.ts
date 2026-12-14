@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  resolvePromptSuggestionPreference,
   SecretProviderId,
   SecretProviderKind,
   ServerSettings,
@@ -82,6 +83,31 @@ describe("fallbackTextGenerationModelSelection", () => {
         promptSuggestionPreference: { source: "text-generation", legacyModelEnabled: true },
       }).promptSuggestionPreference,
     ).toEqual({ enabled: true, source: "text-generation" });
+  });
+
+  it("preserves legacy promptSuggestionsEnabled=false and encodes null preference patches", () => {
+    expect(resolvePromptSuggestionPreference(DEFAULT_SERVER_SETTINGS, false)).toEqual({
+      enabled: true,
+      source: "native",
+    });
+
+    const legacyDisabled = decodeServerSettings({ promptSuggestionsEnabled: false });
+    const untouched = applyServerSettingsPatch(legacyDisabled, {});
+    expect(untouched.promptSuggestionsEnabled).toBe(false);
+    expect(untouched.promptSuggestionPreference).toBeUndefined();
+    expect(resolvePromptSuggestionPreference(untouched, false)).toEqual({
+      enabled: false,
+      source: "text-generation",
+    });
+
+    const cleared = applyServerSettingsPatch(
+      applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+        promptSuggestionPreference: { enabled: true, source: "text-generation" },
+      }),
+      { promptSuggestionPreference: null },
+    );
+    expect(cleared.promptSuggestionPreference).toBeUndefined();
+    expect(encodeServerSettings(cleared).promptSuggestionPreference).toBeUndefined();
   });
 
   it("uses Big Pickle when only OpenCode is enabled", () => {
@@ -193,7 +219,7 @@ describe("serverSettings helpers", () => {
       worktreeOnMerge: true,
       worktreeOnDelete: false,
       worktreeUnchanged: false,
-      worktreeKeepWhen: "uncommitted-changes",
+      worktreeKeepWhen: "tracked-changes",
       browserArtifactsAfterDays: null,
       logsAfterDays: 30,
     });
@@ -243,9 +269,12 @@ describe("serverSettings helpers", () => {
       runOnWorktreeCreate: false,
     };
     const existing = { ...project, scripts: [{ ...action, command: "npm run lint" }] };
-    const unfolded = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      defaultProjectScripts: [action],
-    });
+    const unfolded = applyServerSettingsPatch(
+      { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: false },
+      {
+        defaultProjectScripts: [action],
+      },
+    );
     expect(resolveProjectScripts(unfolded, existing)).toEqual(existing.scripts);
     const defaults = applyServerSettingsPatch(FOLDED_SERVER_SETTINGS, {
       defaultProjectScripts: [action],
@@ -725,6 +754,8 @@ describe("serverSettings helpers", () => {
       baseProfile: "balanced",
       overrides: {
         automaticGitFetchInterval: Duration.seconds(15),
+        providerHealthRefreshInterval: Duration.minutes(3),
+        hostPowerMonitorActiveInterval: Duration.seconds(50),
       },
     });
     expect(resolveServerBackgroundActivitySettings(next).profile).toBe("balanced");

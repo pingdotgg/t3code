@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -965,16 +966,48 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
 // Reuse the helper across a burst of workspace switches without retaining it for long.
 const CODEX_SKILLS_HELPER_IDLE_TTL = "30 seconds";
 
+interface CodexAppServerHelperLaunch {
+  readonly binaryPath: string;
+  readonly homePath?: string | undefined;
+  readonly launchArgs?: string | undefined;
+  readonly environment: NodeJS.ProcessEnv;
+}
+
+function codexAppServerHelperKey(launch: CodexAppServerHelperLaunch): string {
+  const envEntries = Object.entries(launch.environment)
+    .filter((entry): entry is [string, string] => entry[1] !== undefined)
+    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify([
+    launch.binaryPath,
+    launch.homePath ?? "",
+    launch.launchArgs ?? "",
+    envEntries,
+  ]);
+}
+
+class CodexAppServerHelperKey implements Equal.Equal {
+  readonly key: string;
+  readonly launch: CodexAppServerHelperLaunch;
+
+  constructor(launch: CodexAppServerHelperLaunch) {
+    this.launch = launch;
+    this.key = codexAppServerHelperKey(launch);
+  }
+
+  [Equal.symbol](that: unknown): boolean {
+    return that instanceof CodexAppServerHelperKey && that.key === this.key;
+  }
+
+  [Hash.symbol](): number {
+    return Hash.string(this.key);
+  }
+}
+
 /** Reuses one app-server per launch identity; each read runs on the warm process. */
 export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* () {
   const helpers = yield* RcMap.make({
-    lookup: (launch: {
-      readonly binaryPath: string;
-      readonly homePath?: string | undefined;
-      readonly launchArgs?: string | undefined;
-      readonly environment: NodeJS.ProcessEnv;
-    }) =>
-      withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
+    lookup: (key: CodexAppServerHelperKey) =>
+      withCodexAppServerClient({ ...key.launch, cwd: process.cwd() }).pipe(
         Effect.map(({ client }) => client),
       ),
     idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
@@ -992,22 +1025,23 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
     },
     use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
   ) {
-    const launch = {
+    const launch: CodexAppServerHelperLaunch = {
       binaryPath: input.binaryPath,
       ...(input.homePath !== undefined ? { homePath: input.homePath } : {}),
       ...(input.launchArgs !== undefined ? { launchArgs: input.launchArgs } : {}),
       environment: providerProbeEnvironment(input.environment ?? process.env),
     };
+    const launchKey = new CodexAppServerHelperKey(launch);
     // Retire helpers for a previous binary, home, credentials, or launch options.
     const stale = Array.from(yield* RcMap.keys(helpers)).filter(
-      (key) => !Equal.equals(key, launch),
+      (key) => !Equal.equals(key, launchKey),
     );
     yield* Effect.forEach(stale, (key) => RcMap.invalidate(helpers, key), { discard: true });
-    return yield* RcMap.get(helpers, launch).pipe(
+    return yield* RcMap.get(helpers, launchKey).pipe(
       Effect.flatMap(use),
       Effect.scoped,
       // RcMap keeps a failed spawn, and a dead helper keeps failing; drop it so the retry respawns.
-      Effect.onError(() => RcMap.invalidate(helpers, launch)),
+      Effect.onError(() => RcMap.invalidate(helpers, launchKey)),
       Effect.retry({ times: 1 }),
     );
   });

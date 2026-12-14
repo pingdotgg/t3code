@@ -354,6 +354,11 @@ export function createVcsEnvironmentAtoms<R, E>(
     includeRemote: mode.startsWith("full:"),
     includeFiles: mode.endsWith(":files"),
   });
+  const isStatusModeUpgrade = (current: StatusMode, next: StatusMode): boolean => {
+    const curr = decodeStatusMode(current);
+    const nxt = decodeStatusMode(next);
+    return (nxt.includeRemote && !curr.includeRemote) || (nxt.includeFiles && !curr.includeFiles);
+  };
   const statusKey = (environmentId: EnvironmentId, cwd: string) =>
     JSON.stringify([environmentId, cwd]);
   type StatusModeState = {
@@ -433,7 +438,27 @@ export function createVcsEnvironmentAtoms<R, E>(
           const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
           const key = statusKey(supervisor.target.environmentId, cwd);
           const state = statusModeFor(registry, key);
+          let lastEmittedMode: StatusMode | undefined;
           return SubscriptionRef.changes(state.desiredMode).pipe(
+            Stream.changes,
+            Stream.switchMap((desired) => {
+              if (lastEmittedMode === undefined || isStatusModeUpgrade(lastEmittedMode, desired)) {
+                lastEmittedMode = desired;
+                return Stream.succeed(desired);
+              }
+              if (desired === lastEmittedMode) {
+                return Stream.empty;
+              }
+              // Defer pure downgrades across transient unmounts so readers remounting quickly
+              // reuse the higher-mode stream without triggering a full server status reload.
+              return Stream.fromEffect(Effect.sleep(VCS_STATUS_IDLE_TTL_MS)).pipe(
+                Stream.flatMap(() => {
+                  if (state.readers === 0) return Stream.empty;
+                  lastEmittedMode = desired;
+                  return Stream.succeed(desired);
+                }),
+              );
+            }),
             Stream.changes,
             Stream.switchMap((mode) => {
               const { includeRemote, includeFiles } = decodeStatusMode(mode);

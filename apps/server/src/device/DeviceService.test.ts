@@ -158,9 +158,10 @@ const fixture = Effect.fn("fixture")(function* (
     readonly routesStreams?: boolean;
     readonly onClose?: Effect.Effect<"ok" | "missing" | "reject" | "http_error" | "malformed">;
     readonly onEncoderCheck?: Effect.Effect<void>;
+    readonly settings?: Partial<typeof DEFAULT_SERVER_SETTINGS>;
   } = {},
 ) {
-  const settings = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+  const settings = yield* Ref.make({ ...DEFAULT_SERVER_SETTINGS, ...options.settings });
   const starts: string[] = [];
   const agentStarts: string[] = [];
   const agentStops: string[] = [];
@@ -597,7 +598,15 @@ describe("device setup consent", () => {
 
   it.effect("listing and provider startup do not start helpers before consent", () =>
     Effect.gen(function* () {
-      const { service, starts, requests } = yield* fixture();
+      const { service, starts, requests } = yield* fixture(
+        Effect.void,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        { settings: { enableDeviceSupport: false, enableAgentDeviceAccess: false } },
+      );
       expect((yield* service.list).hostStatus).toBe("disabled");
       expect(yield* service.readinessIfSupported()).toBeNull();
       const readiness = yield* service.readiness().pipe(Effect.result);
@@ -611,7 +620,15 @@ describe("device setup consent", () => {
     "explicit setup discovers never-booted AVDs; disabling stops helpers and blocks agents",
     () =>
       Effect.gen(function* () {
-        const { service, starts, settings } = yield* fixture();
+        const { service, starts, settings } = yield* fixture(
+          Effect.void,
+          undefined,
+          false,
+          undefined,
+          false,
+          undefined,
+          { settings: { enableDeviceSupport: false, enableAgentDeviceAccess: false } },
+        );
         const state = yield* service.configure({ enabled: true });
         expect((yield* Ref.get(settings)).enableDeviceSupport).toBe(true);
         expect(state.devices.map((device) => [device.id, device.booted])).toEqual([
@@ -655,7 +672,21 @@ describe("device setup consent", () => {
 
   it.effect("blocks only emulator video until ffmpeg is usable, then allows retry", () =>
     Effect.gen(function* () {
-      const { service, requests, devices, encoderResult } = yield* fixture();
+      const { service, requests, devices, encoderResult } = yield* fixture(
+        Effect.void,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        {
+          settings: {
+            enableDeviceSupport: false,
+            enableAgentDeviceAccess: false,
+            maxLocalDeviceInstances: 0,
+          },
+        },
+      );
       devices.push(
         {
           id: DeviceId.make("physical-android"),
@@ -737,7 +768,15 @@ describe("device setup consent", () => {
 
   it.effect("installs agent support only after the separate agent permission", () =>
     Effect.gen(function* () {
-      const { service, agentStarts, agentStops, settings } = yield* fixture();
+      const { service, agentStarts, agentStops, settings } = yield* fixture(
+        Effect.void,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        { settings: { enableDeviceSupport: false, enableAgentDeviceAccess: false } },
+      );
       yield* service.configure({ enabled: true });
       expect(agentStarts).toEqual([]);
       expect(yield* service.agentReadinessIfSupported()).toBeNull();
@@ -1262,7 +1301,11 @@ it.effect.each(["shutdown", "close"] as const)(
       yield* Fiber.join(binding);
       yield* Fiber.await(retiring);
       expect(launchers).toEqual(new Set());
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: false }),
+      ),
+    ),
 );
 
 it.effect("leaves a session its host leases to every thread open when one thread closes", () =>
@@ -1468,7 +1511,11 @@ it.effect.each([
           (yield* service.state).devices.find((device) => device.id === deviceId)?.booted,
         ).toBe(true);
       }
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: false }),
+      ),
+    ),
 );
 
 describe("local simulator lifecycle", () => {
@@ -1518,7 +1565,15 @@ describe("local simulator lifecycle", () => {
     "keeps a claimed simulator during an agent run and closes it after ten idle minutes",
     () =>
       Effect.gen(function* () {
-        const { service, requests } = yield* fixture();
+        const { service, requests } = yield* fixture(
+          Effect.void,
+          undefined,
+          false,
+          undefined,
+          false,
+          undefined,
+          { settings: { localDeviceIdleMinutes: 10, maxLocalDeviceInstances: 0 } },
+        );
         yield* service.configure({ enabled: true });
         const threadId = ThreadId.make("idle-claim");
         const session = yield* service.open({
@@ -1555,7 +1610,15 @@ describe("local simulator lifecycle", () => {
     "refreshes idle timers on local device interactions and clears them while idle shutdown is disabled",
     () =>
       Effect.gen(function* () {
-        const { service, settings, requests } = yield* fixture();
+        const { service, settings, requests } = yield* fixture(
+          Effect.void,
+          undefined,
+          false,
+          undefined,
+          false,
+          undefined,
+          { settings: { localDeviceIdleMinutes: 10, maxLocalDeviceInstances: 0 } },
+        );
         yield* service.configure({ enabled: true });
         const threadId = ThreadId.make("idle-activity");
         const session = yield* service.open({
@@ -1753,7 +1816,11 @@ it.effect.each([LOCAL_DEVICE_HOST_ID])(
       ]);
       expect(recovered.hostStatuses[hostId]).toEqual({ status: "ready" });
       if (hostId === LOCAL_DEVICE_HOST_ID) expect(recovered.hostStatusDetail).toBeUndefined();
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: false }),
+      ),
+    ),
 );
 
 it.effect(
@@ -1897,7 +1964,7 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
     Effect.scoped,
     Effect.provide(
       Layer.mergeAll(
-        ServerSettings.layerTest(),
+        ServerSettings.layerTest({ enableAgentDeviceAccess: false }),
         layerSecretResolver,
         NodeServices.layer,
         NodeCrypto.layer,
@@ -1975,7 +2042,7 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        ServerSettings.layerTest({ enableDeviceSupport: true }),
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: false }),
         layerSecretResolver,
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-device-update-" }),
         NodeCrypto.layer,
@@ -2543,7 +2610,10 @@ describe("locating a device id across hosts", () => {
   const withHosts = <A, E>(
     hosts: ReadonlyArray<DeviceHost.DeviceHost["Service"]>,
     test: (service: DeviceService.DeviceService["Service"]) => Effect.Effect<A, E>,
-    settings: Parameters<typeof ServerSettings.layerTest>[0] = { enableDeviceSupport: true },
+    settings: Parameters<typeof ServerSettings.layerTest>[0] = {
+      enableDeviceSupport: true,
+      enableAgentDeviceAccess: false,
+    },
   ) =>
     Effect.gen(function* () {
       const service = yield* DeviceService.makeWithHosts(
