@@ -1,12 +1,17 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("codex");
+const OTHER_INSTANCE_ID = ProviderInstanceId.make("claudeAgent");
+const NPM_GLOBAL = "npm-global:/usr/local";
 
 it.effect("queues work that starts while an update waits for in-flight work", () =>
   Effect.gen(function* () {
@@ -46,4 +51,80 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
 
     assert.deepStrictEqual(log, ["in-flight work finished", "update ran", "later work ran"]);
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
+it.effect("waits while another server on the machine updates the same installation", () =>
+  Effect.gen(function* () {
+    const held = new Set<string>();
+    const marker: ProviderInstallationGate.InstallingMarker = {
+      isInstalling: (installation) => Effect.sync(() => held.has(installation)),
+      hold: (installation) =>
+        Effect.acquireRelease(
+          Effect.sync(() => held.add(installation)),
+          () => Effect.sync(() => held.delete(installation)),
+        ).pipe(Effect.asVoid),
+    };
+    const otherServer = ProviderInstallationGate.make(marker);
+    const thisServer = ProviderInstallationGate.make(marker);
+    yield* thisServer.setInstallationResolver((instanceId) =>
+      Effect.succeed(instanceId === INSTANCE_ID ? NPM_GLOBAL : null),
+    );
+    const installing = yield* Deferred.make<void>();
+    const finishInstall = yield* Deferred.make<void>();
+    const log: Array<string> = [];
+
+    const update = yield* otherServer
+      .update(
+        [INSTANCE_ID],
+        Deferred.succeed(installing, undefined).pipe(
+          Effect.andThen(Deferred.await(finishInstall)),
+          Effect.andThen(Effect.sync(() => log.push("install finished"))),
+        ),
+        NPM_GLOBAL,
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.await(installing);
+    const session = yield* thisServer
+      .execute(
+        INSTANCE_ID,
+        Effect.sync(() => log.push("session started")),
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    const unrelated = yield* thisServer
+      .execute(
+        OTHER_INSTANCE_ID,
+        Effect.sync(() => log.push("unrelated session started")),
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Fiber.join(unrelated);
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(log, ["unrelated session started"]);
+
+    yield* Deferred.succeed(finishInstall, undefined);
+    yield* Fiber.join(update);
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(session);
+    assert.deepStrictEqual(log, [
+      "unrelated session started",
+      "install finished",
+      "session started",
+    ]);
+  }),
+);
+
+it.effect("an installing marker is visible to other processes only while held", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-installing-" });
+    const marker = ProviderInstallationGate.fileInstallingMarker(directory);
+    assert.isFalse(yield* marker.isInstalling(NPM_GLOBAL));
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* marker.hold(NPM_GLOBAL);
+        assert.isTrue(yield* marker.isInstalling(NPM_GLOBAL));
+        assert.isFalse(yield* marker.isInstalling("homebrew"));
+      }),
+    );
+    assert.isFalse(yield* marker.isInstalling(NPM_GLOBAL));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

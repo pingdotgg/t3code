@@ -1,7 +1,15 @@
+// oxlint-disable effecttsgo/node-builtin-import -- The installing marker coordinates Node server processes.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import type { ProviderInstanceId } from "@t3tools/contracts";
+import { check, lock } from "proper-lockfile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 // Executions share `room` and an update drains it. A Semaphore lets a smaller request overtake a
@@ -13,6 +21,12 @@ interface InstanceGate {
 
 const ROOM_PERMITS = Number.MAX_SAFE_INTEGER;
 
+/** Tells other T3 servers on this machine that an installation is being replaced. */
+export interface InstallingMarker {
+  readonly isInstalling: (installation: string) => Effect.Effect<boolean>;
+  readonly hold: (installation: string) => Effect.Effect<void, never, Scope.Scope>;
+}
+
 export class ProviderInstallationGate extends Context.Service<
   ProviderInstallationGate,
   {
@@ -21,15 +35,60 @@ export class ProviderInstallationGate extends Context.Service<
       instanceId: ProviderInstanceId,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    /** Runs an installation update after the instances' in-flight work, excluding new work. */
+    /**
+     * Runs an installation update after the instances' in-flight work, excluding new work. Naming
+     * the `installation` also holds back new work on other T3 servers on this machine.
+     */
     readonly update: <A, E, R>(
       instanceIds: ReadonlyArray<ProviderInstanceId>,
       effect: Effect.Effect<A, E, R>,
+      installation?: string | null,
     ) => Effect.Effect<A, E, R>;
+    /** Names the installation an instance runs, so `execute` can wait for another server's update. */
+    readonly setInstallationResolver: (
+      resolve: (instanceId: ProviderInstanceId) => Effect.Effect<string | null>,
+    ) => Effect.Effect<void>;
   }
 >()("t3/provider/ProviderInstallationGate") {}
 
-export const layer = Layer.sync(ProviderInstallationGate, () => {
+const INSTALLING_STALE_MS = 60_000;
+
+export const fileInstallingMarker = (directory: string): InstallingMarker => {
+  const file = (installation: string) =>
+    NodePath.join(
+      directory,
+      `installing-${NodeCrypto.createHash("sha256").update(installation).digest("hex").slice(0, 32)}`,
+    );
+  return {
+    // A marker that cannot be read is not waited for: an unusable directory must not stop sessions.
+    isInstalling: (installation) =>
+      Effect.promise(() =>
+        check(file(installation), { realpath: false, stale: INSTALLING_STALE_MS }).catch(
+          () => false,
+        ),
+      ),
+    hold: (installation) =>
+      Effect.acquireRelease(
+        Effect.promise(async () => {
+          try {
+            await NodeFSP.mkdir(directory, { recursive: true });
+            return await lock(file(installation), {
+              realpath: false,
+              stale: INSTALLING_STALE_MS,
+              update: 10_000,
+              onCompromised: () => {},
+            });
+          } catch {
+            return null;
+          }
+        }),
+        (release) =>
+          release === null ? Effect.void : Effect.promise(() => release().catch(() => undefined)),
+      ).pipe(Effect.asVoid),
+  };
+};
+
+export const make = (marker: InstallingMarker) => {
   // Instances are few and configured, so their gates are kept for the server's lifetime.
   const gates = new Map<ProviderInstanceId, InstanceGate>();
   const gateFor = (instanceId: ProviderInstanceId) =>
@@ -43,11 +102,23 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
       gates.set(instanceId, gate);
       return gate;
     });
+  let resolveInstallation = (_instanceId: ProviderInstanceId): Effect.Effect<string | null> =>
+    Effect.succeed(null);
 
   const execute = Effect.fn("ProviderInstallationGate.execute")(function* <A, E, R>(
     instanceId: ProviderInstanceId,
     effect: Effect.Effect<A, E, R>,
   ) {
+    // Waited for before taking a permit, so this server's own update can still drain its work.
+    const installation = yield* resolveInstallation(instanceId);
+    if (installation !== null) {
+      yield* marker.isInstalling(installation).pipe(
+        Effect.repeat({
+          while: (installing) => installing,
+          schedule: Schedule.spaced("1 second"),
+        }),
+      );
+    }
     const gate = yield* gateFor(instanceId);
     yield* gate.turnstile.withPermits(1)(Effect.void);
     return yield* gate.room.withPermits(1)(effect);
@@ -56,6 +127,7 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
   const update = Effect.fn("ProviderInstallationGate.update")(function* <A, E, R>(
     instanceIds: ReadonlyArray<ProviderInstanceId>,
     effect: Effect.Effect<A, E, R>,
+    installation?: string | null,
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
@@ -63,11 +135,25 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
       (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),
       effect,
     );
-    return yield* instanceGates.reduceRight(
+    const gated = instanceGates.reduceRight(
       (inner, gate) => gate.turnstile.withPermits(1)(inner),
       drained,
     );
+    return yield* installation
+      ? Effect.scoped(Effect.andThen(marker.hold(installation), gated))
+      : gated;
   });
 
-  return ProviderInstallationGate.of({ execute, update });
-});
+  const setInstallationResolver = (
+    resolve: (instanceId: ProviderInstanceId) => Effect.Effect<string | null>,
+  ) =>
+    Effect.sync(() => {
+      resolveInstallation = resolve;
+    });
+
+  return ProviderInstallationGate.of({ execute, update, setInstallationResolver });
+};
+
+export const layer = Layer.sync(ProviderInstallationGate, () =>
+  make(fileInstallingMarker(NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates"))),
+);
