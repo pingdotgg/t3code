@@ -916,6 +916,27 @@ it.each([
 });
 
 it.each([
+  ["1. a\n2. b\n   - c", "8. x\n9. a\n10. b\n    - c\n11. y\n    - z"],
+  ["1. a\n2. b\n   - c\n3. d", "8. x\n9. a\n10. b\n    - c\n11. d\n12. y\n    - z"],
+])("pastes %j into item 9 with nested items kept under item 10", async (pasted, expected) => {
+  await using screen = await mountEditor("8. x\n9. \n10. y\n    - z");
+  const { editor } = screen;
+  let emptyItemAt = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (emptyItemAt === -1 && node.type.name === "paragraph" && node.content.size === 0) {
+      emptyItemAt = pos + 1;
+    }
+  });
+  await act(async () => {
+    editor.commands.setTextSelection(emptyItemAt);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+});
+
+it.each([
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
@@ -975,5 +996,22 @@ it("detects visual start and end edges for prompt history in a thread pop-out", 
     expect(editorDom.contains(popoutWindow.document.getSelection()?.anchorNode ?? null)).toBe(true);
     expect(editorRef.current!.isCaretOnVisualEdge("start")).toBe(false);
     expect(editorRef.current!.isCaretOnVisualEdge("end")).toBe(true);
+  });
+});
+
+describe("Backspace at the start of a nested item", () => {
+  it.each([
+    ["9. a\n   - y\n   - z", "9. a\n10. y\n    - z"],
+    ["9. a\n   - x\n   - y\n   - z\n     - deep", "9. a\n   - x\n10. y\n    - z\n      - deep"],
+  ])("keeps the items after it nested when it becomes item 10 in %j", async (value, expected) => {
+    await using screen = await mountEditor(value);
+    const { editor } = screen;
+    let caret = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (caret < 0 && node.isText && node.text === "y") caret = pos;
+    });
+    await focusAt(editor, caret);
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
   });
 });

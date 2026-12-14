@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -163,10 +164,16 @@ export type CodexDriverEnv =
   | CodexInstallation.CodexInstallation
   | CodexManagedTokenBroker.CodexManagedTokenBroker;
 
+export const CodexHomeParentWatcher = Context.Reference<
+  (path: string, ready: Deferred.Deferred<void>) => Stream.Stream<unknown, unknown>
+>("t3/provider/Drivers/CodexDriver/CodexHomeParentWatcher", {
+  defaultValue: () => watchDirectoryEntry,
+});
+
 export const CodexDriver: ProviderDriver<
   CodexSettings,
   CodexDriverEnv,
-  Path.Path | CodexUsageHistory.CodexUsageHistory
+  Path.Path | CodexUsageHistory.CodexUsageHistory | ServerConfig.ServerConfig
 > = {
   driverKind: DRIVER_KIND,
   metadata: {
@@ -483,10 +490,11 @@ export const CodexDriver: ProviderDriver<
           ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
         ),
       );
+    const watchHomeParent = yield* CodexHomeParentWatcher;
     // A watch follows the folder it opened, so when the home is replaced, watch the new one.
     let homeWatched = false;
     const homeChanges = watchDirectoryReplacements(
-      (ready) => watchDirectoryEntry(pathService.resolve(accountKey), ready),
+      (ready) => watchHomeParent(pathService.resolve(accountKey), ready),
       Stream.suspend(() => {
         const replaced = homeWatched;
         homeWatched = true;

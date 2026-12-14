@@ -147,6 +147,7 @@ export interface ThreadFeedMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
@@ -687,10 +688,11 @@ function itemSummary(
   item: OrchestrationV2TurnItem,
   toolPresentation: T3McpToolPresentation | null,
   resolve: M,
+  locale?: string,
 ): string {
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return item.message;
-  if (item.type === "compaction") return contextCompactionLabel(item, resolve);
+  if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -1122,10 +1124,11 @@ function toFeedActivity(
   row: OrchestrationV2ProjectedTurnItem,
   attemptId: RunAttemptId | null,
   resolve: M,
+  locale: string | undefined,
 ): ThreadFeedActivity {
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
-  const summary = itemSummary(item, toolPresentation, resolve);
+  const summary = itemSummary(item, toolPresentation, resolve, locale);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve);
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
   const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
@@ -3360,6 +3363,9 @@ export function buildThreadFeed(
           text: item.text,
           ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
           attachments: item.attachments ?? [],
+          ...(item.type === "assistant_message" && item.mediaSizes
+            ? { mediaSizes: item.mediaSizes }
+            : {}),
           runId: item.runId,
           streaming: item.type === "assistant_message" && item.streaming,
           ...(item.type === "user_message"
@@ -3385,7 +3391,7 @@ export function buildThreadFeed(
       entryRows.push(index);
       continue;
     }
-    const activity = toFeedActivity(row, attemptId, resolve);
+    const activity = toFeedActivity(row, attemptId, resolve, locale);
     const rowEntries: RawThreadFeedEntry[] = [
       { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
     ];
@@ -3410,10 +3416,6 @@ export function buildThreadFeed(
       entryRows.push(index);
     }
   }
-  const retainedMessageIds = new Set([
-    ...foldedAnswerRunIdByMessageId.keys(),
-    ...entries.flatMap((entry) => (entry.type === "message" ? [entry.id] : [])),
-  ]);
   const appendLocalMessage = (message: LocalThreadMessage): RawThreadFeedEntry => {
     const cached = localMessageEntriesCache.get(message);
     if (cached) return cached;
@@ -3438,15 +3440,21 @@ export function buildThreadFeed(
     localMessageEntriesCache.set(message, entry);
     return entry;
   };
-  for (const message of anchoredMessages) {
-    if (retainedMessageIds.has(message.id)) continue;
-    retainedMessageIds.add(message.id);
-    const entry = appendLocalMessage(message);
-    const insertionIndex = entries.findIndex(
-      (candidate) => candidate.createdAt > message.createdAt,
-    );
-    if (insertionIndex === -1) entries.push(entry);
-    else entries.splice(insertionIndex, 0, entry);
+  if (anchoredMessages.length > 0) {
+    const retainedMessageIds = new Set(foldedAnswerRunIdByMessageId.keys());
+    for (const entry of entries) {
+      if (entry.type === "message") retainedMessageIds.add(entry.id);
+    }
+    for (const message of anchoredMessages) {
+      if (retainedMessageIds.has(message.id)) continue;
+      retainedMessageIds.add(message.id);
+      const entry = appendLocalMessage(message);
+      const insertionIndex = entries.findIndex(
+        (candidate) => candidate.createdAt > message.createdAt,
+      );
+      if (insertionIndex === -1) entries.push(entry);
+      else entries.splice(insertionIndex, 0, entry);
+    }
   }
   const grouped = groupAdjacentActivities(
     entries,
