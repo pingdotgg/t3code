@@ -45,6 +45,7 @@ import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
+import { useNewChatAutoBalance } from "./useNewChatAutoBalance.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -150,13 +151,21 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
+  const autoBalance = useNewChatAutoBalance(draft, context, { submitting }).status;
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
   // The model chip and picker read the draft's project for its default model.
   useEffect(() => {
-    if (draft.projectId === null && fallbackProject !== null) {
+    // Auto balance may have moved the draft to a project in this same commit.
+    const live = appAtomRegistry.get(newChatDraftAtom);
+    if (
+      draft.projectId === null &&
+      live?.projectId === null &&
+      live.environmentId === draft.environmentId &&
+      fallbackProject !== null
+    ) {
       updateNewChat({ projectId: fallbackProject.id });
     }
-  }, [draft.projectId, fallbackProject]);
+  }, [draft.projectId, draft.environmentId, fallbackProject]);
 
   // Also while the first read is in flight: its answer may predate the repository.
   const awaitsRepositoryChoice =
@@ -244,6 +253,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   ) => {
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
+    if (autoBalance === "checking") {
+      return m(msg("Resource checks are still running. You can choose a machine in the composer."));
+    }
+    if (autoBalance === "unavailable") {
+      return m(
+        msg(
+          "No eligible machine has available resources. Choose a machine in the composer to override.",
+        ),
+      );
+    }
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
@@ -286,6 +305,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
+  const autoBalanceLabel =
+    autoBalance === "checking"
+      ? m(msg("Checking machines…"))
+      : autoBalance === "unavailable"
+        ? m(msg("Auto balance unavailable"))
+        : autoBalance === "balanced"
+          ? m(msg("Auto balance"))
+          : null;
   const machineIcon = ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
   const offlineDot =
     target?.connected === false ? (
@@ -347,7 +374,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
-        {m(msg`on ${{ label: environmentLabel }}`)}
+        {autoBalanceLabel ?? m(msg`on ${{ label: environmentLabel }}`)}
       </Text>
       <Icon name="chevron.right" size={11} color={theme.iconMuted} />
       {offlineDot}
@@ -359,7 +386,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       <InlineControl icon="folder" label={contextProjectLabel} onPress={chooseProject} chevron />
       <InlineControl
         icon={machineIcon}
-        label={environmentLabel}
+        label={autoBalanceLabel ?? environmentLabel}
         onPress={chooseEnvironment}
         chevron
         suffix={offlineDot}

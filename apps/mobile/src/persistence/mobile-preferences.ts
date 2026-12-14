@@ -22,6 +22,7 @@ import {
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  LoadBalancingWeights,
   ProjectId,
   type ProviderInstanceId,
   PullRequestMergeMethod,
@@ -125,6 +126,7 @@ export type PullRequestActivityVisibility = typeof PullRequestActivityVisibility
 const isThreadListFilters = Schema.is(ThreadListFilters);
 const isPullRequestActivityVisibility = Schema.is(PullRequestActivityVisibility);
 const isWorkspaceSelections = Schema.is(WorkspaceSelections);
+const isLoadBalancingWeights = Schema.is(LoadBalancingWeights);
 const isPullRequestListPreferences = Schema.is(PullRequestListPreferences);
 const ThreadProject = Schema.Struct({
   environmentId: Schema.NonEmptyString,
@@ -197,6 +199,8 @@ export interface Preferences {
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
+  readonly loadBalancingEnabled?: boolean;
+  readonly loadBalancingWeights?: typeof LoadBalancingWeights.Type;
   readonly modelFavorites?: ReadonlyArray<{
     readonly provider: ProviderInstanceId;
     readonly model: string;
@@ -311,6 +315,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
+    loadBalancingEnabled?: boolean;
+    loadBalancingWeights?: typeof LoadBalancingWeights.Type;
     modelFavorites?: Preferences["modelFavorites"];
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
@@ -522,6 +528,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isThreadProject(parsed.lastThreadProject)) {
     preferences.lastThreadProject = parsed.lastThreadProject;
+  }
+  if (typeof parsed.loadBalancingEnabled === "boolean") {
+    preferences.loadBalancingEnabled = parsed.loadBalancingEnabled;
+  }
+  if (isLoadBalancingWeights(parsed.loadBalancingWeights)) {
+    preferences.loadBalancingWeights = parsed.loadBalancingWeights;
   }
   if (Array.isArray(parsed.modelFavorites)) {
     preferences.modelFavorites = parsed.modelFavorites.filter(

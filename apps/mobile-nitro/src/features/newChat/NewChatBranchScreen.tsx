@@ -204,6 +204,8 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   const select = async (branch: VcsRef) => {
     if (switching !== null || project === null) return;
     dismissKeyboard();
+    // The branch is this machine's, so Auto balance must not move the draft off it.
+    updateNewChat({ environmentSelection: "manual", loadBalancedEnvironmentId: null });
     if (worktree) {
       updateNewChat({ baseBranch: branch.name });
       navigation.goBack();

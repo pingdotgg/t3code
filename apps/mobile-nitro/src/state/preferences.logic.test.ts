@@ -140,6 +140,8 @@ describe("decodePreferences", () => {
       streamingHapticsEnabled: true,
       resizeImageAttachments: false,
       usageLimitsShowUsed: true,
+      loadBalancingEnabled: true,
+      loadBalancingWeights: { "env-1": 25 },
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });
