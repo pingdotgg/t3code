@@ -35,6 +35,13 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     );
   });
 
+  it("tracks a code block opened on a list item's marker line", () => {
+    const closed = ["- ```sh", "  npm i", "  ```", "- Next", "- More"].join("\n");
+    expect(buildCollapsedProposedPlanPreviewMarkdown(closed, { maxLines: 4 })).toBe(
+      ["- ```sh", "  npm i", "  ```", "- Next", "", "..."].join("\n"),
+    );
+  });
+
   it("falls back to the title as authored, since the preview renders Markdown", () => {
     expect(buildCollapsedProposedPlanPreviewMarkdown("# Fix \\*.ts\n")).toBe("Fix \\*.ts");
   });
