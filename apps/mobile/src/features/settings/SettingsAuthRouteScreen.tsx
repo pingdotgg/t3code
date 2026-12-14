@@ -53,7 +53,7 @@ function ConfiguredSettingsAuthRouteScreen() {
             onHostBack={handleHostBack}
           />
         ) : (
-          <AuthView isDismissible={false} onHostBack={handleHostBack} />
+          <AuthView enableRestoreCredentials isDismissible={false} onHostBack={handleHostBack} />
         )
       ) : null}
     </View>
