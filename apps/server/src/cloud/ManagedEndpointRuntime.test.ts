@@ -105,7 +105,6 @@ const buildCloudManagedEndpointRuntime = <E = never>(
 function makeHandle(input: {
   readonly pid: number;
   readonly onKill: () => void;
-  readonly isRunning?: () => boolean;
   readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
   readonly output?: Stream.Stream<Uint8Array>;
 }) {
@@ -114,7 +113,7 @@ function makeHandle(input: {
     pid: ChildProcessSpawner.ProcessId(input.pid),
     exitCode,
     exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
-    isRunning: Effect.sync(() => input.isRunning?.() ?? true),
+    isRunning: Effect.succeed(true),
     kill: () =>
       Effect.sync(() => {
         input.onKill();
@@ -323,7 +322,6 @@ describe("CloudManagedEndpointRuntime", () => {
     options: {
       transport?: string;
       failSpawn?: number;
-      isRunning?: Effect.Effect<boolean>;
     } = {},
   ) {
     const spawned: Array<ChildProcess.StandardCommand> = [];
@@ -350,17 +348,14 @@ describe("CloudManagedEndpointRuntime", () => {
         const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
         outputs[index] = output;
         exits[index] = exit;
-        const handle = ChildProcessSpawner.makeHandle({
-          ...makeHandle({
-            pid: 800 + index,
-            exitCode: Deferred.await(exit),
-            output: Stream.fromQueue(output),
-            onKill: () => {
-              killed.push(800 + index);
-              Deferred.doneUnsafe(exit, Exit.succeed(ChildProcessSpawner.ExitCode(143)));
-            },
-          }),
-          isRunning: options.isRunning ?? Effect.succeed(true),
+        const handle = makeHandle({
+          pid: 800 + index,
+          exitCode: Deferred.await(exit),
+          output: Stream.fromQueue(output),
+          onKill: () => {
+            killed.push(800 + index);
+            Deferred.doneUnsafe(exit, Exit.succeed(ChildProcessSpawner.ExitCode(143)));
+          },
         });
         yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
         yield* Queue.offer(started, index);
@@ -562,27 +557,6 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
-  it.effect("falls back to HTTP/2 when QUIC registration keeps timing out at startup", () =>
-    Effect.gen(function* () {
-      // cloudflared exits after its first QUIC registration fails, before its own fallback runs.
-      const registrationTimeout =
-        '2026-12-03T11:10:31Z ERR Register tunnel error from server side error="context deadline exceeded" connIndex=0 event=0 ip=2606:4700:a0::5\n' +
-        '2026-12-03T11:10:33Z ERR initial tunnel connection failed error="control stream error: context deadline exceeded"\n';
-      const fixture = yield* makeTransportSpawner();
-      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
-      yield* runtime.applyConfig(tunnelConfig);
-      for (let attempt = 0; attempt < 10; attempt++) {
-        expect(yield* Queue.take(fixture.started)).toBe(attempt);
-        if (fixture.spawned[attempt]!.args.includes("--protocol")) break;
-        yield* fixture.emit(attempt, registrationTimeout);
-        yield* TestClock.adjust(Duration.seconds(7));
-        yield* Deferred.succeed(fixture.exits[attempt]!, ChildProcessSpawner.ExitCode(1));
-        yield* TestClock.adjust(Duration.seconds(61));
-      }
-      expect(fixture.spawned.at(-1)!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
-    }),
-  );
-
   // Collects each output line the observer logged, so the TestClock moves only between lines.
   const withObservedOutput = <A, E, R>(
     body: (observed: Queue.Queue<unknown>) => Effect.Effect<A, E, R>,
@@ -611,6 +585,29 @@ describe("CloudManagedEndpointRuntime", () => {
       while ((yield* Queue.take(observed)) !== line);
     }
   });
+
+  it.effect("falls back to HTTP/2 when QUIC registration keeps timing out at startup", () =>
+    withObservedOutput((observed) =>
+      Effect.gen(function* () {
+        // cloudflared exits after its first QUIC registration fails, before its own fallback runs.
+        const registrationTimeout =
+          '2026-12-03T11:10:31Z ERR Register tunnel error from server side error="context deadline exceeded" connIndex=0 event=0 ip=2606:4700:a0::5\n' +
+          '2026-12-03T11:10:33Z ERR initial tunnel connection failed error="control stream error: context deadline exceeded"\n';
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        yield* runtime.applyConfig(tunnelConfig);
+        for (let attempt = 0; attempt < 10; attempt++) {
+          expect(yield* Queue.take(fixture.started)).toBe(attempt);
+          if (fixture.spawned[attempt]!.args.includes("--protocol")) break;
+          yield* fixture.emit(attempt, registrationTimeout);
+          yield* awaitObserved(observed, registrationTimeout);
+          yield* Deferred.succeed(fixture.exits[attempt]!, ChildProcessSpawner.ExitCode(1));
+          yield* TestClock.adjust(Duration.seconds(61));
+        }
+        expect(fixture.spawned.at(-1)!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+      }),
+    ),
+  );
   // One UDP stall: each connection logs two idle timeouts, then registers again.
   const quicStall = (indexes: ReadonlyArray<number>) =>
     indexes
@@ -954,10 +951,7 @@ describe("CloudManagedEndpointRuntime", () => {
           }
           const handle = makeHandle({
             pid,
-            exitCode:
-              pid === 400
-                ? Deferred.await(firstExit)
-                : (Effect.never as Effect.Effect<ChildProcessSpawner.ExitCode>),
+            ...(pid === 400 ? { exitCode: Deferred.await(firstExit) } : {}),
             onKill: () => {
               killed.push(pid);
             },
@@ -982,52 +976,47 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
-  it.effect.each(["SIGINT"] as const)(
-    "does not restart a connector that exits after the server receives %s",
-    (signal) =>
-      Effect.gen(function* () {
-        const spawned: Array<number> = [];
-        const firstExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-        const firstKilled = yield* Deferred.make<void>();
-        const spawner = ChildProcessSpawner.make(() =>
-          Effect.gen(function* () {
-            const pid = 400 + spawned.length;
-            spawned.push(pid);
-            const handle = makeHandle({
-              pid,
-              exitCode:
-                pid === 400
-                  ? Deferred.await(firstExit)
-                  : (Effect.never as Effect.Effect<ChildProcessSpawner.ExitCode>),
-              onKill: () => {
-                if (pid === 400) Deferred.doneUnsafe(firstKilled, Exit.void);
-              },
-            });
-            yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
-            return handle;
-          }),
-        );
-        // Invoke only the runtime's own listeners; emitting would reach the test worker's too.
-        const listenersBefore = new Set(process.listeners(signal));
-        const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
-        const runtimeListeners = process
-          .listeners(signal)
-          .filter((listener) => !listenersBefore.has(listener));
+  it.effect("does not restart a connector that exits after the server receives SIGINT", () =>
+    Effect.gen(function* () {
+      const spawned: Array<number> = [];
+      const firstExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const firstKilled = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.gen(function* () {
+          const pid = 400 + spawned.length;
+          spawned.push(pid);
+          const handle = makeHandle({
+            pid,
+            ...(pid === 400 ? { exitCode: Deferred.await(firstExit) } : {}),
+            onKill: () => {
+              if (pid === 400) Deferred.doneUnsafe(firstKilled, Exit.void);
+            },
+          });
+          yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
+          return handle;
+        }),
+      );
+      // Invoke only the runtime's own listeners; emitting would reach the test worker's too.
+      const listenersBefore = new Set(process.listeners("SIGINT"));
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+      const runtimeListeners = process
+        .listeners("SIGINT")
+        .filter((listener) => !listenersBefore.has(listener));
 
-        yield* runtime.applyConfig({
-          providerKind: "cloudflare_tunnel",
-          connectorToken: "token",
-          tunnelId: "tunnel-1",
-        });
-        for (const listener of runtimeListeners) listener(signal);
-        // The process group receives the signal too, so the connector exits cleanly.
-        yield* Deferred.succeed(firstExit, ChildProcessSpawner.ExitCode(0));
-        yield* Deferred.await(firstKilled);
-        // Holding the reconcile lock waits out the supervisor's restart decision.
-        yield* runtime.restartConnector(400, Effect.succeed(true));
+      yield* runtime.applyConfig({
+        providerKind: "cloudflare_tunnel",
+        connectorToken: "token",
+        tunnelId: "tunnel-1",
+      });
+      for (const listener of runtimeListeners) listener("SIGINT");
+      // The process group receives the signal too, so the connector exits cleanly.
+      yield* Deferred.succeed(firstExit, ChildProcessSpawner.ExitCode(0));
+      yield* Deferred.await(firstKilled);
+      // Holding the reconcile lock waits out the supervisor's restart decision.
+      yield* runtime.restartConnector(400, Effect.succeed(true));
 
-        expect(spawned).toEqual([400]);
-      }),
+      expect(spawned).toEqual([400]);
+    }),
   );
 
   it.effect("serializes concurrent connector config changes", () =>

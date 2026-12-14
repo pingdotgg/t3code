@@ -9,7 +9,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { HttpClient, HttpClientResponse, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
@@ -115,18 +114,29 @@ const makeEndpointRuntimeLayer = (
     }),
   );
 
+const makeBaseLayer = (prefix: string, managedPolicy = ManagedPolicy.layerTest()) => {
+  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix }).pipe(
+    Layer.provide(NodeServices.layer),
+  );
+  return Layer.mergeAll(
+    NodeServices.layer,
+    NodePlatformCrypto.layer,
+    layerConfig,
+    ServerSettings.ServerSettingsService.layerTest(),
+    managedPolicy,
+    SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer)),
+    ServerEnvironment.layerIdentity.pipe(
+      Layer.provide(layerConfig),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(NodePlatformCrypto.layer),
+    ),
+  );
+};
+
 const withService = <A, E>(
   options: {
-    readonly failHoldWrite?: boolean;
-    readonly failActivityWrite?: boolean;
     readonly failWriteOf?: string;
     readonly relayFails?: boolean;
-    readonly failActivityRead?: boolean;
-    readonly failHoldRead?: boolean;
-    readonly holdFirstRelayCall?: {
-      readonly started: () => void;
-      readonly released: Promise<void>;
-    };
     readonly onHttpRequest?: (
       url: string,
       secrets: ServerSecretStore.ServerSecretStore["Service"],
@@ -151,39 +161,7 @@ const withService = <A, E>(
     const connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
     > = [];
-    const fetch: typeof globalThis.fetch = Object.assign(
-      (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
-        const payload = JSON.parse(String(init?.body)) as { holdWebhooksWhileOffline: boolean };
-        relayCalls.push(payload.holdWebhooksWhileOffline);
-        if (relayCalls.length === 1 && options.holdFirstRelayCall) {
-          options.holdFirstRelayCall.started();
-          return options.holdFirstRelayCall.released.then(() => Response.json(payload));
-        }
-        return options.relayFails
-          ? Promise.resolve(new Response("unavailable", { status: 503 }))
-          : Promise.resolve(Response.json(payload));
-      },
-      { preconnect: () => {} },
-    );
-    const layerBase = Layer.mergeAll(
-      NodeServices.layer,
-      NodePlatformCrypto.layer,
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-cloud-link-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-      ServerSettings.ServerSettingsService.layerTest(),
-      ManagedPolicy.layerTest(),
-      SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer)),
-      ServerEnvironment.layerIdentity.pipe(
-        Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-cloud-link-id-" }).pipe(
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-        Layer.provide(NodeServices.layer),
-        Layer.provide(NodePlatformCrypto.layer),
-      ),
-    );
+    const layerBase = makeBaseLayer("t3-cloud-link-");
     const layerRealSecrets = ServerSecretStore.layer.pipe(
       Layer.tap((context) => {
         const store = Context.get(context, ServerSecretStore.ServerSecretStore);
@@ -201,36 +179,27 @@ const withService = <A, E>(
       }),
       Layer.provide(layerBase),
     );
-    const layerSecrets = Layer.effect(
-      ServerSecretStore.ServerSecretStore,
-      Effect.gen(function* () {
-        const real = yield* ServerSecretStore.ServerSecretStore;
-        return ServerSecretStore.ServerSecretStore.of({
-          ...real,
-          get: (name) =>
-            (options.failActivityRead && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
-            (options.failHoldRead && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)
-              ? Effect.fail(
-                  new ServerSecretStore.SecretStoreReadError({
-                    resource: name,
-                    cause: new Error("busy"),
-                  }),
-                )
-              : real.get(name),
-          set: (name, value) =>
-            (options.failHoldWrite && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
-            (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
-            name === options.failWriteOf
-              ? Effect.fail(
-                  new ServerSecretStore.SecretStorePersistError({
-                    resource: name,
-                    cause: new Error("read-only"),
-                  }),
-                )
-              : real.set(name, value),
-        });
-      }),
-    ).pipe(Layer.provide(layerRealSecrets));
+    const layerSecrets =
+      options.failWriteOf === undefined
+        ? layerRealSecrets
+        : Layer.effect(
+            ServerSecretStore.ServerSecretStore,
+            Effect.gen(function* () {
+              const real = yield* ServerSecretStore.ServerSecretStore;
+              return ServerSecretStore.ServerSecretStore.of({
+                ...real,
+                set: (name, value) =>
+                  name === options.failWriteOf
+                    ? Effect.fail(
+                        new ServerSecretStore.SecretStorePersistError({
+                          resource: name,
+                          cause: new Error("read-only"),
+                        }),
+                      )
+                    : real.set(name, value),
+              });
+            }),
+          ).pipe(Layer.provide(layerRealSecrets));
     const layerAuth = Layer.effect(
       EnvironmentAuth.EnvironmentAuth,
       Effect.gen(function* () {
@@ -261,7 +230,25 @@ const withService = <A, E>(
             );
           }),
         ).pipe(Layer.provide(layerSecrets))
-      : FetchHttpClient.layer;
+      : Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              const bodyText =
+                request.body._tag === "Uint8Array"
+                  ? new TextDecoder().decode(request.body.body)
+                  : "";
+              const payload = JSON.parse(bodyText) as { holdWebhooksWhileOffline: boolean };
+              relayCalls.push(payload.holdWebhooksWhileOffline);
+              return HttpClientResponse.fromWeb(
+                request,
+                options.relayFails
+                  ? new Response("unavailable", { status: 503 })
+                  : Response.json(payload),
+              );
+            }),
+          ),
+        );
     const layerDependencies = Layer.mergeAll(
       layerBase,
       layerSecrets,
@@ -302,7 +289,6 @@ const withService = <A, E>(
           Layer.provideMerge(layerDependencies),
         ),
       ),
-      Effect.provideService(FetchHttpClient.Fetch, fetch),
     );
   });
 
@@ -372,29 +358,13 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
 it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>
   Effect.gen(function* () {
     const appliedConfigs: Array<unknown> = [];
-    const layerPolicy = ManagedPolicy.layerTest({
-      schemaVersion: 1,
-      organization: "Example Corp",
-      limits: { connect: false },
-    });
-    const layerBase = Layer.mergeAll(
-      NodeServices.layer,
-      NodePlatformCrypto.layer,
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-cloud-link-policy-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-      ServerSettings.ServerSettingsService.layerTest(),
-      layerPolicy,
-      SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer)),
-      ServerEnvironment.layerIdentity.pipe(
-        Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-cloud-link-policy-id-" }).pipe(
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-        Layer.provide(NodeServices.layer),
-        Layer.provide(NodePlatformCrypto.layer),
-      ),
+    const layerBase = makeBaseLayer(
+      "t3-cloud-link-policy-",
+      ManagedPolicy.layerTest({
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { connect: false },
+      }),
     );
     const layerSecrets = ServerSecretStore.layer.pipe(
       Layer.tap((context) => {

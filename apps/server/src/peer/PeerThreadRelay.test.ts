@@ -166,26 +166,14 @@ const serveBox = <E = never, R = never>(options?: {
 /** A, holding the link and relaying B's threads to its own clients. */
 const makeLaptop = Effect.gen(function* () {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-  const answered = yield* Queue.unbounded<number>();
   const relay = yield* PeerThreadRelay.layer.pipe(
     Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(
-      Layer.effect(
-        HttpClient.HttpClient,
-        Effect.map(
-          HttpClient.HttpClient,
-          HttpClient.tap((response) => Queue.offer(answered, response.status)),
-        ),
-      ).pipe(Layer.provide(FetchHttpClient.layer)),
-    ),
+    Layer.provide(FetchHttpClient.layer),
     Layer.build,
   );
   return {
     links: Context.get(linking, PeerLinks.PeerLinks),
-    settings: Context.get(linking, ServerSettings.ServerSettingsService),
     relay: Context.get(relay, PeerThreadRelay.PeerThreadRelay),
-    /** The status of each answer the relay got, once its headers arrived. */
-    answered,
   };
 });
 

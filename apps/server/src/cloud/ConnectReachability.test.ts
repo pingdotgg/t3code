@@ -59,7 +59,7 @@ describe("classifyReachability", () => {
 
 interface ServedResponse {
   readonly status: number;
-  readonly body: string | ReadableStream<Uint8Array> | { readonly cloudflareError: number };
+  readonly body: string | { readonly cloudflareError: number };
 }
 
 // What Cloudflare serves for its 530 page: HTML unless the client accepts JSON.

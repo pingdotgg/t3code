@@ -169,15 +169,10 @@ const linkProofClient = Effect.gen(function* () {
     Effect.sync(() => HttpRouter.toWebHandler(layerLinkProofRoutes, { disableLogger: true })),
     (web) => Effect.promise(() => web.dispose()),
   );
-  const post = (
-    path: string,
-    payload: unknown,
-    headers?: Record<string, string>,
-    origin = NON_LOOPBACK_ORIGIN,
-  ) =>
+  const post = (path: string, payload: unknown, headers?: Record<string, string>) =>
     Effect.promise(() =>
       handler(
-        new Request(`${origin}${path}`, {
+        new Request(`${NON_LOOPBACK_ORIGIN}${path}`, {
           method: "POST",
           headers: { "content-type": "application/json", ...headers },
           body: JSON.stringify(payload),

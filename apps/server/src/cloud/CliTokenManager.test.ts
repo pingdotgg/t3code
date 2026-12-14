@@ -58,7 +58,7 @@ const provideTestEnv = Effect.provide(
 
 interface DeviceFlowServer {
   readonly requests: Array<RecordedTokenRequest>;
-  readonly tokenReplies: Array<{ readonly status: number; readonly body: string } | "stall">;
+  readonly tokenReplies: Array<{ readonly status: number; readonly body: string }>;
 }
 
 const DEVICE_AUTHORIZATION_BODY = JSON.stringify({
@@ -95,7 +95,6 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
           : ((server.tokenReplies.length > 1
               ? server.tokenReplies.shift()
               : server.tokenReplies[0]) ?? oauthError("invalid_grant"));
-        if (reply === "stall") return Effect.never;
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -168,8 +167,15 @@ it.effect(
       const persistStarted = yield* Deferred.make<void>();
       const releasePersist = yield* Deferred.make<void>();
       let reads = 0;
+      let tokenExchangeRequests = 0;
       const httpClient = HttpClient.make((request) =>
         Effect.gen(function* () {
+          if (request.url.endsWith("/oauth/token")) {
+            tokenExchangeRequests++;
+            if (tokenExchangeRequests > 1) {
+              return yield* Effect.die("unexpected second /oauth/token request");
+            }
+          }
           yield* Deferred.succeed(requestStarted, undefined);
           yield* Deferred.await(releaseRequest);
           return HttpClientResponse.fromWeb(
@@ -236,6 +242,8 @@ it.effect(
         const token = Option.getOrThrow(yield* Fiber.join(reader));
         assert.equal(token.refreshToken, "rotated-refresh");
         assert.equal(token.accessToken, "rotated-access");
+        assert.equal(tokenExchangeRequests, 1);
+        assert.equal(reads, 2);
       }).pipe(
         Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
         Effect.ensuring(Deferred.succeed(releasePersist, undefined)),

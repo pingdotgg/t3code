@@ -3,6 +3,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  type AuthMcpClientAccess,
   EnvironmentId,
   EventId,
   managedPolicyDeniedMessage,
@@ -413,6 +414,16 @@ const seedBoxState = Layer.effectDiscard(
   }),
 ).pipe(Layer.provide(ProjectStore.layer));
 
+const layerNamedProjectsRoot = Layer.effect(
+  ManagedProjectFolders.ManagedProjectFolders,
+  Effect.map(ManagedProjectFolders.ManagedProjectFolders, (real) =>
+    ManagedProjectFolders.ManagedProjectFolders.of({
+      ...real,
+      namedProjectsRoot: "/projects",
+    }),
+  ),
+);
+
 /**
  * The orchestrator and project toolkits on B's real `/mcp`, behind its real
  * OAuth. `linkSession` is filled in once A links, so B's fixture thread reads
@@ -454,17 +465,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(wrapBoxThreads(seen, linkSession)),
       Layer.provide(wrapBoxLaunches(seen)),
       Layer.provide(wrapBoxProjects(seen)),
-      Layer.provide(
-        Layer.effect(
-          ManagedProjectFolders.ManagedProjectFolders,
-          Effect.map(ManagedProjectFolders.ManagedProjectFolders, (real) =>
-            ManagedProjectFolders.ManagedProjectFolders.of({
-              ...real,
-              namedProjectsRoot: "/projects",
-            }),
-          ),
-        ),
-      ),
+      Layer.provide(layerNamedProjectsRoot),
       Layer.provide(layerBoxSupport),
       Layer.provide(layerBoxCore),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -544,17 +545,7 @@ const makeLaptop = Effect.gen(function* () {
   ).pipe(
     Layer.provide(DocumentText.layer),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(
-      Layer.effect(
-        ManagedProjectFolders.ManagedProjectFolders,
-        Effect.map(ManagedProjectFolders.ManagedProjectFolders, (real) =>
-          ManagedProjectFolders.ManagedProjectFolders.of({
-            ...real,
-            namedProjectsRoot: "/projects",
-          }),
-        ),
-      ),
-    ),
+    Layer.provide(layerNamedProjectsRoot),
     Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
     Layer.provide(seedLaptopThreads),
     Layer.provide(FetchHttpClient.layer),
@@ -613,6 +604,17 @@ const makeLaptop = Effect.gen(function* () {
   return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
 });
 
+const setupLinked = (access: AuthMcpClientAccess = "auto") =>
+  Effect.gen(function* () {
+    const seen = yield* Ref.make<Seen>(nothingSeen);
+    const linkSession = yield* Ref.make("");
+    const b = yield* serveBox(seen, linkSession);
+    const a = yield* makeLaptop;
+    yield* linkTo(a.links, b, access);
+    yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+    return { a, b, seen };
+  });
+
 const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
@@ -621,12 +623,7 @@ const failureOf = (result: McpSchema.CallToolResult) => {
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "auto");
-      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const { a, seen } = yield* setupLinked("auto");
 
       const listed = yield* a.call("thread:laptop-full", "t3_environment_links", {});
       expect(listed.structuredContent).toMatchObject({
@@ -769,12 +766,7 @@ it.effect(
 it.effect("keeps a forwarded wait short and its retries scoped to the caller", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "auto");
-      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const { a, seen } = yield* setupLinked("auto");
 
       const overCap = yield* a.call("thread:laptop-full", "t3_thread_wait", {
         environmentId: box.environmentId,
@@ -822,12 +814,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
 it.effect("launches in a linked environment with the caller's modes, retry-safe", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "full-access");
-      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const { a, b, seen } = yield* setupLinked("full-access");
       const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
       const launch = (caller: string, args: Record<string, unknown> = {}) =>
         a.call(caller, "t3_thread_launch", {
@@ -875,13 +862,10 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
 it.effect("brings a repository to a linked environment, only through full access", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const b = yield* serveBox(seen, yield* Ref.make(""));
-      const a = yield* makeLaptop;
+      const { a, b, seen } = yield* setupLinked("full-access");
       const clone = { repository: "pingdotgg/t3code", destinationPath: "/home/box/t3code" };
       const register = { title: "t3code", workspaceRoot: "/home/box/t3code" };
 
-      yield* linkTo(a.links, b, "full-access");
       const cloned = yield* a.call("thread:laptop-full", "t3_project_clone", {
         environmentId: box.environmentId,
         ...clone,
@@ -929,12 +913,7 @@ it.effect("brings a repository to a linked environment, only through full access
 it.effect("runs any tool that takes a linked environment there", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "auto");
-      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const { a, seen } = yield* setupLinked("auto");
 
       const there = yield* a.call("thread:laptop-full", "t3_thread_configure", {
         environmentId: box.environmentId,
@@ -979,12 +958,7 @@ it.effect("runs any tool that takes a linked environment there", () =>
 it.effect("refuses what a linked environment cannot take before anything leaves", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "auto");
-      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const { a, b } = yield* setupLinked("auto");
       yield* Ref.set(b.bearers, []);
 
       const unknown = yield* a.call("thread:laptop-full", "t3_thread_read", {
