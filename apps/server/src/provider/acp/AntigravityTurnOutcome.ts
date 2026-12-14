@@ -1,6 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- node:sqlite and lstat read the native session log.
-import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -9,27 +7,41 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { antigravityQuotaMeter } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
-  antigravityTimerDeadline,
+  antigravityStepCreatedAtMs,
+  classifyAntigravityScheduleStep,
   INVOKE_SUBAGENT_STEP_TYPE,
+  listActiveDetachedAntigravityChildren,
   MAX_STEP_BYTES,
   PLANNER_TOOL_CALLS,
   protoFields,
   STEP_PLANNER_RESPONSE,
 } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import { antigravityManagedPathState, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import {
+  type AntigravityScheduleClassification,
+  type AntigravityScheduleDrift,
+  UNPARSED_SCHEDULE_GRACE_MS,
+} from "./AntigravitySchedule.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
 const PLANNER_RESPONSE_STEP_TYPE = 15;
-// The harness error text leads the payload; a Go stack trace follows it.
-const MAX_ERROR_PAYLOAD_BYTES = 16_384;
+// CORTEX_STEP_STATUS_DONE and _ERROR: a step that leaves no work running.
+const STEP_STATUS_DONE = 3;
+const STEP_STATUS_ERROR = 7;
+// The harness error text leads the payload; a Go stack trace follows it. An error step too large
+// to decode is read for its text only.
+const ERROR_TEXT_SLICE_BYTES = 64 * 1024;
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
 // Status is a gRPC code, or an HTTP status line such as "502 Bad Gateway". A message
 // stops at the next error, so each start scans its own span and the match stays linear.
@@ -93,79 +105,108 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
 };
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
-interface LastStep {
-  readonly type: number;
-  readonly payload: Uint8Array | null;
+interface ErrorStep {
+  readonly payload: Uint8Array;
+  readonly createdAtMs: number | undefined;
   readonly reachedModel: boolean;
 }
 
 class AntigravitySessionLogError extends Schema.TaggedError<AntigravitySessionLogError>()(
   "AntigravitySessionLogError",
-  { cause: Schema.Defect() },
+  { cause: Schema.Defect(), busy: Schema.Boolean },
 ) {
   override get message(): string {
     return "Could not read the Antigravity session log.";
   }
 }
 
-const sessionLogError = (cause: unknown) => new AntigravitySessionLogError({ cause });
-
-const readSteps = <A>(file: string, read: (database: NodeSqlite.DatabaseSync) => A) =>
-  Effect.try({
-    try: () => {
-      const database = new NodeSqlite.DatabaseSync(file, { readOnly: true });
-      try {
-        database.exec("PRAGMA busy_timeout = 100");
-        const hasSteps =
-          database
-            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
-            .get() !== undefined;
-        return hasSteps ? read(database) : undefined;
-      } finally {
-        database.close();
-      }
-    },
-    catch: sessionLogError,
-  });
+// SQLite's primary result codes; an extended code keeps its primary code in the low byte.
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const isBusy = (cause: unknown) => {
+  const code = Predicate.isObject(cause) ? cause.errcode : undefined;
+  return typeof code === "number" && [SQLITE_BUSY, SQLITE_LOCKED].includes(code & 0xff);
+};
 
 const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   const index = database.prepare("SELECT max(idx) AS idx FROM steps").get()?.idx;
   return typeof index === "number" ? index : -1;
 };
 
-const lastStepAfter =
+/** One read that never waits on the agent's write lock; `undefined` before the log has steps. */
+const queryOnce = <A>(file: string, read: (database: NodeSqlite.DatabaseSync) => A) =>
+  Effect.try({
+    try: () => {
+      const database = new NodeSqlite.DatabaseSync(file, { readOnly: true });
+      try {
+        database.exec("PRAGMA busy_timeout = 0");
+        const hasSteps =
+          database
+            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
+            .get() !== undefined;
+        if (!hasSteps) return { value: undefined, lastIndex: -1 };
+        return { value: read(database), lastIndex: lastStepIndex(database) };
+      } finally {
+        database.close();
+      }
+    },
+    catch: (cause) => new AntigravitySessionLogError({ cause, busy: isBusy(cause) }),
+  });
+
+/**
+ * The latest error step the prompt added that no finished reply followed, read whole up to the
+ * step bound so its creation time decodes, else a slice for its text.
+ */
+const latestErrorStepAfter =
   (index: number) =>
-  (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
+  (database: NodeSqlite.DatabaseSync): ErrorStep | undefined => {
     const row = database
       .prepare(
-        `SELECT step_type AS type, substr(step_payload, 1, ?) AS payload
-         FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
+        `SELECT idx, CASE WHEN length(step_payload) <= ? THEN step_payload
+                     ELSE substr(step_payload, 1, ?) END AS payload,
+                length(step_payload) <= ? AS whole
+         FROM steps AS error
+         WHERE idx > ? AND step_type = ? AND NOT EXISTS (
+           SELECT 1 FROM steps AS reply WHERE reply.idx > error.idx AND reply.step_type = ?
+             AND coalesce(reply.status, ?) = ?)
+         ORDER BY idx DESC LIMIT 1`,
       )
-      .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
+      .get(
+        MAX_STEP_BYTES,
+        ERROR_TEXT_SLICE_BYTES,
+        MAX_STEP_BYTES,
+        index,
+        ERROR_STEP_TYPE,
+        PLANNER_RESPONSE_STEP_TYPE,
+        STEP_STATUS_DONE,
+        STEP_STATUS_DONE,
+      );
+    if (typeof row?.idx !== "number" || !(row.payload instanceof Uint8Array)) return undefined;
     const reachedModel =
       database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(index, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
+        .get(index, row.idx, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
-      type: row.type,
-      payload: row.payload instanceof Uint8Array ? row.payload : null,
+      payload: row.payload,
+      createdAtMs: row.whole === 1 ? antigravityStepCreatedAtMs(row.payload) : undefined,
       reachedModel,
     };
   };
 
-function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | undefined {
+function resetAtFrom(text: string, anchor: DateTime.Utc | undefined): string | undefined {
   // makeProviderFailure drops a timestamp that does not parse, so fall back to the delay.
   const timestamp = RESET_TIMESTAMP.exec(text)?.[1];
   if (timestamp !== undefined && Option.isSome(DateTime.make(timestamp))) return timestamp;
   const delay =
     RESET_DELAY.exec(text)?.[1] ?? RETRY_DELAY.exec(text)?.[1] ?? RESETS_IN.exec(text)?.[1];
-  if (delay === undefined || now === undefined) return undefined;
+  if (delay === undefined || anchor === undefined) return undefined;
   let delayMs = 0;
   for (const [, amount, unit] of delay.matchAll(GO_DURATION_PART)) {
     delayMs += Number(amount) * (GO_DURATION_UNIT_MS[unit!] ?? 0);
   }
-  return delayMs > 0 ? DateTime.formatIso(DateTime.add(now, { milliseconds: delayMs })) : undefined;
+  return delayMs > 0
+    ? DateTime.formatIso(DateTime.add(anchor, { milliseconds: delayMs }))
+    : undefined;
 }
 
 // Reorders STATUS_ERROR's groups to API_ERROR's: HTTP status, message, status name.
@@ -224,22 +265,22 @@ function harnessErrorLine(text: string): string | undefined {
   return line === `${half}: ${half}` ? half : line;
 }
 
+export interface AntigravityTurnFailure {
+  readonly failure: OrchestrationV2ProviderFailure;
+  readonly threadDisposition: "reusable" | "broken";
+  readonly resumeWith?: string;
+}
+
+// Google's edge gives these while a backend is out; the orchestrator continues such a turn.
+const OUTAGE_HTTP_STATUSES = new Set(["502", "503", "504"]);
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
-  step: LastStep | undefined,
-  now: DateTime.Utc | undefined,
+  step: ErrorStep | undefined,
+  anchor: DateTime.Utc | undefined,
   model: string,
-):
-  | {
-      readonly failure: OrchestrationV2ProviderFailure;
-      readonly threadDisposition: "reusable" | "broken";
-      readonly resumeWith?: string;
-    }
-  | undefined {
-  const errorText =
-    step?.type === ERROR_STEP_TYPE
-      ? new TextDecoder().decode(step.payload ?? new Uint8Array())
-      : undefined;
+): AntigravityTurnFailure | undefined {
+  const errorText = step === undefined ? undefined : new TextDecoder().decode(step.payload);
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
@@ -260,7 +301,7 @@ function turnFailure(
         message: "You have reached your Antigravity quota for this period.",
         code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
         retryable: true,
-        resetAt: resetAtFrom(text, now) ?? null,
+        resetAt: resetAtFrom(text, anchor) ?? null,
         modelScope,
       }),
     );
@@ -291,6 +332,16 @@ function turnFailure(
   }
   const line = harnessErrorLine(text);
   const brokenStream = apiError === null ? BROKEN_STREAM.exec(line ?? "") : null;
+  if (brokenStream !== null && Number(brokenStream[1]) >= 500) {
+    return reusable(
+      makeProviderFailure({
+        class: "transport_error",
+        message: line!,
+        code: "broken_stream_5xx",
+        retryable: true,
+      }),
+    );
+  }
   const httpStatus = apiError?.[1] ?? brokenStream?.[1];
   if (httpStatus === undefined) {
     return reusable(
@@ -302,15 +353,16 @@ function turnFailure(
   }
   const status = apiError?.[3];
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
+  const outage = OUTAGE_HTTP_STATUSES.has(httpStatus) || status === "UNAVAILABLE";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
   const failure = makeProviderFailure({
-    class: rateLimited ? "usage_limit" : "provider_error",
+    class: rateLimited ? "usage_limit" : outage ? "transport_error" : "provider_error",
     message: apiError?.[2]!.trim() ?? line!,
     // A status line in place of Google's status name leaves the HTTP status as the code.
     code: status === undefined || /^\d/.test(status) ? httpStatus : status,
     retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
-    resetAt: resetAtFrom(text, now) ?? null,
+    resetAt: resetAtFrom(text, anchor) ?? null,
     modelScope: rateLimited ? modelScope : undefined,
   });
   return transientNotFound
@@ -320,108 +372,75 @@ function turnFailure(
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
-interface SessionLog {
-  readonly root: string;
-  readonly segments: ReadonlyArray<string>;
-  readonly identity: { readonly dev: number; readonly ino: number } | undefined;
-  /** The last step before the prompt; the prompt's own steps come after it. */
-  readonly startIndex: number;
+// The agent writes the log from its own process. A read that meets its lock sleeps between tries
+// instead of blocking the server's thread in SQLite.
+const BUSY_RETRY_DELAYS: ReadonlyArray<Duration.Input> = ["50 millis", "100 millis", "200 millis"];
+
+interface LogIdentity {
+  readonly dev: number;
+  readonly ino: number;
 }
 
-/** Opens this session's own log read-only and marks where the next prompt's steps begin. */
-const openSessionLog = Effect.fn("AntigravityTurnOutcome.openSessionLog")(function* (
+const sameIdentity = (left: LogIdentity, right: LogIdentity) =>
+  left.dev === right.dev && left.ino === right.ino;
+
+/** One read of the session log. Only `read` is evidence. */
+type LogRead<A> =
+  | {
+      readonly _tag: "read";
+      readonly value: A | undefined;
+      readonly lastIndex: number;
+      readonly identity: LogIdentity;
+    }
+  /** A component of the path does not exist yet: a fresh profile's first prompt creates it. */
+  | { readonly _tag: "absent" }
+  /** A link, another file, or another database than the one this prompt started on. */
+  | { readonly _tag: "foreign" }
+  | { readonly _tag: "log_busy"; readonly identity: LogIdentity }
+  | { readonly _tag: "unreadable"; readonly identity: LogIdentity };
+
+/** Reads this session's own log read-only, from the file `pinned` names once known. */
+const readSessionLog = Effect.fn("AntigravityTurnOutcome.readSessionLog")(function* <A>(
   profileDirectory: string,
   sessionId: string,
+  pinned: LogIdentity | undefined,
+  read: (database: NodeSqlite.DatabaseSync) => A,
 ) {
-  if (!NATIVE_SESSION_ID.test(sessionId)) return undefined;
-  const segments = [...conversationSegments, `${sessionId}.db`];
-  const before = yield* Effect.tryPromise({
+  const location = yield* Effect.tryPromise({
     try: async () => {
       const root = await antigravityProfileRoot(profileDirectory);
-      if (root === undefined) return undefined;
-      if ((await antigravityManagedPath(root, conversationSegments, "directory")) === undefined) {
-        return undefined;
-      }
-      const database = await antigravityManagedPath(root, segments, "file");
-      // A path that exists but fails the proof is a link or other foreign entry.
-      if (database === undefined) {
-        const present = await NodeFSP.lstat(NodePath.join(root, ...segments)).then(
-          () => true,
-          () => false,
-        );
-        return present ? undefined : { root, identity: undefined, startIndex: -1 };
-      }
-      return { root, identity: database.info, startIndex: undefined };
+      return root === undefined
+        ? ({ _tag: "foreign" } as const)
+        : await antigravityManagedPathState(
+            root,
+            [...conversationSegments, `${sessionId}.db`],
+            "file",
+          );
     },
-    catch: sessionLogError,
-  }).pipe(Effect.orElseSucceed(() => undefined));
-  if (before === undefined) {
-    yield* Effect.logWarning("The Antigravity session log is not this session's own file.");
-    return undefined;
+    catch: (cause) => new AntigravitySessionLogError({ cause, busy: false }),
+  }).pipe(Effect.orElseSucceed(() => ({ _tag: "foreign" }) as const));
+  if (location._tag === "absent") return { _tag: "absent" } satisfies LogRead<A>;
+  if (location._tag === "foreign") return { _tag: "foreign" } satisfies LogRead<A>;
+  const identity = { dev: location.info.dev, ino: location.info.ino };
+  if (pinned !== undefined && !sameIdentity(pinned, identity)) {
+    return { _tag: "foreign" } satisfies LogRead<A>;
   }
-  const startIndex =
-    before.startIndex ??
-    (yield* readSteps(NodePath.join(before.root, ...segments), lastStepIndex).pipe(
-      Effect.map((index) => index ?? -1),
-      Effect.orElseSucceed(() => undefined),
-    ));
-  if (startIndex === undefined) {
-    yield* Effect.logWarning("Could not read the Antigravity session log before the prompt.");
-    return undefined;
+  for (let attempt = 0; ; attempt += 1) {
+    const result = yield* Effect.result(queryOnce(location.path, read));
+    if (Result.isSuccess(result)) {
+      return { _tag: "read", ...result.success, identity } satisfies LogRead<A>;
+    }
+    if (!result.failure.busy) return { _tag: "unreadable", identity } satisfies LogRead<A>;
+    const delay = BUSY_RETRY_DELAYS[attempt];
+    if (delay === undefined) return { _tag: "log_busy", identity } satisfies LogRead<A>;
+    yield* Effect.sleep(delay);
   }
-  const log: SessionLog = { root: before.root, segments, identity: before.identity, startIndex };
-  return log;
 });
 
-/** Reads the prompt's steps from the same file as before it, or one it created, still unlinked. */
-const readPromptSteps = Effect.fn("AntigravityTurnOutcome.readPromptSteps")(function* <A>(
-  log: SessionLog,
-  read: (startIndex: number) => (database: NodeSqlite.DatabaseSync) => A,
-) {
-  const after = yield* Effect.tryPromise({
-    try: () => antigravityManagedPath(log.root, log.segments, "file"),
-    catch: sessionLogError,
-  }).pipe(Effect.orElseSucceed(() => undefined));
-  const sameFile =
-    after !== undefined &&
-    (log.identity === undefined ||
-      (after.info.dev === log.identity.dev && after.info.ino === log.identity.ino));
-  if (!sameFile) return undefined;
-  return yield* readSteps(after.path, read(log.startIndex)).pipe(
-    Effect.tapError(() =>
-      Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-    ),
-    Effect.orElseSucceed(() => undefined),
-  );
-});
-
-/**
- * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
- * session log ends that turn with an error step, so the check reads only steps the
- * current prompt added, read-only, from this session's own unlinked database. Without
- * that evidence a typed `refusal` still fails the turn.
- */
-export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.watch")(function* (
-  profileDirectory: string,
-  sessionId: string,
-  model: string,
-) {
-  const log = yield* openSessionLog(profileDirectory, sessionId);
-  return Effect.fn("AntigravityTurnOutcome.check")(function* (
-    result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
-  ) {
-    const step = log === undefined ? undefined : yield* readPromptSteps(log, lastStepAfter);
-    // A retired prompt's check runs long after the error, so a relative delay has no anchor.
-    const now = options?.retired === true ? undefined : yield* DateTime.now;
-    return turnFailure(result.stopReason, step, now, model);
-  });
-});
-
-// CORTEX_STEP_STATUS_DONE in the native trajectory.
-const STEP_STATUS_DONE = 3;
 // PlannerResponse.response and .modified_response: the model's reply text.
 const PLANNER_RESPONSE_TEXT_FIELDS = [1, 8];
+// The newest unfinished steps read per query; a prompt with more of its own keeps running.
+const MAX_UNFINISHED_ROWS = 64;
 
 const replyDecoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -445,53 +464,75 @@ const isFinishedAnswer = (payload: Uint8Array) => {
   }
 };
 
-// CORTEX_STEP_STATUS_ERROR: a failed step, which leaves no work running.
-const STEP_STATUS_ERROR = 7;
-
-// Unfinished steps read to find background work; this many counts as some.
-const MAX_UNFINISHED_ROWS = 16;
+interface UnfinishedStep {
+  readonly index: number;
+  readonly createdAtMs: number | undefined;
+  readonly classify: (referenceTimeMs: number | undefined) => AntigravityScheduleClassification;
+}
 
 const unfinishedSteps = (
   database: NodeSqlite.DatabaseSync,
   where: string,
-  referenceTimeMs: number | undefined,
   ...params: ReadonlyArray<number>
-) =>
+): ReadonlyArray<UnfinishedStep> =>
   database
     .prepare(
       `SELECT idx, step_format AS format,
               CASE WHEN length(step_payload) <= ? THEN step_payload END AS payload
-       FROM steps WHERE status NOT IN (?, ?) ${where}
+       FROM steps WHERE status NOT IN (?, ?) AND ${where}
        ORDER BY idx DESC LIMIT ?`,
     )
     .all(MAX_STEP_BYTES, STEP_STATUS_DONE, STEP_STATUS_ERROR, ...params, MAX_UNFINISHED_ROWS)
-    .map((row) => ({
-      index: Number(row.idx),
-      deadline:
-        row.format === 0 && row.payload instanceof Uint8Array
-          ? antigravityTimerDeadline(row.payload, referenceTimeMs)
-          : undefined,
-    }));
+    .map((row) => {
+      const payload = row.format === 0 && row.payload instanceof Uint8Array ? row.payload : null;
+      return {
+        index: Number(row.idx),
+        createdAtMs: payload === null ? undefined : antigravityStepCreatedAtMs(payload),
+        classify: (referenceTimeMs) =>
+          payload === null
+            ? { _tag: "NotSchedule" }
+            : classifyAntigravityScheduleStep(payload, referenceTimeMs),
+      };
+    });
+
+// Only a step that names a schedule, or carries its arguments, can be one.
+const MAY_BE_SCHEDULE = `(instr(step_payload, 'schedule') > 0
+  OR instr(step_payload, 'DurationSeconds') > 0 OR instr(step_payload, 'CronExpression') > 0)`;
 
 const endsOnFinishedAnswer =
-  (now: number) => (startIndex: number) => (database: NodeSqlite.DatabaseSync) => {
-    // A reply that says it is waiting looks finished too. Background commands stay unfinished
-    // in the log and subagents report back into the open prompt, so either keeps it running.
-    // So does the prompt's own timer, even past due: one that never fired is a stall. A timer
-    // or cron an earlier, cancelled prompt left unfinished holds nothing once due from its creation.
-    const unfinished = unfinishedSteps(
-      database,
-      "OR (idx > ? AND step_type = ?)",
-      undefined,
-      startIndex,
-      INVOKE_SUBAGENT_STEP_TYPE,
-    );
-    const backgroundWork =
-      unfinished.length >= MAX_UNFINISHED_ROWS ||
-      unfinished.some(
-        ({ index, deadline }) => index > startIndex || deadline === undefined || deadline > now,
-      );
-    if (backgroundWork) return false;
+  (startIndex: number, now: number, childRecordsKept: boolean) =>
+  (database: NodeSqlite.DatabaseSync) => {
+    // A reply that says it is waiting looks finished too. The prompt's own unfinished steps keep
+    // it running, a daemon aside: background commands stay unfinished, and its own timer that
+    // never fired is a stall, even past due.
+    const own = unfinishedSteps(database, "idx > ?", startIndex);
+    if (
+      own.length >= MAX_UNFINISHED_ROWS ||
+      own.some((step) => step.classify(undefined)._tag !== "DaemonSchedule")
+    ) {
+      return false;
+    }
+    // A timer or cron an earlier, cancelled prompt left unfinished holds the prompt only until
+    // due from its creation; any other step it left unfinished holds nothing.
+    const stale = unfinishedSteps(database, `idx <= ? AND ${MAY_BE_SCHEDULE}`, startIndex);
+    if (
+      stale.some((step) => {
+        const schedule = step.classify(undefined);
+        return schedule._tag === "ValidTimer" && schedule.deadlineMs > now;
+      })
+    ) {
+      return false;
+    }
+    // Subagents before agy 1.5 report back into the open prompt. 1.5 keeps a record of each
+    // detached child, so the caller has proven none still works.
+    if (
+      !childRecordsKept &&
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+        .get(startIndex, INVOKE_SUBAGENT_STEP_TYPE) !== undefined
+    ) {
+      return false;
+    }
     const row = database
       .prepare(
         `SELECT step_type AS type, status, step_format AS format,
@@ -508,37 +549,186 @@ const endsOnFinishedAnswer =
     );
   };
 
-const latestTimerDeadline =
-  (referenceTimeMs: number | undefined) =>
-  (startIndex: number) =>
-  (database: NodeSqlite.DatabaseSync) => {
-    const deadlines = unfinishedSteps(database, "AND idx > ?", referenceTimeMs, startIndex).flatMap(
-      ({ deadline }) => (deadline === undefined ? [] : [deadline]),
-    );
-    return deadlines.length === 0 ? undefined : Math.max(...deadlines);
-  };
+/** What one prompt, or one attempt of it, added to the session log. */
+export interface AntigravityPromptLog {
+  /** The last step before the prompt; undefined when the log gave no evidence. */
+  readonly startIndex: number | undefined;
+  /**
+   * Antigravity reports an upstream API failure as a chat message and `end_turn`; its log ends
+   * that turn with an error step. Without that evidence a typed `refusal` still fails the turn.
+   */
+  readonly outcome: (
+    result: EffectAcpSchema.PromptResponse,
+    model: string,
+    options?: { readonly retired?: boolean },
+  ) => Effect.Effect<AntigravityTurnFailure | undefined>;
+  /** The prompt's steps end on a finished reply with nothing left running. */
+  readonly answered: Effect.Effect<boolean>;
+  /**
+   * When the prompt's latest unfinished native `schedule` is due, in epoch ms: silent on ACP until
+   * then. A schedule this build cannot read gets a bounded grace instead.
+   */
+  readonly pendingTimer: (referenceTimeMs: number | undefined) => Effect.Effect<number | undefined>;
+}
+
+export interface AntigravitySessionLogWatcherOptions {
+  /** A native schedule this build cannot read. Key names are for local logs only. */
+  readonly onProtocolDrift?: (drift: AntigravityScheduleDrift) => Effect.Effect<void>;
+}
 
 /**
- * Reads a prompt's own steps: `answered` when they end on a finished reply with nothing left
- * running, which Antigravity can hold `session/prompt` open past; `pendingTimer` as the epoch ms
- * its latest unfinished native `schedule` timer or cron is due, silent on ACP until then.
+ * The one reader of a session's native log. Each prompt is marked once, read-only, from this
+ * session's own unlinked database: a fresh profile's first prompt creates the file, which is
+ * pinned on its first read, and a later replacement or link is no evidence.
  */
-export const watchAntigravityPromptLog = Effect.fn("AntigravityTurnOutcome.watchPromptLog")(
-  function* (
-    profileDirectory: string,
-    sessionId: string,
-    options?: { readonly referenceTime?: () => number | undefined },
-  ) {
-    const log = yield* openSessionLog(profileDirectory, sessionId);
-    if (log === undefined) return { answered: Effect.succeed(false), pendingTimer: undefined };
-    return {
-      answered: Clock.currentTimeMillis.pipe(
-        Effect.flatMap((now) => readPromptSteps(log, endsOnFinishedAnswer(now))),
-        Effect.map((answered) => answered === true),
+export function makeAntigravitySessionLogWatcher(
+  profileDirectory: string,
+  sessionId: string,
+  options: AntigravitySessionLogWatcherOptions = {},
+) {
+  // The last step index seen in this session's database: the start when a mark meets its lock.
+  let watermark: { readonly identity: LogIdentity; readonly index: number } | undefined;
+  const reportedDrift = new Set<number>();
+
+  const read = <A>(
+    pinned: LogIdentity | undefined,
+    query: (database: NodeSqlite.DatabaseSync) => A,
+  ) =>
+    readSessionLog(profileDirectory, sessionId, pinned, query).pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          if (result._tag === "read") {
+            watermark = { identity: result.identity, index: result.lastIndex };
+          } else if (
+            (result._tag === "log_busy" || result._tag === "unreadable") &&
+            watermark !== undefined &&
+            !sameIdentity(watermark.identity, result.identity)
+          ) {
+            watermark = undefined;
+          }
+        }),
       ),
-      pendingTimer: Effect.suspend(() =>
-        readPromptSteps(log, latestTimerDeadline(options?.referenceTime?.())),
+      Effect.tap((result) =>
+        result._tag === "foreign"
+          ? Effect.logWarning("The Antigravity session log is not this session's own file.")
+          : result._tag === "log_busy"
+            ? Effect.logWarning("The Antigravity session log stayed locked by the agent.")
+            : result._tag === "unreadable"
+              ? Effect.logWarning("Could not read the Antigravity session log.")
+              : Effect.void,
+      ),
+    );
+
+  const reportDrift = Effect.fn("AntigravitySessionLogWatcher.reportDrift")(function* (
+    index: number,
+    schedule: Extract<AntigravityScheduleClassification, { _tag: "UnparsedSchedule" }>,
+  ) {
+    if (reportedDrift.has(index)) return;
+    reportedDrift.add(index);
+    yield* Effect.logWarning("orchestration-v2.antigravity-schedule-unparsed", {
+      drift: schedule.drift,
+      keys: schedule.keys,
+    });
+    if (options.onProtocolDrift !== undefined) yield* options.onProtocolDrift(schedule.drift);
+  });
+
+  const promptLog = (
+    startIndex: number | undefined,
+    pinned: LogIdentity | undefined,
+    // A start read from the watermark bounds what to read, but proves no answer.
+    proven: boolean,
+    markedAtMs: number,
+  ): AntigravityPromptLog => {
+    let identity = pinned;
+    const readPrompt = <A>(
+      query: (startIndex: number) => (database: NodeSqlite.DatabaseSync) => A,
+    ) =>
+      startIndex === undefined
+        ? Effect.undefined
+        : read(identity, query(startIndex)).pipe(
+            Effect.map((result) => {
+              if (result._tag !== "read") return undefined;
+              identity ??= result.identity;
+              return result.value;
+            }),
+          );
+    return {
+      startIndex,
+      outcome: Effect.fn("AntigravitySessionLogWatcher.outcome")(
+        function* (result, model, outcomeOptions) {
+          const step = yield* readPrompt(latestErrorStepAfter);
+          // A retired prompt's check runs long after the error, so only the step's own time anchors
+          // a relative reset.
+          const anchor =
+            step?.createdAtMs !== undefined
+              ? DateTime.makeUnsafe(step.createdAtMs)
+              : outcomeOptions?.retired === true
+                ? undefined
+                : yield* DateTime.now;
+          return turnFailure(result.stopReason, step, anchor, model);
+        },
+      ),
+      answered: Effect.gen(function* () {
+        if (!proven || startIndex === undefined) return false;
+        const children = yield* listActiveDetachedAntigravityChildren({
+          profileDirectory,
+          rootSessionId: sessionId,
+        });
+        if (children._tag !== "none") return false;
+        const now = yield* Clock.currentTimeMillis;
+        return (
+          (yield* readPrompt((start) => endsOnFinishedAnswer(start, now, children.recorded))) ===
+          true
+        );
+      }),
+      pendingTimer: Effect.fn("AntigravitySessionLogWatcher.pendingTimer")(
+        function* (referenceTimeMs) {
+          const steps = yield* readPrompt(
+            (start) => (database: NodeSqlite.DatabaseSync) =>
+              unfinishedSteps(database, "idx > ?", start).map((step) => ({
+                ...step,
+                schedule: step.classify(referenceTimeMs),
+              })),
+          );
+          const deadlines: Array<number> = [];
+          for (const step of steps ?? []) {
+            if (step.schedule._tag === "ValidTimer") deadlines.push(step.schedule.deadlineMs);
+            if (step.schedule._tag !== "UnparsedSchedule") continue;
+            yield* reportDrift(step.index, step.schedule);
+            deadlines.push((step.createdAtMs ?? markedAtMs) + UNPARSED_SCHEDULE_GRACE_MS);
+          }
+          return deadlines.length === 0 ? undefined : Math.max(...deadlines);
+        },
       ),
     };
-  },
-);
+  };
+
+  return {
+    /**
+     * Marks where the next prompt's steps begin. Each prompt and each retry of one marks its own
+     * start: a prompt sent once the agent is idle follows the steps of the one before.
+     */
+    markPrompt: Effect.fn("AntigravitySessionLogWatcher.markPrompt")(function* () {
+      const markedAtMs = yield* Clock.currentTimeMillis;
+      if (!NATIVE_SESSION_ID.test(sessionId)) {
+        return promptLog(undefined, undefined, false, markedAtMs);
+      }
+      const mark = yield* read(undefined, () => undefined);
+      switch (mark._tag) {
+        case "absent":
+          return promptLog(-1, undefined, true, markedAtMs);
+        case "read":
+          return promptLog(mark.lastIndex, mark.identity, true, markedAtMs);
+        case "foreign":
+          return promptLog(undefined, undefined, false, markedAtMs);
+        case "log_busy":
+        case "unreadable":
+          return watermark === undefined
+            ? promptLog(undefined, undefined, false, markedAtMs)
+            : promptLog(watermark.index, watermark.identity, false, markedAtMs);
+      }
+    }),
+  };
+}
+
+export type AntigravitySessionLogWatcher = ReturnType<typeof makeAntigravitySessionLogWatcher>;

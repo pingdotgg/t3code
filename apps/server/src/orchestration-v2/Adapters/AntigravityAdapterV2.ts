@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -46,8 +47,8 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import {
-  watchAntigravityPromptLog,
-  watchAntigravityPromptOutcome,
+  type AntigravitySessionLogWatcher,
+  makeAntigravitySessionLogWatcher,
 } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -70,6 +71,7 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
 } from "../../provider/antigravityAuthSupport.ts";
+import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
@@ -86,6 +88,8 @@ const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
  */
 export const ANTIGRAVITY_PROMPT_STALL_TIMEOUT = Duration.minutes(10);
 const ANTIGRAVITY_PROMPT_STALL_MAX_RETRIES = 1;
+// Session log readers kept per adapter: each keeps its session's last seen step and drift reports.
+const MAX_SESSION_LOG_WATCHERS = 64;
 export const ANTIGRAVITY_PROMPT_STALL_FAILURE_CODE = "model_request_stalled";
 
 const ANTIGRAVITY_STALL_RETRY_PROMPT_TEXT =
@@ -278,6 +282,7 @@ interface AntigravityFlavorServices {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly host: ProviderHost.ProviderHost["Service"];
+  readonly analytics?: AnalyticsService.AnalyticsService["Service"] | undefined;
 }
 
 export function makeAntigravityAcpAdapterFlavor(
@@ -286,6 +291,31 @@ export function makeAntigravityAcpAdapterFlavor(
   const { profileDirectory } = options;
   const idleTimeout = options.promptIdleTimeout ?? ANTIGRAVITY_PROMPT_STALL_TIMEOUT;
   const idleTimeoutMs = Math.max(1, Duration.toMillis(Duration.fromInputUnsafe(idleTimeout)));
+  const sessionLogs = new Map<string, AntigravitySessionLogWatcher>();
+  const sessionLog = (directory: string, sessionId: string) => {
+    let watcher = sessionLogs.get(sessionId);
+    if (watcher === undefined) {
+      watcher = makeAntigravitySessionLogWatcher(directory, sessionId, {
+        onProtocolDrift: (reason) =>
+          options.analytics === undefined
+            ? Effect.void
+            : options.analytics
+                .record("provider.protocol_drift", {
+                  provider: "antigravity",
+                  surface: "schedule_step",
+                  reason,
+                })
+                .pipe(Effect.ignoreCause),
+      });
+    }
+    sessionLogs.delete(sessionId);
+    sessionLogs.set(sessionId, watcher);
+    for (const oldest of sessionLogs.keys()) {
+      if (sessionLogs.size <= MAX_SESSION_LOG_WATCHERS) break;
+      sessionLogs.delete(oldest);
+    }
+    return watcher;
+  };
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
@@ -525,18 +555,18 @@ export function makeAntigravityAcpAdapterFlavor(
             const promptLog =
               profileDirectory === undefined || activeSessionId === undefined
                 ? undefined
-                : yield* watchAntigravityPromptLog(profileDirectory, activeSessionId, {
-                    referenceTime: () => lastProgressAtMs,
-                  });
+                : yield* sessionLog(profileDirectory, activeSessionId).markPrompt();
             const promptFiber = yield* runtime
               .prompt(attemptPayload, attempt === 0 ? promptOptions : undefined)
               .pipe(Effect.forkIn(scope));
             let answeredAtStall = false;
             // The log read below is async; anything that arrives during it resumes the wait.
             while (true) {
-              const watchdogFiber = yield* waitForIdleStall(promptLog?.pendingTimer).pipe(
-                Effect.forkIn(scope),
-              );
+              const watchdogFiber = yield* waitForIdleStall(
+                promptLog === undefined
+                  ? undefined
+                  : Effect.suspend(() => promptLog.pendingTimer(lastProgressAtMs)),
+              ).pipe(Effect.forkIn(scope));
               const outcome = yield* Effect.raceFirst(
                 Fiber.await(promptFiber).pipe(
                   Effect.map((exit) => ({ _tag: "prompt" as const, exit })),
@@ -802,11 +832,11 @@ export function makeAntigravityAcpAdapterFlavor(
             // The refused quota follows the model the default resolves to.
             const resolved =
               model === ANTIGRAVITY_DEFAULT_MODEL ? yield* options.defaultModel : undefined;
-            return yield* watchAntigravityPromptOutcome(
-              profileDirectory,
-              sessionId,
-              resolved ?? model,
-            );
+            const log = yield* sessionLog(profileDirectory, sessionId).markPrompt();
+            return (
+              result: EffectAcpSchema.PromptResponse,
+              outcomeOptions?: { readonly retired?: boolean },
+            ) => log.outcome(result, resolved ?? model, outcomeOptions);
           }),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
             readAntigravityChildrenAtWork({
@@ -848,6 +878,9 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
+    analytics: Option.getOrUndefined(
+      yield* Effect.serviceOption(AnalyticsService.AnalyticsService),
+    ),
   };
   return yield* makeAcpAdapterV2({
     instanceId: options.instanceId,

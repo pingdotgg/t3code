@@ -3,15 +3,18 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { TestClock } from "effect/testing";
 import { linkDirectory, symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  listActiveDetachedAntigravityChildren,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
   readAntigravityPendingReply,
@@ -1169,5 +1172,156 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "assistant_message",
         ]);
       }),
+  );
+});
+
+const T0 = Date.parse("2026-12-01T10:00:00Z");
+const SECOND = 1_000;
+
+const detachedProfile = Effect.fn("detachedProfile")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-live-" });
+  const write = (segments: ReadonlyArray<string>, body: string, atMs: number) => {
+    const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+    return fs
+      .makeDirectory(path.dirname(file), { recursive: true })
+      .pipe(
+        Effect.andThen(fs.writeFileString(file, body)),
+        Effect.andThen(
+          fs.utimes(
+            file,
+            DateTime.toDateUtc(DateTime.makeUnsafe(atMs)),
+            DateTime.toDateUtc(DateTime.makeUnsafe(atMs)),
+          ),
+        ),
+      );
+  };
+  const message = (sender: string, toolCall?: { readonly id: string; readonly name: string }) =>
+    JSON.stringify({
+      sender,
+      content: "work",
+      sourceMetadata:
+        toolCall === undefined ? undefined : { tool: { conversationId: ROOT, toolCall } },
+    });
+  const child = (conversationId: string, callId: string) =>
+    Effect.all([
+      write(
+        [ROOT, ".system_generated", "subagents", `${conversationId}.json`],
+        JSON.stringify({
+          conversationId,
+          subagentDescriptor: { typeName: "research", role: LAUNCH.role },
+          state: "SUBAGENT_STATE_ALIVE",
+        }),
+        T0,
+      ),
+      write(
+        [conversationId, ".system_generated", "messages", "launch.json"],
+        message(ROOT, { id: callId, name: "invoke_subagent" }),
+        T0,
+      ),
+    ]);
+  const report = (conversationId: string, name: string, atMs: number) =>
+    write([ROOT, ".system_generated", "messages", `${name}.json`], message(conversationId), atMs);
+  const ask = (conversationId: string, name: string, atMs: number) =>
+    write(
+      [conversationId, ".system_generated", "messages", `${name}.json`],
+      message(ROOT, { id: `call_${name}`, name: "send_message" }),
+      atMs,
+    );
+  const transcript = (
+    conversationId: string,
+    lines: ReadonlyArray<Record<string, unknown>>,
+    atMs: number,
+  ) =>
+    write(
+      [conversationId, ".system_generated", "logs", "transcript.jsonl"],
+      lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+      atMs,
+    );
+  const list = listActiveDetachedAntigravityChildren({
+    profileDirectory: profile,
+    rootSessionId: ROOT,
+  });
+  const atWork = (toolCallIds: ReadonlyArray<string>) =>
+    readAntigravityChildrenAtWork({ profileDirectory: profile, rootSessionId: ROOT, toolCallIds });
+  return { write, message, child, report, ask, transcript, list, atWork };
+});
+
+const FINISHED = { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "done" };
+const RUNNING_TOOL = { step_index: 4, type: "RUN_COMMAND", status: "RUNNING" };
+
+it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
+  it.effect("puts a reported child back at work for each later root message", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* profile.child(CHILD, "call_child");
+      yield* profile.transcript(CHILD, [FINISHED], T0 + 30 * SECOND);
+      yield* profile.report(CHILD, "report-1", T0 + 60 * SECOND);
+      yield* TestClock.setTime(T0 + 120 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+
+      // A second turn: `send_message` after the report.
+      yield* profile.ask(CHILD, "followup", T0 + 90 * SECOND);
+      expect(yield* profile.list).toEqual({
+        _tag: "active",
+        children: [{ conversationId: CHILD, launchCallIds: ["call_child"] }],
+      });
+      expect(yield* profile.atWork(["call_child", "call_other"])).toEqual(["call_child"]);
+
+      yield* profile.report(CHILD, "report-2", T0 + 100 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+    }),
+  );
+
+  it.effect("keeps a reported child at work while its transcript grows past the report", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* profile.child(CHILD, "call_child");
+      yield* profile.report(CHILD, "report", T0 + 60 * SECOND);
+      yield* profile.transcript(CHILD, [FINISHED, RUNNING_TOOL], T0 + 90 * SECOND);
+      yield* TestClock.setTime(T0 + 120 * SECOND);
+      expect((yield* profile.list)._tag).toBe("active");
+
+      // Quiet for longer than the activity window: a child that crashed mid-turn.
+      yield* TestClock.setTime(T0 + 90 * SECOND + 11 * 60 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+
+      yield* TestClock.setTime(T0 + 120 * SECOND);
+      yield* profile.transcript(CHILD, [RUNNING_TOOL, FINISHED], T0 + 90 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+    }),
+  );
+
+  it.effect("treats more children or messages than it reads as possibly at work", () =>
+    Effect.gen(function* () {
+      const crowded = yield* detachedProfile();
+      yield* Effect.forEach(
+        Array.from({ length: 65 }, (_, index) => `child-${index}`),
+        (id) => crowded.child(id, `call_${id}`),
+        { concurrency: 16, discard: true },
+      );
+      expect(yield* crowded.list).toEqual({ _tag: "bounded_unknown" });
+      expect(yield* crowded.atWork(["call_a", "call_b"])).toEqual(["call_a", "call_b"]);
+
+      const busyChild = yield* detachedProfile();
+      yield* busyChild.child(CHILD, "call_child");
+      yield* busyChild.report(CHILD, "report", T0 + 60 * SECOND);
+      yield* Effect.forEach(
+        Array.from({ length: 256 }, (_, index) => `ask-${index}`),
+        (name) => busyChild.ask(CHILD, name, T0 + 30 * SECOND),
+        { concurrency: 16, discard: true },
+      );
+      expect(yield* busyChild.list).toEqual({ _tag: "bounded_unknown" });
+
+      const busyRoot = yield* detachedProfile();
+      yield* busyRoot.child(CHILD, "call_child");
+      yield* Effect.forEach(
+        Array.from({ length: 1025 }, (_, index) => `report-${index}`),
+        (name) => busyRoot.report(CHILD, name, T0 + 60 * SECOND),
+        { concurrency: 16, discard: true },
+      );
+      expect(yield* busyRoot.list).toEqual({ _tag: "bounded_unknown" });
+    }),
   );
 });

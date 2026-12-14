@@ -12,15 +12,41 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 
+import { MAX_STEP_BYTES } from "./AntigravityChildWork.ts";
+import { UNPARSED_SCHEDULE_GRACE_MS } from "./AntigravitySchedule.ts";
 import {
-  watchAntigravityPromptLog,
-  watchAntigravityPromptOutcome,
+  type AntigravitySessionLogWatcherOptions,
+  makeAntigravitySessionLogWatcher,
 } from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 const TOOL = 8;
 const ERROR_MESSAGE = 17;
+
+const varint = (value: number) => {
+  const bytes: Array<number> = [];
+  while (value >= 0x80) {
+    bytes.push((value & 0x7f) | 0x80);
+    value = Math.floor(value / 0x80);
+  }
+  bytes.push(value);
+  return Buffer.from(bytes);
+};
+const field = (number: number, body: Uint8Array) =>
+  Buffer.concat([varint(number * 8 + 2), varint(body.length), body]);
+// Step metadata (5) with its created_at (1) in seconds.
+const stepMetadata = (createdAtSeconds: number, ...rest: ReadonlyArray<Uint8Array>) =>
+  field(
+    5,
+    Buffer.concat([field(1, Buffer.concat([varint(1 * 8), varint(createdAtSeconds)])), ...rest]),
+  );
+
+const markPrompt = (
+  profileDirectory: string,
+  sessionId: string,
+  options?: AntigravitySessionLogWatcherOptions,
+) => makeAntigravitySessionLogWatcher(profileDirectory, sessionId, options).markPrompt();
 
 // Error-step payloads trimmed from Antigravity 1.4.5 against a local Gemini endpoint.
 const errorPayload = (error: string) =>
@@ -116,6 +142,9 @@ const BACKEND_UNREACHABLE_ERROR = errorPayload(
 const BROKEN_STREAM_ERROR = errorPayload(
   "iterateResponseStream: invalid stream chunk: HTTP/1.0 502 Bad Gateway\r\nServer: BaseHTTP/0.6 Python/3.14.8\r\nContent-Length: 20",
 );
+const UNAVAILABLE_ERROR = errorPayload(
+  "Error 503, Message: The service is currently unavailable., Status: UNAVAILABLE, Details: []",
+);
 const UNKNOWN_ERROR = errorPayload(
   "trajectory converter lost the cascade token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
 );
@@ -149,7 +178,7 @@ const QUOTED_NOTICE = Buffer.from(
 const reusable = (failure: OrchestrationV2ProviderFailure) =>
   ({ failure, threadDisposition: "reusable" }) as const;
 
-describe("watchAntigravityPromptOutcome", () => {
+describe("AntigravitySessionLogWatcher outcome", () => {
   it.effect("fails only turns whose own steps end in an upstream error", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -163,27 +192,26 @@ describe("watchAntigravityPromptOutcome", () => {
         const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
         try {
           database.exec(
-            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
           );
-          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)",
+          );
           for (const [type, payload] of steps) insert.run(nextIndex++, type, payload);
         } finally {
           database.close();
         }
       };
+      const watcher = makeAntigravitySessionLogWatcher(profileDirectory, sessionId);
       const turn = (
         steps: ReadonlyArray<readonly [number, Uint8Array]>,
         result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
         options?: { readonly retired?: boolean; readonly model?: string },
       ) =>
         Effect.gen(function* () {
-          const check = yield* watchAntigravityPromptOutcome(
-            profileDirectory,
-            sessionId,
-            options?.model ?? "gemini-4-neon",
-          );
+          const log = yield* watcher.markPrompt();
           appendSteps(steps);
-          return yield* check(result, options);
+          return yield* log.outcome(result, options?.model ?? "gemini-4-neon", options);
         });
       const input = Buffer.from("Run the fixture.");
       const reply = Buffer.from("FIXTURE_OK");
@@ -338,7 +366,7 @@ describe("watchAntigravityPromptOutcome", () => {
           [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
         ]))?.failure,
         {
-          class: "provider_error",
+          class: "transport_error",
           message: "Bad Gateway: Failed to connect to backend API",
           retryable: true,
         },
@@ -431,7 +459,8 @@ describe("watchAntigravityPromptOutcome", () => {
         assert.equal(outcome?.failure.code, "INVALID_THINKING_SIGNATURE");
         assert.equal(outcome?.threadDisposition, "broken");
       }
-      // A proxy's 5xx is transient in both shapes, and any other error keeps its first line.
+      // A proxy's 5xx and Google's outages are transport errors the orchestrator continues, and
+      // any other error keeps its first line.
       const failed = (error: Uint8Array) =>
         turn([
           [USER_INPUT, input],
@@ -440,7 +469,7 @@ describe("watchAntigravityPromptOutcome", () => {
       assert.deepEqual(
         yield* failed(BACKEND_UNREACHABLE_ERROR),
         reusable({
-          class: "provider_error",
+          class: "transport_error",
           message: "Bad Gateway: Failed to connect to backend API",
           code: "502",
           retryable: true,
@@ -449,9 +478,18 @@ describe("watchAntigravityPromptOutcome", () => {
       assert.deepEqual(
         yield* failed(BROKEN_STREAM_ERROR),
         reusable({
-          class: "provider_error",
+          class: "transport_error",
           message: "iterateResponseStream: invalid stream chunk: HTTP/1.0 502 Bad Gateway",
-          code: "502",
+          code: "broken_stream_5xx",
+          retryable: true,
+        }),
+      );
+      assert.deepEqual(
+        yield* failed(UNAVAILABLE_ERROR),
+        reusable({
+          class: "transport_error",
+          message: "The service is currently unavailable.",
+          code: "UNAVAILABLE",
           retryable: true,
         }),
       );
@@ -501,6 +539,89 @@ describe("watchAntigravityPromptOutcome", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("reads the prompt's latest error step that no finished reply followed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const watcher = makeAntigravitySessionLogWatcher(profileDirectory, sessionId);
+      const append = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
+        const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)",
+          );
+          for (const [type, status, payload] of steps) insert.run(type, status, payload);
+        } finally {
+          database.close();
+        }
+      };
+      const turn = (
+        steps: ReadonlyArray<readonly [number, number, Uint8Array]>,
+        options?: { readonly retired?: boolean },
+      ) =>
+        Effect.gen(function* () {
+          const log = yield* watcher.markPrompt();
+          append(steps);
+          return yield* log.outcome({ stopReason: "end_turn" }, "gemini-4-neon", options);
+        });
+      const DONE = 3;
+      const RUNNING = 2;
+      const createdAt = Date.parse("2026-12-01T09:00:00Z") / 1_000;
+      const rateLimitText = new TextDecoder().decode(RATE_LIMIT_ERROR);
+      // A whole error step carries its creation time; a relative delay counts from it.
+      const stampedRateLimit = Buffer.concat([
+        stepMetadata(createdAt),
+        field(19, Buffer.from(rateLimitText)),
+      ]);
+      yield* TestClock.setTime(Date.parse("2026-12-01T10:00:00Z"));
+
+      // Steps the agent adds after its error do not hide it.
+      assert.equal(
+        (yield* turn([
+          [USER_INPUT, DONE, Buffer.from("Run the fixture.")],
+          [ERROR_MESSAGE, DONE, QUOTA_ERROR],
+          [TOOL, DONE, Buffer.from("checkpoint")],
+          [PLANNER_RESPONSE, RUNNING, Buffer.from("partial")],
+        ]))?.failure.class,
+        "usage_limit",
+      );
+      // A finished reply after the error means the agent recovered.
+      assert.isUndefined(
+        yield* turn([
+          [ERROR_MESSAGE, DONE, QUOTA_ERROR],
+          [PLANNER_RESPONSE, DONE, Buffer.from("Recovered.")],
+        ]),
+      );
+      // The step's own time anchors the reset, even for a prompt the watchdog retired.
+      for (const retired of [false, true]) {
+        assert.equal(
+          (yield* turn([[ERROR_MESSAGE, DONE, stampedRateLimit]], { retired }))?.failure.resetAt,
+          "2026-12-01T09:00:42.000Z",
+        );
+      }
+      // A step past the read bound is read for its text only, so the reset counts from now.
+      const oversized = Buffer.concat([
+        stepMetadata(createdAt),
+        field(19, Buffer.from(rateLimitText)),
+        field(20, Buffer.alloc(MAX_STEP_BYTES)),
+      ]);
+      assert.deepInclude((yield* turn([[ERROR_MESSAGE, DONE, oversized]]))?.failure, {
+        class: "usage_limit",
+        resetAt: "2026-12-01T10:00:42.000Z",
+      });
+      assert.isUndefined(
+        (yield* turn([[ERROR_MESSAGE, DONE, oversized]], { retired: true }))?.failure.resetAt,
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   // File symlinks need Developer Mode or elevation on Windows.
   it.effect.skipIf(!symlinksSupported)("reads only this session's own unlinked log", () =>
     Effect.gen(function* () {
@@ -515,7 +636,7 @@ describe("watchAntigravityPromptOutcome", () => {
         const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
         try {
           database.exec(
-            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
           );
           database
             .prepare("INSERT INTO steps (step_type, step_payload) VALUES (?, ?)")
@@ -531,10 +652,14 @@ describe("watchAntigravityPromptOutcome", () => {
         path.join(conversations, `${peer}.db`),
         path.join(conversations, `${own}.db`),
       );
-      const linked = yield* watchAntigravityPromptOutcome(profileDirectory, own, "claude-opus-5-5");
+      const linked = yield* markPrompt(profileDirectory, own);
       append(peer, ERROR_MESSAGE, QUOTA_ERROR);
-      assert.isUndefined(yield* linked({ stopReason: "end_turn" }));
-      assert.equal((yield* linked({ stopReason: "refusal" }))?.failure.class, "usage_limit");
+      assert.isUndefined(linked.startIndex);
+      assert.isUndefined(yield* linked.outcome({ stopReason: "end_turn" }, "claude-opus-5-5"));
+      assert.equal(
+        (yield* linked.outcome({ stopReason: "refusal" }, "claude-opus-5-5"))?.failure.class,
+        "usage_limit",
+      );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -550,14 +675,10 @@ describe("watchAntigravityPromptOutcome", () => {
       // An unreadable log gives no evidence, but the agent's typed refusal still fails the turn,
       // holding the meter of the turn's model.
       yield* fs.writeFileString(path.join(conversations, `${own}.db`), "not a database");
-      const corrupt = yield* watchAntigravityPromptOutcome(
-        profileDirectory,
-        own,
-        "claude-opus-5-5",
-      );
-      assert.isUndefined(yield* corrupt({ stopReason: "end_turn" }));
+      const corrupt = yield* markPrompt(profileDirectory, own);
+      assert.isUndefined(yield* corrupt.outcome({ stopReason: "end_turn" }, "claude-opus-5-5"));
       assert.deepEqual(
-        yield* corrupt({ stopReason: "refusal" }),
+        yield* corrupt.outcome({ stopReason: "refusal" }, "claude-opus-5-5"),
         reusable({
           class: "usage_limit",
           message: "You have reached your Antigravity quota for this period.",
@@ -570,18 +691,7 @@ describe("watchAntigravityPromptOutcome", () => {
   );
 });
 
-describe("watchAntigravityPromptLog", () => {
-  const varint = (value: number) => {
-    const bytes: Array<number> = [];
-    while (value >= 0x80) {
-      bytes.push((value & 0x7f) | 0x80);
-      value = Math.floor(value / 0x80);
-    }
-    bytes.push(value);
-    return Buffer.from(bytes);
-  };
-  const field = (number: number, body: Uint8Array) =>
-    Buffer.concat([varint(number * 8 + 2), varint(body.length), body]);
+describe("AntigravitySessionLogWatcher prompt steps", () => {
   // Step.planner_response (20) with its reply (1) and, when it acts, a tool call (7).
   const reply = (text: string, toolCall?: string) =>
     field(
@@ -599,19 +709,16 @@ describe("watchAntigravityPromptLog", () => {
   const SCHEDULE = 132;
   const TIMER_RUNNING = 6;
   const scheduleStep = (createdAtSeconds: number, args: unknown, name = "schedule") =>
-    field(
-      5,
-      Buffer.concat([
-        field(1, Buffer.concat([varint(1 * 8), varint(createdAtSeconds)])),
-        field(
-          4,
-          Buffer.concat([
-            field(1, Buffer.from("call-1")),
-            field(2, Buffer.from(name)),
-            field(3, Buffer.from(JSON.stringify(args))),
-          ]),
-        ),
-      ]),
+    stepMetadata(
+      createdAtSeconds,
+      field(
+        4,
+        Buffer.concat([
+          field(1, Buffer.from("call-1")),
+          field(2, Buffer.from(name)),
+          field(3, Buffer.from(JSON.stringify(args))),
+        ]),
+      ),
     );
   const CREATED_AT = Date.parse("2026-11-30T13:38:12Z") / 1_000;
 
@@ -645,7 +752,7 @@ describe("watchAntigravityPromptLog", () => {
           session = sessionId,
         ) =>
           Effect.gen(function* () {
-            const { answered } = yield* watchAntigravityPromptLog(profileDirectory, session);
+            const { answered } = yield* markPrompt(profileDirectory, session);
             for (const [type, status, payload] of steps) append(session, type, status, payload);
             return yield* answered;
           });
@@ -719,9 +826,9 @@ describe("watchAntigravityPromptLog", () => {
         // A prompt that added no steps has no answer, even after an earlier answered turn.
         assert.isFalse(yield* answeredAfter([]));
         // Another session's answer, or timer, is not this session's.
-        const unreadable = yield* watchAntigravityPromptLog(profileDirectory, "not/a-session");
+        const unreadable = yield* markPrompt(profileDirectory, "not/a-session");
         assert.isFalse(yield* unreadable.answered);
-        assert.isUndefined(unreadable.pendingTimer);
+        assert.isUndefined(yield* unreadable.pendingTimer(undefined));
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -754,8 +861,11 @@ describe("watchAntigravityPromptLog", () => {
     sessionId: string,
     options?: { readonly referenceTime?: () => number | undefined },
   ) =>
-    watchAntigravityPromptLog(profileDirectory, sessionId, options).pipe(
-      Effect.map(({ pendingTimer }) => pendingTimer ?? Effect.die("The log was not readable.")),
+    markPrompt(profileDirectory, sessionId).pipe(
+      Effect.map((log) => {
+        assert.isDefined(log.startIndex, "the log was not readable");
+        return Effect.suspend(() => log.pendingTimer(options?.referenceTime?.()));
+      }),
     );
 
   it.effect("does not let a timer left unfinished after it was due hold an answered prompt", () =>
@@ -769,7 +879,7 @@ describe("watchAntigravityPromptLog", () => {
         TIMER_RUNNING,
         scheduleStep(CREATED_AT, { DurationSeconds: 900 }),
       );
-      const { answered } = yield* watchAntigravityPromptLog(profileDirectory, sessionId);
+      const { answered } = yield* markPrompt(profileDirectory, sessionId);
       append(sessionId, PLANNER_RESPONSE, DONE, reply("All done."));
       yield* TestClock.setTime((CREATED_AT + 600) * 1_000);
       assert.isFalse(yield* answered, "a timer still due keeps the prompt open");
@@ -778,7 +888,7 @@ describe("watchAntigravityPromptLog", () => {
 
       // The prompt's own timer that never fired is a stall, not an answer, even after the
       // finished reply that follows it.
-      const own = yield* watchAntigravityPromptLog(profileDirectory, sessionId);
+      const own = yield* markPrompt(profileDirectory, sessionId);
       append(sessionId, SCHEDULE, TIMER_RUNNING, scheduleStep(CREATED_AT, { DurationSeconds: 60 }));
       append(sessionId, PLANNER_RESPONSE, DONE, reply("I'll check back in a minute."));
       assert.isFalse(yield* own.answered, "the prompt's own overdue timer holds it open");
@@ -809,7 +919,7 @@ describe("watchAntigravityPromptLog", () => {
 
       const other = "bd6c7f80-91a2-43b4-8fc0-5b6c7d8e9fa0";
       const otherTimer = yield* timerOf(profileDirectory, other);
-      // A fired timer, another tool, and unreadable arguments are no pending timer.
+      // A fired timer and another tool are no pending timer.
       append(other, SCHEDULE, DONE, scheduleStep(CREATED_AT, { DurationSeconds: 900 }));
       append(
         other,
@@ -817,7 +927,6 @@ describe("watchAntigravityPromptLog", () => {
         TIMER_RUNNING,
         scheduleStep(CREATED_AT, { DurationSeconds: 900 }, "run_command"),
       );
-      append(other, SCHEDULE, TIMER_RUNNING, scheduleStep(CREATED_AT, { DurationSeconds: "soon" }));
       // So are durations no real timer has: none, negative, or past the two-hour cap.
       for (const DurationSeconds of [0, -60, 2 * 60 * 60 + 1, 1e308]) {
         append(other, SCHEDULE, TIMER_RUNNING, scheduleStep(CREATED_AT, { DurationSeconds }));
@@ -925,20 +1034,35 @@ describe("watchAntigravityPromptLog", () => {
         );
         assert.equal(yield* capTimer, localMs(14, 0, 0), "exactly 2h next fire is capped at 2h");
 
-        // Invalid, 6-field, impossible, or mutually exclusive schedules give no deadline.
-        const invalidSession = "02b1c435-e6f7-4809-d315-a0b1c2d3e4f5";
-        const invalidTimer = yield* timerOf(profileDirectory, invalidSession);
-        for (const args of [
+        // A cron that never fires gives no deadline.
+        const impossibleSession = "02b1c435-e6f7-4809-d315-a0b1c2d3e4f5";
+        const impossibleTimer = yield* timerOf(profileDirectory, impossibleSession);
+        append(
+          impossibleSession,
+          SCHEDULE,
+          TIMER_RUNNING,
+          scheduleStep(createdAtSec, { CronExpression: "0 0 31 2 *" }),
+        );
+        assert.isUndefined(yield* impossibleTimer);
+
+        // Empty, invalid, 6-field, or mutually exclusive schedules are ones this build cannot
+        // read: each gets the bounded grace from its creation.
+        for (const [index, args] of [
           { CronExpression: "" },
           { CronExpression: "not a cron" },
           { CronExpression: "60 * * * *" },
           { CronExpression: "*/5 * * * * *" },
-          { CronExpression: "0 0 31 2 *" },
           { DurationSeconds: 900, CronExpression: "*/20 * * * *" },
-        ]) {
-          append(invalidSession, SCHEDULE, TIMER_RUNNING, scheduleStep(createdAtSec, args));
+        ].entries()) {
+          const unreadSession = `57a6b7c8-0000-4000-8000-00000000000${index}`;
+          const unreadTimer = yield* timerOf(profileDirectory, unreadSession);
+          append(unreadSession, SCHEDULE, TIMER_RUNNING, scheduleStep(createdAtSec, args));
+          assert.equal(
+            yield* unreadTimer,
+            createdAtSec * 1_000 + UNPARSED_SCHEDULE_GRACE_MS,
+            JSON.stringify(args),
+          );
         }
-        assert.isUndefined(yield* invalidTimer);
 
         // One-shot DurationSeconds is NOT extended by later stream progress, and proto3 empty/zero
         // defaults on the mutually exclusive field are ignored.
@@ -1002,7 +1126,7 @@ describe("watchAntigravityPromptLog", () => {
             Prompt: "poll",
           }),
         );
-        const { answered } = yield* watchAntigravityPromptLog(profileDirectory, sessionId);
+        const { answered } = yield* markPrompt(profileDirectory, sessionId);
         append(sessionId, PLANNER_RESPONSE, DONE, reply("All done."));
         yield* TestClock.setTime(localMs(13, 35, 0));
         assert.isFalse(yield* answered, "prior cron still due keeps prompt open");
@@ -1010,7 +1134,7 @@ describe("watchAntigravityPromptLog", () => {
         assert.isTrue(yield* answered, "abandoned prior cron past due holds nothing");
 
         // The prompt's own unfired cron stays a stall even past due.
-        const own = yield* watchAntigravityPromptLog(profileDirectory, sessionId);
+        const own = yield* markPrompt(profileDirectory, sessionId);
         append(
           sessionId,
           SCHEDULE,
@@ -1024,5 +1148,188 @@ describe("watchAntigravityPromptLog", () => {
         yield* TestClock.setTime(localMs(14, 15, 0));
         assert.isFalse(yield* own.answered, "prompt's own overdue cron still holds it open");
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("pins a fresh profile's first log on the read after the prompt creates it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "68b7c8d9-0000-4000-8000-0000000000a1";
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      const writeLog = (
+        file: string,
+        steps: ReadonlyArray<readonly [number, number, Uint8Array]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(file);
+        try {
+          database.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (step_type, status, step_format, step_payload) VALUES (?, ?, 0, ?)",
+          );
+          for (const [type, status, payload] of steps) insert.run(type, status, payload);
+        } finally {
+          database.close();
+        }
+      };
+      const watcher = makeAntigravitySessionLogWatcher(profileDirectory, sessionId);
+
+      // Turn 1 of a fresh profile runs before the agent made its conversations folder.
+      const first = yield* watcher.markPrompt();
+      assert.equal(first.startIndex, -1);
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const log = path.join(conversations, `${sessionId}.db`);
+      writeLog(log, [
+        [USER_INPUT, DONE, Buffer.from("Hi.")],
+        [PLANNER_RESPONSE, DONE, reply("Hello.")],
+      ]);
+      assert.isTrue(yield* first.answered);
+
+      // Another file put in its place later is not the log this prompt read.
+      const replacement = path.join(conversations, "replacement.db");
+      writeLog(replacement, [[PLANNER_RESPONSE, DONE, reply("Hello.")]]);
+      yield* fs.rename(replacement, log);
+      assert.isFalse(yield* first.answered);
+      assert.equal(
+        (yield* watcher.markPrompt()).startIndex,
+        1,
+        "the next prompt marks the new file",
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("reads past more stale unfinished steps than a query returns", () =>
+    Effect.gen(function* () {
+      const { profileDirectory, append } = yield* timerLog;
+      const sessionId = "79c8d9ea-0000-4000-8000-0000000000b2";
+      // A cancelled prompt left its tool steps running in the log.
+      for (let index = 0; index < 80; index += 1) {
+        append(sessionId, TOOL, RUNNING, Buffer.from(`tool ${index}`));
+      }
+      const { answered } = yield* markPrompt(profileDirectory, sessionId);
+      append(sessionId, PLANNER_RESPONSE, DONE, reply("All done."));
+      assert.isTrue(yield* answered);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("lets a daemon command the prompt left running end the prompt", () =>
+    Effect.gen(function* () {
+      const { profileDirectory, append } = yield* timerLog;
+      const sessionId = "8ad9eafb-0000-4000-8000-0000000000c3";
+      const command = (args: Record<string, unknown>) =>
+        scheduleStep(CREATED_AT, { CommandLine: "vp run dev", ...args }, "run_command");
+
+      const daemon = yield* markPrompt(profileDirectory, sessionId);
+      append(sessionId, TOOL, RUNNING, command({ IsDaemon: true }));
+      append(sessionId, PLANNER_RESPONSE, DONE, reply("The dev server is running."));
+      assert.isTrue(yield* daemon.answered);
+      assert.isUndefined(yield* daemon.pendingTimer(undefined));
+
+      // A command it waits on is no daemon.
+      const waiting = yield* markPrompt(profileDirectory, sessionId);
+      append(sessionId, TOOL, RUNNING, command({ IsDaemon: false }));
+      append(sessionId, PLANNER_RESPONSE, DONE, reply("The build is running."));
+      assert.isFalse(yield* waiting.answered);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("gives a schedule it cannot read a bounded grace and reports the drift once", () =>
+    Effect.gen(function* () {
+      const { profileDirectory, append } = yield* timerLog;
+      const drift: Array<string> = [];
+      const options: AntigravitySessionLogWatcherOptions = {
+        onProtocolDrift: (reason) => Effect.sync(() => drift.push(reason)),
+      };
+      const sessionId = "9beafb0c-0000-4000-8000-0000000000d4";
+      const log = yield* markPrompt(profileDirectory, sessionId, options);
+      append(
+        sessionId,
+        SCHEDULE,
+        TIMER_RUNNING,
+        scheduleStep(CREATED_AT, { DurationSeconds: "soon", Prompt: "check" }),
+      );
+      const graceEnds = CREATED_AT * 1_000 + UNPARSED_SCHEDULE_GRACE_MS;
+      assert.equal(yield* log.pendingTimer(undefined), graceEnds);
+      assert.equal(yield* log.pendingTimer(undefined), graceEnds);
+      assert.deepEqual(drift, ["unparsed_arguments"]);
+      append(sessionId, PLANNER_RESPONSE, DONE, reply("I'll check soon."));
+      assert.isFalse(yield* log.answered, "the prompt's own unread schedule keeps it open");
+
+      // A step with no creation time gets its grace from the prompt's mark.
+      const markedAt = Date.parse("2026-12-01T10:00:00Z");
+      yield* TestClock.setTime(markedAt);
+      const unstampedSession = "acfb0c1d-0000-4000-8000-0000000000e5";
+      const unstamped = yield* markPrompt(profileDirectory, unstampedSession, options);
+      append(
+        unstampedSession,
+        SCHEDULE,
+        TIMER_RUNNING,
+        field(
+          5,
+          field(
+            4,
+            Buffer.concat([
+              field(1, Buffer.from("call-2")),
+              field(2, Buffer.from("schedule")),
+              field(3, Buffer.from(JSON.stringify({ DurationSeconds: 60 }))),
+            ]),
+          ),
+        ),
+      );
+      assert.equal(yield* unstamped.pendingTimer(undefined), markedAt + UNPARSED_SCHEDULE_GRACE_MS);
+      assert.deepEqual(drift, ["unparsed_arguments", "missing_created_at"]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  // The read retries sleep on the live clock.
+  it.live("keeps the last mark but proves nothing while the agent holds the log locked", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { profileDirectory, append } = yield* timerLog;
+      const sessionId = "bd0c1d2e-0000-4000-8000-0000000000f6";
+      const file = path.join(
+        profileDirectory,
+        "antigravity-acp",
+        "conversations",
+        `${sessionId}.db`,
+      );
+      append(sessionId, USER_INPUT, DONE, Buffer.from("Hi."));
+      append(sessionId, PLANNER_RESPONSE, DONE, reply("Hello."));
+      const watcher = makeAntigravitySessionLogWatcher(profileDirectory, sessionId);
+      const marked = yield* watcher.markPrompt();
+      assert.equal(marked.startIndex, 2);
+
+      const locked = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              const writer = new NodeSqlite.DatabaseSync(file);
+              writer.exec("BEGIN EXCLUSIVE");
+              return writer;
+            }),
+            (writer) =>
+              Effect.sync(() => {
+                writer.exec("ROLLBACK");
+                writer.close();
+              }),
+          );
+          // A prompt sent while the agent writes starts after the last step read...
+          const log = yield* watcher.markPrompt();
+          assert.equal(log.startIndex, 2);
+          // ...but a locked read is no evidence of an answer, an error or a timer.
+          assert.isUndefined(yield* log.outcome({ stopReason: "end_turn" }, "claude-opus-5-5"));
+          assert.isUndefined(yield* log.pendingTimer(undefined));
+          // A watcher that never read the log has no start at all.
+          assert.isUndefined((yield* markPrompt(profileDirectory, sessionId)).startIndex);
+          return log;
+        }),
+      );
+
+      append(sessionId, PLANNER_RESPONSE, DONE, reply("Done."));
+      assert.isTrue(yield* marked.answered);
+      assert.isFalse(yield* locked.answered, "a start from the watermark proves no answer");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });
