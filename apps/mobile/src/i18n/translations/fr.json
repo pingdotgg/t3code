@@ -14147,22 +14147,6 @@
   "2d4a87c5a5983b82": "J’ai compris",
   "73620f3c287e81a6": "Encore en développement",
   "0c4be7438a3bdded": "Ces fonctionnalités peuvent changer ou disparaître à chaque mise à jour.",
-  "7d2f836f6eff012a": "Des choses peuvent casser",
-  "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
-  "d0a912f64f4ba86f": "Vous gardez la main",
-  "a6a0b3a2fd82fcfe": "Balayage complet",
-  "53e02d9eaab60f5a": "Deuxième bouton",
-  "d3ce7a072d357cf3": "Actions de balayage",
-  "86542df2932ed704": "Un balayage complet active le premier bouton. Reporter ouvre le sélecteur d’heure.",
-  "a244ed9424fae977": "Réinitialiser les actions de balayage",
-  "2e7e31ce49484ffa": [
-    "Ouvre le fil. Balayez vers la gauche pour afficher les actions ",
-    ["actions"],
-    "."
-  ],
-  "21b356f469c39669": "Non lu",
-  "32f0cde520fa2f89": "Ouvrir l’automatisation",
-  "280f5129804c69ed": [["label"], " (facultatif)"],
   "02777b844595f957": ["Tours ", ["first"], "–", ["last"]],
   "53df0600313b6fc3": [
     [
@@ -14218,5 +14202,21 @@
   "920c3ebad75d726f": "Retrying",
   "51a775c6ed57c53d": "Retrying now",
   "0f5dea0040c942a2": ["Retrying in ", ["minutes"], "m"],
-  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"]
+  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"],
+  "7d2f836f6eff012a": "Des choses peuvent casser",
+  "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
+  "d0a912f64f4ba86f": "Vous gardez la main",
+  "a6a0b3a2fd82fcfe": "Balayage complet",
+  "53e02d9eaab60f5a": "Deuxième bouton",
+  "d3ce7a072d357cf3": "Actions de balayage",
+  "86542df2932ed704": "Un balayage complet active le premier bouton. Reporter ouvre le sélecteur d’heure.",
+  "a244ed9424fae977": "Réinitialiser les actions de balayage",
+  "2e7e31ce49484ffa": [
+    "Ouvre le fil. Balayez vers la gauche pour afficher les actions ",
+    ["actions"],
+    "."
+  ],
+  "21b356f469c39669": "Non lu",
+  "32f0cde520fa2f89": "Ouvrir l’automatisation",
+  "280f5129804c69ed": [["label"], " (facultatif)"]
 }

@@ -264,7 +264,7 @@ describe("WorkflowInbox", () => {
     await userEvent.keyboard("1");
     expect(state.commands).toEqual([]);
     await expect
-      .element(screen.getByRole("button", { name: /1 Bug/ }))
+      .element(screen.getByRole("button", { name: /Bug 1/ }))
       .toHaveAttribute("aria-pressed", "true");
 
     await userEvent.keyboard("{Enter}");
@@ -290,6 +290,7 @@ describe("WorkflowInbox", () => {
     await userEvent.keyboard("See spec{Shift>}{Enter}{/Shift}Section 2");
     expect(state.commands).toHaveLength(2);
     await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("listbox", { name: "Questions" })).toHaveFocus();
     await expect.element(screen.getByText("Queue clear.")).toBeVisible();
     expect(state.commands).toEqual([
       { runId: "a", name: "triage", choice: "Bug", reason: "Seen in build 12" },

@@ -21785,15 +21785,6 @@
   "454bb336dd9f898e": "返回",
   "0cba1f5dd57f69fe": "我明白了",
   "7fb7ec3e37bcad13": "无法保存，请重试。",
-  "a1cf50ddc345b7f3": "搜索已归档的会话",
-  "7396d44bd1e6a2d7": "清除搜索",
-  "17465962a6b31078": "没有匹配的已归档会话",
-  "bf48d23c0e9359d6": "请尝试其他标题、项目或环境。",
-  "50423d47fe8e463f": "此副本无法安装更新。请直接运行 AppImage，或在 Ubuntu 或 Debian 上安装 .deb 软件包。",
-  "c38ec1ad5100c82e": "需要手动更新",
-  "bfd4ecb7c3b3287e": "打开下载页面",
-  "f463760dbdf1e4fa": ["请在这台设备上手动将 T3 Code 更新到 ", ["version"], " 版本。"],
-  "280f5129804c69ed": [["label"], "（可选）"],
   "d6cf70809522e27c": [
     [
       "count",
@@ -21926,7 +21917,7 @@
   "9d67576540538403": "重置筛选",
   "3a585a9a100f3cab": "选择",
   "f34929a0fbfcc536": "next run",
-  "9d4c0014e44e1083": "Reason required",
+  "3c165331ba34a93e": "Reason required",
   "917201f691df9a45": "It cannot go on until its workflow version is registered again.",
   "fd5f685928e0ecd6": "You can read this run but not resume it here.",
   "41122180b2d9f81a": [
@@ -22064,5 +22055,14 @@
       }
     ]
   ],
-  "4166053018a69725": "最近结果"
+  "4166053018a69725": "最近结果",
+  "a1cf50ddc345b7f3": "搜索已归档的会话",
+  "7396d44bd1e6a2d7": "清除搜索",
+  "17465962a6b31078": "没有匹配的已归档会话",
+  "bf48d23c0e9359d6": "请尝试其他标题、项目或环境。",
+  "50423d47fe8e463f": "此副本无法安装更新。请直接运行 AppImage，或在 Ubuntu 或 Debian 上安装 .deb 软件包。",
+  "c38ec1ad5100c82e": "需要手动更新",
+  "bfd4ecb7c3b3287e": "打开下载页面",
+  "f463760dbdf1e4fa": ["请在这台设备上手动将 T3 Code 更新到 ", ["version"], " 版本。"],
+  "280f5129804c69ed": [["label"], "（可选）"]
 }

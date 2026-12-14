@@ -67,7 +67,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import { formatRelativeTime } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
-import { ComposerSurface } from "../chat/ComposerSurface";
+import { ComposerBanner } from "../chat/ComposerBanner";
+import { ComposerQuestionOption } from "../chat/ComposerQuestionOption";
+import { composerMainSurfaceClassName, ComposerSurface } from "../chat/ComposerSurface";
 import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 import { RightPanelTabs, type RightPanelTabsHandle } from "../RightPanelTabs";
@@ -856,6 +858,8 @@ export function WorkflowInbox({
       reasonInput.current?.focus();
       return;
     }
+    // Disabling the focused composer would hand Enter to the next run's header.
+    if (approvals) focusList();
     setArmed(null);
     const picksAtAnswer = picks.current;
     setErrors((current) => setIn(current, question.key, undefined));
@@ -1459,6 +1463,8 @@ export function WorkflowInbox({
       <DecisionBar
         key={ask.key}
         ask={ask}
+        previousAnswer={previousAnswer?.row.key === current?.key ? undefined : previousAnswer}
+        onOpenRun={onOpenRun}
         answered={answered.get(ask.key)?.choice ?? null}
         closedElsewhere={!openKeys.has(ask.key) && !answered.has(ask.key)}
         pending={pending.get(ask.key) ?? null}
@@ -1573,30 +1579,8 @@ export function WorkflowInbox({
             <div className="w-full min-w-0">{runBody}</div>
           </div>
           {actionBar === null ? null : (
-            <div className="max-h-[50%] shrink-0 overflow-y-auto border-t border-border bg-card/35">
-              <div className="px-4 py-3 sm:px-6">
-                {previousAnswer && previousAnswer.row.key !== current?.key ? (
-                  <div role="status" className="mb-1 flex min-w-0 items-center gap-2 text-xs">
-                    <AnswerMark choice={previousAnswer.choice} />
-                    <span className="max-w-1/3 shrink-0 truncate font-medium">
-                      <AnswerLabel choice={previousAnswer.choice} />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                      {previousAnswer.row.run?.title ?? previousAnswer.row.ask?.view.title}
-                      {previousAnswer.reason ? ` · ${previousAnswer.reason}` : null}
-                    </span>
-                    <Button
-                      size="compact"
-                      variant="ghost"
-                      onClick={() => onOpenRun(previousAnswer.row)}
-                    >
-                      <T>View run</T>
-                      <ArrowUpRightIcon aria-hidden />
-                    </Button>
-                  </div>
-                ) : null}
-                {actionBar}
-              </div>
+            <div className="max-h-[65%] shrink-0 overflow-y-auto px-3 py-3 sm:px-5">
+              {actionBar}
             </div>
           )}
         </div>
@@ -2874,6 +2858,8 @@ function TriageHint({ choiceCount }: { readonly choiceCount?: number | undefined
 
 function DecisionBar({
   ask,
+  previousAnswer,
+  onOpenRun,
   answered,
   closedElsewhere,
   pending,
@@ -2887,6 +2873,8 @@ function DecisionBar({
   onSubmit,
 }: {
   readonly ask: WorkflowInboxAsk;
+  readonly previousAnswer: Answered | undefined;
+  readonly onOpenRun: (target: WorkflowRunTarget) => void;
   readonly answered: string | null;
   readonly closedElsewhere: boolean;
   readonly pending: string | null;
@@ -2927,110 +2915,122 @@ function DecisionBar({
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = pending !== null || !canAnswer;
   return (
-    <div>
-      <div className="-mx-2.5 flex flex-col gap-0.5">
-        {view.choices.map((choice, index) => {
-          const isArmed = choice.value === armed;
-          return (
-            <button
-              key={choice.value}
-              type="button"
-              disabled={locked}
-              aria-pressed={isArmed}
-              onClick={(event) => {
-                if (event.detail <= 1) onSubmit(choice);
-              }}
-              className={cn(
-                "flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
-                isArmed ? "bg-info/15" : "hover:bg-accent/50",
-              )}
-            >
-              <Kbd variant="outline" className="mt-0.5 w-5 shrink-0 justify-center">
-                {index + 1}
-              </Kbd>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="text-sm font-medium wrap-anywhere text-foreground">
-                    {displayChoiceLabel(choice.value)}
-                  </span>
-                  {choice.value === pending ? <Spinner className="size-3.5 self-center" /> : null}
-                  {choice.requireReason ? (
-                    <span className="text-xs font-normal text-muted-foreground">
-                      <T>Reason required</T>
-                    </span>
-                  ) : null}
+    <ComposerSurface.Shell>
+      <ComposerBanner.Attachment>
+        <ComposerBanner.Root variant="info">
+          {previousAnswer ? (
+            <ComposerBanner.Row role="status" className="px-2 py-1">
+              <ComposerBanner.Icon>
+                <AnswerMark choice={previousAnswer.choice} />
+              </ComposerBanner.Icon>
+              <ComposerBanner.Content className="gap-1.5">
+                <span className="max-w-1/3 shrink-0 truncate font-medium">
+                  <AnswerLabel choice={previousAnswer.choice} />
                 </span>
-                {choice.description === null ? null : (
-                  <span className="text-xs leading-relaxed text-muted-foreground">
-                    {choice.description}
-                  </span>
-                )}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <ComposerSurface.Shell className="mt-2">
-        <ComposerSurface.Host className="flex flex-col p-2 text-sm focus-within:ring-1 focus-within:ring-ring focus-within:ring-inset [&_textarea]:max-h-24 [&_textarea]:resize-none">
-          <Textarea
-            ref={reasonRef}
-            unstyled
-            rows={1}
-            size="sm"
-            className="flex"
-            value={reason}
-            dir={textDirection(reason) ?? "auto"}
-            disabled={locked}
-            aria-label={gt`Reason for ${{ title: view.title }}`}
-            placeholder={
-              armedChoice?.requireReason === true
-                ? gt`Reason required for ${{ choice: displayChoiceLabel(armedChoice.value) }}`
-                : gt`Add a reason…`
-            }
-            onChange={(event) => onReason(event.currentTarget.value)}
-          />
-          <div
-            className="mt-1 flex min-h-6 flex-wrap items-center gap-1 ps-2 text-xs text-muted-foreground"
-            aria-live="polite"
-          >
-            {pending !== null ? (
-              <T>
-                Sending <Var>{pending}</Var>…
-              </T>
-            ) : error !== null && armedChoice === null ? (
-              <span className="text-destructive-foreground">
-                <T>
-                  Not answered: <Var>{error}</Var>. Nothing changed; try again.
-                </T>
-              </span>
-            ) : !canAnswer ? (
-              <T>You can read this question but not answer it here.</T>
-            ) : armedChoice !== null ? (
-              <>
-                <Button size="xs" variant="ghost-muted" className="ms-auto" onClick={onCancel}>
-                  <Kbd>Esc</Kbd>
-                  <T>Cancel</T>
-                </Button>
+                <span className="truncate text-muted-foreground">
+                  {previousAnswer.row.run?.title ?? previousAnswer.row.ask?.view.title}
+                  {previousAnswer.reason ? ` · ${previousAnswer.reason}` : null}
+                </span>
+              </ComposerBanner.Content>
+              <ComposerBanner.Actions>
                 <Button
                   size="xs"
-                  className="max-w-full"
-                  disabled={needsReason}
-                  onClick={() => onSubmit(armedChoice)}
+                  variant="ghost-muted"
+                  onClick={() => onOpenRun(previousAnswer.row)}
                 >
-                  <span className="truncate">{displayChoiceLabel(armedChoice.value)}</span>
-                  <span aria-hidden>↵</span>
+                  <T>View run</T>
+                  <ArrowUpRightIcon aria-hidden />
                 </Button>
-              </>
-            ) : hint ? (
-              <>
-                <Kbd>R</Kbd>
-                <TriageHint choiceCount={Math.min(9, view.choices.length)} />
-              </>
-            ) : null}
-          </div>
-        </ComposerSurface.Host>
-      </ComposerSurface.Shell>
-    </div>
+              </ComposerBanner.Actions>
+            </ComposerBanner.Row>
+          ) : null}
+          <ComposerBanner.Scroll>
+            <ComposerBanner.Body className="ps-3 pe-4 py-1 wrap-anywhere sm:ps-3">
+              {view.choices.map((choice, index) => (
+                <ComposerQuestionOption
+                  key={choice.value}
+                  label={displayChoiceLabel(choice.value)}
+                  description={[
+                    choice.requireReason ? gt`Reason required` : null,
+                    choice.description,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  selected={choice.value === (pending ?? armed)}
+                  disabled={locked}
+                  shortcut={index < 9 ? String(index + 1) : null}
+                  onClick={(event) => {
+                    if (event.detail <= 1) onSubmit(choice);
+                  }}
+                />
+              ))}
+            </ComposerBanner.Body>
+          </ComposerBanner.Scroll>
+        </ComposerBanner.Root>
+      </ComposerBanner.Attachment>
+      <div
+        className={composerMainSurfaceClassName(
+          "flex flex-col p-2 text-sm focus-within:ring-1 focus-within:ring-ring focus-within:ring-inset [&_textarea]:max-h-24 [&_textarea]:resize-none",
+        )}
+      >
+        <Textarea
+          ref={reasonRef}
+          unstyled
+          rows={1}
+          size="sm"
+          className="flex"
+          value={reason}
+          dir={textDirection(reason) ?? "auto"}
+          disabled={locked}
+          aria-label={gt`Reason for ${{ title: view.title }}`}
+          placeholder={
+            armedChoice?.requireReason === true
+              ? gt`Reason required for ${{ choice: displayChoiceLabel(armedChoice.value) }}`
+              : gt`Add a reason…`
+          }
+          onChange={(event) => onReason(event.currentTarget.value)}
+        />
+        <div
+          className="mt-1 flex min-h-6 flex-wrap items-center gap-1 ps-2 text-xs text-muted-foreground"
+          aria-live="polite"
+        >
+          {pending !== null ? (
+            <T>
+              Sending <Var>{pending}</Var>…
+            </T>
+          ) : error !== null && armedChoice === null ? (
+            <span className="text-destructive-foreground">
+              <T>
+                Not answered: <Var>{error}</Var>. Nothing changed; try again.
+              </T>
+            </span>
+          ) : !canAnswer ? (
+            <T>You can read this question but not answer it here.</T>
+          ) : armedChoice !== null ? (
+            <>
+              <Button size="xs" variant="ghost-muted" className="ms-auto" onClick={onCancel}>
+                <Kbd>Esc</Kbd>
+                <T>Cancel</T>
+              </Button>
+              <Button
+                size="xs"
+                className="max-w-full"
+                disabled={needsReason}
+                onClick={() => onSubmit(armedChoice)}
+              >
+                <span className="truncate">{displayChoiceLabel(armedChoice.value)}</span>
+                <span aria-hidden>↵</span>
+              </Button>
+            </>
+          ) : hint ? (
+            <>
+              <Kbd>R</Kbd>
+              <TriageHint choiceCount={Math.min(9, view.choices.length)} />
+            </>
+          ) : null}
+        </div>
+      </div>
+    </ComposerSurface.Shell>
   );
 }
 

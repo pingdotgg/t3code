@@ -23379,19 +23379,6 @@
   "454bb336dd9f898e": "Voltar",
   "0cba1f5dd57f69fe": "Entendi",
   "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
-  "a1cf50ddc345b7f3": "Pesquisar threads arquivadas",
-  "7396d44bd1e6a2d7": "Limpar pesquisa",
-  "17465962a6b31078": "Nenhuma thread arquivada correspondente",
-  "bf48d23c0e9359d6": "Tente outro título, projeto ou ambiente.",
-  "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
-  "c38ec1ad5100c82e": "Atualização manual necessária",
-  "bfd4ecb7c3b3287e": "Abrir página de downloads",
-  "f463760dbdf1e4fa": [
-    "Atualize o T3 Code manualmente para a versão ",
-    ["version"],
-    " nesta máquina."
-  ],
-  "280f5129804c69ed": [["label"], " (opcional)"],
   "d6cf70809522e27c": [
     [
       "count",
@@ -23528,7 +23515,7 @@
   "9d67576540538403": "Redefinir filtros",
   "3a585a9a100f3cab": "escolher",
   "f34929a0fbfcc536": "next run",
-  "9d4c0014e44e1083": "Reason required",
+  "3c165331ba34a93e": "Reason required",
   "917201f691df9a45": "It cannot go on until its workflow version is registered again.",
   "fd5f685928e0ecd6": "You can read this run but not resume it here.",
   "41122180b2d9f81a": [
@@ -23668,5 +23655,18 @@
       }
     ]
   ],
-  "4166053018a69725": "Resultados recentes"
+  "4166053018a69725": "Resultados recentes",
+  "a1cf50ddc345b7f3": "Pesquisar threads arquivadas",
+  "7396d44bd1e6a2d7": "Limpar pesquisa",
+  "17465962a6b31078": "Nenhuma thread arquivada correspondente",
+  "bf48d23c0e9359d6": "Tente outro título, projeto ou ambiente.",
+  "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
+  "c38ec1ad5100c82e": "Atualização manual necessária",
+  "bfd4ecb7c3b3287e": "Abrir página de downloads",
+  "f463760dbdf1e4fa": [
+    "Atualize o T3 Code manualmente para a versão ",
+    ["version"],
+    " nesta máquina."
+  ],
+  "280f5129804c69ed": [["label"], " (opcional)"]
 }

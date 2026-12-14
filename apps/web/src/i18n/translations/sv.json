@@ -23212,15 +23212,6 @@
   "454bb336dd9f898e": "Tillbaka",
   "0cba1f5dd57f69fe": "Jag förstår",
   "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
-  "a1cf50ddc345b7f3": "Sök arkiverade trådar",
-  "7396d44bd1e6a2d7": "Rensa sökning",
-  "17465962a6b31078": "Inga matchande arkiverade trådar",
-  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
-  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
-  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
-  "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
-  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
-  "280f5129804c69ed": [["label"], " (valfritt)"],
   "d6cf70809522e27c": [
     [
       "count",
@@ -23357,7 +23348,7 @@
   "9d67576540538403": "Återställ filter",
   "3a585a9a100f3cab": "välj",
   "f34929a0fbfcc536": "next run",
-  "9d4c0014e44e1083": "Reason required",
+  "3c165331ba34a93e": "Reason required",
   "917201f691df9a45": "It cannot go on until its workflow version is registered again.",
   "fd5f685928e0ecd6": "You can read this run but not resume it here.",
   "41122180b2d9f81a": [
@@ -23497,5 +23488,14 @@
       }
     ]
   ],
-  "4166053018a69725": "Senaste resultat"
+  "4166053018a69725": "Senaste resultat",
+  "a1cf50ddc345b7f3": "Sök arkiverade trådar",
+  "7396d44bd1e6a2d7": "Rensa sökning",
+  "17465962a6b31078": "Inga matchande arkiverade trådar",
+  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
+  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
+  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
+  "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
+  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
+  "280f5129804c69ed": [["label"], " (valfritt)"]
 }
