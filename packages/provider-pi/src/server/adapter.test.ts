@@ -2518,6 +2518,244 @@ describe("PiAdapterV2", () => {
   );
 
   piTest(
+    "fails thinking-only assistant messages stopped for length with usage details",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi({
+        modelSelection: sel("anthropic/claude-sonnet-4"),
+      });
+      const sessionFile = thread.currentProviderThread().nativeThreadRef?.nativeId;
+      const cases = [
+        { output: 8192, reasoning: 17 },
+        { output: 32768, reasoning: 17 },
+        { output: 42, reasoning: 17 },
+        { output: undefined, reasoning: undefined },
+      ] as const;
+
+      for (const { output, reasoning } of cases) {
+        const turn = yield* thread.startTurn("Think through this");
+        yield* fake.takeRequest("prompt");
+        yield* fake.emitAll(
+          pi.agentStart,
+          pi.assistantStart,
+          {
+            type: "message_end",
+            message: {
+              role: "assistant",
+              content: [{ type: "thinking", thinking: "reasoning only" }],
+              stopReason: "length",
+              provider: "local-provider",
+              model: "reasoning-model",
+              ...(output === undefined
+                ? {}
+                : { usage: { input: 1, output, reasoning, totalTokens: output + 1 } }),
+            },
+          },
+          pi.agentEnd(),
+          pi.settled(),
+        );
+
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        const failure = terminal.failure?.message ?? "";
+        assert.match(failure, /stop.?reason/i);
+        assert.include(failure, "length");
+        assert.include(failure, "provider=local-provider");
+        assert.include(failure, "model=reasoning-model");
+        if (output !== undefined) {
+          assert.include(failure.toLowerCase(), "output");
+          assert.include(failure, String(output));
+          assert.include(failure.toLowerCase(), "reasoning");
+          assert.include(failure, String(reasoning));
+        }
+        assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
+      }
+    }),
+  );
+
+  piTest(
+    "completes text returned with a length stop reason",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({
+        modelSelection: sel("anthropic/claude-sonnet-4"),
+      });
+      const turn = yield* thread.startTurn("Answer with text");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textDelta("A partial answer"),
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "A partial answer" }],
+            stopReason: "length",
+            usage: { input: 1, output: 42, reasoning: 0, totalTokens: 43 },
+          },
+        },
+        pi.agentEnd(),
+        pi.settled(),
+      );
+
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(
+        harness
+          .eventsOf("message.updated")
+          .some((event) => event.message.text === "A partial answer"),
+      );
+      assert.isTrue(
+        harness
+          .eventsOf("turn_item.updated")
+          .some(
+            (event) =>
+              event.turnItem.type === "system_notice" && event.turnItem.level === "warning",
+          ),
+      );
+    }),
+  );
+
+  piEach(
+    [
+      {
+        name: "raw length",
+        stopReason: "stop",
+        rawStopReason: "length",
+        content: [],
+        status: "failed",
+      },
+      {
+        name: "tool call",
+        stopReason: "length",
+        rawStopReason: undefined,
+        content: [{ type: "toolCall", id: "tool", name: "test", arguments: {} }],
+        status: "completed",
+      },
+    ] as const,
+    "handles $name",
+    ({ stopReason, rawStopReason, content, status }) =>
+      Effect.gen(function* () {
+        const { fake, thread } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        yield* fake.emitAll(
+          {
+            type: "message_end",
+            message: { role: "assistant", content, stopReason, rawStopReason },
+          },
+          pi.agentEnd(),
+          pi.settled(),
+        );
+        assert.equal((yield* turn.awaitTerminal()).status, status);
+      }),
+  );
+
+  piTest(
+    "clears a length failure when a later assistant response succeeds",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emitAll(
+        { type: "message_end", message: { role: "assistant", content: [], stopReason: "length" } },
+        pi.retryStart(1, 2, 1_000, "output limit"),
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "Recovered" }],
+            stopReason: "stop",
+          },
+        },
+        pi.retryEnd(1),
+        pi.agentEnd(),
+        pi.settled(),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  piTest(
+    "fails an empty stop without assistant output",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const turn = yield* thread.startTurn("Empty response");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.agentStart,
+        pi.assistantStart,
+        {
+          type: "message_end",
+          message: { role: "assistant", content: [], stopReason: "stop" },
+        },
+        pi.agentEnd(),
+        pi.settled(),
+      );
+
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+    }),
+  );
+
+  piTest(
+    "recovers after a length failure in the same session",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({
+        modelSelection: sel("anthropic/claude-sonnet-4"),
+        setup: (f) =>
+          f.setSessionEntries(
+            [
+              sessionMessage("history-user", null, "user", 10),
+              sessionMessage("history-assistant", "history-user", "assistant", 20),
+            ],
+            "/fake/forked-session.jsonl",
+          ),
+      });
+      const providerThread = thread.currentProviderThread();
+      const sessionFile = providerThread.nativeThreadRef?.nativeId;
+      const first = yield* thread.startTurn("First prompt");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.agentStart,
+        pi.assistantStart,
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "thinking", thinking: "reasoning only" }],
+            stopReason: "length",
+            usage: { input: 1, output: 42, reasoning: 17, totalTokens: 43 },
+          },
+        },
+        pi.agentEnd(),
+        pi.settled(),
+      );
+      assert.equal((yield* first.awaitTerminal()).status, "failed");
+
+      const second = yield* thread.startTurn("Retry prompt");
+      assert.equal((yield* fake.takeRequest("prompt"))["message"], "Retry prompt");
+      yield* fake.emitAll(
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textDelta("Recovered answer"),
+        pi.assistantEnd("Recovered answer"),
+        pi.agentEnd(),
+        pi.settled(),
+      );
+      assert.equal((yield* second.awaitTerminal()).status, "completed");
+
+      assert.isEmpty(fake.requestsOf("switch_session"));
+      assert.isEmpty(fake.requestsOf("new_session"));
+      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
+      assert.equal(
+        thread.currentProviderThread().nativeConversationHeadRef?.nativeId,
+        "history-assistant",
+      );
+      assert.isTrue(
+        harness
+          .eventsOf("message.updated")
+          .some((event) => event.message.text === "Recovered answer"),
+      );
+    }),
+  );
+
+  piTest(
     "shows displayable extension custom messages in-turn and late notifications after settlement",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

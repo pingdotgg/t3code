@@ -421,6 +421,7 @@ interface ActivePiTurn {
   activeCompaction: PiCompactionState | null;
   activeProviderRetry: PiProviderRetryState | null;
   failure: ReturnType<typeof makeProviderFailure> | null;
+  emptyOutputFailure: ReturnType<typeof makeProviderFailure> | null;
   rejectedPromptFailure: ReturnType<typeof makeProviderFailure> | null;
   /** Steers Pi queued in send order; it reads them at a step boundary, after running tools return. */
   readonly unreadSteers: Array<MessageId>;
@@ -2645,11 +2646,54 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (reportedProvider && reportedModelId) {
               turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
             }
-            if (recordString(message, "stopReason") === "error" && turn.failure === null) {
+            const stopReason = recordString(message, "stopReason");
+            const rawStopReason = recordString(message, "rawStopReason");
+            const length = stopReason === "length" || rawStopReason === "length";
+            const content = recordField(message, "content");
+            const hasText =
+              Array.isArray(content) &&
+              content.some(
+                (part) =>
+                  recordString(part, "type") === "text" &&
+                  (recordString(part, "text")?.trim().length ?? 0) > 0,
+              );
+            const hasOutput =
+              hasText ||
+              (Array.isArray(content) &&
+                content.some((part) => recordString(part, "type") === "toolCall"));
+            if (turn.failure === turn.emptyOutputFailure) turn.failure = null;
+            turn.emptyOutputFailure = null;
+            if (stopReason === "error" && turn.failure === null) {
               turn.failure = makeProviderFailure({
                 message: recordString(message, "errorMessage") ?? "Pi reported a model error.",
                 class: "provider_error",
               });
+            } else if (
+              stopReason !== "error" &&
+              stopReason !== "aborted" &&
+              !hasOutput &&
+              !turn.promptMayBeCommandOnly &&
+              turn.failure === null
+            ) {
+              const usage = recordField(message, "usage");
+              const outputTokens = nonNegativeInteger(usage, "output");
+              const reasoningTokens = nonNegativeInteger(usage, "reasoning");
+              const context = `stopReason=${stopReason ?? "unknown"}${rawStopReason === undefined ? "" : `, rawStopReason=${rawStopReason}`}, provider=${reportedProvider ?? "unknown"}, model=${reportedModelId ?? turn.turnInput.modelSelection.model}${outputTokens === undefined ? "" : `, output tokens=${outputTokens}`}${reasoningTokens === undefined ? "" : `, reasoning tokens=${reasoningTokens}`}`;
+              turn.emptyOutputFailure = makeProviderFailure({
+                message: length
+                  ? `Model stopped at the output token limit (${context}) before producing a response or tool call. Increase the model's maxTokens or lower the thinking level.`
+                  : `Pi returned an empty assistant response without a tool call (${context}). Try again or check the model configuration.`,
+                class: "provider_error",
+              });
+              turn.failure = turn.emptyOutputFailure;
+            }
+            if (length && hasText && stopReason !== "error" && stopReason !== "aborted") {
+              yield* emitSystemNotice(
+                turn,
+                `length:${turn.providerTurn.id}:${turn.nextItemOrdinal}`,
+                "Model reached the output token limit; the response may be incomplete.",
+                "warning",
+              );
             }
             // Some providers stream zero usage and report it only on the finished message, whose
             // totalTokens is the context Pi compares to its compaction point.
@@ -2789,7 +2833,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 yield* emitProviderRetry(turn, recoveredRetry, "completed", emittedAt);
                 turn.activeProviderRetry = null;
               }
-              turn.failure = null;
+              turn.failure = turn.emptyOutputFailure;
               return;
             }
             const failure = makeProviderFailure({
@@ -4283,6 +4327,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               activeCompaction: null,
               activeProviderRetry: null,
               failure: null,
+              emptyOutputFailure: null,
               rejectedPromptFailure: null,
               unreadSteers: [],
             };
