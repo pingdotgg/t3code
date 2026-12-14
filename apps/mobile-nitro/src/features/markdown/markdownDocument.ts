@@ -1,6 +1,7 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
+  decodeMarkdownString,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
@@ -357,7 +358,7 @@ function unescapeMarkdownText(value: string): string {
 const WEB_DESTINATION = /^(?:https?:)?\/\//i;
 
 function imageDestination(url: string): string {
-  return WEB_DESTINATION.test(url) ? unescapeMarkdownText(url) : url;
+  return WEB_DESTINATION.test(url) ? decodeMarkdownString(url) : url;
 }
 
 function isEscapedAt(text: string, index: number): boolean {
@@ -868,9 +869,13 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
     ? new Set(collectReferenceDefinitions(markdown.split(/\r?\n/)).values())
     : null;
   const aliases: string[] = [];
-  const rendered = markdown.includes("\\") ? unescapeMarkdownText(markdown) : markdown;
+  const rendered = decodeMarkdownString(markdown);
   for (const [href, video] of videos) {
-    const encoded = mediaDestination(href);
+    let encoded = mediaDestination(href);
+    // A literal entity such as `\&amp;` must survive the native parser's second pass.
+    if (WEB_DESTINATION.test(href) && decodeMarkdownString(encoded) !== encoded) {
+      encoded = encoded.replace(/[\\&]/g, encodeURIComponent);
+    }
     let destination = encoded;
     // A browser link can already use this spelling, including a literal %7C.
     const shared =
@@ -883,8 +888,8 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
       do {
         destination = `${encoded}#t3-video-${suffix++}`;
       } while (rendered.includes(destination) || targets.has(destination));
-      aliases.push(destination);
     }
+    if (destination !== href) aliases.push(destination);
     targets.set(destination, { href, video });
     links.set(href, { name: video.name, destination });
   }
