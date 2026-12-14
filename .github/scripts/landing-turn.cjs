@@ -138,6 +138,9 @@ const BOUNDED_GIT = path.join(__dirname, "bounded-git.cjs");
 const STOP_GRACE_MS = STOP_TREE_MS + 5 * 1000;
 // A fetch of named objects that leaves tags and FETCH_HEAD, which the checkout's other fetches use, alone.
 const FETCH_OBJECTS = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"];
+// Deleting any ref, a worktree's own included, locks the packed-refs file all worktrees share. Git waits one second
+// for it by default, and a fetch, gc or branch deletion in another worktree can hold it longer.
+const PACKED_REFS_WAIT_MS = 30 * 1000;
 
 // Active worktree landing tokens owned by this process, keyed by normalized worktree path.
 const activeWorktreeTokens = new Map();
@@ -1457,8 +1460,22 @@ async function fetchMain(cwd, remote, branch, name, call) {
   const args = [...FETCH_OBJECTS, "--atomic", remote, `+refs/heads/${branch}:${fetched}`];
   await fetchAwake(cwd, args, call);
   const base = git(cwd, ["rev-parse", fetched]).stdout;
-  git(cwd, ["update-ref", "-d", fetched]);
+  await dropTransientRef(cwd, fetched);
   return base;
+}
+
+/**
+ * Deletes a ref only this landing wrote, once it has been read. A lock held past the wait costs a warning, and the ref
+ * that worktree handoff then refuses, never the landing.
+ */
+async function dropTransientRef(cwd, ref, { lockWaitMs = PACKED_REFS_WAIT_MS } = {}) {
+  const dropped = await gitAsync(cwd, ["update-ref", "-d", ref], {
+    allowFailure: true,
+    config: [["core.packedRefsTimeout", lockWaitMs]],
+  });
+  if (!dropped.ok) {
+    warnLanding(`delete ${ref} (\`git update-ref -d ${ref}\` removes it)`, dropped.stderr);
+  }
 }
 
 /** Remote commit of `refs/heads/${branch}`, keeping the event loop free for lease renewals. */
@@ -4098,7 +4115,7 @@ async function runLanding(
             });
             if (parsed.ok) fetchedSha = parsed.stdout;
           } finally {
-            git(cwd, ["update-ref", "-d", specRef], { allowFailure: true });
+            await dropTransientRef(cwd, specRef);
           }
           if (specSignal.aborted || fetchedSha !== candidate || checkHeadDrift()) return;
           if (
@@ -5402,7 +5419,7 @@ const REMOTE_RUN_SHELL = [
   'CHILD_PID=""',
   "RC=1",
   "CLEANED=0",
-  'cleanup() { [ "$CLEANED" -eq 1 ] && return; CLEANED=1; if [ -n "$CHILD_PID" ]; then kill -TERM "$CHILD_PID" >/dev/null 2>&1 || true; wait "$CHILD_PID" >/dev/null 2>&1 || true; fi; cd / >/dev/null 2>&1 || true; git -C "$REMOTE_DIR" worktree remove --force "$TMP_WT" >/dev/null 2>&1 || true; rm -rf "$TMP_WT" >/dev/null 2>&1 || true; git -C "$REMOTE_DIR" worktree prune >/dev/null 2>&1 || true; git -C "$REMOTE_DIR" branch -D "$TMP_BRANCH" >/dev/null 2>&1 || true; git -C "$REMOTE_DIR" update-ref -d "$TMP_REF" >/dev/null 2>&1 || true; }',
+  `cleanup() { [ "$CLEANED" -eq 1 ] && return; CLEANED=1; if [ -n "$CHILD_PID" ]; then kill -TERM "$CHILD_PID" >/dev/null 2>&1 || true; wait "$CHILD_PID" >/dev/null 2>&1 || true; fi; cd / >/dev/null 2>&1 || true; git -C "$REMOTE_DIR" worktree remove --force "$TMP_WT" >/dev/null 2>&1 || true; rm -rf "$TMP_WT" >/dev/null 2>&1 || true; git -C "$REMOTE_DIR" worktree prune >/dev/null 2>&1 || true; git -C "$REMOTE_DIR" -c core.packedRefsTimeout=${PACKED_REFS_WAIT_MS} branch -D "$TMP_BRANCH" >/dev/null 2>&1 || true; git -C "$REMOTE_DIR" -c core.packedRefsTimeout=${PACKED_REFS_WAIT_MS} update-ref -d "$TMP_REF" >/dev/null 2>&1 || true; }`,
   // A second stop signal during cleanup must not skip writing `exit`.
   'finish() { trap "" INT TERM; cleanup; printf "%s\\n" "$RC" > "$RUN_DIR/exit.tmp" && mv -f "$RUN_DIR/exit.tmp" "$RUN_DIR/exit"; }',
   "trap finish EXIT",
@@ -6151,7 +6168,7 @@ async function syncLocalAfterRemoteLand({
   } catch (error) {
     warnLanding("sync local worktree after remote landing", error);
   } finally {
-    git(cwd, ["update-ref", "-d", syncRef], { allowFailure: true });
+    await dropTransientRef(cwd, syncRef);
   }
 }
 
@@ -6886,6 +6903,8 @@ module.exports = {
   main,
   // For tests alone: a turn taken outside withTurn is never renewed, and outlives a process that leaves it held.
   testing: {
+    dropTransientRef,
+    fetchMain,
     rebaseOnto,
     refreshRebasedDependencies,
     tryAcquire,
