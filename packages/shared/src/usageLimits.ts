@@ -220,20 +220,20 @@ export function collectExternalUsageLinks(
   return [...links.values()];
 }
 
-function accountKey(
-  driver: ServerProvider["driver"],
-  email: string | undefined,
-  limits?: ServerProviderUsageLimits,
-): string | null {
+function accountKey({ driver, authType, email, usageLimits }: AccountReport): string | null {
+  // One Google address can have separate personal and Gemini Enterprise allowances.
+  const scope =
+    driver === "antigravity" && authType === "oauth-business" ? "antigravity:enterprise" : driver;
   const normalizedEmail = email?.trim().toLowerCase();
-  if (normalizedEmail) return `${driver}:${normalizedEmail}`;
-  return limits?.credentialFingerprint
-    ? `${driver}:credential:${limits.credentialFingerprint}`
+  if (normalizedEmail) return `${scope}:${normalizedEmail}`;
+  return usageLimits?.credentialFingerprint
+    ? `${scope}:credential:${usageLimits.credentialFingerprint}`
     : null;
 }
 
 interface AccountReport {
   readonly driver: ServerProvider["driver"];
+  readonly authType?: string | undefined;
   readonly email?: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly usageLimits?: ServerProviderUsageLimits | undefined;
@@ -241,6 +241,7 @@ interface AccountReport {
 
 const nativeReport = (provider: ServerProvider): AccountReport => ({
   driver: provider.driver,
+  authType: provider.auth.type,
   email: provider.auth.email,
   workspaceId: provider.auth.workspaceId,
   usageLimits: provider.usageLimits,
@@ -250,13 +251,13 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 function accountKeyResolver(reports: Iterable<AccountReport>) {
   const workspaces = new Map<string, Set<string>>();
   for (const report of reports) {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const key = accountKey(report);
     if (key && report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
     }
   }
   return (report: AccountReport): string | null => {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const key = accountKey(report);
     if (!key) return null;
     if (report.workspaceId) return `${key}:${report.workspaceId}`;
     const known = workspaces.get(key);
