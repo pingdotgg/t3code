@@ -84,4 +84,23 @@ describe("dedupeChecks", () => {
       ["CI / build", "success"],
     ]);
   });
+
+  // regression: #51133 a newer skipped run hid the failed run, so ci_rerun picked the skipped one
+  it.each([
+    ["failure", "failure"],
+    ["pending", "skipped"],
+  ] as const)(
+    "an older %s run then a newer skipped one keeps %s in either order",
+    (older, kept) => {
+      const first = entry("e2e", older, { workflowName: "CI", at: "2026-10-30T10:00:00Z" });
+      const skipped = entry("e2e", "skipped", { workflowName: "CI", at: "2026-10-30T10:05:00Z" });
+
+      expect(
+        [
+          [first, skipped],
+          [skipped, first],
+        ].map((runs) => dedupeChecks(runs)[0]?.status),
+      ).toEqual([kept, kept]);
+    },
+  );
 });

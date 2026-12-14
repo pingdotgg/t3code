@@ -59,6 +59,9 @@ export function sortChecks(
   );
 }
 
+const hasFinished = (check: PullRequestCheck) =>
+  check.status !== "skipped" && check.status !== "pending";
+
 /**
  * Rollups repeat checks during reruns or overlapping runs, and checks carry no ids.
  * Identify checks by workflow plus name because different workflows may share job names.
@@ -77,6 +80,13 @@ export function dedupeChecks(
     const key = JSON.stringify([entry.workflowName ?? "", entry.check.name]);
     const kept = newestByCheck.get(key);
     if (kept !== undefined) {
+      // A skipped run did not execute the check, so it must not hide a run that finished it.
+      // A pending status still yields to a newer skip: hosts report one run's updates that way.
+      if (entry.check.status === "skipped" && hasFinished(kept.check)) continue;
+      if (kept.check.status === "skipped" && hasFinished(entry.check)) {
+        newestByCheck.set(key, entry);
+        continue;
+      }
       if (!isAtLeastAsNew(entry.at, kept.at)) continue;
       if (
         entry.sequence !== undefined &&
