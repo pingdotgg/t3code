@@ -109,6 +109,8 @@ export function PdfFilePreview(props: { readonly url: string | null }) {
           <FilePasswordPrompt
             incorrect={passwordPrompt.incorrect}
             onSubmit={(submitted) => {
+              // Native retries only a changed password, so a repeat would load forever.
+              if (submitted === password) return;
               setPassword(submitted);
               setPasswordPrompt(null);
               setLoading(true);
