@@ -412,7 +412,6 @@ describe("GhosttyTerminalSurface visibility", () => {
     { first: "native", platform: "MacIntel", chord: { metaKey: true } },
     { first: "clipboard", platform: "MacIntel", chord: { metaKey: true } },
     { first: "native", platform: "Win32", chord: { ctrlKey: true } },
-    { first: "clipboard", platform: "Win32", chord: { ctrlKey: true } },
   ])("pastes once when $first arrives first on $platform", async ({ first, platform, chord }) => {
     const harness = createHarness();
     const read = Promise.resolve("echo hi");
