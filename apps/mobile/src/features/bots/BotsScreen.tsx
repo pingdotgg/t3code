@@ -486,6 +486,7 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
                       readOnly={!state.canSend}
                       placeholder="@docs check the setup"
                       fieldAccessibilityLabel="Room message"
+                      mentionsAsText
                       singleLineCentered={false}
                       contentInsetVertical={0}
                       scrollEnabled

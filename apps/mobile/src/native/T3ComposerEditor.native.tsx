@@ -4,6 +4,7 @@ import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineToken
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
+import { mentionsAsText } from "../features/bots/roomComposerTokens";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
@@ -187,7 +188,13 @@ export function ComposerEditor({
   const chipTextColor = createNativeComposerTheme(theme).text;
   const tokensJson = useMemo(() => {
     return JSON.stringify(
-      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
+      // Fork: the bots room keeps "@name" as text, never a file chip (features/bots/roomComposerTokens.ts).
+      composerContextEditorTokens(
+        props.value,
+        mentionsAsText(tokens, props.mentionsAsText),
+        skillLabels,
+        modelTokens,
+      ).map((token) => {
         const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
         const record =
           token.type === "context"
@@ -232,6 +239,7 @@ export function ComposerEditor({
   }, [
     props.value,
     tokens,
+    props.mentionsAsText,
     props.context,
     skillLabels,
     modelsBySource,

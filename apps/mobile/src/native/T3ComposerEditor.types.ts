@@ -61,6 +61,8 @@ export interface ComposerEditorProps {
   readonly contentInsetVertical?: number;
   /** Android: center a single line vertically (collapsed pill); no-op on iOS. */
   readonly singleLineCentered?: boolean;
+  /** Fork: draw "@name" as text, not a file chip, as the bots room does (features/bots/roomComposerTokens.ts). */
+  readonly mentionsAsText?: boolean;
   readonly style?: StyleProp<ViewStyle>;
   readonly textStyle?: StyleProp<TextStyle>;
   readonly onChangeText: (value: string) => void;
