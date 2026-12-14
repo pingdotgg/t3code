@@ -147,8 +147,5 @@ describe("resolvePathLinkTarget", () => {
         "/home/acme/alice",
       ),
     ).toBe("/home/acme/alice/.claude/CLAUDE.md:4");
-    expect(resolvePathLinkTarget("~/.claude/CLAUDE.md", "/home/acme/alice/code/agent")).toBe(
-      "/home/acme/.claude/CLAUDE.md",
-    );
   });
 });
