@@ -1,9 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
+import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownLinks";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { markdownForNativeRendering } from "./markdownDocument";
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
+
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+
+it.each(["# Heading", "> Quote", "- Task", "1. Chapter", "---", "~~~"])(
+  "keeps the inert link label %j in a paragraph",
+  async (label) => {
+    const markdown = markdownWithInertLinkLabels(`[${label}](obsidian://open)`, () => false);
+    const tree = await parseEnrichedMarkdown(render(markdown));
+    expect(tree.children).toMatchObject([
+      { type: "Paragraph", children: [{ type: "Text", content: label }] },
+    ]);
+  },
+);
 
 describe("bare URLs next to CJK text", () => {
   it.each([

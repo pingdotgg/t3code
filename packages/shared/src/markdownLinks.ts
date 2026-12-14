@@ -1078,7 +1078,14 @@ export function markdownWithInertLinkLabels(text: string, canOpen: (href: string
     const label = text.slice(start + 1, from - 1);
     // Removing a wrapper around an image would turn it into a standalone media block.
     if (label.includes("![")) return;
-    result += text.slice(cursor, start) + label;
+    // Native parsers decode character references after recognizing blocks, including numbered lists.
+    const firstLine = label.split(/[\r\n]/, 1)[0]!.replaceAll("\t", " ");
+    const startsBlock =
+      firstLine.startsWith(" ") ||
+      PARAGRAPH_INTERRUPTION_PATTERN.test(firstLine) ||
+      SETEXT_UNDERLINE_PATTERN.test(firstLine);
+    result += text.slice(cursor, start);
+    result += startsBlock ? `&#${label.charCodeAt(0)};${label.slice(1)}` : label;
     cursor = end;
   });
   return cursor === 0 ? text : result + text.slice(cursor);
