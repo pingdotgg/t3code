@@ -11381,7 +11381,7 @@
   "782f53e41d8cb118": "Acesso total",
   "6420d1b544e25bc0": "Permite comandos e edições sem perguntar.",
   "f3e628efe079a3fc": [["organization"], " limita as threads a ", ["mode"], "."],
-  "cbe29abb29b7b6e7": "Ambiente e worktree",
+  "d7cb45af5c78b157": "Checkout local ou worktree",
   "4a5b2fa42b4f00e5": "Branch e pull request",
   "aa3c0b142e86e0b7": "Alterações",
   "89b47ad6c14843e3": "Servidores",
@@ -18285,7 +18285,8 @@
   "0cd1d572e8d4d0de": "Argumentos de CLI adicionais passados ao pi --mode rpc no início da sessão.",
   "5de5b5e2925cbf52": "Restrito a um repositório, projeto ou workspace. Crie-o nas configurações do Bitbucket desse item.",
   "9e5b039959e38eb3": "Com um token de API em vez de um token de acesso.",
-  "cdeb60d92a16086a": "Acessa todos os repositórios que sua conta Atlassian acessa. Dê a ele acesso de leitura e gravação a repositórios e pull requests, além de read:user:bitbucket e read:workspace:bitbucket.",
+  "6a1b4100eb1d93cb": "Acessa todos os repositórios que sua conta Atlassian acessa.",
+  "f747f15315fb3022": "Criar um token de API",
   "733db4a56e82c7a4": "Um token do git.cafe, usado antes de CAFE_TOKEN e do cafe login, para que o GitCafe funcione sem login na CLI.",
   "cac6fd72a138de86": "ex.: --chrome",
   "517b443f80c8d58e": "ex.: 300000",
@@ -21544,7 +21545,6 @@
       }
     ]
   ],
-  "4eee0e126aaba815": "Dispensar notificação de despertar",
   "2e39e8c8279662d7": "Despertar thread agora",
   "a8f30f631e2b010e": "Aguardando sincronização com o ambiente",
   "374dac09151d4578": "Pendente",
@@ -21566,7 +21566,6 @@
   "b0b811c800c8af57": "Desafixar thread",
   "4851fe12e61ec84b": "Dispensar notificação de despertar",
   "4fca00950ff1db87": "Regenerando título",
-  "6bf3499c98fc67f2": "Despertou",
   "467c8192b9726ba6": "Reabrir thread",
   "9e8470dfcf1004d6": "Concluir thread",
   "a50ebf873ed7e8af": [
