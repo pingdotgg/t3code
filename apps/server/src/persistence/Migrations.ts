@@ -175,6 +175,7 @@ import Migration0155 from "./Migrations/155_SubagentOwedDeliveryIndex.ts";
 import Migration0156 from "./Migrations/156_ScheduledTaskGateScript.ts";
 import Migration0157 from "./Migrations/157_RefreshLinkLabelSearchText.ts";
 import Migration0158 from "./Migrations/158_DropUnusedNodeAndTurnItemIndexes.ts";
+import Migration0159 from "./Migrations/159_MeituanExternalStatusCache.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -338,6 +339,7 @@ const migrationEntries = [
   [156, "ScheduledTaskGateScript", Migration0156],
   [157, "RefreshLinkLabelSearchText", Migration0157],
   [158, "DropUnusedNodeAndTurnItemIndexes", Migration0158],
+  [159, "MeituanExternalStatusCache", Migration0159],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

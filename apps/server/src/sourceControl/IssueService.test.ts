@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   RequirementIssueError,
   type IssueSource,
+  type RequirementIssueDetail,
   ProjectId,
   SourceControlProviderKind,
   SourceControlProviderError,
@@ -18,6 +19,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Projects from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Providers from "./SourceControlProviderRegistry.ts";
 import * as Provider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -726,4 +729,256 @@ describe("IssueService", () => {
         );
       }),
   );
+});
+
+describe("IssueService Meituan cache", () => {
+  const projectId = ProjectId.make("project");
+  const issueDetail = (
+    overrides: Partial<RequirementIssueDetail> = {},
+  ): RequirementIssueDetail => ({
+    id: "1",
+    url: "https://mep.sankuai.com/",
+    title: "Issue",
+    state: "open",
+    stateCategory: "todo",
+    type: "",
+    assignees: [],
+    priority: "",
+    updatedAt: "",
+    body: "",
+    bodyFormat: "markdown",
+    transitions: [
+      { value: "doing", label: "Doing", category: "DOING" },
+      { value: "done", label: "Done", category: "DONE" },
+    ],
+    ...overrides,
+  });
+
+  const makeCachedService = (input: {
+    readonly detail: () => RequirementIssueDetail;
+    readonly failSetState?: () => boolean;
+  }) => {
+    const calls = {
+      reads: 0,
+      setStates: 0,
+    };
+    const provider = fakeSourceControlProvider("meituan", {
+      issueBoard: {
+        read: (readInput) =>
+          Effect.sync(() => {
+            calls.reads++;
+            const detail = input.detail();
+            return readInput.includeTransitions === false ? { ...detail, transitions: [] } : detail;
+          }),
+        people: () => Effect.die("unexpected people"),
+        metadata: () => Effect.die("unexpected metadata"),
+        create: () => Effect.die("unexpected create"),
+        setState: () =>
+          Effect.suspend(() => {
+            calls.setStates++;
+            return input.failSetState?.() === true
+              ? Effect.fail(
+                  new RequirementIssueError({ operation: "setState", reason: "unavailable" }),
+                )
+              : Effect.void;
+          }),
+        search: () => Effect.succeed({ issues: [], hasMore: false }),
+      },
+    });
+    const settings = Settings.ServerSettingsService.layerTest({
+      meituanIntegrationEnabled: true,
+      meituanRequirementsEnabled: true,
+      issueProjectSources: {
+        [projectId]: [{ provider: "meituan", host: "mep.sankuai.com", scope: "6259" }],
+      },
+    });
+    const sqlite = SqlitePersistence.layerMemory;
+    const cache = MeituanExternalStatusCache.layer.pipe(
+      Layer.provide(sqlite),
+      Layer.provide(settings),
+    );
+    const layer = Layer.effect(Service.IssueService, Service.make).pipe(
+      Layer.provideMerge(cache),
+      Layer.provide(
+        Layer.mergeAll(
+          KeyValueStore.layerMemory,
+          NodeCrypto.layer,
+          settings,
+          Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+            namedProjectsRoot: "/projects",
+            scratchRoot: Effect.succeedNone,
+          } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]),
+          Layer.succeed(Projects.ProjectService, {
+            getShell: () =>
+              Effect.succeedSome({
+                id: projectId,
+                title: "project",
+                workspaceRoot: "/project",
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: "2026-01-01T00:00:00Z",
+                updatedAt: "2026-01-01T00:00:00Z",
+              }),
+          } as unknown as Projects.ProjectService["Service"]),
+          Layer.succeed(Providers.SourceControlProviderRegistry, {
+            resolveLink: () => Effect.undefined,
+            get: () => Effect.succeed(provider),
+            resolveHandle: () => Effect.succeed({ provider, context: null }),
+          } as unknown as Providers.SourceControlProviderRegistry["Service"]),
+        ),
+      ),
+    );
+    return { layer, calls };
+  };
+
+  const readInput = {
+    provider: "meituan" as const,
+    projectId,
+    id: "1",
+  };
+
+  it.effect("short-circuits terminal Meituan issues from SQLite across days", () => {
+    const detail = issueDetail({ state: "closed", stateCategory: "done" });
+    const test = makeCachedService({ detail: () => detail });
+    return Effect.gen(function* () {
+      const service = yield* Service.IssueService;
+      yield* service.read(readInput);
+      expect(test.calls.reads).toBe(1);
+      yield* TestClock.adjust("10 days");
+      yield* service.read(readInput);
+      expect(test.calls.reads).toBe(1);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  });
+
+  it.effect("expires non-terminal todo and doing issues after 45 seconds", () => {
+    let detail = issueDetail({ stateCategory: "todo" });
+    const test = makeCachedService({ detail: () => detail });
+    return Effect.gen(function* () {
+      const service = yield* Service.IssueService;
+      yield* service.read(readInput);
+      expect(test.calls.reads).toBe(1);
+      yield* TestClock.adjust("44 seconds");
+      yield* service.read(readInput);
+      expect(test.calls.reads).toBe(1);
+      yield* TestClock.adjust("1 second");
+      yield* service.read(readInput);
+      expect(test.calls.reads).toBe(2);
+
+      detail = issueDetail({ stateCategory: "doing" });
+      yield* service.read({ ...readInput, forceRefresh: true });
+      expect(test.calls.reads).toBe(3);
+      yield* TestClock.adjust("44 seconds");
+      yield* service.read(readInput);
+      expect(test.calls.reads).toBe(3);
+      yield* TestClock.adjust("1 second");
+      yield* service.read(readInput);
+      expect(test.calls.reads).toBe(4);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  });
+
+  it.effect("keeps basic and transitions caches separate", () => {
+    const detail = issueDetail();
+    const test = makeCachedService({ detail: () => detail });
+    return Effect.gen(function* () {
+      const service = yield* Service.IssueService;
+      const basic = yield* service.read({ ...readInput, includeTransitions: false });
+      expect(basic.transitions).toEqual([]);
+      expect(test.calls.reads).toBe(1);
+      const full = yield* service.read({ ...readInput, includeTransitions: true });
+      expect(full.transitions).toHaveLength(2);
+      expect(test.calls.reads).toBe(2);
+      const basicAgain = yield* service.read({ ...readInput, includeTransitions: false });
+      expect(basicAgain.transitions).toEqual([]);
+      expect(test.calls.reads).toBe(2);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  });
+
+  it.effect("forceRefresh bypasses cache and cleans stale transitions and tracker variants", () => {
+    let detail = issueDetail();
+    const test = makeCachedService({ detail: () => detail });
+    return Effect.gen(function* () {
+      const service = yield* Service.IssueService;
+      yield* service.read({ ...readInput, includeTransitions: true });
+      expect(test.calls.reads).toBe(1);
+      detail = issueDetail({
+        title: "Updated",
+        stateCategory: "doing",
+        transitions: [{ value: "reopened", label: "Reopened", category: "TODO" }],
+      });
+      const refreshed = yield* service.read({
+        ...readInput,
+        includeTransitions: false,
+        forceRefresh: true,
+      });
+      expect(refreshed.title).toBe("Updated");
+      expect(refreshed.transitions).toEqual([]);
+      expect(test.calls.reads).toBe(2);
+      const full = yield* service.read({ ...readInput, includeTransitions: true });
+      expect(full.transitions.map((transition) => transition.value)).toEqual(["reopened"]);
+      expect(test.calls.reads).toBe(3);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  });
+
+  it.effect(
+    "invalidates cached issue variants after setState, including outcome-unknown failures",
+    () => {
+      let detail = issueDetail({ title: "Before" });
+      let failSetState = false;
+      const test = makeCachedService({
+        detail: () => detail,
+        failSetState: () => failSetState,
+      });
+      return Effect.gen(function* () {
+        const service = yield* Service.IssueService;
+        yield* service.read({ ...readInput, includeTransitions: false });
+        expect(test.calls.reads).toBe(1);
+        detail = issueDetail({ title: "After" });
+        yield* service.setState({ ...readInput, state: "done" });
+        expect(test.calls.setStates).toBe(1);
+        const updated = yield* service.read({ ...readInput, includeTransitions: false });
+        expect(updated.title).toBe("After");
+        expect(test.calls.reads).toBe(2);
+
+        detail = issueDetail({ title: "AfterFailure" });
+        failSetState = true;
+        yield* service.setState({ ...readInput, state: "done" }).pipe(Effect.flip);
+        expect(test.calls.setStates).toBe(2);
+        const retried = yield* service.read({ ...readInput, includeTransitions: false });
+        expect(retried.title).toBe("AfterFailure");
+        expect(test.calls.reads).toBe(3);
+      }).pipe(Effect.provide(test.layer), Effect.scoped);
+    },
+  );
+
+  it.effect("forceRefresh with transitions clears the tracker issue cache variant", () => {
+    const detail = issueDetail();
+    const test = makeCachedService({ detail: () => detail });
+    return Effect.gen(function* () {
+      const service = yield* Service.IssueService;
+      const cache = yield* MeituanExternalStatusCache.MeituanExternalStatusCache;
+      const canonicalKey = MeituanExternalStatusCache.meituanMepTrackerIssueCacheKey({
+        scope: "6259",
+        id: "1",
+      });
+      yield* cache.put({
+        service: "requirements",
+        kind: "mep_tracker_issue",
+        canonicalKey,
+        state: "todo",
+        isTerminal: false,
+        payloadJson: "{}",
+      });
+      const readTrackerCache = () =>
+        cache.get({
+          service: "requirements",
+          kind: "mep_tracker_issue",
+          canonicalKey,
+          ttlMs: MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
+        });
+      expect(Option.isSome(yield* readTrackerCache())).toBe(true);
+      yield* service.read({ ...readInput, includeTransitions: true, forceRefresh: true });
+      expect(Option.isNone(yield* readTrackerCache())).toBe(true);
+      expect(test.calls.reads).toBe(1);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  });
 });

@@ -79,6 +79,7 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -704,6 +705,7 @@ function makeManager(input?: {
     readonly release: Deferred.Deferred<void>;
     readonly beforeSpawn?: boolean;
   };
+  meituanCache?: boolean;
   seed?: Effect.Effect<
     void,
     ProjectionStore.ProjectionStoreV2Error | ProjectStore.ProjectStoreV2Error,
@@ -719,6 +721,12 @@ function makeManager(input?: {
   });
 
   const layerServerSettings = ServerSettings.ServerSettingsService.layerTest(input?.serverSettings);
+  const meituanCacheLayer = input?.meituanCache
+    ? MeituanExternalStatusCache.layer.pipe(
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provide(layerServerSettings),
+      )
+    : Layer.empty;
 
   const gitCommands = input?.gitCommands;
   const gitSpawnGate = input?.gitSpawnGate;
@@ -841,12 +849,14 @@ function makeManager(input?: {
 
   return Effect.gen(function* () {
     const stores = yield* Layer.build(layerStores);
+    const cacheContext = yield* Layer.build(meituanCacheLayer);
     if (input?.seed !== undefined) {
       yield* input.seed.pipe(Effect.provideContext(stores), Effect.orDie);
     }
     const manager = yield* GitManager.make.pipe(
       Effect.provide(layerManager),
       Effect.provideContext(stores),
+      Effect.provideContext(cacheContext),
     );
     return { manager, providerCalls };
   });
@@ -7260,5 +7270,136 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }),
       ]);
     }),
+  );
+
+  it.effect(
+    "caches Meituan branch pull requests in SQLite by head commit and bypasses on refresh",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const branch = "feature/meituan-cache";
+        yield* runGit(repoDir, ["checkout", "-b", branch]);
+        yield* runGit(repoDir, ["push", "-u", "origin", branch]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "origin",
+          "git@git.sankuai.com:sa/web.git",
+          remoteDir,
+        );
+        const mergedPr: FakeChangeRequest = {
+          number: 42,
+          title: "Meituan PR",
+          url: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/42/overview",
+          baseRefName: "main",
+          headRefName: branch,
+          state: "merged",
+          mergedAt: "2026-04-02T15:00:00Z",
+          updatedAt: "2026-04-02T15:00:00Z",
+        };
+        const nextPr: FakeChangeRequest = {
+          number: 43,
+          title: "Next Meituan PR",
+          url: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/43/overview",
+          baseRefName: "main",
+          headRefName: branch,
+          state: "open",
+          updatedAt: "2026-04-03T15:00:00Z",
+        };
+        const { manager, providerCalls } = yield* makeManager({
+          meituanCache: true,
+          serverSettings: { meituanIntegrationEnabled: true },
+          providerScenario: {
+            kind: "meituan",
+            prListSequence: [[mergedPr], [mergedPr], [nextPr]],
+          },
+        });
+        expect(yield* manager.branchPullRequest({ cwd: repoDir, branch })).toMatchObject({
+          number: 42,
+          state: "merged",
+        });
+        expect(listed(providerCalls)).toHaveLength(1);
+
+        yield* TestClock.adjust("6 minutes");
+        expect(
+          yield* manager.branchPullRequest({ cwd: repoDir, branch }, { confirmTerminal: false }),
+        ).toMatchObject({ number: 42, state: "merged" });
+        expect(listed(providerCalls)).toHaveLength(1);
+
+        yield* manager.branchPullRequest({ cwd: repoDir, branch }, { refresh: true });
+        expect(listed(providerCalls)).toHaveLength(2);
+
+        yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Next change"]);
+        yield* manager.invalidateStatus(repoDir);
+        expect(yield* manager.branchPullRequest({ cwd: repoDir, branch })).toMatchObject({
+          number: 43,
+          state: "open",
+        });
+        expect(listed(providerCalls)).toHaveLength(3);
+      }),
+  );
+
+  it.effect(
+    "does not mark a merged PR terminal when its head commit differs from the branch head",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const branch = "feature/meituan-new-head";
+        yield* runGit(repoDir, ["checkout", "-b", branch]);
+        yield* runGit(repoDir, ["push", "-u", "origin", branch]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "origin",
+          "git@git.sankuai.com:sa/web.git",
+          remoteDir,
+        );
+        const headSha = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+        const mergedPr: FakeChangeRequest = {
+          number: 44,
+          title: "Merged PR from an older commit",
+          url: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/44/overview",
+          baseRefName: "main",
+          headRefName: branch,
+          state: "merged",
+          headSha: "a".repeat(40),
+          mergedAt: "2026-04-02T15:00:00Z",
+          updatedAt: "2026-04-02T15:00:00Z",
+        };
+        const nextPr: FakeChangeRequest = {
+          number: 45,
+          title: "New PR for the current head",
+          url: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/45/overview",
+          baseRefName: "main",
+          headRefName: branch,
+          state: "open",
+          headSha,
+          updatedAt: "2026-04-03T15:00:00Z",
+        };
+        const { manager, providerCalls } = yield* makeManager({
+          meituanCache: true,
+          serverSettings: { meituanIntegrationEnabled: true },
+          providerScenario: {
+            kind: "meituan",
+            prListSequence: [[mergedPr], [nextPr]],
+          },
+        });
+        expect(
+          yield* manager.branchPullRequest({ cwd: repoDir, branch }, { confirmTerminal: false }),
+        ).toMatchObject({ number: 44, state: "merged" });
+        expect(listed(providerCalls)).toHaveLength(1);
+
+        yield* TestClock.adjust("6 minutes");
+        expect(
+          yield* manager.branchPullRequest({ cwd: repoDir, branch }, { confirmTerminal: false }),
+        ).toMatchObject({ number: 45, state: "open" });
+        expect(listed(providerCalls)).toHaveLength(2);
+      }),
   );
 });

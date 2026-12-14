@@ -492,6 +492,13 @@ function isUnsettled(thread: ProjectionStore.ProjectionThreadPullRequests): bool
   return thread.settledOverride !== "settled" && thread.settledAt === null;
 }
 
+function isMeituanPullRequestLink(link: ThreadPullRequestLink): boolean {
+  const host = link.host.trim().toLowerCase();
+  return (
+    link.target?.provider === "meituan" || host === "git.sankuai.com" || host === "dev.sankuai.com"
+  );
+}
+
 export class PullRequestSyncReactor extends Context.Service<
   PullRequestSyncReactor,
   {
@@ -534,12 +541,24 @@ export const make = Effect.gen(function* () {
     const sinceLastMs = last === undefined ? Number.POSITIVE_INFINITY : nowMs - last;
     if (missing.has(key)) return sinceLastMs >= SLOW_SYNC_INTERVAL_MS;
     if (retryStacks.has(key) || active.some((entry) => entry.link.snapshot === null)) return true;
-    // Merged snapshots without mergedAt cannot settle threads; reread slowly until supplied.
-    const isFinal = ({ link: { snapshot } }: LinkEntry) =>
-      snapshot?.state === "merged"
-        ? snapshot.mergedAt != null
-        : snapshot?.state === "closed" &&
-          nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
+    // Merged snapshots without mergedAt cannot settle threads; code-cli omits mergedAt for Meituan PRs.
+    const isFinal = ({ link }: LinkEntry) => {
+      const snapshot = link.snapshot;
+      if (snapshot === null) return false;
+      if (snapshot.state === "merged") {
+        return isMeituanPullRequestLink(link) || snapshot.mergedAt != null;
+      }
+      return (
+        snapshot.state === "closed" &&
+        nowMs -
+          Date.parse(
+            (isMeituanPullRequestLink(link)
+              ? (snapshot.closedAt ?? snapshot.syncedAt)
+              : snapshot.closedAt) ?? "",
+          ) >=
+          CLOSED_FINAL_AFTER_MS
+      );
+    };
     if (active.every(isFinal)) return false;
     const open = active.filter((entry) => entry.link.snapshot?.state === "open");
     if (open.length > 0) {
@@ -669,7 +688,10 @@ export const make = Effect.gen(function* () {
       // A held merged summary is served without asking the host, so a snapshot still missing its
       // merge time has to drop it or the slow-cadence re-read would hand back the same gap.
       const missingMergedAt = entries.some(
-        (entry) => entry.link.snapshot?.state === "merged" && entry.link.snapshot.mergedAt == null,
+        (entry) =>
+          !isMeituanPullRequestLink(entry.link) &&
+          entry.link.snapshot?.state === "merged" &&
+          entry.link.snapshot.mergedAt == null,
       );
       // A stack retry reads past the cache, or it could get back the layer list it is retrying.
       const invalidated = refreshRequested || missingMergedAt || retryStacks.has(key);

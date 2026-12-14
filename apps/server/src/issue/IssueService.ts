@@ -10,7 +10,9 @@ import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import {
+  IssueDetail,
   IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
@@ -26,7 +28,6 @@ import {
   type IssueCommentsPageInput,
   type IssueCreateInput,
   type IssueCreateResult,
-  type IssueDetail,
   type IssueDetailInput,
   type IssueError,
   type IssueListEntry,
@@ -64,6 +65,7 @@ import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -75,6 +77,8 @@ const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
+const decodeIssueDetail = Schema.decodeEffect(Schema.fromJsonString(IssueDetail));
+const encodeIssueDetail = Schema.encodeEffect(Schema.fromJsonString(IssueDetail));
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
 class DetailRead implements Equal.Equal {
@@ -344,6 +348,9 @@ const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const requirementIssues = yield* RequirementIssues.IssueService;
+  const meituanCache = yield* Effect.serviceOption(
+    MeituanExternalStatusCache.MeituanExternalStatusCache,
+  );
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
@@ -961,6 +968,31 @@ const make = Effect.gen(function* () {
     project: SupportedProject & { readonly writable: boolean },
     input: IssueDetailInput,
   ) {
+    const isMeituan = project.tracker === "meituan";
+    const meituanCacheKey = MeituanExternalStatusCache.meituanMepTrackerIssueCacheKey({
+      scope: project.scope,
+      id: input.key,
+    });
+    if (isMeituan && input.refresh !== true && Option.isSome(meituanCache)) {
+      const cached = yield* meituanCache.value.get({
+        service: "requirements",
+        kind: "mep_tracker_issue",
+        canonicalKey: meituanCacheKey,
+        ttlMs: MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
+      });
+      if (Option.isSome(cached)) {
+        const decoded = yield* decodeIssueDetail(cached.value.payloadJson).pipe(Effect.option);
+        if (Option.isSome(decoded)) {
+          return {
+            ...decoded.value,
+            projectId: project.project.id,
+            projectTitle: project.project.title,
+            writable: project.writable,
+            capabilities: project.api.capabilities,
+          };
+        }
+      }
+    }
     const target = {
       cwd: project.project.workspaceRoot,
       host: project.host,
@@ -972,23 +1004,59 @@ const make = Effect.gen(function* () {
       project.tracker === "github" && project.api.snapshotIssueRead !== undefined
         ? yield* project.api.snapshotIssueRead(target)
         : null;
-    if (snapshot === null) {
-      return toDetail(
-        project,
-        yield* project.api.getIssue(target).pipe(Effect.mapError(toIssueError("detail"))),
-      );
+    const detail =
+      snapshot === null
+        ? toDetail(
+            project,
+            yield* project.api.getIssue(target).pipe(Effect.mapError(toIssueError("detail"))),
+          )
+        : toDetail(
+            project,
+            yield* Cache.get(
+              details,
+              new DetailRead(
+                detailCacheKey(project, input.key),
+                snapshot.credentialFingerprint,
+                snapshot.read.pipe(Effect.mapError(toIssueError("detail"))),
+              ),
+            ),
+          );
+    if (isMeituan && Option.isSome(meituanCache)) {
+      const isTerminal =
+        detail.state.boardCategory === "done" || detail.state.category === "closed";
+      const encoded = yield* encodeIssueDetail(detail).pipe(Effect.option);
+      if (Option.isSome(encoded)) {
+        yield* meituanCache.value.put({
+          service: "requirements",
+          kind: "mep_tracker_issue",
+          canonicalKey: meituanCacheKey,
+          state: detail.state.category,
+          isTerminal,
+          payloadJson: encoded.value,
+        });
+      }
+      if (input.refresh === true || !isTerminal) {
+        yield* meituanCache.value.invalidate([
+          {
+            kind: "mep_issue",
+            canonicalKey: MeituanExternalStatusCache.meituanMepIssueCacheKey({
+              scope: project.scope,
+              id: input.key,
+              includeTransitions: false,
+            }),
+          },
+          {
+            kind: "mep_issue",
+            canonicalKey: MeituanExternalStatusCache.meituanMepIssueCacheKey({
+              scope: project.scope,
+              id: input.key,
+              includeTransitions: true,
+            }),
+          },
+        ]);
+      }
     }
-    return toDetail(
-      project,
-      yield* Cache.get(
-        details,
-        new DetailRead(
-          detailCacheKey(project, input.key),
-          snapshot.credentialFingerprint,
-          snapshot.read.pipe(Effect.mapError(toIssueError("detail"))),
-        ),
-      ),
-    );
+    return detail;
   });
 
   const detail: IssueService["Service"]["detail"] = Effect.fn("IssueService.detail")(
@@ -1171,6 +1239,16 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.mapError(toIssueError("setState")),
             Effect.ensuring(invalidateDetail(project, input.key)),
+            Effect.ensuring(
+              project.tracker === "meituan" && Option.isSome(meituanCache)
+                ? meituanCache.value.invalidate(
+                    MeituanExternalStatusCache.meituanMepIssueInvalidationEntries(
+                      project.scope,
+                      input.key,
+                    ),
+                  )
+                : Effect.void,
+            ),
           );
       }),
     );

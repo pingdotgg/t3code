@@ -159,6 +159,28 @@ describe("runMigrations", () => {
           deliveryTables.map(({ name }) => name),
           ["work_item_delivery_actions", "work_item_issue_projects"],
         );
+        const meituanCacheIndexes = yield* sql<{ name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'index'
+          AND name = 'meituan_external_status_cache_last_accessed_idx'
+        `;
+        assert.deepStrictEqual(meituanCacheIndexes, [
+          { name: "meituan_external_status_cache_last_accessed_idx" },
+        ]);
+        const meituanCacheColumns = yield* sql<{ name: string }>`
+          PRAGMA table_info(meituan_external_status_cache)
+        `;
+        assert.includeMembers(
+          meituanCacheColumns.map(({ name }) => name),
+          [
+            "kind",
+            "canonical_key",
+            "state",
+            "is_terminal",
+            "payload_json",
+            "fetched_at",
+            "last_accessed_at",
+          ],
+        );
         const indexes = yield* sql<{ name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'index'
         AND name LIKE 'orchestration_v2_projection_turn_items_active_%'

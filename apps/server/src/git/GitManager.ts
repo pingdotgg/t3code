@@ -95,6 +95,7 @@ import {
 } from "../textGeneration/TextGenerationPresets.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import {
   applyCarriedCheckoutChanges,
@@ -416,6 +417,11 @@ const prLookupGitReads = Context.Reference<SharedPrLookupGitReads | null>(
   { defaultValue: () => null },
 );
 
+const bypassBranchPullRequestCache = Context.Reference<boolean>(
+  "t3/GitManager/bypassBranchPullRequestCache",
+  { defaultValue: () => false },
+);
+
 function parseRemoteNames(stdout: string): ReadonlyArray<string> {
   return stdout
     .split("\n")
@@ -439,6 +445,92 @@ interface PullRequestInfo extends OpenPrInfo, PullRequestHeadRemoteInfo {
   updatedAt: Option.Option<DateTime.Utc>;
   headSha?: string | undefined;
 }
+
+const CachedBranchPullRequest = Schema.Struct({
+  number: Schema.Number,
+  title: Schema.String,
+  url: Schema.String,
+  baseRefName: Schema.String,
+  headRefName: Schema.String,
+  state: Schema.Literals(["open", "closed", "merged"]),
+  isDraft: Schema.optional(Schema.Boolean),
+  closedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  updatedAt: Schema.NullOr(Schema.String),
+  headSha: Schema.optional(Schema.String),
+  isCrossRepository: Schema.optional(Schema.Boolean),
+  headRepositoryNameWithOwner: Schema.optional(Schema.NullOr(Schema.String)),
+  headRepositoryOwnerLogin: Schema.optional(Schema.NullOr(Schema.String)),
+});
+type CachedBranchPullRequest = typeof CachedBranchPullRequest.Type;
+const encodeCachedBranchPullRequest = Schema.encodeEffect(
+  Schema.fromJsonString(CachedBranchPullRequest),
+);
+const decodeCachedBranchPullRequest = Schema.decodeEffect(
+  Schema.fromJsonString(CachedBranchPullRequest),
+);
+
+const cachedBranchPullRequestFields = (pr: PullRequestInfo) => ({
+  number: pr.number,
+  title: pr.title,
+  url: pr.url,
+  baseRefName: pr.baseRefName,
+  headRefName: pr.headRefName,
+  state: pr.state,
+  ...(pr.isDraft === undefined ? {} : { isDraft: pr.isDraft }),
+  ...(pr.closedAt === undefined ? {} : { closedAt: pr.closedAt }),
+  ...(pr.mergedAt === undefined ? {} : { mergedAt: pr.mergedAt }),
+  updatedAt: Option.match(pr.updatedAt, {
+    onNone: () => null,
+    onSome: (at) => DateTime.formatIso(at),
+  }),
+  ...(pr.headSha === undefined ? {} : { headSha: pr.headSha }),
+  ...(pr.isCrossRepository === undefined ? {} : { isCrossRepository: pr.isCrossRepository }),
+  ...(pr.headRepositoryNameWithOwner === undefined
+    ? {}
+    : { headRepositoryNameWithOwner: pr.headRepositoryNameWithOwner }),
+  ...(pr.headRepositoryOwnerLogin === undefined
+    ? {}
+    : { headRepositoryOwnerLogin: pr.headRepositoryOwnerLogin }),
+});
+
+const pullRequestInfoFromCached = (value: CachedBranchPullRequest): PullRequestInfo => ({
+  number: value.number,
+  title: value.title,
+  url: value.url,
+  baseRefName: value.baseRefName,
+  headRefName: value.headRefName,
+  state: value.state,
+  ...(value.isDraft === undefined ? {} : { isDraft: value.isDraft }),
+  ...(value.closedAt === undefined ? {} : { closedAt: value.closedAt }),
+  ...(value.mergedAt === undefined ? {} : { mergedAt: value.mergedAt }),
+  updatedAt: value.updatedAt === null ? Option.none() : DateTime.make(value.updatedAt),
+  ...(value.headSha === undefined ? {} : { headSha: value.headSha }),
+  ...(value.isCrossRepository === undefined ? {} : { isCrossRepository: value.isCrossRepository }),
+  ...(value.headRepositoryNameWithOwner === undefined
+    ? {}
+    : { headRepositoryNameWithOwner: value.headRepositoryNameWithOwner }),
+  ...(value.headRepositoryOwnerLogin === undefined
+    ? {}
+    : { headRepositoryOwnerLogin: value.headRepositoryOwnerLogin }),
+});
+
+const meituanBranchRepositoryKey = (headContext: BranchHeadContext): string | null => {
+  const remoteKey = headContext.headRemoteUrlKey ?? headContext.targetRemoteUrlKey;
+  if (remoteKey !== null) {
+    const repository = (remoteKey.split("\u0000").at(-1) ?? remoteKey).toLowerCase();
+    if (repository.startsWith("git.sankuai.com/")) return repository;
+  }
+  const name = headContext.headRepositoryNameWithOwner;
+  if (name === null) return null;
+  const raw = name
+    .trim()
+    .toLowerCase()
+    .replace(/\.git$/u, "");
+  const candidate = raw.startsWith("git.sankuai.com/") ? raw : `git.sankuai.com/${raw}`;
+  const canonical = sourceControlDefinitions.canonicalRepositoryKey(candidate);
+  return canonical.startsWith("git.sankuai.com/") ? canonical : null;
+};
 
 const pullRequestUpdatedAtDescOrder: Order.Order<PullRequestInfo> = Order.mapInput(
   Order.flip(Option.makeOrder(DateTime.Order)),
@@ -989,6 +1081,9 @@ export const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const meituanCache = yield* Effect.serviceOption(
+    MeituanExternalStatusCache.MeituanExternalStatusCache,
+  );
 
   const sourceControlProvider = (cwd: string) => sourceControlProviders.resolve({ cwd });
   // A pull request URL on a forge's own public host (a TanStack Source PR in a checkout whose
@@ -2924,6 +3019,29 @@ export const make = Effect.gen(function* () {
         );
       }),
     );
+  const resolveLookupHeadSha = Effect.fnUntraced(function* (
+    cwd: string,
+    headContext: BranchHeadContext,
+  ) {
+    const read = (ref: string) =>
+      gitCore
+        .execute({
+          operation: "GitManager.findLatestPrForHeadContext.headSha",
+          cwd,
+          args: ["rev-parse", "--verify", "--quiet", ref],
+          allowNonZeroExit: true,
+          timeoutMs: 5_000,
+          routine: true,
+        })
+        .pipe(
+          Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() || null : null)),
+          Effect.orElseSucceed(() => null),
+        );
+    const local = yield* read(`refs/heads/${headContext.localBranch}`);
+    if (local !== null) return local;
+    if (headContext.remoteName === null) return null;
+    return yield* read(`refs/remotes/${headContext.remoteName}/${headContext.headBranch}`);
+  });
   const findLatestPrForHeadContext = Effect.fn("findLatestPrForHeadContext")(function* (
     cwd: string,
     headContext: BranchHeadContext,
@@ -2936,6 +3054,68 @@ export const make = Effect.gen(function* () {
     const authKey = `${provider.kind}\u0000${cacheCwd}`;
     const authFailure = yield* Cache.getOption(authFailures, authKey);
     if (Option.isSome(authFailure)) return yield* authFailure.value;
+    let branchCache: {
+      readonly cache: MeituanExternalStatusCache.MeituanExternalStatusCache["Service"];
+      readonly canonicalKey: string;
+      readonly headSha: string;
+    } | null = null;
+    if (provider.kind === "meituan" && Option.isSome(meituanCache)) {
+      const repositoryKey = meituanBranchRepositoryKey(headContext);
+      if (repositoryKey !== null) {
+        const headSha = yield* resolveLookupHeadSha(cwd, headContext);
+        if (headSha !== null) {
+          branchCache = {
+            cache: meituanCache.value,
+            canonicalKey: MeituanExternalStatusCache.meituanPrBranchCacheKey({
+              repositoryKey,
+              branch: headContext.headBranch,
+              headSha,
+            }),
+            headSha,
+          };
+        }
+      }
+    }
+    if (branchCache !== null && !(yield* bypassBranchPullRequestCache)) {
+      const cached = yield* branchCache.cache.get({
+        service: "sourceControl",
+        kind: "pr_branch",
+        canonicalKey: branchCache.canonicalKey,
+        ttlMs: (entry) =>
+          entry.state === "closed"
+            ? MeituanExternalStatusCache.MEITUAN_PR_CLOSED_TTL_MS
+            : MeituanExternalStatusCache.MEITUAN_PR_OPEN_TTL_MS,
+      });
+      if (Option.isSome(cached)) {
+        const decoded = yield* decodeCachedBranchPullRequest(cached.value.payloadJson).pipe(
+          Effect.option,
+        );
+        if (Option.isSome(decoded)) return pullRequestInfoFromCached(decoded.value);
+      }
+    }
+    const rememberLatest = (pr: PullRequestInfo | null) => {
+      if (pr === null || branchCache === null) return Effect.succeed(pr);
+      const cache = branchCache;
+      return encodeCachedBranchPullRequest(cachedBranchPullRequestFields(pr)).pipe(
+        Effect.option,
+        Effect.flatMap((encoded) =>
+          Option.isSome(encoded)
+            ? cache.cache.put({
+                service: "sourceControl",
+                kind: "pr_branch",
+                canonicalKey: cache.canonicalKey,
+                state: pr.state,
+                isTerminal:
+                  pr.state === "merged" &&
+                  (pr.headSha === undefined ||
+                    pr.headSha.toLowerCase() === cache.headSha.toLowerCase()),
+                payloadJson: encoded.value,
+              })
+            : Effect.void,
+        ),
+        Effect.as(pr),
+      );
+    };
     const probe = headBranchProbe(
       provider,
       headContext.headSelectors,
@@ -2972,7 +3152,7 @@ export const make = Effect.gen(function* () {
 
     const latestOpenPr = parsed.find((pr) => pr.state === "open");
     if (latestOpenPr) {
-      return latestOpenPr;
+      return yield* rememberLatest(latestOpenPr);
     }
     // Forks reusing the head name can fill the page before the branch's own open PR.
     if (pageWasFull) {
@@ -2984,9 +3164,9 @@ export const make = Effect.gen(function* () {
           : undefined,
         provider,
       );
-      if (openPr) return openPr;
+      if (openPr) return yield* rememberLatest(openPr);
     }
-    return parsed[0] ?? null;
+    return yield* rememberLatest(parsed[0] ?? null);
   });
   const buildCompletionToast = Effect.fn("buildCompletionToast")(function* (
     cwd: string,
@@ -4247,11 +4427,16 @@ export const make = Effect.gen(function* () {
     effect: Effect.Effect<A, E, R>,
     cacheCwd: string,
     _branch: string,
-    options: { readonly freshGitState: boolean },
-  ) =>
-    options.freshGitState
-      ? withPrLookupGitReads(effect, cacheCwd)
-      : withRecentLocalStatusGitReads(effect, cacheCwd);
+    options: { readonly freshGitState: boolean; readonly refresh?: boolean },
+  ) => {
+    const withBypass = <X, Y, Z>(inner: Effect.Effect<X, Y, Z>) =>
+      options.refresh === true
+        ? Effect.provideService(inner, bypassBranchPullRequestCache, true)
+        : inner;
+    return options.freshGitState
+      ? withPrLookupGitReads(withBypass(effect), cacheCwd)
+      : withRecentLocalStatusGitReads(withBypass(effect), cacheCwd);
+  };
   const lookupBranchPullRequest = Effect.fn("lookupBranchPullRequest", {
     attributes: routineSpan,
   })(function* (
