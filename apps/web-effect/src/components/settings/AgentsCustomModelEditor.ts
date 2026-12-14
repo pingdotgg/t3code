@@ -95,6 +95,7 @@ export const CustomModelEditor = (
         })
           .attr("placeholder", m(msg({ context: "noun, display name" })`Label`))
           .attr("aria-label", m(msg("Choice label")))
+          .attr("dir", "auto")
           .on("keydown", editorKeys, { preventDefault: false }),
         h.label.class("flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground").children(
           Switch(h, {
@@ -170,6 +171,7 @@ export const CustomModelEditor = (
           })
             .attr("placeholder", m(msg({ context: "noun, display name" })`Label`))
             .attr("aria-label", m(msg("Option label")))
+            .attr("dir", "auto")
             .on("keydown", editorKeys, { preventDefault: false }),
           SettingsSelect(h, {
             key: `option-type-${descriptor.key}`,
@@ -222,6 +224,7 @@ export const CustomModelEditor = (
           onUpdate: (value) => changed({ ...draft, name: value }, false),
         })
           .attr("id", `custom-model-name-${draft.slug}`)
+          .attr("dir", "auto")
           .attr("placeholder", draft.slug)
           .attr("spellcheck", "false")
           .attr("autofocus", "")
