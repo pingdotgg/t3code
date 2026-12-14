@@ -37,7 +37,7 @@ export function ArtifactHead() {
 export function ArtifactRow<Entry extends Artifact>({
   artifact,
   selected = false,
-  age = artifact.age,
+  age,
   onOpen,
   ...drag
 }: {
@@ -90,7 +90,7 @@ export function ArtifactRow<Entry extends Artifact>({
         <span className={COLUMN.from}>{artifact.thread ?? "Added by hand"}</span>
         <span className={COLUMN.by}>{artifact.by}</span>
         <span className={COLUMN.size}>{artifact.size}</span>
-        <span className={cn(COLUMN.made, "tabular-nums")}>{age}</span>
+        <span className={cn(COLUMN.made, "tabular-nums")}>{age ?? artifact.age}</span>
       </button>
     </div>
   );
