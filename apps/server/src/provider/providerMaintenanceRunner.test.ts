@@ -400,6 +400,11 @@ describe("providerMaintenanceRunner", () => {
       yield* TestClock.adjust("1 day");
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);
+
+      const target = { provider: NATIVE_CLI_DRIVER, instanceId: candidate.instanceId };
+      yield* runner.updateProvider({ ...target, canStart: Effect.succeed(false) });
+      assert.strictEqual(installed.length, 2);
+      assert.isUndefined((yield* registry.getProviders)[0]?.updateState);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

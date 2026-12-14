@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as KeepAwake from "../background/KeepAwake.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -13,6 +14,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   machineBusy: Effect.Effect<boolean>,
 ) {
   const settings = yield* Settings.ServerSettingsService;
+  const sql = yield* SqlClient.SqlClient;
   const isEligible = Effect.gen(function* () {
     const current = yield* settings.getSettings;
     return (
@@ -22,7 +24,10 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       // Other T3 servers on this machine run the same CLIs and publish their work as a lease.
       !(yield* machineBusy)
     );
-  });
+  }).pipe(
+    Effect.provideService(SqlClient.SqlClient, sql),
+    Effect.orElseSucceed(() => false),
+  );
   if (!(yield* isEligible)) return;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -44,7 +49,9 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     )
       continue;
     if (!(yield* isEligible)) return;
-    yield* runner.updateProvider({ provider: next.driver, instanceId }).pipe(Effect.ignore);
+    yield* runner
+      .updateProvider({ provider: next.driver, instanceId, canStart: isEligible })
+      .pipe(Effect.ignore);
   }
 });
 
@@ -53,8 +60,14 @@ export const layer = Layer.effectDiscard(
     // Every server publishes its work, whether or not its own automatic updates are on.
     yield* KeepAwake.holdWhileWanted(
       yield* KeepAwake.activeWork,
-      Effect.scoped(Effect.andThen(workLease(), Effect.never)).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("Could not publish work lease", { cause })),
+      // A lost lease is taken again at once; a lock directory that cannot be used is retried slowly.
+      Effect.scoped(Effect.flatMap(workLease(), ({ lost }) => lost)).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not hold provider work lease", { cause }).pipe(
+            Effect.andThen(Effect.sleep("1 minute")),
+          ),
+        ),
+        Effect.forever,
       ),
     ).pipe(forkParked);
     yield* Effect.sleep("30 minutes").pipe(

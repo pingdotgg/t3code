@@ -67,6 +67,8 @@ export interface ProviderMaintenanceRunnerShape {
           readonly provider: ProviderDriverKind;
           readonly instanceId?: ProviderInstanceId | undefined;
           readonly targetVersion?: string | undefined;
+          /** Read once the update holds its lock; false drops it without installing. */
+          readonly canStart?: Effect.Effect<boolean> | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -532,7 +534,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const runProviderUpdate = Effect.fn("ProviderMaintenanceRunner.runProviderUpdate")(
       function* () {
         // Uninterruptible, so a dropped request cannot leave settled set without the state.
-        const finish = (state: ServerProviderUpdateState) =>
+        const finish = (state: ServerProviderUpdateState | null) =>
           Ref.set(settled, true).pipe(
             Effect.andThen(setUpdateState(state)),
             Effect.map((providers) => ({ providers })),
@@ -838,6 +840,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           },
         );
 
+        // The wait for another installer can outlast the reason an automatic update was started.
+        if (typeof target !== "string" && target.canStart && !(yield* target.canStart)) {
+          return yield* finish(null);
+        }
         return yield* runCommandAndVerify().pipe(Effect.catchCause(recordFailedUpdate));
       },
     );

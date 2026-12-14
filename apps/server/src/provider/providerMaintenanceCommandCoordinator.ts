@@ -75,9 +75,18 @@ const withMachineLock = <A, E, R>(
 const WORK_LEASE_PREFIX = "work-";
 const WORK_LEASE_STALE_MS = 60_000;
 
-/** Held while this server has active work, so other T3 servers on this machine can see it. */
-export const workLease = (directory = lockDirectory()) =>
-  Effect.acquireRelease(
+/**
+ * Held while this server has active work, so other T3 servers on this machine can see it. `lost`
+ * ends if the lease is lost, as after a suspend longer than its stale window.
+ */
+export const workLease = Effect.fn("providerMaintenanceCommandCoordinator.workLease")(function* (
+  directory = lockDirectory(),
+) {
+  let onLost = () => {};
+  const lost = new Promise<void>((resolve) => {
+    onLost = resolve;
+  });
+  yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
         await NodeFSP.mkdir(directory, { recursive: true });
@@ -85,13 +94,15 @@ export const workLease = (directory = lockDirectory()) =>
           realpath: false,
           stale: WORK_LEASE_STALE_MS,
           update: 10_000,
-          onCompromised: () => {},
+          onCompromised: () => onLost(),
         });
       },
       catch: (cause) => new MachineLockError({ held: false, cause }),
     }),
     (release) => Effect.promise(() => release().catch(() => undefined)),
   );
+  return { lost: Effect.promise(() => lost) };
+});
 
 /** Whether any T3 server on this machine, this one included, holds a live work lease. */
 export const machineHasWork = (directory = lockDirectory()) =>
