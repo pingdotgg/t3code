@@ -2560,6 +2560,84 @@ describe("PiAdapterV2", () => {
   );
 
   piTest(
+    "fails a thinking-only response stopped at the output limit",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emitAll(
+        pi.assistantStart,
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "thinking", thinking: "reasoning only" }],
+            stopReason: "length",
+            provider: "local-provider",
+            model: "reasoning-model",
+            usage: { input: 1, output: 8192, reasoning: 8100, totalTokens: 8193 },
+          },
+        },
+        pi.agentEnd(),
+        pi.settled(),
+      );
+
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.include(
+        terminal.failure?.message,
+        "stopReason=length, provider=local-provider, model=reasoning-model, output tokens=8192",
+      );
+    }),
+  );
+
+  const assistantMessage = (stopReason: string, content: ReadonlyArray<unknown> = []) => ({
+    type: "message_end",
+    message: { role: "assistant", content, stopReason },
+  });
+  const toolCall = { type: "toolCall", id: "tool", name: "read", arguments: {} };
+  piEach(
+    [
+      { name: "an empty stop", events: [assistantMessage("stop")], status: "failed" },
+      {
+        name: "an empty stop after a tool call",
+        events: [assistantMessage("toolUse", [toolCall]), assistantMessage("stop")],
+        status: "completed",
+      },
+      {
+        name: "text cut off at the output limit",
+        events: [assistantMessage("length", [{ type: "text", text: "A partial answer" }])],
+        status: "failed",
+      },
+      {
+        name: "a tool call cut off at the output limit, then an answer",
+        events: [
+          assistantMessage("length", [toolCall]),
+          assistantMessage("stop", [{ type: "text", text: "Answer" }]),
+        ],
+        status: "completed",
+      },
+      {
+        name: "an empty length response followed by a retried answer",
+        events: [
+          assistantMessage("length"),
+          pi.retryStart(1, 2, 1_000, "output limit"),
+          assistantMessage("stop", [{ type: "text", text: "Recovered" }]),
+          pi.retryEnd(1),
+        ],
+        status: "completed",
+      },
+    ] as const,
+    "settles $name as $status",
+    ({ events, status }) =>
+      Effect.gen(function* () {
+        const { fake, thread } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        yield* fake.emitAll(...events, pi.agentEnd(), pi.settled());
+        assert.equal((yield* turn.awaitTerminal()).status, status);
+      }),
+  );
+
+  piTest(
     "shows displayable extension custom messages in-turn and late notifications after settlement",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
