@@ -11480,7 +11480,7 @@
   "782f53e41d8cb118": "Vollzugriff",
   "6420d1b544e25bc0": "Befehle und Änderungen ohne Nachfrage erlauben.",
   "f3e628efe079a3fc": [["organization"], " beschränkt Threads auf ", ["mode"], "."],
-  "cbe29abb29b7b6e7": "Umgebung und Worktree",
+  "d7cb45af5c78b157": "Lokaler Checkout oder Worktree",
   "4a5b2fa42b4f00e5": "Branch und Pull Request",
   "aa3c0b142e86e0b7": "Änderungen",
   "89b47ad6c14843e3": "Server",
@@ -21608,7 +21608,6 @@
       }
     ]
   ],
-  "4eee0e126aaba815": "Aufgeweckt-Hinweis schließen",
   "2e39e8c8279662d7": "Thread jetzt aufwecken",
   "a8f30f631e2b010e": "Wartet auf die Synchronisierung mit seiner Umgebung",
   "374dac09151d4578": "Ausstehend",
@@ -21630,7 +21629,6 @@
   "b0b811c800c8af57": "Thread loslösen",
   "4851fe12e61ec84b": "Aufgeweckt-Hinweis schließen",
   "4fca00950ff1db87": "Titel wird neu generiert",
-  "6bf3499c98fc67f2": "Aufgeweckt",
   "467c8192b9726ba6": "Erledigt aufheben",
   "9e8470dfcf1004d6": "Thread erledigen",
   "a50ebf873ed7e8af": [
