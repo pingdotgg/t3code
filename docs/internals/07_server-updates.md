@@ -32,7 +32,7 @@ restarts never depend on npm cache eviction or a moving tag.
 Stop the previous writer before migrating. Once the new server accepts work, keep the upgraded
 database and fix forward. Restoring the trial snapshot would discard accepted work. An older server
 can miss the startup version check if it already has the database open or predates that check.
-[SQLite blocks its fallback launch commands](../../apps/server/src/persistence/Migrations/138_LaunchReceipts.ts)
+[SQLite blocks its fallback launch commands](../../apps/server/src/persistence/Migrations/140_LaunchReceipts.ts)
 because a missing run event after cleanup does not prove the original launch was empty.
 This also blocks a first prompt that requests a worktree on an existing draft through an older
 server. The old process can already be preparing that checkout without a record in SQLite.
