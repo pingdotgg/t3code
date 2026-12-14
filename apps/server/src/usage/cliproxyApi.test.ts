@@ -357,12 +357,19 @@ describe("CLIProxyAPI built-in management API", () => {
   it.effect("uses the v0 routes of a hub older than CLIProxyAPI v8", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(1788710400000);
-      const test = fixture({ hubVersion: "v0" });
+      const test = fixture({
+        hubVersion: "v0",
+        models: (name) =>
+          name === "first.json"
+            ? Response.json({ models: [{ id: "gpt-5.6-sol" }] })
+            : Response.json({}, { status: 404 }),
+      });
       const api = yield* test.api;
       const { accounts: result } = yield* api.readAccounts(config);
       expect(result[0]?.usageLimits.windows).toMatchObject([
         { id: "secondary", usedPercent: 78, kind: "weekly" },
       ]);
+      expect(result.map((account) => account.models)).toEqual([["gpt-5.6-sol"], undefined]);
       expect(yield* api.consume(config, "second.json", "credit-b")).toEqual({ outcome: "reset" });
       // Only the account list tries v8; everything after it stays on v0.
       expect(
