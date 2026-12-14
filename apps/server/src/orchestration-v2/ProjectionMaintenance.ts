@@ -113,8 +113,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         updated_at = excluded.updated_at
     `;
 
-    // Migration 138 records the last old row. Walk backwards once, yielding the writer
-    // between pages. Repeating a page after a crash skips rows already compacted or updated.
+    // This one-time backfill shares the pruneEventStore span. Walk backwards from the
+    // last row recorded by migration 138. Retrying a page skips compacted or updated rows.
     const compactNodes = Effect.fnUntraced(function* (
       through: number,
       now: DateTime.Utc,
