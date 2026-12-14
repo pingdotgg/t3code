@@ -2,6 +2,7 @@ import {
   collectComposerModelMentions,
   formatComposerModelMention,
   isComposerModelMentionConfirmed,
+  type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { ComposerContextRecord } from "@t3tools/contracts";
@@ -157,6 +158,8 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
+  /** The previous result's model mentions, kept the same way. */
+  readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -168,6 +171,7 @@ export interface ComposerChipInputs {
 export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
+  readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
@@ -196,14 +200,18 @@ export function composerChips(input: ComposerChipInputs): {
     ...(findMath ? composerMathRanges(text, findMath) : []),
     ...markdownCodeRanges(text),
   ];
-  // Like `$skill`, a typed model waits for a non-slug delimiter so `gpt-6` cannot chip on the way to `gpt-6.1`.
+  // Wait for a delimiter so typing gpt-6.1 doesn't chip gpt-6, but keep a confirmed
+  // chip when backspace removes the following space.
   const models = collectComposerModelMentions(text, {
     isKnownModel: (instanceId, model) =>
       input.modelLabels.has(formatComposerModelMention(instanceId, model)),
   }).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      isComposerModelMentionConfirmed(text, mention) &&
+      (isComposerModelMentionConfirmed(text, mention) ||
+        input.previousModels.some(
+          (token) => token.start === mention.start && token.source === mention.source,
+        )) &&
       !overlaps(mention, taken),
   );
   const chip = (
@@ -269,5 +277,5 @@ export function composerChips(input: ComposerChipInputs): {
       chip(citation, assistantCitationLabel(citation.citation), PRESENTATIONS.citation),
     ),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens };
+  return { chips, inlineTokens, models };
 }

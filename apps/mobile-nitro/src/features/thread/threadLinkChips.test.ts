@@ -131,6 +131,7 @@ describe("mention links", () => {
       modelLabels: new Map([[source, "GPT-6"]]),
       theme,
       previous: [],
+      previousModels: [],
     });
     expect(chips).toMatchObject([{ source, start: text.lastIndexOf(source) }]);
   });
