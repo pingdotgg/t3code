@@ -2478,7 +2478,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
+    listMotionRef.current?.update(
+      listMotionPass.animate && shelvesUnchanged,
+      threadListRef.current?.querySelector('[aria-current="page"]'),
+    );
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over

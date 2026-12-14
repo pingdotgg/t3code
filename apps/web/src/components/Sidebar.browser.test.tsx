@@ -1512,10 +1512,12 @@ describe("sidebar send reorder", () => {
       vi.mocked(useHandleNewThread).mockReset();
     });
 
+    // AppSidebarLayout keeps one reveal across renders; a fresh one would read the rerender as a new route.
+    const routeReveal = { observedKey: null, pendingKey: null };
     const ui = () => (
       <SidebarProvider>
         <div className="flex h-[400px] w-64 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          <Sidebar routeReveal={routeReveal} />
         </div>
       </SidebarProvider>
     );

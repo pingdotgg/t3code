@@ -155,7 +155,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
 
   return {
-    update(animate: boolean) {
+    // A reorder that carries `follow` out of view scrolls it back in.
+    update(animate: boolean, follow?: Element | null) {
       if (disposed) return;
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
@@ -302,6 +303,31 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           }
         }
         released = null;
+      }
+      if (follow && scroller !== null) {
+        let node: Element | null = follow;
+        while (node !== null && node.parentElement !== parent) node = node.parentElement;
+        const before = node instanceof HTMLElement ? positions?.get(node) : undefined;
+        const after = node instanceof HTMLElement ? next.get(node) : undefined;
+        if (before && after && before.top !== after.top) {
+          // The list itself never animates, so its box gives row offsets in scroll content.
+          const listTop =
+            parent.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top +
+            scroller.scrollTop;
+          const inView = (top: number, height: number, viewTop: number) =>
+            listTop + top >= viewTop && listTop + top + height <= viewTop + scroller.clientHeight;
+          // Follow only a row the user could see, so one they scrolled away from stays away.
+          if (
+            inView(before.top, before.height, scrollTop) &&
+            !inView(after.top, after.height, scroller.scrollTop)
+          ) {
+            scroller.scrollTop =
+              listTop + after.top < scroller.scrollTop
+                ? listTop + after.top
+                : listTop + after.top + after.height - scroller.clientHeight;
+          }
+        }
       }
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
