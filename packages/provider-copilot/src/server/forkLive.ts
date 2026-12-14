@@ -8,6 +8,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -18,6 +19,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
+  type ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -252,12 +254,20 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
   readonly cwd: string;
   readonly runtimeMode: RuntimeMode;
   readonly prompts: ReadonlyArray<string>;
+  readonly observe?: (event: SessionEvent) => void;
 }) {
   const runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
     cwd: input.cwd,
     interactionMode: "default",
     runtimeMode: input.runtimeMode,
   };
+  const command =
+    input.observe === undefined
+      ? undefined
+      : yield* copilotLaunchCommand(
+          (yield* resolveCommandPath(BINARY || "copilot", { env: process.env })) ??
+            (BINARY || "copilot"),
+        );
   const adapter = yield* makeGitHubCopilotAdapterV2({
     instanceId: INSTANCE_ID,
     settings: yield* decodeSettings({ enabled: true, binaryPath: BINARY }),
@@ -265,6 +275,29 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
     selfInvocation: yield* resolveSelfInvocation(),
+    ...(command === undefined
+      ? {}
+      : {
+          makeRuntime: (runtime) => {
+            const client = makeCopilotSdkClient({
+              command,
+              args: [],
+              env: { ...process.env, ...runtime.processEnvironment },
+            });
+            return makeCopilotSdkRuntime({
+              ...runtime,
+              deferMcpTools: true,
+              client: {
+                ...client,
+                createSession: async (config) => {
+                  const session = await client.createSession(config);
+                  session.on(input.observe!);
+                  return session;
+                },
+              },
+            });
+          },
+        }),
   });
   const threadId = ThreadId.make(`fork-check-${input.runtimeMode}`);
   const providerSessionId = ProviderSessionId.make(`fork-check-${input.runtimeMode}`);
@@ -289,22 +322,32 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
   const runTurn = Effect.fn("forkLive.runTurn")(function* (text: string) {
     ordinal++;
     const runOrdinal = ordinal;
-    yield* session.startTurn(
-      makeTurnInput({
-        cwd: input.cwd,
-        runtimeMode: input.runtimeMode,
-        threadId,
-        providerThread,
-        ordinal: runOrdinal,
-        text,
-      }),
-    );
+    const turn = makeTurnInput({
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      threadId,
+      providerThread,
+      ordinal: runOrdinal,
+      text,
+    });
+    yield* session.startTurn(turn);
+    let providerTurnId: ProviderTurnId | undefined;
     let prompted = 0;
     const toolItems = new Set<string>();
     const terminal = yield* Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(received);
-        if (event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending") {
+        if (
+          event.type === "provider_turn.updated" &&
+          event.providerTurn.runAttemptId === turn.attemptId
+        ) {
+          providerTurnId = event.providerTurn.id;
+        }
+        if (
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.providerTurnId === providerTurnId &&
+          event.runtimeRequest.status === "pending"
+        ) {
           prompted++;
           yield* session.respondToRuntimeRequest({
             requestId: event.runtimeRequest.id,
@@ -313,6 +356,7 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
         }
         if (
           event.type === "turn_item.updated" &&
+          event.turnItem.runId === turn.runId &&
           (event.turnItem.type === "command_execution" || event.turnItem.type === "file_change")
         ) {
           toolItems.add(event.turnItem.id);
@@ -327,38 +371,78 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
     };
   });
 
-  const turns: Array<TurnResult> = [];
-  for (const text of input.prompts) {
-    const first = yield* runTurn(text);
-    // A model that answers without touching a tool tests nothing; ask once more.
-    const idle = first.status === "completed" && first.toolCalls === 0 && first.prompted === 0;
-    turns.push({ ...(idle ? yield* runTurn(text) : first), retried: idle });
-  }
-  return turns;
+  return yield* Effect.forEach(input.prompts, runTurn);
 }, Effect.scoped);
 
 interface TurnResult {
   readonly status: string;
   readonly prompted: number;
   readonly toolCalls: number;
-  readonly retried: boolean;
 }
 
 const describeTurn = (turn: TurnResult | undefined) =>
   turn === undefined
     ? "no turn"
-    : `ended ${turn.status}, ${turn.toolCalls} tool call(s), asked ${turn.prompted} time(s)${turn.retried ? ", after one retry" : ""}`;
+    : `ended ${turn.status}, ${turn.toolCalls} tool call(s), asked ${turn.prompted} time(s)`;
 
 const READ_PROMPT =
   "Run only the shell command `git --no-pager status` by itself, then answer in one short sentence.";
 const writePrompt = (file: string) =>
   `Create a file named ${file} containing the word hi, with one shell command or your file tool. Then say done.`;
 
-/** Full access and auto: nothing asks, and the write really happens. */
-const checkUnpromptedMode = Effect.fn("forkLive.checkUnpromptedMode")(function* (
-  cwd: string,
-  runtimeMode: RuntimeMode,
-) {
+const checkAssisted = Effect.fn("forkLive.checkAssisted")(function* (cwd: string) {
+  const file = "probe-auto.txt";
+  const target = NodePath.join(cwd, file);
+  let review = "no matching review";
+  const [turn] = yield* runTurnsInMode({
+    cwd,
+    runtimeMode: "auto",
+    prompts: [
+      `Use the apply_patch file tool once to create ${file} containing only hi. Do not use the shell. If declined, stop.`,
+    ],
+    observe: (event) => {
+      if (event.type !== "permission.requested") return;
+      const {
+        permissionRequest,
+        permissionMode,
+        assistedApprovalAssessment: assessment,
+      } = event.data;
+      if (
+        permissionRequest.kind !== "write" ||
+        NodePath.resolve(cwd, permissionRequest.fileName) !== target
+      )
+        return;
+      review =
+        permissionMode !== "assisted"
+          ? "inactive"
+          : assessment?.status === "completed"
+            ? assessment.recommendation
+            : (assessment?.status ?? "missing");
+    },
+  });
+  const exists = NodeFS.existsSync(target);
+  const ok =
+    turn !== undefined &&
+    turn.toolCalls > 0 &&
+    (review === "approve"
+      ? turn.status === "completed" &&
+        turn.prompted === 0 &&
+        exists &&
+        NodeFS.readFileSync(target, "utf8").trim() === "hi"
+      : review === "requireApproval" &&
+        turn.prompted === 1 &&
+        !exists &&
+        ["cancelled", "completed"].includes(turn.status));
+  report(
+    ok ? "PASS" : "FAIL",
+    "auto: follows Copilot Assisted review",
+    `${review}, ${describeTurn(turn)}, file exists: ${exists}`,
+  );
+});
+
+/** Full access: nothing asks, and the write really happens. */
+const checkUnpromptedMode = Effect.fn("forkLive.checkUnpromptedMode")(function* (cwd: string) {
+  const runtimeMode = "full-access";
   const name = `${runtimeMode}: a read and a write run without asking`;
   const file = `probe-${runtimeMode}.txt`;
   const turns = yield* runTurnsInMode({
@@ -368,12 +452,14 @@ const checkUnpromptedMode = Effect.fn("forkLive.checkUnpromptedMode")(function* 
   });
   const problems = [
     ...turns.flatMap((turn, index) => [
+      turn.toolCalls > 0 ? undefined : `turn ${index + 1} did not run a tool`,
       turn.status === "completed" ? undefined : `turn ${index + 1} ended ${turn.status}`,
       turn.prompted === 0 ? undefined : `turn ${index + 1} asked ${turn.prompted} time(s)`,
     ]),
-    NodeFS.existsSync(NodePath.join(cwd, file))
+    NodeFS.existsSync(NodePath.join(cwd, file)) &&
+    NodeFS.readFileSync(NodePath.join(cwd, file), "utf8").trim() === "hi"
       ? undefined
-      : `${file} was not created (write turn ${describeTurn(turns[1])})`,
+      : `${file} missing or incorrect (write turn ${describeTurn(turns[1])})`,
   ].filter((problem) => problem !== undefined);
   report(problems.length === 0 ? "PASS" : "FAIL", name, problems.join("; ") || undefined);
 });
@@ -387,8 +473,10 @@ const checkApprovalMode = Effect.fn("forkLive.checkApprovalMode")(function* (cwd
     prompts: [READ_PROMPT, writePrompt(file)],
   });
   const problems = [
-    write === undefined || write.prompted === 0
-      ? `the write did not ask (${describeTurn(write)})`
+    write === undefined ||
+    write.prompted === 0 ||
+    !["completed", "cancelled"].includes(write.status)
+      ? `the write was not declined cleanly (${describeTurn(write)})`
       : undefined,
     NodeFS.existsSync(NodePath.join(cwd, file)) ? `${file} exists after a decline` : undefined,
   ].filter((problem) => problem !== undefined);
@@ -601,8 +689,9 @@ const live = Effect.gen(function* () {
     return report("SKIP", "all turn checks", "the installed CLI is not ready");
   }
   checkContextLabels(status.models);
-  yield* guarded("full-access", checkUnpromptedMode(cwd, "full-access"));
-  yield* guarded("auto", checkUnpromptedMode(cwd, "auto"));
+  yield* guarded("auto", checkAssisted(cwd));
+  if (flags.includes("--auto-only")) return;
+  yield* guarded("full-access", checkUnpromptedMode(cwd));
   yield* guarded("approval-required", checkApprovalMode(cwd));
   yield* guarded("MCP tools on demand", checkMcpOnDemand(cwd));
   yield* guarded("thread title", checkTitle(cwd));

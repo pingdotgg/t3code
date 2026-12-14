@@ -216,9 +216,13 @@ it("forks a turn at the next user message, or at the head after the last turn", 
   const history = [
     { id: "u1", type: "user.message" },
     { id: "a1", type: "assistant.message" },
-    { id: "u2", type: "user.message" },
+    { ...event("user.message", { delivery: "steering" }), id: "steer" },
+    { id: "child", type: "user.message", agentId: "child" },
+    { ...event("user.message", { isAutopilotContinuation: true }), id: "continue" },
+    { id: "final", type: "assistant.message" },
+    { ...event("user.message", { delivery: "queued" }), id: "u2" },
     { id: "a2", type: "assistant.message" },
-  ] as ReadonlyArray<Pick<SessionEvent, "id" | "type">>;
+  ] as ReadonlyArray<SessionEvent>;
   assert.strictEqual(copilotSdkForkBoundary(history, "u1"), "u2");
   assert.isUndefined(copilotSdkForkBoundary(history, "u2"));
   const [update] = makeCopilotSdkEventTranslator()({

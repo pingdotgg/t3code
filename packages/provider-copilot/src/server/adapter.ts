@@ -14,6 +14,7 @@ import {
   type AcpAdapterV2RuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+import { acpPermissionDisposition, unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
@@ -42,6 +43,7 @@ import { resolveCommandPath } from "@t3tools/shared/shell";
 import { GitHubCopilotSettings } from "../settings.ts";
 import { copilotLaunchCommand, makeCopilotSdkClient } from "./copilotSdkClient.ts";
 import {
+  COPILOT_META_KEY,
   copilotSdkCarriesSystemInstructions,
   copilotSdkClosesAssistantMessage,
   copilotSdkForkFromTurn,
@@ -140,8 +142,6 @@ type CopilotRuntimeInput = AcpAdapterV2RuntimeInput & Pick<CopilotSdkRuntimeOpti
 
 function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor {
   const routing = makeCopilotSubagentRouting();
-  // The skills the newest session in each folder listed. Replaced on every listing, so a skill
-  // that is gone, disabled or from another project is never run as a command.
   const sessionSkills = new Map<string, ReadonlySet<string>>();
   const makeRuntime = options.makeRuntime ?? makeDefaultRuntime(options);
   return {
@@ -167,6 +167,18 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     proposedPlanMarkdown: copilotSdkProposedPlan,
     stopBackgroundTask: stopCopilotSdkTask,
     approvalFeedback: true,
+    ownedModelOptionIds: ["permission_mode"],
+    sessionConfigForPolicy: ({ runtimeMode }) => [
+      { id: "permission_mode", value: runtimeMode === "auto" ? "assisted" : "manual" },
+    ],
+    permissionDisposition: (policy, request) => {
+      const disposition = acpPermissionDisposition(policy, request);
+      if (disposition !== "allow") return disposition;
+      const review = unknownRecord(request._meta?.[COPILOT_META_KEY]);
+      if (review?.requiresApproval === true) return "ask";
+      if (policy.runtimeMode === "auto" && review?.assistedApproval !== true) return "ask";
+      return "allow";
+    },
     mcpAppDocument: (toolCall) =>
       copilotSdkMcpAppDocument(toolCall.data.meta, toolCall.data.rawOutput),
     mcpApps: makeCopilotSdkMcpApps,
@@ -175,14 +187,16 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     sessionCarriesT3Instructions: copilotSdkCarriesSystemInstructions,
     rewriteUserText: (text, turnInput) =>
       Effect.sync(() => {
-        const skills = sessionSkills.get(turnInput.runtimePolicy.cwd ?? process.cwd());
+        const id = turnInput.providerThread.nativeThreadRef?.nativeId;
+        const skills = id == null ? undefined : sessionSkills.get(id);
         return copilotSkillCommandText(text, (name) => skills?.has(name) === true);
       }),
     makeRuntime: (input) =>
       makeRuntime({
         ...input,
-        onCommands: (commands) => {
-          sessionSkills.set(input.cwd, copilotSkillCommandNames(commands));
+        onCommands: (id, commands) => {
+          if (commands.length === 0) sessionSkills.delete(id);
+          else sessionSkills.set(id, copilotSkillCommandNames(commands));
         },
       }),
   };

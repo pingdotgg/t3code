@@ -48,7 +48,7 @@ const MODEL_SELECTION: ModelSelection = {
 const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
   cwd: "/repo",
   interactionMode: "default",
-  runtimeMode: "approval-required",
+  runtimeMode: "auto",
 };
 
 const event = (type: string, data: unknown = {}, agentId?: string) =>
@@ -129,14 +129,15 @@ function makeFakeSdkClient() {
     },
     currentModel: async () => ({ modelId: "model-a" }),
     currentMode: async () => "interactive",
-    switchModel: async (modelId) => {
+    switchModel: async ({ modelId }) => {
       calls.push(`model:${modelId}`);
+      return { modelId };
     },
     setReasoningEffort: async () => undefined,
     setAutoTier: async () => undefined,
-    setContextTier: async () => undefined,
     setMode: async () => undefined,
-    setApproveAll: async () => undefined,
+    permissionMode: async () => sessionConfig?.permissions?.mode ?? "manual",
+    setPermissionMode: async (mode) => ({ mode, success: true }),
     history: async () => [],
     disconnect: async () => undefined,
     truncate: async (eventId) => {
@@ -214,7 +215,7 @@ function makeTurnInput(
       title: "Test thread",
       providerInstanceId: INSTANCE_ID,
       modelSelection: MODEL_SELECTION,
-      runtimeMode: "approval-required",
+      runtimeMode: "auto",
       interactionMode: "default",
       branch: null,
       worktreePath: null,
@@ -302,14 +303,14 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           );
 
           const runId = RunId.make("run-1");
-          yield* session.startTurn(
-            makeTurnInput(threadId, providerThread, runId, 1, "$grilling build it"),
-          );
+          const turn = makeTurnInput(threadId, providerThread, runId, 1, "$grilling build it");
+          yield* session.startTurn(turn);
 
           let providerTurnId: ProviderTurnId | undefined;
           while (providerTurnId === undefined) {
             const next = yield* Queue.take(received);
             if (next.type === "provider_turn.updated") {
+              assert.strictEqual(next.providerTurn.runAttemptId, turn.attemptId);
               providerTurnId = next.providerTurn.id;
             }
           }
@@ -318,34 +319,80 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           yield* Deferred.await(fake.firstSend);
           // The session listed `grilling` as a skill, so the picked skill ran as its command.
           assert.include(fake.calls, "invoke:grilling:build it");
+          fake.emit(event("user.message", { messageId: "msg:skill prompt", delivery: "idle" }));
           fake.emit(event("assistant.turn_start"));
 
-          // Exercise approval feedback end-to-end (Deferred carries { decision, feedback } cleanly).
-          const permissionPromise = Promise.resolve(
-            fake.sessionConfig().permissions!.onRequest!(
-              { kind: "shell", toolCallId: "perm-1", intention: "Run shell" } as PermissionRequest,
-              { sessionId: "copilot-session-1" },
+          assert.strictEqual(fake.sessionConfig().permissions?.mode, "assisted");
+          const permission = fake.sessionConfig().permissions!.onRequest!;
+          fake.emit(
+            event("tool.execution_start", { toolCallId: "edit-1", toolName: "apply_patch" }),
+          );
+          const approved = yield* Effect.promise(async () =>
+            permission(
+              { kind: "write", toolCallId: "edit-1", fileName: "/repo/a.txt" } as PermissionRequest,
+              {
+                sessionId: "copilot-session-1",
+                assistedApprovalAssessment: { status: "completed", recommendation: "approve" },
+              },
             ),
           );
-          let requestId: RuntimeRequestId | undefined;
-          while (requestId === undefined) {
+          assert.deepEqual(approved, { kind: "approve-once" });
+          fake.emit(
+            event("tool.execution_complete", {
+              toolCallId: "edit-1",
+              success: true,
+              fileEdits: [{ path: "/repo/a.txt", kind: "create" }],
+            }),
+          );
+          while (true) {
             const next = yield* Queue.take(received);
-            if (
-              next.type === "runtime_request.updated" &&
-              next.runtimeRequest.status === "pending"
-            ) {
-              requestId = next.runtimeRequest.id;
-            }
+            if (next.type !== "turn_item.updated" || next.turnItem.status !== "completed") continue;
+            assert.strictEqual(next.turnItem.runId, runId);
+            assert.strictEqual(next.turnItem.type, "file_change");
+            break;
           }
-          yield* session.respondToRuntimeRequest({
-            requestId,
-            decision: "decline",
-            feedback: "use pnpm instead",
-          });
-          assert.deepEqual(yield* Effect.promise(() => permissionPromise), {
-            kind: "reject",
-            feedback: "use pnpm instead",
-          });
+
+          for (const [id, assessment, managed] of [
+            ["missing", undefined, false],
+            ["review", { status: "completed", recommendation: "requireApproval" }, false],
+            ["failed", { status: "failed", reason: "timeout" }, false],
+            ["managed", { status: "completed", recommendation: "approve" }, true],
+          ] as const) {
+            const response = Promise.resolve(
+              permission(
+                {
+                  kind: "shell",
+                  toolCallId: id,
+                  intention: "Run shell",
+                  managedApprovalRequired: managed,
+                } as PermissionRequest,
+                {
+                  sessionId: "copilot-session-1",
+                  ...(assessment && { assistedApprovalAssessment: assessment }),
+                },
+              ),
+            );
+            let requestId: RuntimeRequestId | undefined;
+            while (requestId === undefined) {
+              const next = yield* Queue.take(received);
+              if (
+                next.type === "runtime_request.updated" &&
+                next.runtimeRequest.status === "pending"
+              ) {
+                assert.strictEqual(next.runtimeRequest.providerTurnId, providerTurnId);
+                requestId = next.runtimeRequest.id;
+              }
+            }
+            yield* session.respondToRuntimeRequest({
+              requestId,
+              decision: "decline",
+              feedback: "use pnpm instead",
+            });
+            assert.deepEqual(yield* Effect.promise(() => response), {
+              kind: "reject",
+              feedback: "use pnpm instead",
+            });
+          }
 
           // Exercise active steering through typed CopilotSdkControls and confirm delivery.
           const steerFiber = yield* session

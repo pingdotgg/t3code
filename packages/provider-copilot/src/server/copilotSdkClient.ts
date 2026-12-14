@@ -128,17 +128,14 @@ export interface CopilotSdkSession {
     readonly contextTier?: string;
   }>;
   readonly currentMode?: () => Promise<SdkMode>;
-  readonly switchModel: (modelId: string) => Promise<void>;
+  readonly switchModel: CopilotSession["rpc"]["model"]["switchTo"];
   readonly setReasoningEffort: (effort: string) => Promise<void>;
   readonly setAutoTier: (autoTier: string) => Promise<void>;
-  /** Copilot sets the tier with the model, so the model and its reasoning level are sent again. */
-  readonly setContextTier: (input: {
-    readonly modelId: string;
-    readonly contextTier: "default" | "long_context";
-    readonly reasoningEffort?: string;
-  }) => Promise<void>;
   readonly setMode: (mode: SdkMode) => Promise<void>;
-  readonly setApproveAll: (enabled: boolean) => Promise<void>;
+  readonly permissionMode: () => Promise<"manual" | "assisted" | "allow-all">;
+  readonly setPermissionMode: (
+    mode: "manual" | "assisted",
+  ) => ReturnType<CopilotSession["rpc"]["permissions"]["setMode"]>;
   readonly history: () => Promise<ReadonlyArray<SessionEvent>>;
   readonly disconnect: () => Promise<void>;
   readonly compact: () => Promise<{ readonly success: boolean }>;
@@ -246,24 +243,18 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
     },
     currentModel: () => session.rpc.model.getCurrent(),
     currentMode: () => session.rpc.mode.get(),
-    switchModel: async (modelId) => {
-      await session.rpc.model.switchTo({ modelId });
-    },
+    switchModel: (input) => session.rpc.model.switchTo(input),
     setReasoningEffort: async (reasoningEffort) => {
       await session.rpc.model.setReasoningEffort({ reasoningEffort });
     },
     setAutoTier: async (autoTier) => {
       await session.setAutoTier(autoTier);
     },
-    setContextTier: async (input) => {
-      await session.rpc.model.switchTo(input);
-    },
     setMode: async (mode) => {
       await session.rpc.mode.set({ mode });
     },
-    setApproveAll: async (enabled) => {
-      await session.rpc.permissions.setApproveAll({ enabled });
-    },
+    permissionMode: async () => (await session.rpc.permissions.getMode()).mode,
+    setPermissionMode: (mode) => session.rpc.permissions.setMode({ mode }),
     history: () => session.getEvents(),
     disconnect: () => session.disconnect(),
     compact: () => session.rpc.history.compact({ trigger: "manual" }),
@@ -356,7 +347,7 @@ export async function generateCopilotText(
   },
 ) {
   let disabledServers: ReadonlyArray<string> = [];
-  const ask = async (model: string, timeoutMs: number) => {
+  const ask = async (model: string, timeoutMs: number, signal?: AbortSignal) => {
     const session = await client.createSession({
       model,
       workingDirectory: input.cwd,
@@ -387,31 +378,46 @@ export async function generateCopilotText(
           : {}),
       },
     });
+    const abort = () => {
+      void session.abort().catch(() => undefined);
+    };
     try {
+      if (signal?.aborted) return "";
+      signal?.addEventListener("abort", abort, { once: true });
       return (await session.sendAndWait(input.prompt, timeoutMs))?.data.content ?? "";
     } finally {
+      signal?.removeEventListener("abort", abort);
       await session.disconnect().catch(() => undefined);
       await client.deleteSession(session.sessionId).catch(() => undefined);
     }
   };
   try {
     await client.start();
-    // A lookup that fails or stalls disables nothing; the request then starts the servers as before.
-    const discovered = Promise.resolve(input.mcpServers?.()).catch(() => undefined);
-    disabledServers = (await resolvedWithin(discovered, MCP_DISCOVER_TIMEOUT_MS)) ?? [];
+    if (input.mcpServers !== undefined) {
+      const discovered = await resolvedWithin(input.mcpServers(), MCP_DISCOVER_TIMEOUT_MS);
+      if (discovered === undefined)
+        throw new Error("Copilot MCP discovery timed out before background generation.");
+      disabledServers = discovered;
+    }
     if (utility !== undefined) {
       const stageTimeoutMs = utility.timeoutMs ?? DEFAULT_UTILITY_TIMEOUT_MS;
+      const stage = new AbortController();
       // Utility models are free but rate limited and weaker, so any failure, unusable reply or
       // stall falls back to the chosen model.
       const utilityReply = async () => {
         const model = await utilityModelId(utility.list);
-        if (model === undefined) return undefined;
-        const reply = await ask(model, Math.min(input.timeoutMs, stageTimeoutMs)).catch(() => "");
+        if (model === undefined || stage.signal.aborted) return undefined;
+        const reply = await ask(
+          model,
+          Math.min(input.timeoutMs, stageTimeoutMs),
+          stage.signal,
+        ).catch(() => "");
         return reply.trim() !== "" && (await utility.accept(reply).catch(() => false))
           ? reply
           : undefined;
       };
       const reply = await resolvedWithin(utilityReply(), stageTimeoutMs);
+      stage.abort();
       if (reply !== undefined) return reply;
     }
     return await ask(input.model, input.timeoutMs);

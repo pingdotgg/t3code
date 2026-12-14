@@ -99,10 +99,8 @@ Left as they are:
   runs a repository's hooks in a folder Copilot trusts. The owner does not care.
 - **A picked skill sent while a turn runs** (steering) reaches the model as `$name …`. The model
   still used the skill when tested. A `/command` sent then is queued and runs after the turn.
-- `/allow-all`, `/permissions` and `/autopilot` typed in the composer change Copilot's own
-  approvals behind T3 Code's access mode. It was so before this pull request. All three are in a
-  session's command list on CLI 1.0.122, so they do run. Orca refuses them and VS Code maps them
-  to its own mode; the owner has not decided.
+- Use the thread's permission picker. T3 checks Copilot's permission mode again after native
+  commands that can change it.
 - The owner's Hindsight hooks run in threads. In a project Hindsight is not enabled for, the
   chat-start hook cost 0.1s. In an enabled project, `sessionStart` and `userPromptTransformed`
   together added about 13s before the model call (about 11s of it `userPromptTransformed`), and
@@ -151,20 +149,9 @@ ran `git status` unprompted earlier the same day, so an account-side difference 
 suspect. The owner will retest on a machine whose sign-in has named models; leave the code until
 then. The code is sensslen's now, so a fix would go to them.
 
-This only shows where every request needs approval. T3 Code answers Copilot's approval requests
-itself, from the thread's access mode, and the owner works in auto or full access:
-
-| Access mode       | Read  | Write |
-| ----------------- | ----- | ----- |
-| Full access       | ran   | ran   |
-| Auto              | ran   | ran   |
-| Auto-accept edits | asked | asked |
-| Approval required | asked | asked |
-
-Auto approves everything Copilot asks, shell commands included, so with this provider it is the
-same as full access. Auto-accept edits asked for a file write inside the project folder, which
-that mode is meant to approve; not investigated, since the owner does not use it. The table is
-from the old branch; `live` rechecks all rows but auto-accept edits.
+Auto now requests Copilot's native Assisted review. Run `node scripts/fork-check.ts live --auto-only`
+to check an edit in isolation. Copilot has no native Auto-accept edits mode, so stored selections
+fall back to Supervised.
 
 ### `fork-check.ts`
 
@@ -173,10 +160,8 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 - `live` measures on-demand MCP loading in a throwaway Copilot home. That worked because the
   sign-in came from `COPILOT_GITHUB_TOKEN`. With a stored `copilot login` instead, the check
   should print SKIP with the reason; that path is untested.
-- `live` failed once in about ten runs: full access finished both turns without asking, but the
-  file was missing. The likeliest cause is the model answering without writing anything. A turn
-  that makes no tool call is now asked once more, and a failure prints each turn's tool calls and
-  prompts. The cause was not proven, so read that detail if it repeats.
+- If a model answers without attempting the requested action, inspect the tool counts and
+  permission result. The script does not automatically retry.
 - `verify`'s knip step ran out of memory on the Windows machine on 2026-12-08 (15.6 GB RAM, under
   4 GB free). Knip's export check crashed the same way on the old branch, so it is not the rebuild. The cause
   is unproven: Node here is 26.11.1 and the repository wants 26.14.0.
@@ -188,23 +173,12 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ### 1. What the audit found
 
-The working branch was audited against Microsoft's SDK 2.0.10 on 2026-12-08, at `1562e1cbe6`.
-The provider's calls match the SDK. Four findings are rated High, none is fixed, pull request 2
-touches none of them, and none was reproduced against a running Copilot:
+Remaining from the 2026-12-08 review of SDK 2.0.10 at `1562e1cbe6`:
 
-- **H1.** A model or context window switch is recorded as done without reading the result. When
-  Copilot refuses it (the conversation is larger than the target window), the picker shows the
-  new choice and turns keep running on the old one. sensslen's code for the model, ours (merged
-  there) for the context window.
-- **H2.** Any `session.idle` ends the turn. In Autopilot mode a turn can end while Copilot keeps
-  working. sensslen's code.
 - **H3.** A turn shows as running until every background agent and attached shell has ended.
   sensslen's code.
-- **H5.** Starting a thread has no time limit, so a Binary path that never answers leaves the
-  thread starting forever. sensslen's code.
 
-The owner has not asked for any of these to be fixed. A fix to sensslen's code goes to them first
-(`FORK.md`, "Our fixes and sensslen"). The full report, with the Medium and Low findings and the
+The full report, with the Medium and Low findings and the
 line numbers, is `t3code-copilot-audit-2026-12-08.md` in the owner's Documents folder on the
 Windows machine, outside the repository. The two reviews of pull request 2 are next to it in
 `t3code-pr2-review`.
