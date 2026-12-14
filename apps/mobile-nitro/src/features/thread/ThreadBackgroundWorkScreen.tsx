@@ -68,7 +68,7 @@ function BackgroundWorkRow(props: {
       }}
     >
       <Icon
-        name={item.needsUserAction ? "person.crop.circle" : KIND_ICONS[item.kind]}
+        name={item.needsUserAction ? "user.exclamation" : KIND_ICONS[item.kind]}
         size={15}
         color={item.needsUserAction ? theme.foreground : theme.muted}
       />
@@ -235,7 +235,7 @@ export function BackgroundWorkLine(props: {
         <Icon
           name={
             props.part === "userAction"
-              ? "person.crop.circle"
+              ? "user.exclamation"
               : presentation.waiting
                 ? "person.2"
                 : "terminal"

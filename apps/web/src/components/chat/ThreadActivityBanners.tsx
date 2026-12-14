@@ -25,13 +25,13 @@ import { msg, T, Var } from "gt-react";
 import {
   CircleDashedIcon,
   CircleStopIcon,
-  CircleUserRoundIcon,
   GitBranchIcon,
   MessageCircleIcon,
   ShieldQuestionIcon,
   TargetIcon,
   TerminalIcon,
   TriangleAlertIcon,
+  createLucideIcon,
 } from "lucide-react";
 import { Fragment } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -43,6 +43,14 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+// Tabler's user-exclamation; Lucide has no person with an exclamation mark.
+const UserExclamationIcon = createLucideIcon("user-exclamation", [
+  ["path", { d: "M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0", key: "head" }],
+  ["path", { d: "M6 21v-2a4 4 0 0 1 4 -4h4c.348 0 .686 .045 1.008 .128", key: "body" }],
+  ["path", { d: "M19 16v3", key: "bar" }],
+  ["path", { d: "M19 22v.01", key: "dot" }],
+]);
 
 export function extensionStatusBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
@@ -307,7 +315,7 @@ function backgroundWorkNowItem(
   return {
     id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
     icon: forUser ? (
-      <CircleUserRoundIcon className="text-info-foreground" />
+      <UserExclamationIcon className="text-info-foreground" />
     ) : rows.every(isCommand) ? (
       <TerminalIcon />
     ) : (

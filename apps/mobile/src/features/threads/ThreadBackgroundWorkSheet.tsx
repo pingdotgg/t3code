@@ -124,7 +124,7 @@ function BackgroundWorkRow(props: {
       <SymbolView
         name={
           item.needsUserAction
-            ? "person.crop.circle"
+            ? "user.exclamation"
             : item.kind === "subagent"
               ? "person.2"
               : item.kind === "monitor"
