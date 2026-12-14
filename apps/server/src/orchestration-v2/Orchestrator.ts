@@ -5023,7 +5023,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestRunLimit: 1,
         ...(picker ? { runStatuses: ["preparing"] as const } : {}),
       });
-      const change = picker ? workspaceChange(command, thread) : undefined;
+      // Once a run exists, expectedEmpty gets the normal "no longer empty" error below.
+      const change =
+        picker && (!command.expectedEmpty || runs.length === 0)
+          ? workspaceChange(command, thread)
+          : undefined;
       // A delayed default must not replace a checkout or base picked on another client.
       const staleDefault =
         picker && command.expectedEmpty && (change === "workspace" || thread.branch !== null);
