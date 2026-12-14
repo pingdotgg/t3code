@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  AssetResource,
+  EnvironmentId,
+  OrchestrationV2MessageMediaSizes,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -651,6 +657,8 @@ interface MessageMarkdownProps {
   readonly directory?: string | null;
   /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
   readonly variant?: MarkdownStyleVariant;
+  /** Sizes the server read for the message's local images; placeholders take them before loading. */
+  readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
 }
 
 /**
@@ -685,7 +693,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     readonly mentionTarget?: (url: string) => MentionLinkTarget | null;
   },
 ) {
-  const { threadRef, directory = null, mentionTarget } = props;
+  const { threadRef, directory = null, mentionTarget, mediaSizes } = props;
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const workspaceRoot = useThreadWorkspaceRoot(threadRef);
@@ -847,11 +855,12 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         threadRef={threadRef}
         mediaContext={mediaContext}
         image={image}
+        storedSize={mediaSizes?.[markdownImageSizeKey(image.url)]}
         gallery={gallery}
         onLinkPress={onLinkPress}
       />
     ),
-    [threadRef, mediaContext, gallery, onLinkPress],
+    [threadRef, mediaContext, mediaSizes, gallery, onLinkPress],
   );
 
   if (inlineAssets.length > 0) {
@@ -934,6 +943,7 @@ function MessageImage(props: {
   readonly threadRef: ScopedThreadRef;
   readonly mediaContext: MessageImageContext;
   readonly image: MarkdownImage;
+  readonly storedSize: { readonly width: number; readonly height: number } | undefined;
   readonly gallery: MessageImageGallery;
   readonly onLinkPress: (url: string) => void;
 }) {
@@ -1013,6 +1023,7 @@ function MessageImage(props: {
       svg={resolved.svg}
       title={resolved.title}
       alt={resolved.alt}
+      storedSize={props.storedSize}
       width={width}
       gallery={gallery}
       navigation={navigation}
@@ -1050,6 +1061,7 @@ function EnvironmentMessageImage(props: {
   readonly svg: boolean;
   readonly title: string;
   readonly alt: string;
+  readonly storedSize: { readonly width: number; readonly height: number } | undefined;
   readonly width: number;
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
@@ -1071,6 +1083,7 @@ function EnvironmentMessageImage(props: {
   } | null>(null);
   const knownDimensions =
     serverDimensions ??
+    props.storedSize ??
     (measured?.key === cacheKey ? measured.dimensions : undefined) ??
     cachedImageDimensions(cacheKey);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
