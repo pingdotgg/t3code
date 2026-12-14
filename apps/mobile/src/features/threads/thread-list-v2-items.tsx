@@ -355,7 +355,9 @@ export function ThreadRowStatus(props: {
           selected ? selectedThreadRowColors.foregroundClassName : label.className,
         )}
       >
-        {label.label === null ? null : m(label.label)}
+        {/* Keep a nested text run with or without a timer. Switching from plain text to
+            nested text remounts the native label and can leave both visible on Android. */}
+        <RNText>{label.label === null ? null : m(label.label)}</RNText>
         {value.timerStartedAt === null ? null : (
           <ThreadListV2Duration
             environmentId={props.environmentId}
