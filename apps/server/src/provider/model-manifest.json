@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-12T06:30:43Z",
+  "updatedAt": "2026-12-14T22:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -92,6 +92,12 @@
       "t3CodeRange": ">=0.0.46",
       "recommendedRange": ">=2.27.0",
       "ranges": [{ "range": ">=2.27.0", "status": "supported" }]
+    },
+    {
+      "driver": "trogonai",
+      "t3CodeRange": ">=0.1.16",
+      "recommendedRange": ">=0.0.1",
+      "ranges": [{ "range": ">=0.0.1", "status": "supported" }]
     },
     {
       "driver": "pi",

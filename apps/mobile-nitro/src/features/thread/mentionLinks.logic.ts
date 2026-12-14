@@ -39,6 +39,7 @@ const PROVIDER_CHIPS: Readonly<Record<string, { readonly accent?: string }>> = {
   muse: { accent: "#0081fb" },
   opencode: {},
   pi: {},
+  trogonai: { accent: "#1E3A45" },
 };
 
 /** Whether `text` can hold a `$skill` or a model mention: the cheap test before any state is read. */

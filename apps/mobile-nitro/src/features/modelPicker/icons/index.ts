@@ -23,6 +23,8 @@ import openrouterLight from "./openrouter-light.svg";
 import openrouterDark from "./openrouter-dark.svg";
 import piLight from "./pi-light.svg";
 import piDark from "./pi-dark.svg";
+import trogonaiLight from "./trogonai-light.svg";
+import trogonaiDark from "./trogonai-dark.svg";
 import antigravity from "./antigravity.png";
 
 export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoader }> = {
@@ -37,5 +39,6 @@ export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoad
   opencode: { light: opencodeLight, dark: opencodeDark },
   openrouter: { light: openrouterLight, dark: openrouterDark },
   pi: { light: piLight, dark: piDark },
+  trogonai: { light: trogonaiLight, dark: trogonaiDark },
   antigravity: { light: antigravity, dark: antigravity },
 };
