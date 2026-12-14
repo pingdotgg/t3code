@@ -20,7 +20,7 @@ Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Se
 | **Hide all**           | Shows the conversation, including live replies and updates during the turn.                                                                               |
 | **Zen**                | Also hides intermediate agent messages, showing only your prompt and the agent's final reply once the turn ends (plus any reply finished before a steer). |
 
-Thinking only, Hide all, and Zen hide timers, provider retries, and progress indicators. Approvals, questions, and errors are always shown. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
+Thinking only, Hide all, and Zen show a small timer at the end of the conversation while the agent works. It disappears when the turn finishes or you stop it. Provider retries and other progress indicators stay hidden. Approvals, questions, and errors are always shown. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
 
 ## Screen reader announcements
 

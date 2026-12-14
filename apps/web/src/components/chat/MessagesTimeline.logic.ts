@@ -610,6 +610,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "working";
+      timerOnly?: true;
       agents?: TurnAgents & { groupId: string; expanded: boolean };
       id: string;
       createdAt: string | null;
@@ -2827,6 +2828,17 @@ export function deriveMessagesTimelineRows(
   if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
     appendWorkingRow();
   }
+  if (hideActivity && input.isWorking && input.latestRun?.turnEnded !== true) {
+    const startedAt = input.activeTurnStartedAt ?? input.latestRun?.startedAt;
+    if (startedAt) {
+      nextRows.push({
+        kind: "working",
+        id: "working-timer",
+        createdAt: startedAt,
+        timerOnly: true,
+      });
+    }
+  }
   if (
     input.isWorking &&
     !hideActivity &&
@@ -2909,6 +2921,7 @@ function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
     (row.kind === "work" ||
       row.kind === "work-toggle" ||
       row.kind === "work-live" ||
+      (row.kind === "working" && row.timerOnly) ||
       row.kind === "thinking" ||
       (row.kind === "event" &&
         (row.projectedItem.item.type === "run_interrupt_result" ||

@@ -401,16 +401,20 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
-  const label = isPreparingWorktree ? (
-    <T>Setting up worktree…</T>
-  ) : compacting ? (
-    <CompactingLabel createdAt={row.createdAt} />
-  ) : row.createdAt ? (
+  const timer = row.createdAt ? (
     <T>
       Working for <WorkingTimer createdAt={row.createdAt} />
     </T>
   ) : (
     <T>Working...</T>
+  );
+  if (row.timerOnly) return <WorkLogRow label={timer} />;
+  const label = isPreparingWorktree ? (
+    <T>Setting up worktree…</T>
+  ) : compacting ? (
+    <CompactingLabel createdAt={row.createdAt} />
+  ) : (
+    timer
   );
   const agents = row.agents;
   return (

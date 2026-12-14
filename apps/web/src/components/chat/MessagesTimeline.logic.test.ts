@@ -1563,10 +1563,18 @@ describe("v2 run and attempt history", () => {
     ];
     expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
     expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
-    expect(rows([user, steer, answer, step], "zen", running)).toEqual(["user", "steer", "answer"]);
-    expect(rows([user, step, passed], "zen", running)).toEqual(["user"]);
-    expect(rows([user], "hideAll", running)).toEqual(["user"]);
-    expect(rows([user, step, passed], "hideAll", running)).toEqual(["user", "step"]);
+    expect(rows([user, steer, answer, step], "zen", running)).toEqual([
+      "user",
+      "steer",
+      "answer",
+      "working-timer",
+    ]);
+    for (const mode of ["hideAll", "thinkingOnly", "zen"] as const) {
+      expect(rows([user], mode, running)).toEqual(["user", "working-timer"]);
+      expect(rows([user, step, passed], mode, running)).toEqual(
+        mode === "zen" ? ["user", "working-timer"] : ["user", "step", "working-timer"],
+      );
+    }
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
     expect(rows([...turn, followUp], "zen", ended)).toEqual(["user", "final", "follow-up"]);
@@ -1586,6 +1594,7 @@ describe("v2 run and attempt history", () => {
     expect(rows([user, final, wake], "zen", { ...running, runId: RunId.make("wake") })).toEqual([
       "user",
       "final",
+      "working-timer",
     ]);
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {

@@ -289,6 +289,12 @@ type ThreadFeedEntryContent =
       readonly expanded: boolean;
     }
   | {
+      readonly type: "working-timer";
+      readonly id: "working-timer";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+    }
+  | {
       readonly type: "thinking";
       readonly id: string;
       readonly createdAt: string;
@@ -1835,13 +1841,12 @@ function deriveThreadFeedRunFolds(
 const supersededReasoningGroups = new WeakMap<ThreadFeedActivityGroup, ThreadFeedActivityGroup>();
 const trailingReasoningGroups = new WeakMap<ThreadFeedActivityGroup, ThreadFeedActivityGroup>();
 
-function settleSupersededReasoning(
-  entry: Exclude<
-    ThreadFeedEntry,
-    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
-  >,
-  tail: boolean,
-) {
+type SourceFeedEntry = Exclude<
+  ThreadFeedEntry,
+  { readonly type: "run-fold" | "work-toggle" | "thinking" | "working-timer" | "viewed-images" }
+>;
+
+function settleSupersededReasoning(entry: SourceFeedEntry, tail: boolean) {
   if (entry.type !== "activity-group") return entry;
   const cache = tail ? trailingReasoningGroups : supersededReasoningGroups;
   const cached = cache.get(entry);
@@ -2223,12 +2228,7 @@ export function deriveThreadFeedPresentation(
   const tailStart = result.length;
   const lastEntryByRun = new Map<RunId, number>();
 
-  const retainedFeed: Array<
-    Exclude<
-      ThreadFeedEntry,
-      { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
-    >
-  > = [];
+  const retainedFeed: SourceFeedEntry[] = [];
   const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
@@ -2278,6 +2278,7 @@ export function deriveThreadFeedPresentation(
       entry.type === "run-fold" ||
       entry.type === "work-toggle" ||
       entry.type === "thinking" ||
+      entry.type === "working-timer" ||
       entry.type === "viewed-images"
     )
       continue;
@@ -2576,6 +2577,14 @@ export function deriveThreadFeedPresentation(
   }
   const lastContentRow = result.at(-1);
   if (liveFold !== null && !liveFoldPlaced) result.push(liveFold);
+  if (hideActivity && answering) {
+    result.push({
+      type: "working-timer",
+      id: "working-timer",
+      createdAt: activeWorkStartedAt,
+      runId: activeRunId,
+    });
+  }
   const latestRow = result.at(-1);
   const replyIsStreaming =
     latestRow?.type === "message" &&
@@ -2695,6 +2704,7 @@ function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
     row !== undefined &&
     (row.type === "work-toggle" ||
       row.type === "thinking" ||
+      row.type === "working-timer" ||
       (row.type === "activity-group" &&
         !isContextCompactionActivityGroup(row) &&
         !isContextHandoffActivityGroup(row) &&
@@ -2784,10 +2794,7 @@ function thinkingRow(
 
 function appendPresentedFeedEntry(
   result: ThreadFeedEntry[],
-  entry: Exclude<
-    ThreadFeedEntry,
-    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
-  >,
+  entry: SourceFeedEntry,
   expandedWorkGroupIds: ReadonlySet<string>,
   activeRunId: RunId | null,
   isWorking: boolean,
