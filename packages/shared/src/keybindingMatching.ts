@@ -81,6 +81,13 @@ export function isMacPlatform(platform: string): boolean {
   return /mac|iphone|ipad|ipod/i.test(platform);
 }
 
+// AltGr types text unless the result is a plain letter or digit, which a shortcut may use.
+export function isAltGraphText(
+  event: Pick<ShortcutEventLike, "key" | "getModifierState">,
+): boolean {
+  return event.getModifierState?.("AltGraph") === true && !/^[a-z0-9]$/i.test(event.key);
+}
+
 export function normalizeEventKey(key: string): string {
   const normalized = key.toLowerCase();
   if (normalized === "esc") return "escape";
@@ -202,8 +209,8 @@ export function createKeybindingShortcutMatcher(
   const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
   const keys =
     !isMac &&
-    event.getModifierState?.("AltGraph") &&
-    ((!event.ctrlKey && !event.altKey) || !/^[a-z0-9]$/i.test(event.key))
+    (isAltGraphText(event) ||
+      (event.getModifierState?.("AltGraph") === true && !event.ctrlKey && !event.altKey))
       ? new Set<string>()
       : letterKey
         ? new Set([letterKey])

@@ -1,6 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import deviceStreamScript from "@t3tools/mobile-device-stream";
 import {
+  useEffect,
   useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
@@ -54,8 +55,10 @@ type NativeStreamBridge = {
 
 export function DeviceStreamWebView({
   ref,
+  usKeyboardLayout,
   ...props
-}: Omit<DeviceStreamConfiguration, "labels"> & NativeStreamBridge) {
+}: Omit<DeviceStreamConfiguration, "labels"> &
+  NativeStreamBridge & { readonly usKeyboardLayout: boolean }) {
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const processRetried = useRef(false);
@@ -75,6 +78,7 @@ export function DeviceStreamWebView({
       key={`${attempt}:${configuration}`}
       ref={ref}
       configuration={configuration}
+      usKeyboardLayout={usKeyboardLayout}
       baseUrl={deviceStreamBaseUrl(Platform.OS, props.platform, props.access.httpBase)}
       background={props.colors.background}
       onUnauthorized={props.onUnauthorized}
@@ -101,6 +105,7 @@ export function DeviceStreamWebView({
 function DeviceStreamDocumentView({
   ref,
   configuration,
+  usKeyboardLayout,
   baseUrl,
   background,
   onUnauthorized,
@@ -110,6 +115,7 @@ function DeviceStreamDocumentView({
   onRecoverProcess,
 }: NativeStreamBridge & {
   readonly configuration: string;
+  readonly usKeyboardLayout: boolean;
   readonly baseUrl: string;
   readonly background: string;
   readonly onRetry: () => void;
@@ -169,6 +175,14 @@ function DeviceStreamDocumentView({
       `window.T3DeviceStream?.command(${JSON.stringify(button)}); true;`,
     );
   };
+  // A changed layout must not reload the document, which would restart the stream.
+  const sendKeyboardLayout = () => {
+    webView.current?.injectJavaScript(
+      `window.T3DeviceStream?.setUsKeyboardLayout(${usKeyboardLayout}); true;`,
+    );
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the running WebView document the keyboard layout once the host reports it
+  useEffect(sendKeyboardLayout, [usKeyboardLayout]);
   useImperativeHandle(ref, () => ({
     home: () => command("home"),
     back: () => command("back"),
@@ -195,6 +209,7 @@ function DeviceStreamDocumentView({
         style={{ flex: 1, backgroundColor: background }}
         onError={() => fail(m(msg("Device viewer could not load. Reconnect to try again.")))}
         onHttpError={() => fail(m(msg("Device viewer could not load. Reconnect to try again.")))}
+        onLoadEnd={sendKeyboardLayout}
         onContentProcessDidTerminate={processTerminated}
         onRenderProcessGone={processTerminated}
         onShouldStartLoadWithRequest={(request) =>
