@@ -3,6 +3,7 @@
   "ee478f4526b4ca8f": "Fil",
   "e059497cb4d3306a": ["Fil sur ", ["machine"]],
   "921d084f1108785b": "Machine",
+  "d168aa43f84324d6": "Vérifier le projet et la branche de base",
   "246f4ced8ab2303e": "Récupérer la branche de base",
   "3086508951da85a5": "Extraire les fichiers",
   "fcf990eb937638a9": "Initialiser les sous-modules",
@@ -220,6 +221,12 @@
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
+  "127f416f5b8ac336": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Les agents locaux et leurs outils utilisent environ ",
+    ["usage"],
+    ". macOS peut inclure cette mémoire dans le total de T3 Code."
+  ],
   "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
   "37e7b53aa3d58048": "a fermé ce ticket",
   "1dde5015333c008e": "a rouvert ce ticket",
@@ -485,6 +492,8 @@
     ["number"],
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
+  "ae5217891f33d8de": "Accès agent 24 h",
+  "e2e8254c030c566c": "Masqué pour l’agent",
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
@@ -6593,9 +6602,9 @@
   "f438670e424867a6": "Échec de la copie du chemin",
   "715bb3406a22f84d": "Chaque dépôt part de sa propre branche par défaut",
   "5b971ee9c0fee782": ["Les dépôts partent de ", ["branch"], " lorsqu’ils l’ont"],
-  "094778b30d68d027": "Chaque modèle démarre dans son propre worktree.",
   "a1ebe663f55465b5": "Exécuter sur",
   "3ee53199085cd423": ["Contexte d’exécution : ", ["context"]],
+  "094778b30d68d027": "Chaque modèle démarre dans son propre worktree.",
   "e7fa4b36cd271dda": "Répartition automatique",
   "0835c108d19201de": "Exécuter sur",
   "b969a1b480d68ad4": "Espace de travail",
@@ -6845,6 +6854,9 @@
   "8253bf01dd74b3f5": "Aller au fichier",
   "a98430e73239726f": "Ajouter un projet",
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
+  "36cb362e5532a52c": "Désactiver la barre latérale classique",
+  "2538540e3b2f58ed": "Activer la barre latérale classique",
+  "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
   "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
@@ -6857,6 +6869,7 @@
   "518bcedca1107e81": "Épingler le projet",
   "48ac658eee08010e": "Paramètres du projet",
   "7bb1f03cc97c271a": "Échec de l’ajout du projet",
+  "49bebc42afdc9546": "Le nom de ce dossier se termine par un caractère d’espacement, que les chemins de projet ne peuvent pas conserver. Renommez le dossier, puis sélectionnez-le de nouveau.",
   "26e917e1e9996511": "Les chemins de style Windows ne sont pris en charge que sous Windows.",
   "2f2d2f8df1924538": "Les chemins relatifs nécessitent un projet actif.",
   "d147f1131d17866e": "Échec du désarchivage du projet",
@@ -7091,6 +7104,7 @@
   "0a9ab095e055f9f1": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Téléchargez la mise à jour disponible pour passer à la version native Apple Silicon.",
   "f7fa423b8e364a86": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Redémarrez pour installer la version Apple Silicon téléchargée.",
   "8f474b265b1c1c18": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. La prochaine mise à jour de l’app la remplacera par la version native Apple Silicon.",
+  "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
   "58403ab5a809153d": [
     "La mise à jour ",
     ["version"],
@@ -7109,6 +7123,7 @@
     " téléchargée. Cliquez pour redémarrer et l’installer."
   ],
   "048f1619c9b7a71d": "Échec de la mise à jour",
+  "c38ec1ad5100c82e": "Mise à jour manuelle requise",
   "b80079f025b79057": [
     "Cette version ",
     ["build"],
@@ -8260,29 +8275,6 @@
   "6392f9e0f61ae70c": "Pas encore de projet",
   "19df05d390e2c3ae": "Afficher tous les projets",
   "84fa7d3765db7e84": "Aucun fil pour l’instant",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " requête attend"],
-        "other": [["count"], " requêtes attendent"]
-      }
-    ],
-    " depuis plus de ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Masquer les requêtes",
-  "6e31427d97fded16": "Afficher les requêtes",
-  "c53fad41bd81565b": "Certaines requêtes sont lentes",
-  "66a2c5194e53910c": [
-    "Démarré ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8325,7 +8317,6 @@
   "f5abe37d221769d7": "Nouveau groupe…",
   "78b96e6088c4cb45": "Retirer du groupe",
   "53f81ff92ff07943": "ID du fil",
-  "5d17cc8341b19ee1": "Lien du fil",
   "f9849d33b5718e2e": "Désépingler",
   "1d0c0c1419decff5": "Épingler",
   "7e902de2e09b5afc": "Réveiller",
@@ -8344,6 +8335,8 @@
   "4e4aef4304d3d46b": "Revenir à la fenêtre principale",
   "fdce7a834dd0dc4e": "Détacher dans une fenêtre",
   "4412f47232ce48f8": "Transférer",
+  "3e8600bbd366d3b6": "Copier le lien",
+  "dbffeb94bb6f66bb": "Copier autre chose",
   "232e5d23fb153493": "Archiver",
   "3929694003d683ca": "Supprimer…",
   "22cdd22bba830acc": "Supprimer",
@@ -8732,6 +8725,40 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -8760,8 +8787,7 @@
     },
     " de plus dans Éléments associés"
   ],
-  "56f37ff8ca568059": "pile",
-  "6831e9a46cbd8939": "chaîne",
+  "4d6f7abb7c73b034": "Pile",
   "3326a14ee3ac5341": "Ajouter à la discussion",
   "54346cbaeca965aa": "Copier",
   "e210444d674a40d1": "Coller",
@@ -9978,6 +10004,9 @@
   "a8175464e9a87042": "Plus d’options d’approbation",
   "6c11f1262e9345cf": "Afficher la question et ses options",
   "8d81f55316b149aa": "Masquer la question et ses options",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " attend une réponse"],
+  "f2491d1cd8ba6272": "L’agent attend une réponse",
   "2b5e43938bc6c7cf": "Ignorer la question sans répondre",
   "22fd06b218d9da8a": "Envoi...",
   "90fb00d7799dd2a1": "Envoyer",
@@ -10187,12 +10216,12 @@
   "51e0f242bd644054": "Aperçu vidéo agrandi",
   "3ec8b826fe5d5456": "Aperçu d’image agrandi",
   "d9a3a57899d29e65": "Annuler le dessin",
+  "5e042a9c692125e7": "Média précédent",
+  "99a118d99dd0626c": "Dessiner sur l'image",
   "10f12314e3757c24": "Fermer l’aperçu vidéo",
   "1b151e9e571d226f": "Fermer l’aperçu d’image",
-  "5e042a9c692125e7": "Média précédent",
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
   "66641d0669ac2b37": "Image indisponible. Le fichier a peut-être été déplacé ou supprimé.",
-  "99a118d99dd0626c": "Dessiner sur l'image",
   "2b36dc7c5be8ad4e": "Média suivant",
   "49e543f73bb88d18": "Reconnectez-vous à cet environnement et ouvrez à nouveau le média.",
   "d6b607cda6d4b09c": "L’environnement a renvoyé une URL de média non valide.",
@@ -10205,8 +10234,8 @@
   "87d0ae0723ba75d1": "Voici tout ce qui quitte votre machine. Rien n'est envoyé tant que vous ne cliquez pas sur Envoyer.",
   "bf19826f81484328": "Inclure la conversation",
   "ddb7e6f8ce99e657": "Seule une personne autorisée à exécuter des agents sur cette machine peut l'envoyer ou le refuser.",
-  "03c1eb603c112f47": "Ne pas envoyer",
   "653405e4ed498d9f": "Envoyer",
+  "03c1eb603c112f47": "Ne pas envoyer",
   "f983c86e40757526": ["Ligne ", ["lineStart"]],
   "a2d36524ccd2b5fb": ["Lignes ", ["lineStart"], "–", ["lineEnd"]],
   "f63fb71a692af97e": "Contenu du fichier",
@@ -10265,9 +10294,9 @@
   "f857fb59247dda45": "Déplacer ce fil vers une autre machine ?",
   "1ad453f8658db1fe": "Il se déplace avec sa conversation et son code, modifications non validées comprises. Cette copie passe en lecture seule.",
   "6b2743e5e1d65c18": "Seule une personne autorisée à exécuter des agents sur cette machine peut le déplacer ou refuser.",
-  "21d0ab2cb7685f9c": "Pas maintenant",
   "599ad83173ef7607": "Déplacer",
   "8d565e4ae2a09706": "Lier et déplacer",
+  "21d0ab2cb7685f9c": "Pas maintenant",
   "7a8be2a02eeeb420": ["Aperçu agrandi de ", ["title"]],
   "d14a69aabac45068": "Zoom arrière",
   "f4dee37d2c7da429": "Réinitialiser le zoom",
@@ -11159,6 +11188,8 @@
   "552e139c0166cffe": "Dans le rythme",
   "e9a32d3bc6c4b17d": "En dessous du rythme",
   "0424f7ef1bbd30f8": "Limites",
+  "1d28859f957f9a4b": "Utilisé",
+  "b542cf2e60ab1a0a": "Restant",
   "4dd4656ecbf1e048": "Configurer",
   "000eb0d8ff801e9b": "Contexte",
   "0f31682a17c49180": [["used"], " % utilisé"],
@@ -11169,16 +11200,16 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "95937b8d260b6a03": [["timeLeft"], " % de la fenêtre restant"],
-  "faee49a94a7f52f7": ["Réinitialisation dans ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], " % restant"],
-  "ce5c14971ba74aae": [["label"], " : ", ["used"], " % utilisé"],
-  "b2623d5adf5b4887": [["label"], " : ", ["left"], " % restant"],
   "8e3bdf76bd97ef90": "Comptes connectés",
+  "95937b8d260b6a03": [["timeLeft"], " % de la fenêtre restant"],
   "f6729ad1815600e9": ["+", ["percent"], " % dans ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Réinitialisation dans ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["Depuis ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
+  "ce5c14971ba74aae": [["label"], " : ", ["used"], " % utilisé"],
   "bdcef6cf8a531442": [["label"], " : ", ["left"], " % restants sur ", ["accounts"], " comptes"],
+  "b2623d5adf5b4887": [["label"], " : ", ["left"], " % restant"],
+  "97e259062514b692": [["left"], " % restant"],
   "fb9a968239b0bfc2": [["label"], " : ", ["value"]],
   "3484ce88f43275a5": "L’API Presse-papiers n’est pas disponible pour copier la demande à l’administrateur.",
   "2009fe299751c846": "Impossible de copier la demande à l’administrateur dans le presse-papiers.",
@@ -11280,9 +11311,10 @@
   "3e43ba38dc317506": ["Fusionner cette conversation dans ", ["parentTitle"]],
   "74a75caba8d196d3": "Fusionner cette conversation dans sa source",
   "70072b424c800470": ["Arrêter le sous-agent ", ["threadTitle"]],
+  "dff03ea9a1e7f90c": "Fermer le panneau de droite",
+  "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
   "205aebd39280171b": "Lignée",
-  "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
   "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
   "89dbdb4e59a009c0": [
@@ -12044,6 +12076,7 @@
   "c9be494877701d18": "Configuration du worktree annulée",
   "0064c9cb5e658322": "ignorée",
   "b45e82f739d3d83f": "Configuration du worktree",
+  "80d58a3fd4e4212a": "Projet",
   "8747248ce40d33be": "Branche",
   "6769d95831ddd2d2": "Base",
   "8a26eab2f53bfc4e": "Chemin",
@@ -13986,8 +14019,18 @@
   "f0e72f780902f355": "URL de la pull request ou #42",
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Associer une pull request",
-  "49c4ec00e1d9271b": "Rattachez une pull request à ce fil par son URL, ou par son numéro pour le dépôt de ce fil.",
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "df7748381aa2e73b": [
     "Impossible de copier le numéro de la ",
@@ -14979,7 +15022,6 @@
   "943e62f113ba6444": "Appliqué",
   "1b604ba15b1939c0": "Ouvrir sur l’hôte",
   "90affb45e8855742": ["Ouvrir sur ", ["host"]],
-  "3e8600bbd366d3b6": "Copier le lien",
   "6a3ad942ccef649c": "Impossible de copier le lien",
   "67a25c6e94bff34b": [
     {
@@ -15247,6 +15289,12 @@
   "fa14a558fc13996b": "Résumé de la revue",
   "f0ca7f4a753eb8c2": "Verdict de la revue",
   "befbccd4c77e201f": "Soumettre la revue",
+  "f123603fdca4349c": "Vérifications en échec",
+  "f73f0112ae73e143": "Votre revue",
+  "a96d64f451f486ff": "Vérifications en cours",
+  "c4da46c1c7f9360f": "Revue requise",
+  "8bab2d861adc005b": "Prête à fusionner",
+  "6b283ade3bc91978": "Vérifications réussies",
   "3625557b4fc8ba68": "Trouvé dans la description",
   "ad822604a0059e71": "trouvé dans la description",
   "536afa69113b3cdc": "PR qui demandent ma revue",
@@ -15838,24 +15886,33 @@
   "4b45e056cfaefaf6": "Écarter du fil",
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " ouverte"],
-        "other": [["openCount"], " ouvertes"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " associée"],
-        "other": [["linkCount"], " associées"]
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
       }
     ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16237,6 +16294,10 @@
   "b248f0d328e78d43": "Chargement des fils archivés",
   "27c561953cf60eb0": "Impossible de charger les fils archivés",
   "d0091af66f464127": "Vérification des environnements connectés.",
+  "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
+  "7396d44bd1e6a2d7": "Effacer la recherche",
+  "17465962a6b31078": "Aucun fil archivé correspondant",
+  "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement.",
   "5792186af998d39a": [
     "Archivé ",
     {
@@ -17704,9 +17765,9 @@
     ]
   ],
   "fef2638aa5e797f4": "Afficher l’erreur complète",
+  "6a328224de0502b9": "par défaut",
   "66900542779613c5": ["« ", ["font"], " » n’est pas à chasse fixe"],
   "dda62607690bac8e": "Le code et le terminal nécessitent une police à chasse fixe, la police actuelle a donc été conservée.",
-  "6a328224de0502b9": "par défaut",
   "3a6db4ed8fb7bb53": "Rechercher des polices…",
   "ea08337bcadd35b4": "Aucune police trouvée.",
   "552e844450a93349": "Aucune donnée de profil de navigateur à effacer.",
@@ -17987,10 +18048,10 @@
   "a0027242afc82925": "Les agents n'envoient aucun retour à l'équipe T3.",
   "a5660eb857f3a3e2": "À votre demande, les agents vous présentent un court rapport sur T3 Code et l'envoient à l'équipe T3 si vous l'approuvez.",
   "f3bab99c3035d8e4": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code, comme un outil T3 qui échoue.",
+  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
-  "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
-  "450a2adc716f74ab": "Garde ensemble dans la barre latérale les fils liés de cette machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Tant qu'il est désactivé, ses fils gardent leurs groupes, mais rien ne les affiche.",
+  "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
@@ -18012,6 +18073,11 @@
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "c883c4e2a030429c": "Les machines sélectionnées utilisent des modes de retour des agents différents.",
   "81db114dcfa23e26": "Retours des agents",
+  "6a1d62b29c4562f0": "Les fonctionnalités Labs ne sont pas stables",
+  "d35a2f7b216acf35": "Tout ce qui se trouve dans Labs est encore en cours de développement. Ces fonctionnalités peuvent changer, cesser de fonctionner ou disparaître à chaque mise à jour, et certaines agissent sur vos fils et vos machines.",
+  "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
+  "454bb336dd9f898e": "Retour",
+  "0cba1f5dd57f69fe": "J’ai compris",
   "ec7623deed751c05": [
     "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Nécessite T3 Connect : connectez-vous et associez cette machine dans",
     " ",
@@ -20011,6 +20077,7 @@
   "3f03f3e80b3c8c28": "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par T3 Code.",
   "839480a750be0623": ["Comment nous traitons vos données. ", ["telemetryOff"]],
   "54519fa37a8ba2b2": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par T3 Code.",
+  "bfd4ecb7c3b3287e": "Voir les téléchargements",
   "e39a57514be028e9": "Consulter",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -20293,7 +20360,7 @@
   "97159b8f9c3349a4": "utilisation quota limite de débit réinitialisation récupérer continuer",
   "cac7d70a0cd22347": "masquer regrouper en cours surveillance fils boîte de réception barre latérale étagère",
   "743dda5e37bdd614": "bêta dossiers arborescence de projets barre latérale classique",
-  "cb6e8342b756a092": "bêta groupe fils liés barre latérale machines",
+  "5e44213d3518a6cd": "bêta groupe fils liés barre latérale machines ajouter à un groupe déplacer vers un groupe organiser par sujet projets forks sous-agents",
   "43eeee8c6cc810b8": "bêta barre latérale classique lignes de dossier multiligne branche détails pull request",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "87826b0c9c56666e": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse zen réponses finales uniquement",
@@ -21267,7 +21334,6 @@
   "bd4222786f070821": "Supprime les captures du navigateur enregistrées après ce nombre de jours. Les liens vers les anciennes captures ne s’ouvriront plus.",
   "2c7c50c2fa083703": "Supprimer les anciens journaux archivés",
   "9b4cb2120752a649": "Supprime les fichiers journaux archivés inactifs après ce nombre de jours. Les journaux actuels sont conservés.",
-  "80d58a3fd4e4212a": "Projet",
   "de770505be25f1ff": "Dossier",
   "ada7b9a4d96959d2": "Fil",
   "3c0300c97b7abfeb": [
@@ -22021,7 +22087,6 @@
   "975137f883225ea8": "Seuls des dossiers peuvent être ajoutés comme projets",
   "b1334089f58d4000": "Déposez des fichiers sur un fil pour les joindre.",
   "ba96aa0a018ba351": "Déposez des dossiers pour ajouter des projets",
-  "48fd5559566d388a": "Masquer l’avis",
   "8331636ba4228be0": [["agent"], " (partagé)"],
   "c153f5c952ec25fd": [["count"], " machines demandent votre attention"],
   "dbf65348c52b51c2": [["count"], " machines manquent de mémoire"],
@@ -22074,6 +22139,17 @@
     ]
   ],
   "0d3c18666db35887": ["Actions du groupe ", ["name"]],
+  "9440a93941cd8f94": "Configuration",
+  "9d97a7f9e1151ede": "Objectif",
+  "a64bf8a49e0b84ca": "En cours",
+  "9842880493c5d4b3": "En attente",
+  "4e36ecfa529e06a6": "Approbation",
+  "853f8ef3cf7eddc8": "Réponse",
+  "6a2627f2d443b9d1": "Demande",
+  "4e2cda7e59c8b279": "Limité",
+  "f2c2d92538d121a6": "Échec",
+  "615d2fdc0a93bb24": "Réveillé",
+  "3289313a9cc92802": "Terminé",
   "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
   "e63f39d2dec63ede": "Désépingler le groupe",
   "9f574222c0dc9b59": "Épingler le groupe",
@@ -22111,17 +22187,6 @@
   ],
   "5b43574dce682f85": "Une erreur s’est produite",
   "f923e3ed6cf7fd31": "Reporter le fil",
-  "9440a93941cd8f94": "Configuration",
-  "9d97a7f9e1151ede": "Objectif",
-  "a64bf8a49e0b84ca": "En cours",
-  "9842880493c5d4b3": "En attente",
-  "4e36ecfa529e06a6": "Approbation",
-  "853f8ef3cf7eddc8": "Réponse",
-  "6a2627f2d443b9d1": "Demande",
-  "4e2cda7e59c8b279": "Limité",
-  "f2c2d92538d121a6": "Échec",
-  "615d2fdc0a93bb24": "Réveillé",
-  "3289313a9cc92802": "Terminé",
   "915c92ecde05b381": "En attente",
   "5d951bbad16901a1": "Épinglés",
   "c44f94c59e5d5430": [
@@ -22221,6 +22286,11 @@
   "f2b9f0ec0a0cdd88": "Impossible de lancer le téléchargement de la mise à jour",
   "090e7070ddac5217": "Recherche de mises à jour…",
   "8c7ca771b5379228": "Impossible de tout mettre à jour",
+  "f463760dbdf1e4fa": [
+    "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
+    ["version"],
+    "."
+  ],
   "59872434619c8cae": [["tooltip"], " : ", ["detail"]],
   "27800417c1db21cd": "Notes de version de la mise à jour",
   "9dd53d8800e2c835": "Build Intel sur Apple Silicon",
@@ -22656,6 +22726,7 @@
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
   "0d0ebe731397aaf5": "Sortie",
+  "df402692553d8fd4": "Autre sortie",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Rapide",
   "b451c62a2d45932a": "Ultrarapide",
@@ -22715,8 +22786,6 @@
   "41f3328940bf1211": ["Compte ", ["initials"]],
   "21fbd82ecb2862c7": "Forfait",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Utilisé",
-  "b542cf2e60ab1a0a": "Restant",
   "d842db45f35ec58e": "Réinitialisation",
   "e686e0ac1986b577": "Rythme régulier",
   "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],

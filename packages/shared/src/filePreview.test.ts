@@ -61,6 +61,15 @@ describe("workspace file previews", () => {
       "archive",
     );
   });
+  it("previews a .woff font that Chromium labels application/font-woff", () => {
+    expect(filePreviewKind({ name: "Inter.woff", mimeType: "application/font-woff" })).toBe("font");
+    expect(
+      filePreviewKind(
+        { name: "Inter.woff", mimeType: "application/font-woff" },
+        { richDocuments: false },
+      ),
+    ).toBe("unsupported");
+  });
   it.each([
     [
       "quarterly-report.DOCX",
