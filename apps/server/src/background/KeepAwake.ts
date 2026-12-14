@@ -167,6 +167,7 @@ export const hasActiveWork = Effect.gen(function* () {
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs
           INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        -- SQLite needs the index's own WHERE term to pick a partial index; the narrower IN does not count.
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
           AND status IN ('preparing', 'starting', 'running')
       )
