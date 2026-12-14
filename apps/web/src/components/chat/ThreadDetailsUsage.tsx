@@ -202,6 +202,9 @@ export function ThreadDetailsUsage({
                   <ProviderInstanceIcon
                     driverKind={driver}
                     displayName={label}
+                    acpRegistryIconUrl={
+                      driver === provider?.driver && !pool ? provider?.iconUrl : undefined
+                    }
                     iconClassName="size-4"
                   />
                 ) : null}
