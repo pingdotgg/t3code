@@ -63,7 +63,7 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
 );
 
 // The IDE launcher's `bin` sits beside or in `resources/app`; only Kiro's router needs `ide`.
-const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (command: string) {
+const isIdeLauncher = Effect.fn("editor.isIdeLauncher")(function* (command: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const real = yield* fs.realPath(command).pipe(Effect.orElseSucceed(() => command));
@@ -101,9 +101,19 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   // Prefer Zed's macOS bundle because OpenZFS also installs a zed executable.
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
-  // In WSL, `cursor` is Windows Cursor's launcher, and running it installs Cursor Server.
-  const isWsl = env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined;
-  const probeCursor = editor.id === "cursor" && platform !== "win32" && !isWsl;
+  const probeCursor = editor.id === "cursor" && platform !== "win32";
+  // In WSL, running Windows Cursor's launcher (or the Agent CLI script that forwards to it)
+  // installs Cursor Server, so pick by install layout instead of `--version`.
+  if (probeCursor && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined)) {
+    const command = editor.commands[0];
+    const matches = yield* resolveCommandPaths(command, { env, until: () => false });
+    for (const match of matches) {
+      if (yield* isIdeLauncher(match)) {
+        return Option.some({ command: match === matches[0] ? command : match, baseArgs });
+      }
+    }
+    if (matches.length > 0) return Option.some({ command, baseArgs });
+  }
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
@@ -125,7 +135,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         const [match] = yield* resolveCommandPaths(command, { env, until: () => true });
         if (match === undefined) continue;
         const resolved = (yield* Path.Path).resolve(match);
-        const ide = yield* isKiroIdeLauncher(resolved);
+        const ide = yield* isIdeLauncher(resolved);
         return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
       }
       if (platform === "win32" && editor.launchStyle === "line-column") {
@@ -281,7 +291,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       return Option.some({
         command: resolved === matches[0] ? candidate : resolved,
         baseArgs:
-          editor.id === "kiro" && (platform !== "linux" || (yield* isKiroIdeLauncher(resolved)))
+          editor.id === "kiro" && (platform !== "linux" || (yield* isIdeLauncher(resolved)))
             ? []
             : baseArgs,
       });

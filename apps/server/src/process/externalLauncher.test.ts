@@ -1006,6 +1006,34 @@ it.effect.skipIf(windowsHost)("finds Cursor on WSL without running its launcher"
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)("skips the Agent CLI cursor for Cursor's launcher on WSL", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-wsl-" });
+    const ran = path.join(home, "ran");
+    const shim = path.join(home, ".local/bin/cursor");
+    const launcher = path.join(home, "Cursor/resources/app/bin/cursor");
+    for (const script of [shim, launcher]) {
+      yield* fs.makeDirectory(path.dirname(script), { recursive: true });
+      yield* fs.writeFileString(script, `#!/bin/sh\ntouch '${ran}'\nexit 1\n`);
+      yield* fs.chmod(script, 0o755);
+    }
+    const editor = EDITORS.find((editor) => editor.id === "cursor")!;
+    const env = {
+      HOME: home,
+      PATH: `${path.dirname(shim)}:${path.dirname(launcher)}`,
+      WSL_DISTRO_NAME: "Ubuntu",
+    };
+    const resolved = yield* resolveEditorCommand(editor, env).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+    );
+    assert.equal(Option.getOrUndefined(resolved)?.command, launcher);
+    assert.isFalse(yield* fs.exists(ran));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.each([
   { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
 ] as const)(
