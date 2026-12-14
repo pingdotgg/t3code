@@ -16,6 +16,7 @@ import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
+  isGeneratedUrlHandlerDesktopEntry,
   renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
@@ -59,6 +60,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
 
 const LinuxDesktopEntryConfig = Config.all({
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
+  xdgDataDirs: Config.String("XDG_DATA_DIRS").pipe(Config.option),
   launcherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
   // electron-updater sets this on the AppImage it relaunches after installing an update.
@@ -90,94 +92,113 @@ export const make = Effect.gen(function* () {
           NodeFS.writeFileSync(path, value, "utf8");
         },
       });
-      // The portal also requires a valid desktop entry. An AppImage update may
-      // have removed the executable referenced by the previous launch's entry.
-      try {
-        const applicationsDir = NodePath.posix.join(
-          Option.getOrElse(linuxDesktopEntryConfig.xdgDataHome, () =>
-            NodePath.posix.join(homeDirectory, ".local", "share"),
-          ),
-          "applications",
+      const applicationsDir = NodePath.posix.join(
+        Option.getOrElse(linuxDesktopEntryConfig.xdgDataHome, () =>
+          NodePath.posix.join(homeDirectory, ".local", "share"),
+        ),
+        "applications",
+      );
+      const desktopEntryPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
+      const scheme = ElectronProtocol.getDesktopScheme(linux.isDevelopment);
+      // A same-named entry in $XDG_DATA_HOME would override a packaged launcher, hiding it from menus.
+      const hasInstalledDesktopEntry = DesktopEarlyElectronStartup.resolveXdgDataDirs(
+        Option.getOrUndefined(linuxDesktopEntryConfig.xdgDataDirs),
+      ).some((dataDir) => {
+        const dir = NodePath.posix.join(dataDir, "applications");
+        return (
+          dir !== applicationsDir &&
+          NodeFS.existsSync(NodePath.posix.join(dir, linux.linuxDesktopEntryName))
         );
-        NodeFS.mkdirSync(applicationsDir, { recursive: true });
-        const iconPath = Electron.app.isPackaged
-          ? NodePath.posix.join(
-              applicationsDir,
-              "..",
-              "icons",
-              `${linux.linuxDesktopEntryName}.png`,
-            )
-          : undefined;
-        if (iconPath !== undefined) {
-          try {
-            NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
-            // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
-            NodeFS.writeFileSync(
-              iconPath,
-              NodeFS.readFileSync(
-                NodePath.posix.join(
-                  Electron.app.getAppPath(),
-                  "apps/desktop/prod-resources/icon.png",
-                ),
-              ),
-            );
-          } catch {}
-        }
-        const desktopEntryPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
-        const { appImagePath } = linuxDesktopEntryConfig;
-        if (
-          Option.isSome(appImagePath) &&
-          Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
-          Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
-        ) {
-          try {
-            const replacedPath = replacedVersionedAppImagePath({
-              previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
-              appImagePath: appImagePath.value,
-            });
-            // Relative, so the pair survives a moved folder; symlink never overwrites a file.
-            if (replacedPath !== null) {
-              NodeFS.symlinkSync(NodePath.posix.basename(appImagePath.value), replacedPath);
-            }
-          } catch {}
-        }
-        let execTarget =
-          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
-        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
-          const handlerPath = appImageUrlHandlerPath(
-            applicationsDir,
-            linux.linuxDesktopEntryName,
-            NodePath.posix.join,
-          );
-          // Only the instance holding the single-instance lock records itself, after startup.
-          if (!NodeFS.existsSync(handlerPath)) {
-            NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
-            NodeFS.writeFileSync(
-              handlerPath,
-              renderAppImageUrlHandler({
-                appImagePath: appImagePath.value,
-                executablePath: process.execPath,
-                pid: process.pid,
-              }),
-              { encoding: "utf8", mode: 0o755 },
-            );
+      });
+      if (hasInstalledDesktopEntry) {
+        try {
+          const existing = NodeFS.readFileSync(desktopEntryPath, "utf8");
+          if (isGeneratedUrlHandlerDesktopEntry(existing, scheme)) {
+            NodeFS.rmSync(desktopEntryPath, { force: true });
           }
-          execTarget = handlerPath;
-        }
-        NodeFS.writeFileSync(
-          desktopEntryPath,
-          renderUrlHandlerDesktopEntry({
-            displayName: resolveDesktopAppBranding({
-              isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
-            }).displayName,
-            execTarget,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
-            ...(iconPath === undefined ? {} : { iconPath }),
-          }),
-          "utf8",
-        );
-      } catch {}
+        } catch {}
+      } else {
+        // The portal also requires a valid desktop entry. An AppImage update may
+        // have removed the executable referenced by the previous launch's entry.
+        try {
+          NodeFS.mkdirSync(applicationsDir, { recursive: true });
+          const iconPath = Electron.app.isPackaged
+            ? NodePath.posix.join(
+                applicationsDir,
+                "..",
+                "icons",
+                `${linux.linuxDesktopEntryName}.png`,
+              )
+            : undefined;
+          if (iconPath !== undefined) {
+            try {
+              NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
+              // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
+              NodeFS.writeFileSync(
+                iconPath,
+                NodeFS.readFileSync(
+                  NodePath.posix.join(
+                    Electron.app.getAppPath(),
+                    "apps/desktop/prod-resources/icon.png",
+                  ),
+                ),
+              );
+            } catch {}
+          }
+          const { appImagePath } = linuxDesktopEntryConfig;
+          if (
+            Option.isSome(appImagePath) &&
+            Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
+            Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
+          ) {
+            try {
+              const replacedPath = replacedVersionedAppImagePath({
+                previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
+                appImagePath: appImagePath.value,
+              });
+              // Relative, so the pair survives a moved folder; symlink never overwrites a file.
+              if (replacedPath !== null) {
+                NodeFS.symlinkSync(NodePath.posix.basename(appImagePath.value), replacedPath);
+              }
+            } catch {}
+          }
+          let execTarget =
+            Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
+          if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
+            const handlerPath = appImageUrlHandlerPath(
+              applicationsDir,
+              linux.linuxDesktopEntryName,
+              NodePath.posix.join,
+            );
+            // Only the instance holding the single-instance lock records itself, after startup.
+            if (!NodeFS.existsSync(handlerPath)) {
+              NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
+              NodeFS.writeFileSync(
+                handlerPath,
+                renderAppImageUrlHandler({
+                  appImagePath: appImagePath.value,
+                  executablePath: process.execPath,
+                  pid: process.pid,
+                }),
+                { encoding: "utf8", mode: 0o755 },
+              );
+            }
+            execTarget = handlerPath;
+          }
+          NodeFS.writeFileSync(
+            desktopEntryPath,
+            renderUrlHandlerDesktopEntry({
+              displayName: resolveDesktopAppBranding({
+                isDevelopment: linux.isDevelopment,
+                appVersion: Electron.app.getVersion(),
+              }).displayName,
+              execTarget,
+              ...(iconPath === undefined ? {} : { iconPath }),
+            }),
+            "utf8",
+          );
+        } catch {}
+      }
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
