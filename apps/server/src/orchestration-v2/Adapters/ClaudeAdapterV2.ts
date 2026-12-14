@@ -7325,6 +7325,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
         // A gateway's relative reset counts from the result's arrival, not its replay.
         const bufferedResultArrivals = new WeakMap<SDKMessage, DateTime.Utc>();
+        // A buffered message_start's prompt cache lifetime starts at arrival, not replay.
+        const bufferedMessageStartArrivals = new WeakMap<SDKMessage, DateTime.Utc>();
         // A continuation can replay a wake on a later query; only the query that wrote it can finish it.
         const bufferedWakeSources = new WeakMap<SDKMessage, ClaudeAgentSdkQuerySession>();
         const wakeBuffers = yield* Ref.make(
@@ -7857,12 +7859,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const emitContextUsage = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           usage: ClaudeMessageUsage | number,
-          requestStarted = false,
+          requestedAt?: DateTime.Utc,
         ) {
           const now = yield* DateTime.now;
           // Only message_start marks the request start; an assistant snapshot
           // arrives after generation, so it leaves the cache expiry unknown.
-          if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
+          if (requestedAt !== undefined && context.streamUsage !== null) {
+            context.streamUsage.requestedAt = requestedAt;
+          }
           const maxTokens = claudeContextWindow(context.input.modelSelection);
           const tokenUsage =
             typeof usage === "number"
@@ -12137,6 +12141,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (message.type === "result") {
             bufferedResultArrivals.set(message, yield* DateTime.now);
           }
+          if (message.type === "stream_event" && message.event.type === "message_start") {
+            bufferedMessageStartArrivals.set(message, yield* DateTime.now);
+          }
           bufferedWakeSources.set(message, wakeInput.source);
           if (isClaudeBufferedWakeRootFrame(message)) {
             yield* forgetAbsorbedWake(wakeInput.nativeThreadId);
@@ -13007,7 +13014,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               context.assistant.streamBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
-              yield* emitContextUsage(context, usage, true);
+              yield* emitContextUsage(
+                context,
+                usage,
+                bufferedMessageStartArrivals.get(message) ?? (yield* DateTime.now),
+              );
             } else if (event.type === "message_delta") {
               const nativeMessageId = text(field(message, "api_message_id")) ?? reasoning.messageId;
               if (event.delta.stop_reason === "end_turn" && nativeMessageId !== null) {

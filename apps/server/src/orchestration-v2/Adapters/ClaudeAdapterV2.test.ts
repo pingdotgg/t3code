@@ -8176,7 +8176,7 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("buffers wake answer metadata for replay across continuation turns", () =>
+  it.effect("buffers wake answer metadata for replay and preserves prompt-cache arrival time", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
       yield* h.startTurn("Run the build in the background.");
@@ -8190,9 +8190,24 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
       assert.isFalse(yield* h.hasPendingBackgroundWork);
 
       if (wakeAssistant.type !== "assistant") throw new Error("Expected assistant fixture.");
+      const requestStartedAt = yield* DateTime.now;
       yield* h.claude.emitAndWait(
         F.streamDelta(
-          { type: "message_start", message: { id: wakeAssistant.message.id } },
+          {
+            type: "message_start",
+            message: {
+              id: wakeAssistant.message.id,
+              usage: {
+                input_tokens: 1000,
+                cache_creation_input_tokens: 500,
+                cache_read_input_tokens: 0,
+                cache_creation: {
+                  ephemeral_5m_input_tokens: 500,
+                  ephemeral_1h_input_tokens: 0,
+                },
+              },
+            },
+          },
           { uuid: "wake-answer-start" },
         ),
       );
@@ -8215,7 +8230,8 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
       assert.lengthOf(h.harness.terminals(), 1);
       assert.isTrue(yield* h.hasPendingBackgroundWork);
 
-      yield* h.startWakeTurn("Background task completed.", {
+      yield* TestClock.adjust("4 minutes");
+      const wakeTurn = yield* h.startWakeTurn("Background task completed.", {
         attemptId: RunAttemptId.make("attempt-claude-wake-buffered-answer"),
         providerTurnOrdinal: 2,
       });
@@ -8226,6 +8242,18 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
         .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem] : []))
         .findLast((item) => item.text === WAKE_ASSISTANT_TEXT);
       assert.equal(reply?.phase, "final_answer");
+
+      const tokenUsage = h.harness
+        .eventsOf("provider_turn.updated")
+        .findLast(
+          (e) =>
+            e.providerTurn.runAttemptId === wakeTurn.attemptId &&
+            e.providerTurn.tokenUsage !== undefined,
+        )?.providerTurn.tokenUsage;
+      assert.equal(
+        tokenUsage?.promptCacheExpiresAt,
+        DateTime.formatIso(DateTime.add(requestStartedAt, { minutes: 5 })),
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
