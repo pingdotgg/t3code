@@ -855,6 +855,7 @@ function ScriptEditorDialog(h: H, m: M, draft: ScriptDraft, model: DataProjectAc
                   iconPicker,
                   Input(h, { value: draft.name, onUpdate: text("name") })
                     .attr("id", "script-name")
+                    .attr("dir", "auto")
                     .attr("autofocus", "")
                     .attr("placeholder", m(msg({ context: "example action name" })`Test`)),
                 ),

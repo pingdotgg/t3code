@@ -357,6 +357,7 @@ function form(h: H, m: M, draft: ScriptDraft, iconPickerOpen: boolean, error: st
         iconPicker,
         Input(h, { value: draft.name, onUpdate: text("name") })
           .attr("id", "details-script-name")
+          .attr("dir", "auto")
           .attr("autofocus", "")
           .attr("placeholder", m(msg({ context: "example action name" })`Test`)),
       ),
