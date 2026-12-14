@@ -1062,16 +1062,80 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
-export function toolCallVisibleOutputChanged(
+const withoutTruncationMarker = (text: string) =>
+  text.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER)
+    ? text.slice(TOOL_CALL_CONTENT_TRUNCATION_MARKER.length)
+    : text;
+
+/** What `after` adds to the end of `before`, or undefined when it does not continue it. */
+export function appendedToolOutput(before: string, after: string): string | undefined {
+  if (after.startsWith(before)) return after.slice(before.length);
+  // Bounded output is a tail: its front moves while the text only grows. Requiring half of
+  // `before` to carry over keeps a rewrite that happens to share an edge from passing.
+  const from = withoutTruncationMarker(before);
+  const to = withoutTruncationMarker(after);
+  if (to.length < from.length) return undefined;
+  const probe = to.slice(0, 64);
+  for (
+    let cut = from.indexOf(probe);
+    cut !== -1 && cut * 2 <= from.length;
+    cut = from.indexOf(probe, cut + 1)
+  ) {
+    if (to.startsWith(from.slice(cut))) return to.slice(from.length - cut);
+  }
+  return undefined;
+}
+
+function toolCallOutputTexts(state: AcpToolCallState): {
+  readonly texts: Readonly<Record<string, string>>;
+  readonly rest: string | undefined;
+} {
+  const texts: Record<string, string> = {
+    detail: state.detail ?? "",
+    content: toolCallContentTexts(state),
+  };
+  const rawOutput = state.data.rawOutput;
+  if (typeof rawOutput === "string") {
+    return { texts: { ...texts, rawOutput }, rest: "string" };
+  }
+  if (!isRecord(rawOutput)) {
+    return { texts, rest: JSON.stringify(rawOutput) };
+  }
+  const rest: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(rawOutput)) {
+    if (typeof value === "string") texts[`rawOutput.${field}`] = value;
+    else rest[field] = value;
+  }
+  return { texts, rest: JSON.stringify(rest) };
+}
+
+/**
+ * How much text a tool's visible output gained and how much it now holds, or undefined when
+ * anything visible changed other than by growing. Agents resend all output so far with each
+ * chunk, often mirrored in `content` and `rawOutput`, so every text is judged together.
+ */
+export function toolCallOutputGrowth(
   previous: AcpToolCallState,
   next: AcpToolCallState,
-): boolean {
-  return (
-    previous.detail !== next.detail ||
-    toolCallLocationsChanged(previous, next) ||
-    toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
-    JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput)
-  );
+): { readonly appended: number; readonly size: number } | undefined {
+  if (toolCallLocationsChanged(previous, next)) return undefined;
+  const before = toolCallOutputTexts(previous);
+  const after = toolCallOutputTexts(next);
+  const fields = Object.keys(after.texts);
+  if (before.rest !== after.rest || fields.length !== Object.keys(before.texts).length) {
+    return undefined;
+  }
+  let appended = 0;
+  let size = 0;
+  for (const field of fields) {
+    const from = before.texts[field];
+    const to = after.texts[field]!;
+    const added = from === undefined ? undefined : appendedToolOutput(from, to);
+    if (added === undefined) return undefined;
+    appended += added.length;
+    size += to.length;
+  }
+  return { appended, size };
 }
 
 export function decideToolCallUpdateEmission(

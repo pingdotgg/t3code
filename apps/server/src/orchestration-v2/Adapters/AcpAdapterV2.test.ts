@@ -1768,6 +1768,25 @@ describe("AcpAdapterV2", () => {
           write(file, "completed"),
         ];
       };
+      // Agents resend all output so far with each chunk, often in content and rawOutput both.
+      // It passes the 8,000-character bound a third of the way in; from there each snapshot
+      // is a shifted tail.
+      const lines = Array.from({ length: 1200 }, (_, i) => `line ${i}\n`);
+      const output = (count: number) => lines.slice(0, count).join("");
+      const cumulativeOutput = (id: string, mirrored: boolean, _meta = {}) => [
+        u.tc(id, "powershell", "other", "in_progress", { _meta }),
+        ...lines.map((_, i) =>
+          u.tcu(id, {
+            rawOutput: { stdout: output(i + 1), exitCode: null },
+            ...(mirrored
+              ? { content: [{ type: "content", content: { type: "text", text: output(i + 1) } }] }
+              : {}),
+            _meta,
+          }),
+        ),
+        u.done(id, { rawOutput: { stdout: output(lines.length), exitCode: 0 }, _meta }),
+      ];
+      const shellChunks = 300;
       const acp = yield* openAcpHarness({
         flavor: devinFlavor,
         runtime: {
@@ -1802,6 +1821,22 @@ describe("AcpAdapterV2", () => {
                   rawOutput: { type: "Text", text: `tock ${i + 1}` },
                 }),
               ),
+              ...cumulativeOutput("root-raw", false),
+              ...cumulativeOutput("root-mirrored", true),
+              ...cumulativeOutput("child-mirrored", true, {
+                "cognition.ai/subagent_context": { parentAgentId: "child-a" },
+              }),
+              u.tc("shell", "Run build", "execute", "in_progress"),
+              ...Array.from({ length: shellChunks }, (_, i) =>
+                u.tcu("shell", { rawOutput: output(i + 1) }),
+              ),
+              u.tcu("shell", { rawOutput: "rewritten" }),
+              u.tcu("shell", { rawOutput: "" }),
+              u.tcu("shell", { rawOutput: "after" }),
+              u.done("shell", { rawOutput: "final" }),
+              u.tc("quiet", "Tail log", "other", "in_progress"),
+              u.tcu("quiet", { rawOutput: { stdout: output(100) } }),
+              u.tcu("quiet", { rawOutput: { stdout: `${output(100)}then nothing` } }),
               u.done("child-a", {
                 _meta: {
                   "cognition.ai/subagent_completed": {
@@ -1812,12 +1847,49 @@ describe("AcpAdapterV2", () => {
                 },
               }),
             );
+            yield* TestClock.adjust("1 second");
+            yield* emit(ctrl, u.done("quiet"));
             return END_TURN;
           }),
         },
       });
       yield* acp.thread.turn("write");
       const items = acp.items();
+      for (const id of ["root-raw", "root-mirrored", "child-mirrored"]) {
+        const rows = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
+        assert.isAtMost(rows.length, 24, id);
+        assert.isAtMost(
+          rows.reduce((sum, i) => sum + encodeJson(i).length, 0),
+          8 * output(lines.length).length,
+          id,
+        );
+        assert.equal(rows.at(-1)?.status, "completed", id);
+        assert.include(encodeJson(rows.at(-1)), "line 1199", id);
+      }
+      // Output that stops growing is stored after a moment, while the tool still runs.
+      const quiet = items.filter((i) => i.nativeItemRef?.nativeId === "quiet");
+      assert.deepEqual(
+        quiet.map((i) => [i.status, encodeJson(i).includes("then nothing")]),
+        [
+          ["running", false],
+          ["running", false],
+          ["running", true],
+          ["completed", true],
+        ],
+      );
+      const shell = items.filter((i) => i.nativeItemRef?.nativeId === "shell");
+      assert.isAtMost(shell.length, 24);
+      assert.deepInclude(shell.at(-1), { status: "completed", output: "final" });
+      // A running command's live tail outranks its stored rows, so replaying the deltas has to
+      // give what the agent last reported at every point, rewrites and clears included.
+      const deltas = acp.eventsOf("command_output.delta").filter((d) => d.itemId === shell[0]?.id);
+      const replay = (until: number) =>
+        deltas.slice(0, until).reduce((text, d) => (d.replace ? d.chunk : text + d.chunk), "");
+      assert.equal(deltas.length, shellChunks + 3);
+      assert.equal(replay(shellChunks), output(shellChunks));
+      assert.equal(replay(shellChunks + 1), "rewritten");
+      assert.deepInclude(deltas[shellChunks + 1], { chunk: "", replace: true });
+      assert.equal(replay(deltas.length), "after");
       for (const id of ["root-write", "child-write"]) {
         const writes = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
         assert.isAtLeast(writes.length, chunks / 10, id);
