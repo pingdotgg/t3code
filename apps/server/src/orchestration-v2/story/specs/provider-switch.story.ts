@@ -139,4 +139,30 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect.each([true, false])(
+    "hands a prompt stopped during provider startup to the next provider once (resume: %s)",
+    (resume) => {
+      const t1 = Thread.ref(`stopped-during-startup-${resume}`);
+      return story(
+        Story.when(Thread.create(t1, { modelSelection: claudeModel })),
+        Story.when(Thread.send(t1, "Original request")),
+        Story.call(claude.startTurn, { threadId: t1 }),
+        Story.when(Thread.stop(t1)),
+        Story.when(
+          resume
+            ? Thread.continue(t1, { modelSelection: codexModel })
+            : Thread.send(t1, "Follow up", { modelSelection: codexModel }),
+        ),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(t1, resume ? /^Original request$/ : /Original request[\s\S]*Follow up/, {
+          provider: codex,
+        }),
+        Story.projection(t1, ({ contextHandoffs }) => {
+          assert.lengthOf(contextHandoffs, resume ? 0 : 1);
+        }),
+      );
+    },
+  );
 });
