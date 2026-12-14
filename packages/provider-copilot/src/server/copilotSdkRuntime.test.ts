@@ -58,6 +58,7 @@ function makeFakes() {
   let currentContextTier: string | undefined;
   let currentMode: SdkMode = "interactive";
   let lockedPermissions: "manual" | "allow-all" | undefined;
+  let assistedRefusedIn: "manual" | "allow-all" | undefined;
   let permissionGate: { entered: () => void; released: Promise<void> } | undefined;
   let currentSessionId = "session-1";
   const makeSession = (sessionId: string): CopilotSdkSession => ({
@@ -120,12 +121,16 @@ function makeFakes() {
     permissionMode: async () => {
       permissionGate?.entered();
       await permissionGate?.released;
-      return lockedPermissions ?? sessionConfig?.permissions?.mode ?? "manual";
+      return lockedPermissions ?? assistedRefusedIn ?? sessionConfig?.permissions?.mode ?? "manual";
     },
-    setPermissionMode: async (mode) =>
-      lockedPermissions === undefined
-        ? { mode, success: true }
-        : { mode: lockedPermissions, success: false },
+    setPermissionMode: async (mode) => {
+      if (lockedPermissions !== undefined) return { mode: lockedPermissions, success: false };
+      if (assistedRefusedIn === undefined) return { mode, success: true };
+      // A refused mode leaves the current one in place.
+      if (mode === "assisted") return { mode: assistedRefusedIn, success: false };
+      assistedRefusedIn = mode;
+      return { mode, success: true };
+    },
     history: async () => history,
     disconnect: async () => undefined,
     truncate: async (eventId) => {
@@ -218,6 +223,9 @@ function makeFakes() {
     },
     lockPermissions: (mode: "manual" | "allow-all") => {
       lockedPermissions = mode;
+    },
+    refuseAssisted: (current: "manual" | "allow-all") => {
+      assistedRefusedIn = current;
     },
     holdPermissionChecks: () => {
       const entered = Promise.withResolvers<void>();
@@ -731,6 +739,63 @@ it.effect("does not send a prompt stopped during its permission check", () =>
     const gate = fakes.holdPermissionChecks();
     const prompt = yield* runtime
       .prompt({ prompt: [{ type: "text", text: "go" }] })
+      .pipe(Effect.forkChild);
+    yield* Effect.promise(() => gate.entered);
+
+    yield* runtime.cancel;
+    gate.release();
+
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+    assert.deepEqual(fakes.calls, ["abort"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("falls back to Manual when Assisted is refused while the CLI is in allow-all", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    fakes.refuseAssisted("allow-all");
+
+    yield* runtime.setConfigOption("permission_mode", "assisted");
+    const prompt = yield* startPrompt(runtime);
+
+    assert.deepEqual(fakes.calls, ["send:go"]);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not send a steer that Stop overtook during its permission check", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    const gate = fakes.holdPermissionChecks();
+    const steer = yield* runtime.copilotSdk
+      .steer({ text: "change course" })
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* Effect.promise(() => gate.entered);
+
+    yield* runtime.cancel;
+    gate.release();
+
+    assert.include((yield* Fiber.join(steer)).message, "before the steer was sent");
+    assert.deepEqual(fakes.calls, ["send:go", "abort"]);
+    fakes.emit(event("session.idle", { aborted: true }));
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not run a native command stopped during its permission check", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const gate = fakes.holdPermissionChecks();
+    const prompt = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "/usage" }] })
       .pipe(Effect.forkChild);
     yield* Effect.promise(() => gate.entered);
 

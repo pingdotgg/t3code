@@ -24,6 +24,8 @@ export const PLAN_TOOL_CALL_PREFIX = "copilot-plan:";
 export const PLAN_DECLINED_FEEDBACK =
   "T3 Code is showing this plan to the user. Stop now and wait for their decision.";
 export const FORK_EVENT_META_KEY = "copilotForkEventId";
+/** Marks a steer in Copilot's history; how it was delivered depends on what the CLI was doing. */
+export const COPILOT_STEER_TURN_ID = "t3-code-steer";
 
 export const FORWARDED_SESSION_EVENTS: ReadonlySet<string> = new Set([
   "assistant.message_delta",
@@ -416,10 +418,7 @@ const decodeUserMessageEventMeta = Schema.decodeUnknownOption(
   Schema.Struct({ [COPILOT_META_KEY]: Schema.Struct({ eventId: Schema.String }) }),
 );
 
-/**
- * The SDK's exclusive boundary must keep messages sent into the retained turn. T3 Code only
- * sends while a turn runs when it steers, and Copilot records that message as queued.
- */
+/** The SDK's exclusive boundary must keep messages sent into the retained turn. */
 export function copilotSdkForkBoundary(
   history: ReadonlyArray<SessionEvent>,
   turnEventId: string,
@@ -433,7 +432,7 @@ export function copilotSdkForkBoundary(
         event.type === "user.message" &&
         event.agentId === undefined &&
         event.data?.delivery !== "steering" &&
-        event.data?.delivery !== "queued" &&
+        event.data?.clientTurnId !== COPILOT_STEER_TURN_ID &&
         event.data?.isAutopilotContinuation !== true &&
         event.data?.parentAgentTaskId === undefined,
     )?.id;
