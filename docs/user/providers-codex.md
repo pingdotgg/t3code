@@ -45,6 +45,14 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 - **Use existing CLI** on the connection's settings switches it to the Codex CLI.
 - Disconnecting stops running threads while preserving history.
 
+## Codex keeps compacting context
+
+If you see **Context compacted** repeatedly without progress, stop the turn to avoid further usage. One [reported cause](https://github.com/openai/codex/issues/61679) is a large set of Codex Apps tools. Codex can include their definitions again after each compaction, filling the context window even in a short thread.
+
+To check whether this affects you, open **Settings → Providers**, select the affected Codex CLI instance, and add `-c features.apps=false` to **Launch arguments**. Start a new thread with that instance and retry the task.
+
+This disables Codex Apps for new sessions on that instance. To restore them, remove the argument and start a new thread.
+
 ## Features and options
 
 - Choose **Persistent** under **Reasoning** in the model picker to let Codex work longer on a task. This can use up your limits faster. Choose another level to turn it off. Only models and accounts that offer Persistent show it.
