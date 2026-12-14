@@ -430,19 +430,8 @@ export const layer = HttpApiBuilder.group(
                 args.payload.subject_token,
                 proof.thumbprint,
                 proof.consume,
-                args.payload.include_websocket_ticket
-                  ? { includeWebSocketTicket: args.payload.include_websocket_ticket }
-                  : undefined,
               );
             }
-            const exchangeInput = {
-              ...(proof
-                ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
-                : {}),
-              ...(args.payload.include_websocket_ticket
-                ? { includeWebSocketTicket: args.payload.include_websocket_ticket }
-                : {}),
-            };
             return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
               args.payload.subject_token,
               requestedScopes,
@@ -456,7 +445,14 @@ export const layer = HttpApiBuilder.group(
                   ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
                 },
               }),
-              Object.keys(exchangeInput).length > 0 ? exchangeInput : undefined,
+              {
+                ...(proof
+                  ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
+                  : {}),
+                ...(args.payload.include_websocket_ticket
+                  ? { includeWebSocketTicket: args.payload.include_websocket_ticket }
+                  : {}),
+              },
             );
           },
           traceRelayRequest,

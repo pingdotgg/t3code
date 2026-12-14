@@ -550,9 +550,6 @@ export class EnvironmentAuth extends Context.Service<
       accessToken: string,
       proofKeyThumbprint: string,
       consumeProof: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError>,
-      input?: {
-        readonly includeWebSocketTicket?: "rpc";
-      },
     ) => Effect.Effect<
       AuthAccessTokenResult,
       ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -1144,19 +1141,21 @@ export const make = Effect.gen(function* () {
     session: SessionStore.IssuedSession,
     includeWebSocketTicket?: "rpc",
   ) {
-    const now = yield* DateTime.now;
+    // The session already exists and its credential is spent, so a failed ticket
+    // only drops the shortcut; the client mints one at the ticket endpoint instead.
     const websocketTicket =
       includeWebSocketTicket === undefined
         ? undefined
-        : yield* issueWebSocketTicket(
-            {
-              sessionId: session.sessionId,
-              ...(session.proofKeyThumbprint
-                ? { proofKeyThumbprint: session.proofKeyThumbprint }
-                : {}),
-            },
-            { use: includeWebSocketTicket },
+        : yield* issueWebSocketTicket(session, { use: includeWebSocketTicket }).pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning(
+                "Could not include a WebSocket ticket with the access token",
+                error,
+              ),
+            ),
+            Effect.orElseSucceed(() => undefined),
           );
+    const now = yield* DateTime.now;
     return {
       access_token: session.token,
       issued_token_type: AuthAccessTokenType,
@@ -1172,7 +1171,7 @@ export const make = Effect.gen(function* () {
 
   const renewAccessToken: EnvironmentAuth["Service"]["renewAccessToken"] = Effect.fn(
     "EnvironmentAuth.renewAccessToken",
-  )(function* (accessToken, proofKeyThumbprint, consumeProof, input) {
+  )(function* (accessToken, proofKeyThumbprint, consumeProof) {
     const session = yield* sessions
       .renew(accessToken, {
         proofKeyThumbprint,
@@ -1187,7 +1186,7 @@ export const make = Effect.gen(function* () {
             : toSessionVerificationError(cause),
         ),
       );
-    return yield* toAccessTokenResult(session, input?.includeWebSocketTicket);
+    return yield* toAccessTokenResult(session);
   });
 
   const exchangeBootstrapCredentialForAccessToken: EnvironmentAuth["Service"]["exchangeBootstrapCredentialForAccessToken"] =
