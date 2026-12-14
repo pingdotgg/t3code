@@ -189,8 +189,8 @@ const getAutoBootstrapThreadModelSelection = (): ModelSelection => ({
 interface AutoBootstrapWelcomeTargets {
   readonly bootstrapProjectId?: ProjectId;
   readonly bootstrapThreadId?: ThreadId;
-  // True when this start made the project or thread. The web first-run gate opens the Welcome
-  // page only for a workspace whose one project and thread it can prove are that new.
+  // True when this start made the project, or when a server start made the thread. The web
+  // first-run gate opens the Welcome page only for a workspace it can prove startup made.
   readonly bootstrapProjectCreated?: boolean;
   readonly bootstrapThreadCreated?: boolean;
 }
@@ -375,6 +375,10 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     } else {
       bootstrapProjectId = project.id;
       bootstrapThreadId = existingThread.id;
+      const shell = yield* threads
+        .getThreadShell(existingThread.id)
+        .pipe(Effect.orElseSucceed(() => null));
+      bootstrapThreadCreated = shell?.createdBy === "system" && shell.creationSource === "server";
     }
   }
 

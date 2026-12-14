@@ -135,7 +135,23 @@ describe("isFreshFirstRunWorkspace", () => {
     ).toBe(true);
   });
 
-  it("rejects an existing unused cwd project and thread reused by startup", () => {
+  it("accepts the startup project reused by a restart before any thread exists", () => {
+    expect(
+      isFreshFirstRunWorkspace({
+        primaryEnvironmentId,
+        serverCwd: "/projects/current",
+        bootstrapProjectId: bootstrapProject.id,
+        bootstrapProjectCreated: false,
+        projects: [bootstrapProject],
+        threads: [],
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    { name: "made by a server start", bootstrapThreadCreated: true, fresh: true },
+    { name: "not made at startup", bootstrapThreadCreated: false, fresh: false },
+  ])("reuses the cwd project with an unused thread $name", ({ bootstrapThreadCreated, fresh }) => {
     expect(
       isFreshFirstRunWorkspace({
         primaryEnvironmentId,
@@ -143,10 +159,10 @@ describe("isFreshFirstRunWorkspace", () => {
         bootstrapProjectId: bootstrapProject.id,
         bootstrapThreadId: bootstrapThread.id,
         bootstrapProjectCreated: false,
-        bootstrapThreadCreated: false,
+        bootstrapThreadCreated,
         projects: [bootstrapProject],
         threads: [bootstrapThread],
       }),
-    ).toBe(false);
+    ).toBe(fresh);
   });
 });
