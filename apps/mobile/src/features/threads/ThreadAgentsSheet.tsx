@@ -206,8 +206,8 @@ function AgentRow(props: {
   );
 }
 
-function AgentElapsed(props: {
-  readonly subagent: OrchestrationV2Subagent;
+export function AgentElapsed(props: {
+  readonly subagent: Pick<OrchestrationV2Subagent, "status" | "startedAt" | "completedAt">;
   readonly tickSeconds: boolean;
 }) {
   const elapsed = useSubagentElapsed(props.subagent, props.tickSeconds);

@@ -149,6 +149,7 @@ export function PullRequestChecksPopover({
   reference,
   threadRef = null,
   variant = "icon",
+  align = "start",
   className,
   render,
 }: {
@@ -159,17 +160,26 @@ export function PullRequestChecksPopover({
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
   variant?: "icon" | "count";
+  align?: "start" | "end";
   className?: string;
   render?: React.ReactElement;
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const [side, setSide] = useState<"top" | "bottom">("bottom");
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const countLabel = checks === undefined ? null : pullRequestChecksCountLabel(checks, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open, details) => {
+        if (!open || !details.trigger) return;
+        // The initial loading row can fit below the trigger even when the expanded checks cannot.
+        const bounds = details.trigger.getBoundingClientRect();
+        setSide(bounds.top > window.innerHeight - bounds.bottom ? "top" : "bottom");
+      }}
+    >
       <PopoverTrigger
         nativeButton={variant === "count"}
         aria-label={
@@ -196,9 +206,10 @@ export function PullRequestChecksPopover({
         ) : null}
       </PopoverTrigger>
       <PopoverPopup
-        align="start"
+        align={align}
         width="md"
-        side="bottom"
+        side={side}
+        collisionAvoidance={{ align: "shift", fallbackAxisSide: "none" }}
         onClick={(event) => event.stopPropagation()}
       >
         <p className="mb-2 font-medium text-sm">{presentation.label}</p>

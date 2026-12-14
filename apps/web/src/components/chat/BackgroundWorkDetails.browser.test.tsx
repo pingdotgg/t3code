@@ -70,7 +70,7 @@ it("offers to open a subagent running in a linked environment", async () => {
             ordinal: 1,
             status: "running",
             title: "Implement Anzen",
-            startedAt: null,
+            startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
             completedAt: null,
             updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
             type: "subagent",
@@ -96,9 +96,10 @@ it("offers to open a subagent running in a linked environment", async () => {
     />,
   );
   await screen.getByRole("button", { name: "Details", exact: true }).click();
-  await expect
-    .element(page.getByRole("dialog").getByRole("button", { name: "Open subagent" }))
-    .toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByRole("heading", { name: "Subagents" })).toBeVisible();
+  const agent = dialog.getByRole("button", { name: "Open subagent: Implement Anzen" });
+  await expect.element(agent.getByText("Running")).toBeVisible();
 });
 
 it("offers Details for a task the line already shows only when the line is cut off", async () => {

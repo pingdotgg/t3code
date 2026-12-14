@@ -71,7 +71,7 @@ import {
   withVisibleControlCharacters,
 } from "@t3tools/client-runtime/work-log/command-label";
 
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
 import { T3Wordmark } from "../../components/T3Wordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
@@ -906,10 +906,11 @@ function ToolCodeText({
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
-function CommandCodeText({
+export function CommandCodeText({
   command,
   theme,
-}: {
+  ...textProps
+}: Pick<AppTextProps, "numberOfLines" | "onTextLayout"> & {
   readonly command: string;
   readonly theme: "light" | "dark";
 }) {
@@ -918,13 +919,14 @@ function CommandCodeText({
     () => highlightCommand(code, commandHighlightLanguage(code), theme),
     [code, theme],
   );
-  return <HighlightedCodeText code={code} lines={lines} />;
+  return <HighlightedCodeText code={code} lines={lines} {...textProps} />;
 }
 
 function HighlightedCodeText({
   code,
   lines,
-}: {
+  ...textProps
+}: Pick<AppTextProps, "numberOfLines" | "onTextLayout"> & {
   readonly code: string;
   readonly lines: HighlightedLines | null;
 }) {
@@ -943,7 +945,7 @@ function HighlightedCodeText({
     ];
   });
   return (
-    <Text selectable className="font-mono text-2xs leading-normal text-foreground">
+    <Text selectable className="font-mono text-2xs leading-normal text-foreground" {...textProps}>
       {highlighted ?? code}
     </Text>
   );
