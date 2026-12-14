@@ -1604,35 +1604,32 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const launched = yield* Ref.make<Array<{ readonly type: string }>>([]);
-      const layer = ScheduledTaskService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ManagedPolicy.layerTest(),
-            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-              isNonGitProject: () => Effect.succeed(true),
-              childWorktreeRepositories: () =>
-                Effect.succeed([{ path: "/work/web" }, { path: "/work/api" }]),
-              resolveClientWorkspaceStrategy: (input) =>
-                Effect.succeed(input.workspaceStrategy as never),
-              launch: (input) =>
-                Ref.update(launched, (all) => [...all, input.workspaceStrategy]).pipe(
-                  Effect.as({
-                    threadId: ThreadId.make("thread:plain-folder"),
-                    resumed: false,
-                  } as never),
-                ),
-            }),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-              namedProjectsRoot: "/projects",
-              isScratchProject: () => Effect.succeed(false),
-            }),
-            NodeCrypto.layer,
-            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
-          ),
-        ),
-      );
+      const sql = yield* SqlClient.SqlClient;
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+        decorateLaunch: (real) => ({
+          ...real,
+          isNonGitProject: () => Effect.succeed(true),
+          resolveClientWorkspaceStrategy: (input) =>
+            Effect.succeed(
+              input.workspaceStrategy.type === "worktree"
+                ? {
+                    ...input.workspaceStrategy,
+                    baseRef: input.workspaceStrategy.baseRef ?? "HEAD",
+                  }
+                : input.workspaceStrategy,
+            ),
+          launch: (input) =>
+            Ref.update(launched, (all) => [...all, input.workspaceStrategy]).pipe(
+              Effect.as(makeStubLaunchResult(ThreadId.make("thread:plain-folder"), input)),
+            ),
+        }),
+        decorateManagedFolders: (real) => ({
+          ...real,
+          isScratchProject: () => Effect.succeed(false),
+        }),
+      });
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         const { task } = yield* service.upsert({
