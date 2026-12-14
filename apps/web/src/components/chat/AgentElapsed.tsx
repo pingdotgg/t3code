@@ -42,13 +42,23 @@ function formatCompactElapsedSeconds(totalSeconds: number, resolve: MessageResol
   return formatElapsedSeconds(seconds, resolve);
 }
 
-export function AgentElapsed({
-  agent,
-  compact = false,
-}: {
-  agent: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
-  compact?: boolean;
-}) {
+type Timing = Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
+
+export function BackgroundWorkStatus({ label, timing }: { label: string; timing: Timing | null }) {
+  const running = timing?.status === "running" && timing.startedAt;
+  return (
+    <span className="ms-auto flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground">
+      {running ? null : label}
+      {timing?.startedAt ? (
+        <span className="min-w-14 text-right">
+          <AgentElapsed agent={timing} />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+export function AgentElapsed({ agent, compact = false }: { agent: Timing; compact?: boolean }) {
   const m = useMessages();
   const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
   const live = isOrchestrationV2WorkActive(agent.status);
