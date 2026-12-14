@@ -60,7 +60,12 @@ test("reading the clock prints no warning of its own, and other warnings still p
       'require(process.argv[1]).awakeNow(); process.emitWarning("still warns", "ExperimentalWarning");',
       require.resolve("./awake-clock.cjs"),
     ],
-    { encoding: "utf8", timeout: 60_000 },
+    // Warnings the environment silences would hide the one this test expects to see.
+    {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, NODE_NO_WARNINGS: "", NODE_OPTIONS: "" },
+    },
   );
   assert.equal(child.status, 0, child.stderr);
   assert.match(child.stderr, /ExperimentalWarning: still warns/);

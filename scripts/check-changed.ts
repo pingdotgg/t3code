@@ -550,7 +550,8 @@ export const noticingSleep = Effect.fn("checkChanged.noticingSleep")(function* <
 >(effect: Effect.Effect<A, E, R>, readAwakeMs: () => number) {
   const awake = Effect.try({ try: readAwakeMs, catch: String }).pipe(Effect.option);
   const startAwake = yield* awake;
-  // The monotonic clock counts sleep where the awake clock does not, and unlike the wall clock no time sync steps it.
+  // On macOS and Windows the monotonic clock counts sleep where the awake clock does not, and no time sync steps it as
+  // it does the wall clock. On Linux both stop in a suspend, as the tests' timers do, so a suspend times out no test.
   const startMonotonic = yield* Clock.monotonicTimeNanos;
   const result = yield* effect;
   if (result.ok || Option.isNone(startAwake)) return { ...result, slept: false };
