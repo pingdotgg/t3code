@@ -32,6 +32,7 @@ import {
   skillStatus,
   skillFailure,
   skillConfigurationFeedback,
+  skillCanCheckUpdates,
   skillNextCheck,
   skillSourceName,
   skillSourceFailure,
@@ -1444,12 +1445,7 @@ function SkillPackageGroup({
                     disabled={
                       !canManage ||
                       managed.length > 200 ||
-                      managed.some(
-                        (skill) =>
-                          !data.sources.some(
-                            (source) => source.id === skill.sourceId && source.enabled,
-                          ),
-                      )
+                      managed.some((skill) => !skillCanCheckUpdates(skill, data.sources))
                     }
                     onClick={() =>
                       void mutate({
@@ -1940,7 +1936,7 @@ export function SkillRow({
             <Button
               size="sm"
               variant="outline"
-              disabled={disabled || !source?.enabled}
+              disabled={disabled || !skillCanCheckUpdates(skill, data.sources)}
               onClick={() => void mutate({ type: "check", id: skill.id })}
             >
               {t("Check updates")}
@@ -2677,7 +2673,7 @@ function EnvironmentSkills({
   const selectableRows = rows.filter((row) => row.kind === "managed" || !row.skill.external);
   const selectedManaged = data.skills.filter((skill) => selected.includes(skill.id));
   const selectedSourceDisabled = selectedManaged.some(
-    (skill) => !data.sources.some((source) => source.id === skill.sourceId && source.enabled),
+    (skill) => !skillCanCheckUpdates(skill, data.sources),
   );
   const selectedDiscovered = data.discovered.filter(
     (skill) => selected.includes(skill.identity ?? skill.path) && !skill.external,

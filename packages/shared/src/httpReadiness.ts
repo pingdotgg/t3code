@@ -120,6 +120,8 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
   );
 
   const result = yield* readinessClient.execute(HttpClientRequest.get(requestUrl)).pipe(
+    // Transient ECONNREFUSED probes during startup are expected; timeout fails the enclosing span.
+    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
     Effect.mapError((cause) => (isMadeError(cause) ? cause : fail(cause))),
     Effect.timeoutOption(Duration.millis(timeoutMs)),
   );

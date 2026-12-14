@@ -374,6 +374,14 @@ export function skillSelection(skill: ManagedSkill, choices: ReadonlyArray<strin
     ),
   };
 }
+export function skillCanCheckUpdates(
+  skill: Pick<ManagedSkill, "sourceId" | "snapshotOnly">,
+  sources: ReadonlyArray<Pick<SkillSource, "id" | "enabled">>,
+): boolean {
+  return (
+    !skill.snapshotOnly && sources.some((source) => source.id === skill.sourceId && source.enabled)
+  );
+}
 export function skillNextCheck(skill: ManagedSkill) {
   if (
     skill.policy === "manual" ||

@@ -41,6 +41,7 @@ const MEITUAN_OIDC_SDK_VERSION = "web-sdk-oidc-cli";
 const MEITUAN_OIDC_CALLBACK_PORTS = [9152, 19152, 19153, 19154] as const;
 const AUDIENCE_TOKEN_TTL_MS = 25 * 60_000;
 const ROOT_REFRESH_FAILURE_COOLDOWN_MS = 5 * 60_000;
+const ROOT_REFRESH_FAILURE_MAX_COOLDOWN_MS = 60 * 60_000;
 const MTCURL_SDK_DIR_CACHE_TTL_MS = 5 * 60_000;
 const KEEPALIVE_INTERVAL = "6 hours" as const;
 const MAX_OIDC_RESPONSE_BYTES = 256 * 1024;
@@ -106,6 +107,13 @@ const decodeMtcurlEnvelope = Schema.decodeUnknownEffect(Schema.fromJsonString(Mt
 
 function isSuccessCode(code: number | undefined): boolean {
   return code === 0 || code === 200;
+}
+
+function rootRefreshFailureCooldownMs(failures: number): number {
+  return Math.min(
+    ROOT_REFRESH_FAILURE_COOLDOWN_MS * 2 ** Math.max(0, failures - 1),
+    ROOT_REFRESH_FAILURE_MAX_COOLDOWN_MS,
+  );
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -222,8 +230,11 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
   const rootLock = yield* Semaphore.make(1);
   const mtcurlSdkDirLock = yield* Semaphore.make(1);
   const audienceCache = new Map<string, { readonly token: string; readonly expiresAtMs: number }>();
-  let failedRootRefresh: { readonly fingerprint: string; readonly failedAtMs: number } | null =
-    null;
+  let failedRootRefresh: {
+    readonly fingerprint: string;
+    readonly failedAtMs: number;
+    readonly failures: number;
+  } | null = null;
   let cachedMtcurlSdkDir: { readonly dir: string | null; readonly checkedAtMs: number } | null =
     null;
 
@@ -285,6 +296,8 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
         }),
       ),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      // OIDC 401/403 responses are handled explicitly; inner HTTP client spans mark 4xx as errors.
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.timeout("10 seconds"),
       Effect.result,
     );
@@ -315,15 +328,19 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
 
       const fingerprint = yield* rootCredentialFingerprint(accessToken, refreshToken, attestation);
       const checkNowMs = yield* Clock.currentTimeMillis;
+      let priorFailures = 0;
       if (failedRootRefresh !== null) {
         if (failedRootRefresh.fingerprint !== fingerprint) {
           failedRootRefresh = null;
-        } else if (
-          checkNowMs >= failedRootRefresh.failedAtMs &&
-          checkNowMs - failedRootRefresh.failedAtMs < ROOT_REFRESH_FAILURE_COOLDOWN_MS
-        ) {
-          return false;
         } else {
+          const cooldownMs = rootRefreshFailureCooldownMs(failedRootRefresh.failures);
+          if (
+            checkNowMs >= failedRootRefresh.failedAtMs &&
+            checkNowMs - failedRootRefresh.failedAtMs < cooldownMs
+          ) {
+            return false;
+          }
+          priorFailures = failedRootRefresh.failures;
           failedRootRefresh = null;
         }
       }
@@ -359,7 +376,11 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
           res.status === 403 ||
           (res.envelope?.code !== undefined && TOKEN_EXCHANGE_RETRY_CODES.has(res.envelope.code)))
       ) {
-        failedRootRefresh = { fingerprint, failedAtMs: yield* Clock.currentTimeMillis };
+        failedRootRefresh = {
+          fingerprint,
+          failedAtMs: yield* Clock.currentTimeMillis,
+          failures: priorFailures + 1,
+        };
         return false;
       }
       if (!res || res.status !== 200 || !res.envelope || !isSuccessCode(res.envelope.code)) {

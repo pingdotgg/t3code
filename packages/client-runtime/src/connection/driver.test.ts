@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -9,6 +10,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
+import { probeRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 import {
   NoiseConnections,
@@ -927,6 +930,49 @@ describe("ConnectionDriver", () => {
 
         expect(error).toBe(transportFailure);
         expect(fetchCalls).toEqual([]);
+      }),
+    );
+
+    it.effect("probes unreachable routes without emitting failed descriptor or HTTP spans", () =>
+      Effect.gen(function* () {
+        const spans: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+        const hangingFetch: typeof fetch = (_input, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          });
+        const fiber = yield* probeRemoteEnvironmentDescriptor({
+          httpBaseUrl: "http://192.168.31.58:3773",
+          timeoutMs: 2_500,
+        }).pipe(
+          Effect.provide(
+            FetchHttpClient.layer.pipe(
+              Layer.provide(Layer.succeed(FetchHttpClient.Fetch, hangingFetch)),
+            ),
+          ),
+          Effect.withTracer(tracer),
+          Effect.forkChild,
+        );
+
+        yield* TestClock.adjust("2500 millis");
+        const result = yield* Fiber.await(fiber);
+        expect(Exit.isSuccess(result) && Option.isNone(result.value)).toBe(true);
+        expect(
+          spans.filter((span) => span.status._tag === "Ended" && Exit.isFailure(span.status.exit)),
+        ).toEqual([]);
+        expect(
+          spans.some(
+            (span) => span.name === "clientRuntime.environment.fetchRemoteEnvironmentDescriptor",
+          ),
+        ).toBe(false);
       }),
     );
   });

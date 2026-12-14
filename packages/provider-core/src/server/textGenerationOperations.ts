@@ -9,7 +9,7 @@ import {
   WorkItemDraft,
 } from "@t3tools/contracts";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
@@ -94,21 +94,31 @@ export const timeoutResponse =
         );
   };
 
+const invalidStructuredOutputErrors = new WeakSet<TextGenerationError>();
+
+function isInvalidStructuredOutputError(error: TextGenerationError): boolean {
+  return (
+    invalidStructuredOutputErrors.has(error) ||
+    error.detail.endsWith("returned invalid structured output.")
+  );
+}
+
 export const decodeJsonReply = <S extends Schema.Top>(
   request: Pick<Request<S>, "operation" | "outputSchema">,
   provider: string,
   text: string,
 ) => {
-  const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(request.outputSchema));
+  const decodeOutput = Schema.decodeEffect(fromLenientJson(request.outputSchema));
   return decodeOutput(extractJsonObject(text)).pipe(
-    Effect.mapError(
-      (cause) =>
-        new TextGenerationError({
-          operation: request.operation,
-          detail: `${provider} returned invalid structured output.`,
-          cause,
-        }),
-    ),
+    Effect.mapError((cause) => {
+      const error = new TextGenerationError({
+        operation: request.operation,
+        detail: `${provider} returned invalid structured output.`,
+        cause,
+      });
+      invalidStructuredOutputErrors.add(error);
+      return error;
+    }),
   );
 };
 
@@ -259,7 +269,14 @@ export function fromRunner(
       cwd: input.cwd,
       modelSelection: input.modelSelection,
       ...buildPredictedMessagePrompt(input.messages),
-    });
+    }).pipe(
+      // Predicted next messages are best-effort hints; malformed JSON from unconstrained gateways drops the hint.
+      Effect.catchIf(isInvalidStructuredOutputError, (error) =>
+        Effect.logDebug("Ignoring invalid structured predicted message output", {
+          detail: error.detail,
+        }).pipe(Effect.as({ text: null })),
+      ),
+    );
     const text = generated.text?.trim();
     return { text: text && text.length <= 500 ? text : null };
   });

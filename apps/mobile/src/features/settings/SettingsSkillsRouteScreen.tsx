@@ -33,6 +33,7 @@ import {
   skillFailure,
   skillConfigurationJob,
   skillConfigurationFeedback,
+  skillCanCheckUpdates,
   skillNextCheck,
   skillSourceName,
   skillSourceFailure,
@@ -874,7 +875,7 @@ function Skill({
           <View className="flex-row flex-wrap gap-2">
             <ControlPill
               label={t("Check updates")}
-              disabled={disabled || !sourceEnabled}
+              disabled={disabled || !skillCanCheckUpdates(skill, data.sources)}
               onPress={() => void mutate({ type: "check", id: skill.id })}
             />
             <ControlPill
@@ -1301,9 +1302,7 @@ function EnvironmentSkills({ environmentId }: { environmentId: EnvironmentId }) 
   const detail = detailKey
     ? skillRows(data, "", "all", true).rows.find((row) => row.key === detailKey)
     : undefined;
-  const selectedSourceDisabled = chosen.some(
-    (skill) => !data.sources.some((source) => source.id === skill.sourceId && source.enabled),
-  );
+  const selectedSourceDisabled = chosen.some((skill) => !skillCanCheckUpdates(skill, data.sources));
   const selectionActions = selecting && tab === "skills" && (
     <View
       className="border-t border-border-subtle bg-sheet px-5 pt-3"
