@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import type { AgentOptions, SDKModel } from "@cursor/sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -42,7 +41,7 @@ import { loadCursorSdk } from "./sdk.ts";
 const { Cursor } = loadCursorSdk();
 
 const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(CursorSdk.layer.pipe(Layer.provide(NodeServices.layer))),
@@ -63,6 +62,7 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
       HttpClient.make(() => Effect.die("Disabled Cursor must not make an HTTP request")),
     ),
   ),
+  Layer.provideMerge(NodeCrypto.layer),
 );
 
 it.layer(layerTest)("CursorDriver", (it) => {
@@ -215,7 +215,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
       const sentModels: Array<AgentOptions["model"]> = [];
       const instance = yield* CursorDriver.create({
         instanceId,
-        displayName: "Cursor",
+        displayName: "Grok Build",
         enabled: true,
         environment: [{ name: "CURSOR_API_KEY", value: "catalog-window-key", sensitive: true }],
         config: CursorDriver.defaultConfig(),

@@ -32,7 +32,7 @@ const CAPABILITIES: PullRequestCapabilities = {
     resolve: true,
     verdicts: ["comment", "approve", "request-changes"],
   },
-  reviewers: { request: true, listCandidates: true, searchCandidates: false },
+  reviewers: { request: true, listCandidates: true, searchCandidates: true },
   edit: { changeRequest: true, comment: true },
   // Bitbucket PR properties are shared, not per-reader viewed marks.
   viewedFiles: "environment",
@@ -42,7 +42,7 @@ const UNAVAILABLE_REQUIREMENT = {
   missing:
     "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.",
   unauthenticated:
-    "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.",
+    'Bitbucket rejected the configured credentials. Check Settings → Source control & issues (an access token there takes precedence over an API token); API tokens require "Create API token with scopes" for Bitbucket, not classic Atlassian API tokens.',
 };
 
 /**
@@ -62,7 +62,7 @@ export function bitbucketViewerPermissions(input: {
   };
 }
 
-export function bitbucketProviderFailure(
+function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
   if (
@@ -320,7 +320,11 @@ export const make = Effect.gen(function* () {
     // Bitbucket supports user reviewers only.
     listReviewerCandidates: (input) =>
       api
-        .listReviewerCandidates({ repository: input.repository, number: input.number })
+        .listReviewerCandidates({
+          repository: input.repository,
+          number: input.number,
+          query: input.query,
+        })
         .pipe(Effect.mapError(fail("listReviewerCandidates"))),
 
     setReviewerRequest: (input) =>

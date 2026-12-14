@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
-import {
-  resolveTerminalOpenLocation,
-  stagePendingTerminalLaunch,
-  takePendingTerminalLaunch,
-} from "./terminalLaunchContext";
+import { resolveTerminalOpenLocation } from "./terminalLaunchContext";
 
 describe("resolveTerminalOpenLocation", () => {
   it("preserves the running terminal snapshot cwd when attaching to an existing session", () => {
@@ -52,33 +47,5 @@ describe("resolveTerminalOpenLocation", () => {
         activeSessionLocation: checkout,
       }),
     ).toEqual(checkout);
-  });
-});
-
-describe("pending terminal launches", () => {
-  it("stages and consumes launch details for a specific terminal target", () => {
-    const target = {
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("thread-1"),
-      terminalId: "term-2",
-    };
-
-    stagePendingTerminalLaunch({
-      target,
-      launch: {
-        cwd: "/repo/worktrees/feature",
-        worktreePath: "/repo/worktrees/feature",
-        env: { FOO: "bar" },
-        initialInput: "pnpm dev\r",
-      },
-    });
-
-    expect(takePendingTerminalLaunch(target)).toEqual({
-      cwd: "/repo/worktrees/feature",
-      worktreePath: "/repo/worktrees/feature",
-      env: { FOO: "bar" },
-      initialInput: "pnpm dev\r",
-    });
-    expect(takePendingTerminalLaunch(target)).toBeNull();
   });
 });

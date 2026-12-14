@@ -1,9 +1,17 @@
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
-import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  type ComposerThreadTarget,
+  resolveComposerDraftKey,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
+import { discardComposerDraftContent } from "~/lib/discardComposerDraft";
 
+import { countPreparingComposerImages } from "../chat/preparingComposerImages";
 import { toastManager } from "../ui/toast";
 
 export function warnAboutHiddenCharacters(prompt: LinkedPrompt): void {
@@ -12,10 +20,13 @@ export function warnAboutHiddenCharacters(prompt: LinkedPrompt): void {
     type: "warning",
     title: m(msg("This prompt had hidden characters, it may be malicious")),
     description: m(
-      msg(
-        "{count, plural, one {T3 Code removed {count} hidden character. Read the prompt before you send it.} other {T3 Code removed {count} hidden characters. Read the prompt before you send it.}}",
+      msg`${plural(
         { count: prompt.hiddenCharacters },
-      ),
+        {
+          one: part`T3 Code removed ${{ count: prompt.hiddenCharacters }} hidden character. Read the prompt before you send it.`,
+          other: part`T3 Code removed ${{ count: prompt.hiddenCharacters }} hidden characters. Read the prompt before you send it.`,
+        },
+      )}`,
     ),
     timeout: 0,
   });
@@ -35,8 +46,19 @@ export function placeLinkedPrompt(
       description: [m(msg("Read it before you send.")), ...notes].join(" "),
     });
   };
-  const existing = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
-  if (existing.trim().length === 0 || existing === prompt.text) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(target);
+  const existing = draft?.prompt ?? "";
+  // Same keys discardComposerDraftContent cancels: the composer may key them by the draft id.
+  const draftKey = resolveComposerDraftKey(store, target);
+  const preparingImages =
+    countPreparingComposerImages(composerTargetKey(target)) +
+    (draftKey === null ? 0 : countPreparingComposerImages(draftKey));
+  if (
+    (existing.trim().length === 0 || existing === prompt.text) &&
+    !composerDraftHasUserContent(draft && { ...draft, prompt: "" }) &&
+    preparingImages === 0
+  ) {
     place();
     return;
   }
@@ -49,6 +71,7 @@ export function placeLinkedPrompt(
       children: m(msg("Replace draft")),
       onClick: () => {
         toastManager.close(id);
+        discardComposerDraftContent(target);
         place();
       },
     },

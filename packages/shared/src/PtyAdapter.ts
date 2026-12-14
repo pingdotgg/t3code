@@ -30,6 +30,8 @@ export function ptyInput(data: string, binary: boolean | undefined): string | Bu
 
 export interface PtyProcess {
   readonly pid: number;
+  /** Path of the terminal device the shell reads, where the host has one. */
+  readonly device?: string | undefined;
   write(data: string | Buffer): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;

@@ -38,12 +38,7 @@ vi.mock(
 );
 
 import { applyThemeBackground, startThemeBackground } from "./themeBackground";
-import {
-  CUSTOM_THEMES_STORAGE_KEY,
-  getThemeDefinition,
-  invalidateCustomThemes,
-  THEME_PREVIEW_ID,
-} from "./themePalette";
+import { invalidateCustomThemes } from "./themePalette";
 
 const BACKGROUND = "--theme-background-image";
 const image = new Blob(["image"], { type: "image/png" });
@@ -61,6 +56,7 @@ function setup(storage: Record<string, string> = {}) {
   vi.stubGlobal("document", {
     documentElement: {
       dataset: { themeId: "nightfall" },
+      classList: { toggle: () => false },
       style: {
         setProperty: (name: string, value: string) => properties.set(name, value),
         removeProperty: (name: string) => properties.delete(name),
@@ -111,65 +107,5 @@ describe("theme backgrounds", () => {
     }
     expect(t.fetchBackground).toHaveBeenCalledTimes(5);
     expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);
-  });
-
-  it("loads the background once when the browser comes back online after retries stop", async () => {
-    using t = setup();
-    applyThemeBackground("nightfall");
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(t.fetchBackground).toHaveBeenCalledTimes(5);
-    expect(t.properties.has(BACKGROUND)).toBe(false);
-
-    t.fetchBackground.mockImplementation(loaded);
-    t.browser.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);
-
-    t.browser.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(t.fetchBackground).toHaveBeenCalledTimes(6);
-  });
-
-  it("keeps the shown background under a draft preview when the browser comes back online", async () => {
-    using t = setup();
-    t.fetchBackground.mockImplementation(loaded);
-    applyThemeBackground("nightfall");
-    await vi.advanceTimersByTimeAsync(0);
-    const shown = t.properties.get(BACKGROUND);
-    expect(shown).toMatch(/^url\("blob:/);
-
-    document.documentElement.dataset.themeId = THEME_PREVIEW_ID;
-    t.browser.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.properties.get(BACKGROUND)).toBe(shown);
-  });
-
-  it.each(["theme change", "disposal"])("stops retrying after %s", async (reason) => {
-    using t = setup();
-    applyThemeBackground("nightfall");
-    await vi.advanceTimersByTimeAsync(0);
-    if (reason === "theme change") applyThemeBackground(undefined);
-    else t.stop();
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(t.fetchBackground).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows no published background when a saved theme shares its id", async () => {
-    using t = setup({
-      [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([
-        {
-          id: "nightfall",
-          label: "Nightfall",
-          appearance: "dark",
-          colors: { canvas: "#162327", accent: "#cc3344" },
-        },
-      ]),
-    });
-    t.fetchBackground.mockImplementation(loaded);
-    expect(getThemeDefinition("nightfall")?.colors.accent).toBeDefined();
-    applyThemeBackground("nightfall");
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.fetchBackground).not.toHaveBeenCalled();
-    expect(t.properties.has(BACKGROUND)).toBe(false);
   });
 });

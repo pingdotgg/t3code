@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers
 /**
  * A free ACP agent for dev servers. It plays recorded ACP transcripts with simulated
  * streaming, so the real adapter, orchestration, and UI run without a paid model.
@@ -150,7 +150,7 @@ function materialize(
   value: unknown,
   live: { readonly sessionId: string; readonly workspace: string; readonly turnKey: string },
 ): unknown {
-  if (typeof value === "string") return value.replaceAll("<workspace>", live.workspace);
+  if (typeof value === "string") return value.replaceAll("<workspace>", () => live.workspace);
   if (Array.isArray(value)) return value.map((entry) => materialize(entry, live));
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(

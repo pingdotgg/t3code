@@ -1,6 +1,6 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 
@@ -26,14 +26,13 @@ export function getComposerPromptLengthValidationMessage(
   if (excessCharacters <= 0) return null;
 
   return resolve(
-    msg(
-      "{count, plural, one {Prompt is {excess} character over the {limit}-character limit. Shorten or split it before sending.} other {Prompt is {excess} characters over the {limit}-character limit. Shorten or split it before sending.}}",
+    msg`${plural(
+      { count: excessCharacters },
       {
-        count: excessCharacters,
-        excess: excessCharacters.toLocaleString(locale),
-        limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale),
+        one: part`Prompt is ${{ excess: excessCharacters.toLocaleString(locale) }} character over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }}-character limit. Shorten or split it before sending.`,
+        other: part`Prompt is ${{ excess: excessCharacters.toLocaleString(locale) }} characters over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }}-character limit. Shorten or split it before sending.`,
       },
-    ),
+    )}`,
   );
 }
 

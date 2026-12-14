@@ -4,6 +4,7 @@ import {
   inlineCodeFilePathCandidate,
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
+  parseMarkdownFileLink,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
@@ -32,8 +33,24 @@ export function shouldOpenMarkdownFileLinkInEditor(
 
 export function rewriteMarkdownFileUriHref(href: string | undefined): string | null {
   if (!href) return null;
-  const target = parseFileUrlHref(normalizeMarkdownLinkDestination(href));
-  return target ? `${target.path}${target.hash}` : null;
+  const normalized = normalizeMarkdownLinkDestination(href);
+  const target = parseFileUrlHref(normalized);
+  if (!target) return null;
+  const rewritten = `${target.path}${target.hash}`;
+  // Only the scheme marks some host paths, like `/nix/store/x/bin/tool`, as files.
+  return parseMarkdownFileLink(rewritten) || !parseMarkdownFileLink(normalized)
+    ? rewritten
+    : normalized;
+}
+
+const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
+
+export function normalizeMarkdownLinkHrefKey(href: string): string {
+  const normalizedHref = normalizeMarkdownLinkDestination(href);
+  const rewrittenHref = rewriteMarkdownFileUriHref(normalizedHref) ?? normalizedHref;
+  return WINDOWS_DRIVE_PATH_REGEX.test(rewrittenHref)
+    ? rewrittenHref.replaceAll("\\", "/")
+    : rewrittenHref;
 }
 
 export function isLocalEditorFileHref(href: string): boolean {

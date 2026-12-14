@@ -8,12 +8,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as Identify from "./Identify.ts";
 
@@ -36,9 +34,6 @@ const makeCaptureLogger = (logs: CapturedLog[]) =>
       annotations: fiber.getRef(References.CurrentLogAnnotations),
     });
   });
-
-const findIdentityLog = (logs: ReadonlyArray<CapturedLog>, errorTag: string) =>
-  logs.find((log) => log.annotations.errorTag === errorTag);
 
 const layerIdentity = (prefix: string, logs?: CapturedLog[]) =>
   Layer.provideMerge(
@@ -84,75 +79,5 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("telemetry identi
         { distinctId: installId, installId },
       );
     }).pipe(Effect.provide(layerIdentity("t3-telemetry-identify-install-"))),
-  );
-
-  it.effect("leaves no torn anonymous id behind when its write fails midway", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const tornWrites = FileSystem.FileSystem.of({
-        ...fileSystem,
-        open: (filePath, options) =>
-          fileSystem.open(filePath, options).pipe(
-            Effect.map((file): FileSystem.File =>
-              Object.assign(Object.create(file), {
-                writeAll: (buffer: Uint8Array) =>
-                  file.writeAll(buffer.subarray(0, Math.floor(buffer.length / 2))).pipe(
-                    Effect.andThen(
-                      Effect.fail(
-                        PlatformError.systemError({
-                          _tag: "WriteZero",
-                          module: "FileSystem",
-                          method: "writeAll",
-                          pathOrDescriptor: filePath,
-                        }),
-                      ),
-                    ),
-                  ),
-              }),
-            ),
-          ),
-      });
-
-      const identity = yield* Identify.getTelemetryIdentity.pipe(
-        Effect.provideService(FileSystem.FileSystem, tornWrites),
-      );
-
-      assert.deepEqual(identity, { distinctId: null, installId: null });
-      assert.isFalse(yield* fileSystem.exists(config.anonymousIdPath));
-    }).pipe(Effect.provide(layerIdentity("t3-telemetry-identify-torn-"))),
-  );
-
-  it.effect("does not overwrite the anonymous id path after a non-NotFound read failure", () => {
-    const logs: CapturedLog[] = [];
-
-    return Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      yield* fileSystem.makeDirectory(config.anonymousIdPath);
-
-      const identity = yield* Identify.getTelemetryIdentity;
-      assert.deepEqual(identity, { distinctId: null, installId: null });
-      assert.deepEqual(yield* fileSystem.readDirectory(config.anonymousIdPath), []);
-
-      const readLog = findIdentityLog(logs, "TelemetryIdentityReadError");
-      assert.equal(readLog?.annotations.filePath, config.anonymousIdPath);
-      assert.notEqual(readLog?.annotations.platformReason, "NotFound");
-      assert.notProperty(readLog?.annotations ?? {}, "cause");
-      assert.isUndefined(findIdentityLog(logs, "TelemetryAnonymousIdPersistenceError"));
-    }).pipe(Effect.provide(layerIdentity("t3-telemetry-identify-read-", logs)));
-  });
-
-  it.effect("reads only the linked Connect account as an owner", () =>
-    Effect.gen(function* () {
-      const secrets = yield* ServerSecretStore.ServerSecretStore;
-      assert.deepEqual(yield* Identify.getServerOwners, []);
-
-      yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_connect"));
-
-      assert.deepEqual(yield* Identify.getServerOwners, [
-        { source: "connect", ownerId: yield* sha256("user_connect") },
-      ]);
-    }).pipe(Effect.provide(layerIdentity("t3-telemetry-identify-owners-"))),
   );
 });

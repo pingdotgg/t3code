@@ -36,7 +36,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import {
@@ -55,7 +55,11 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import {
+  formatCpuPercent,
   formatCpuTime,
+  formatDurationMicros,
+  formatDurationSeconds,
+  formatHistoryWindowLabel,
   formatSamplingStatus,
   processIdentityKey,
   resourceHistoryBarHeight,
@@ -67,20 +71,14 @@ import { SettingsSection } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const HISTORY_WINDOWS = [
-  { label: "5m", windowMs: 5 * 60_000, bucketMs: 15_000 },
-  { label: "15m", windowMs: 15 * 60_000, bucketMs: 30_000 },
-  { label: "30m", windowMs: 30 * 60_000, bucketMs: 60_000 },
-  { label: "1h", windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
+  { windowMs: 5 * 60_000, bucketMs: 15_000 },
+  { windowMs: 15 * 60_000, bucketMs: 30_000 },
+  { windowMs: 30 * 60_000, bucketMs: 60_000 },
+  { windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
 ] as const;
 
 function formatRate(value: number): string {
   return `${formatBytes(value)}/s`;
-}
-
-function formatDurationMicros(value: number): string {
-  if (value < 1_000) return `${Math.round(value)} µs`;
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(2).replace(/\.0+$/, "")} ms`;
-  return `${(value / 1_000_000).toFixed(2).replace(/\.0+$/, "")} s`;
 }
 
 function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "name">): string {
@@ -282,16 +280,20 @@ function AggregateCard({
           {label}
         </div>
         <div className="rounded-md bg-muted/55 px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground/70">
-          {gt("{count, plural, one {{count} process} other {{count} processes}}", {
-            count: aggregate.processCount,
-          })}
+          {gt`${plural(
+            { count: aggregate.processCount },
+            {
+              one: part`${{ count: aggregate.processCount }} process`,
+              other: part`${{ count: aggregate.processCount }} processes`,
+            },
+          )}`}
         </div>
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
-        <MetricPair label={gt("CPU")} value={`${aggregate.currentCpuPercent.toFixed(1)}%`} />
-        <MetricPair label={gt("Memory")} value={formatBytes(aggregate.currentRssBytes)} />
-        <MetricPair label={gt("Read")} value={formatRate(aggregate.ioReadBytesPerSecond)} />
-        <MetricPair label={gt("Write")} value={formatRate(aggregate.ioWriteBytesPerSecond)} />
+        <MetricPair label={gt`CPU`} value={`${formatCpuPercent(aggregate.currentCpuPercent)}%`} />
+        <MetricPair label={gt`Memory`} value={formatBytes(aggregate.currentRssBytes)} />
+        <MetricPair label={gt`Read`} value={formatRate(aggregate.ioReadBytesPerSecond)} />
+        <MetricPair label={gt`Write`} value={formatRate(aggregate.ioWriteBytesPerSecond)} />
       </div>
     </div>
   );
@@ -321,9 +323,9 @@ function HealthSource({ label, health }: { label: string; health: ResourceTeleme
         <div className="text-sm font-medium text-foreground">{label}</div>
         <div className="mt-1 text-2xs leading-relaxed text-muted-foreground/65">
           {expectedInBrowser
-            ? gt("Available when this page runs inside the desktop app.")
+            ? gt`Available when this page runs inside the desktop app.`
             : Option.match(health.lastError, {
-                onNone: () => gt("No reported errors"),
+                onNone: () => gt`No reported errors`,
                 onSome: (error) => error,
               })}
         </div>
@@ -334,7 +336,7 @@ function HealthSource({ label, health }: { label: string; health: ResourceTeleme
         presentation={
           expectedInBrowser
             ? {
-                label: gt("Desktop only"),
+                label: gt`Desktop only`,
                 tone: "neutral",
               }
             : undefined
@@ -376,9 +378,10 @@ function HistoryWindowSelector({
   onSelect: (windowMs: number) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <ToggleGroup
-      aria-label={gt("Resource history period")}
+      aria-label={gt`Resource history period`}
       variant="segmented"
       value={[String(selectedWindowMs)]}
       onValueChange={(next) => {
@@ -388,7 +391,7 @@ function HistoryWindowSelector({
     >
       {HISTORY_WINDOWS.map((option) => (
         <Toggle key={option.windowMs} value={String(option.windowMs)}>
-          {option.label}
+          {formatHistoryWindowLabel(option.windowMs, messages)}
         </Toggle>
       ))}
     </ToggleGroup>
@@ -456,14 +459,10 @@ function ResourceHistoryChart({
               label={
                 <>
                   <div className="space-y-0.5">
-                    <div>
-                      {gt("CPU avg {percent}%", { percent: bucket.avgCpuPercent.toFixed(1) })}
-                    </div>
-                    <div>
-                      {gt("CPU peak {percent}%", { percent: bucket.maxCpuPercent.toFixed(1) })}
-                    </div>
-                    <div>{gt("Read {bytes}", { bytes: formatBytes(bucket.ioReadBytes) })}</div>
-                    <div>{gt("Write {bytes}", { bytes: formatBytes(bucket.ioWriteBytes) })}</div>
+                    <div>{gt`CPU avg ${{ percent: formatCpuPercent(bucket.avgCpuPercent) }}%`}</div>
+                    <div>{gt`CPU peak ${{ percent: formatCpuPercent(bucket.maxCpuPercent) }}%`}</div>
+                    <div>{gt`Read ${{ bytes: formatBytes(bucket.ioReadBytes) }}`}</div>
+                    <div>{gt`Write ${{ bytes: formatBytes(bucket.ioWriteBytes) }}`}</div>
                   </div>
                 </>
               }
@@ -498,7 +497,7 @@ function ProcessTreeName({
           size="icon-micro"
           variant="ghost-muted"
           onClick={() => onToggle(process)}
-          aria-label={collapsed ? gt("Expand {name}", { name }) : gt("Collapse {name}", { name })}
+          aria-label={collapsed ? gt`Expand ${{ name }}` : gt`Collapse ${{ name }}`}
         >
           {collapsed ? (
             <ChevronRightIcon className="size-3.5" />
@@ -657,7 +656,7 @@ function ProcessTable({
                   {categoryLabel(process.category, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {process.cpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.cpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
@@ -785,7 +784,7 @@ function HistoryProcessTable({
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {process.maxCpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.maxCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatBytes(process.peakRssBytes)}
@@ -867,7 +866,7 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums">{entry.count}</td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground sm:pr-5">
-                {(entry.durationMs / 1_000).toFixed(2).replace(/\.0+$/, "")}s
+                {formatDurationSeconds(entry.durationMs / 1_000)}s
               </td>
             </tr>
           ))}
@@ -941,20 +940,18 @@ function ResourceTelemetryDiagnosticsBody({
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
-          gt("Send SIGKILL to process {pid}? This cannot be handled by the process.", {
-            pid: process.identity.pid,
-          }),
+          gt`Send SIGKILL to process ${{ pid: process.identity.pid }}? This cannot be handled by the process.`,
           { variant: "destructive" },
         );
       } catch (error) {
         clearSignaling();
         toastManager.add({
           type: "error",
-          title: gt("Could not confirm signal"),
+          title: gt`Could not confirm signal`,
           description:
             error instanceof Error
               ? (thrownErrorMessage(error, m) ?? error.message)
-              : gt("Failed to send {signal}.", { signal }),
+              : gt`Failed to send ${{ signal }}.`,
         });
         return;
       }
@@ -983,23 +980,21 @@ function ResourceTelemetryDiagnosticsBody({
         if (result.value.signaled) return;
         toastManager.add({
           type: "error",
-          title: gt("Could not send {signal}", { signal }),
-          description: Option.getOrElse(result.value.message, () =>
-            gt("Failed to send {signal} to process {pid}.", {
-              signal,
-              pid: process.identity.pid,
-            }),
+          title: gt`Could not send ${{ signal }}`,
+          description: Option.getOrElse(
+            result.value.message,
+            () => gt`Failed to send ${{ signal }} to process ${{ pid: process.identity.pid }}.`,
           ),
         });
       })
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: gt("Could not send {signal}", { signal }),
+          title: gt`Could not send ${{ signal }}`,
           description:
             error instanceof Error
               ? (thrownErrorMessage(error, m) ?? error.message)
-              : gt("Failed to send {signal}.", { signal }),
+              : gt`Failed to send ${{ signal }}.`,
         });
       })
       .finally(() => {
@@ -1030,11 +1025,11 @@ function ResourceTelemetryDiagnosticsBody({
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: gt("Could not restart resource monitor"),
+          title: gt`Could not restart resource monitor`,
           description:
             error instanceof Error
               ? (thrownErrorMessage(error, m) ?? error.message)
-              : gt("The resource monitor retry failed."),
+              : gt`The resource monitor retry failed.`,
         });
       })
       .finally(() => {
@@ -1058,12 +1053,12 @@ function ResourceTelemetryDiagnosticsBody({
   return (
     <>
       <SettingsSection
-        title={gt("Resource monitor")}
+        title={gt`Resource monitor`}
         icon={<ActivityIcon className="size-4 text-muted-foreground" />}
         headerAction={
           <div className="flex items-center gap-2">
             {snapshot ? (
-              <SourceStatusBadge label={gt("Native")} status={snapshot.health.native.status} />
+              <SourceStatusBadge label={gt`Native`} status={snapshot.health.native.status} />
             ) : null}
             <LastSampleLabel sampledAt={snapshot?.readAt ?? null} />
             <SharedTooltipTrigger
@@ -1073,7 +1068,7 @@ function ResourceTelemetryDiagnosticsBody({
                   variant="ghost"
                   disabled={telemetry.isPending}
                   onClick={telemetry.refresh}
-                  aria-label={gt("Refresh resource telemetry")}
+                  aria-label={gt`Refresh resource telemetry`}
                 >
                   <RefreshIcon size="xs" refreshing={telemetry.isPending} />
                 </Button>
@@ -1111,66 +1106,64 @@ function ResourceTelemetryDiagnosticsBody({
               />
               {snapshot
                 ? formatSamplingStatus(snapshot.sampleIntervalMs, messages)
-                : gt("Sampling every ...")}
+                : gt`Sampling every ...`}
             </div>
           </div>
           <div className="grid grid-cols-2 divide-x divide-y divide-border/55 md:grid-cols-3">
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
-              label={gt("Current CPU")}
-              value={allT3 ? `${allT3.currentCpuPercent.toFixed(1)}%` : "..."}
+              label={gt`Current CPU`}
+              value={allT3 ? `${formatCpuPercent(allT3.currentCpuPercent)}%` : "..."}
               detail={
                 allT3
-                  ? gt("{time} observed CPU time", {
-                      time: formatCpuTime(allT3.cpuTimeMs / 1_000, messages),
-                    })
+                  ? gt`${{ time: formatCpuTime(allT3.cpuTimeMs / 1_000, messages) }} observed CPU time`
                   : undefined
               }
             />
             <IconStat
               icon={<MemoryStickIcon className="size-3.5" />}
-              label={gt("Resident memory")}
+              label={gt`Resident memory`}
               value={allT3 ? formatBytes(allT3.currentRssBytes) : "..."}
               detail={
                 allT3
-                  ? gt("{bytes} combined process peaks", { bytes: formatBytes(allT3.peakRssBytes) })
+                  ? gt`${{ bytes: formatBytes(allT3.peakRssBytes) }} combined process peaks`
                   : undefined
               }
             />
             <IconStat
               icon={<ActivityIcon className="size-3.5" />}
-              label={gt("Process count")}
+              label={gt`Process count`}
               value={allT3 ? String(allT3.processCount) : "..."}
               detail={
                 allT3
-                  ? gt(
-                      "{processStarts, plural, one {{processStarts} start} other {{processStarts} starts}} · {processExits, plural, one {{processExits} exit} other {{processExits} exits}}",
+                  ? gt`${plural(
+                      { processStarts: allT3.processStarts },
                       {
-                        processStarts: allT3.processStarts,
-                        processExits: allT3.processExits,
+                        one: part`${{ processStarts: allT3.processStarts }} start`,
+                        other: part`${{ processStarts: allT3.processStarts }} starts`,
                       },
-                    )
+                    )} · ${plural(
+                      { processExits: allT3.processExits },
+                      {
+                        one: part`${{ processExits: allT3.processExits }} exit`,
+                        other: part`${{ processExits: allT3.processExits }} exits`,
+                      },
+                    )}`
                   : undefined
               }
             />
             <IconStat
               icon={<HardDriveIcon className="size-3.5" />}
-              label={gt("Read throughput")}
+              label={gt`Read throughput`}
               value={allT3 ? formatRate(allT3.ioReadBytesPerSecond) : "..."}
-              detail={
-                allT3
-                  ? gt("{bytes} observed", { bytes: formatBytes(allT3.ioReadBytes) })
-                  : undefined
-              }
+              detail={allT3 ? gt`${{ bytes: formatBytes(allT3.ioReadBytes) }} observed` : undefined}
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}
-              label={gt("Write throughput")}
+              label={gt`Write throughput`}
               value={allT3 ? formatRate(allT3.ioWriteBytesPerSecond) : "..."}
               detail={
-                allT3
-                  ? gt("{bytes} observed", { bytes: formatBytes(allT3.ioWriteBytes) })
-                  : undefined
+                allT3 ? gt`${{ bytes: formatBytes(allT3.ioWriteBytes) }} observed` : undefined
               }
               tone={
                 allT3 && allT3.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
@@ -1182,19 +1175,13 @@ function ResourceTelemetryDiagnosticsBody({
             />
             <IconStat
               icon={<GaugeIcon className="size-3.5" />}
-              label={gt("CPU speed limit")}
+              label={gt`CPU speed limit`}
               value={
-                snapshot
-                  ? speedLimit === null
-                    ? gt("Unknown")
-                    : `${speedLimit.toFixed(0)}%`
-                  : "..."
+                snapshot ? (speedLimit === null ? gt`Unknown` : `${speedLimit.toFixed(0)}%`) : "..."
               }
               detail={
                 snapshot
-                  ? gt("{thermalState} thermal state", {
-                      thermalState: snapshot.power.thermalState,
-                    })
+                  ? gt`${{ thermalState: snapshot.power.thermalState }} thermal state`
                   : undefined
               }
               tone={speedLimit !== null && speedLimit < 80 ? "warning" : "default"}
@@ -1209,17 +1196,17 @@ function ResourceTelemetryDiagnosticsBody({
           {snapshot ? (
             <div className="grid border-t border-border/60 bg-muted/10 md:grid-cols-3">
               <AggregateCard
-                label={gt("Backend + agents")}
+                label={gt`Backend + agents`}
                 accentClass="bg-success/80"
                 aggregate={snapshot.groups.backend}
               />
               <AggregateCard
-                label={gt("Desktop")}
+                label={gt`Desktop`}
                 accentClass="bg-info/80"
                 aggregate={snapshot.groups.electron}
               />
               <AggregateCard
-                label={gt("Monitor overhead")}
+                label={gt`Monitor overhead`}
                 accentClass="bg-warning/80"
                 aggregate={snapshot.groups.monitor}
               />
@@ -1229,7 +1216,7 @@ function ResourceTelemetryDiagnosticsBody({
       </SettingsSection>
 
       <SettingsSection
-        title={gt("Host & collection")}
+        title={gt`Host & collection`}
         icon={<GaugeIcon className="size-4 text-muted-foreground" />}
         headerAction={
           collectorNeedsRetry ? (
@@ -1251,28 +1238,28 @@ function ResourceTelemetryDiagnosticsBody({
             {hasHostPowerSignal && snapshot ? (
               <>
                 <DetailRow
-                  label={gt("Power source")}
+                  label={gt`Power source`}
                   value={booleanStateLabel(
                     snapshot.power.onBattery,
-                    { true: gt("Battery"), false: gt("External power") },
+                    { true: gt`Battery`, false: gt`External power` },
                     messages,
                   )}
                 />
                 <DetailRow
-                  label={gt("Low power mode")}
+                  label={gt`Low power mode`}
                   value={booleanStateLabel(
                     snapshot.power.lowPowerMode,
-                    { true: gt("Enabled"), false: gt("Disabled") },
+                    { true: gt`Enabled`, false: gt`Disabled` },
                     messages,
                   )}
                 />
                 <DetailRow
-                  label={gt("Idle")}
+                  label={gt`Idle`}
                   value={`${booleanStateLabel(
                     snapshot.power.idle,
                     {
-                      true: gt("Idle", { $context: "host power state" }),
-                      false: gt("Active", { $context: "host power state" }),
+                      true: gt({ context: "host power state" })`Idle`,
+                      false: gt({ context: "host power state" })`Active`,
                     },
                     messages,
                   )}${
@@ -1282,19 +1269,19 @@ function ResourceTelemetryDiagnosticsBody({
                   }`}
                 />
                 <DetailRow
-                  label={gt("Session")}
+                  label={gt`Session`}
                   value={
                     snapshot.power.suspended
-                      ? gt("Suspended")
+                      ? gt`Suspended`
                       : booleanStateLabel(
                           snapshot.power.locked,
-                          { true: gt("Locked"), false: gt("Unlocked") },
+                          { true: gt`Locked`, false: gt`Unlocked` },
                           messages,
                         )
                   }
                 />
                 <DetailRow
-                  label={gt("Thermal")}
+                  label={gt`Thermal`}
                   value={snapshot.power.thermalState}
                   valueClassName={
                     snapshot.power.thermalState === "serious" ||
@@ -1327,27 +1314,18 @@ function ResourceTelemetryDiagnosticsBody({
             </div>
             {snapshot ? (
               <>
-                <HealthSource
-                  label={gt("Native process monitor")}
-                  health={snapshot.health.native}
-                />
-                <HealthSource
-                  label={gt("Electron main process")}
-                  health={snapshot.health.desktop}
-                />
+                <HealthSource label={gt`Native process monitor`} health={snapshot.health.native} />
+                <HealthSource label={gt`Electron main process`} health={snapshot.health.desktop} />
                 <DetailRow
-                  label={gt("Collection time")}
+                  label={gt`Collection time`}
                   value={formatDurationMicros(snapshot.health.collectionDurationMicros)}
                 />
                 <DetailRow
-                  label={gt("Process scan")}
-                  value={gt("{retained}/{scanned} retained", {
-                    retained: snapshot.health.retainedProcessCount,
-                    scanned: snapshot.health.scannedProcessCount,
-                  })}
+                  label={gt`Process scan`}
+                  value={gt`${{ retained: snapshot.health.retainedProcessCount }}/${{ scanned: snapshot.health.scannedProcessCount }} retained`}
                 />
                 <DetailRow
-                  label={gt("Inaccessible")}
+                  label={gt`Inaccessible`}
                   value={String(snapshot.health.inaccessibleProcessCount)}
                   valueClassName={
                     snapshot.health.inaccessibleProcessCount > 0
@@ -1356,9 +1334,9 @@ function ResourceTelemetryDiagnosticsBody({
                   }
                 />
                 <DetailRow
-                  label={gt("Sidecar")}
+                  label={gt`Sidecar`}
                   value={Option.match(snapshot.health.sidecarVersion, {
-                    onNone: () => gt("Unavailable"),
+                    onNone: () => gt`Unavailable`,
                     onSome: (version) =>
                       `${version}${Option.match(snapshot.health.sidecarPid, {
                         onNone: () => "",
@@ -1366,7 +1344,7 @@ function ResourceTelemetryDiagnosticsBody({
                       })}`,
                   })}
                 />
-                <DetailRow label={gt("Restarts")} value={String(snapshot.health.restartCount)} />
+                <DetailRow label={gt`Restarts`} value={String(snapshot.health.restartCount)} />
               </>
             ) : (
               <div className="py-4 text-xs text-muted-foreground">
@@ -1378,7 +1356,7 @@ function ResourceTelemetryDiagnosticsBody({
       </SettingsSection>
 
       <SettingsSection
-        title={gt("Resource timeline")}
+        title={gt`Resource timeline`}
         icon={<HardDriveIcon className="size-4 text-muted-foreground" />}
         headerAction={
           <div className="flex items-center gap-2">
@@ -1388,7 +1366,7 @@ function ResourceTelemetryDiagnosticsBody({
               variant="ghost"
               disabled={history.isPending}
               onClick={history.refresh}
-              aria-label={gt("Refresh resource history")}
+              aria-label={gt`Refresh resource history`}
             >
               <RefreshIcon size="xs" refreshing={history.isPending} />
             </Button>
@@ -1408,7 +1386,7 @@ function ResourceTelemetryDiagnosticsBody({
       </SettingsSection>
 
       <SettingsSection
-        title={gt("Live process tree")}
+        title={gt`Live process tree`}
         icon={<CpuIcon className="size-4 text-muted-foreground" />}
         headerAction={
           snapshot ? (
@@ -1431,7 +1409,7 @@ function ResourceTelemetryDiagnosticsBody({
       </SettingsSection>
 
       <SettingsSection
-        title={gt("Instrumented application I/O")}
+        title={gt`Instrumented application I/O`}
         icon={<DatabaseIcon className="size-4 text-muted-foreground" />}
         headerAction={
           <span className="text-3xs text-muted-foreground/55">

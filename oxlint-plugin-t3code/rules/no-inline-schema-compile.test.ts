@@ -80,4 +80,17 @@ describe("t3code/no-inline-schema-compile", () => {
       assert.match(output, /inline schema literal and the compiled function/);
     },
   );
+
+  rule.invalid(
+    "reports inline schema literals through an aliased namespace import",
+    `
+      import * as S from "effect/Schema";
+
+      export const parseUser = (input: unknown) =>
+        S.decodeUnknownEffect(S.Struct({ name: S.String }))(input);
+    `,
+    (output) => {
+      assert.match(output, /inline schema literal and the compiled function/);
+    },
+  );
 });

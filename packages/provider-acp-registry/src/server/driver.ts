@@ -61,6 +61,7 @@ import {
   probeAcpRegistryConfiguration,
   setAcpRegistryProvider,
 } from "./probe.ts";
+import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
@@ -77,19 +78,32 @@ const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 // Cache only successful authenticated probes so sign-in changes remain visible.
 const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
 const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
+// An agent that always reports one model should stop costing a startup every 30 seconds.
+const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
 const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
 
-function acpRegistryProbeTtlMs(provider: ServerProvider): number {
-  const discoveredModels = provider.models.filter((model) => !model.isCustom);
-  return discoveredModels.length <= 1 ? PROBE_PROVISIONAL_TTL_MS : PROBE_SUCCESS_TTL_MS;
+function hasProvisionalCatalog(provider: ServerProvider): boolean {
+  return provider.models.filter((model) => !model.isCustom).length <= 1;
+}
+
+export function acpRegistryProbeTtlMs(provider: ServerProvider, provisionalProbes = 0): number {
+  if (!hasProvisionalCatalog(provider)) return PROBE_SUCCESS_TTL_MS;
+  const streak = Math.max(1, provisionalProbes);
+  return Math.min(
+    PROBE_PROVISIONAL_TTL_MS * 2 ** Math.min(streak - 1, 10),
+    PROBE_PROVISIONAL_MAX_TTL_MS,
+  );
 }
 
 interface AcpRegistryEnrichmentCache {
   readonly generation: number;
   readonly entry: {
     readonly provider: ServerProvider;
+    readonly probeStartLiveRevision?: number;
     readonly launchIdentity?: string;
     readonly expiresAt: number;
+    /** Consecutive probes that found at most one model; drives the backoff. */
+    readonly provisionalProbes?: number;
   } | null;
 }
 
@@ -128,6 +142,9 @@ export function updateAcpRegistryEnrichmentCache(input: {
     cache.entry.provider.models.filter((model) => !model.isCustom).map((model) => model.slug),
     provider.models.filter((model) => !model.isCustom).map((model) => model.slug),
   );
+  const provisionalProbes = hasProvisionalCatalog(provider)
+    ? (cache.entry.provisionalProbes ?? 0)
+    : 0;
   return {
     ...cache,
     // Advance the epoch and renew TTL only when the live session actually changed the model catalog.
@@ -135,7 +152,10 @@ export function updateAcpRegistryEnrichmentCache(input: {
     entry: {
       ...cache.entry,
       provider,
-      expiresAt: catalogChanged ? now + acpRegistryProbeTtlMs(provider) : cache.entry.expiresAt,
+      provisionalProbes,
+      expiresAt: catalogChanged
+        ? now + acpRegistryProbeTtlMs(provider, provisionalProbes)
+        : cache.entry.expiresAt,
     },
   };
 }
@@ -203,6 +223,16 @@ function modelsFromDiscovery(
           capabilities: capabilitiesFor(model),
         }));
   return providerModelsFromSettings(builtInModels, customModels, capabilities);
+}
+
+function withAudioInput(
+  models: ReadonlyArray<ServerProviderModel>,
+  supported: boolean,
+): ReadonlyArray<ServerProviderModel> {
+  if (models.every((model) => (model.supportsAudioInput === true) === supported)) return models;
+  return models.map(({ supportsAudioInput: _previous, ...model }) =>
+    supported ? { ...model, supportsAudioInput: true } : model,
+  );
 }
 
 function acpRegistrySnapshotReadiness(
@@ -313,7 +343,10 @@ function baseSnapshot(
             : input.settings.agentId.length > 0),
     },
     ...(input.message ? { message: input.message } : {}),
-    models: modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+    models: withAudioInput(
+      modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+      input.probe?.supportsAudioInput === true,
+    ),
     ...(input.probe === undefined
       ? {}
       : {
@@ -330,7 +363,7 @@ function baseSnapshot(
   };
 }
 
-export function applyAcpRegistryAvailableCommands(
+function applyAcpRegistryAvailableCommands(
   provider: ServerProvider,
   commands: Option.Option<AcpRegistryAvailableCommands>,
 ): ServerProvider {
@@ -380,7 +413,7 @@ export function applyAcpRegistryLiveConfiguration(
   return {
     ...snapshot,
     status: provider.enabled ? "ready" : provider.status,
-    models:
+    models: withAudioInput(
       !useLiveCatalog && configuration.configOptions.length === 0
         ? withAcpRegistryDefaultModel(provider.models, selectedProbedModelId)
         : modelsFromDiscovery(
@@ -388,6 +421,8 @@ export function applyAcpRegistryLiveConfiguration(
             customModels,
             previousModels.filter((model) => !model.isCustom),
           ),
+      configuration.supportsAudioInput === true,
+    ),
   };
 }
 
@@ -503,7 +538,7 @@ export function buildCheckedAcpRegistrySnapshot(
   });
 }
 
-export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProviderStatus")(
+const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProviderStatus")(
   function* <Requirements>(
     input: SnapshotIdentity & {
       readonly settings: AcpRegistrySettings;
@@ -575,37 +610,37 @@ export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.check
   },
 );
 
-export const checkAcpRegistryProviderReadiness = Effect.fn(
-  "AcpRegistryDriver.checkProviderReadiness",
-)(function* (
-  input: SnapshotIdentity & {
-    readonly settings: AcpRegistrySettings;
-    readonly environment: NodeJS.ProcessEnv;
-  },
-): Effect.fn.Return<ServerProvider, never, AcpRegistrySupport.AcpRegistryCatalog> {
-  const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  if (!input.settings.enabled) {
-    return yield* buildInitialAcpRegistrySnapshot(input);
-  }
-  const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
-  const inspected = yield* Effect.result(catalog.inspect(input.settings, input.environment));
-  const snapshot = buildCheckedAcpRegistrySnapshot({
-    ...input,
-    checkedAt,
-    inspection: Result.isFailure(inspected)
+const checkAcpRegistryProviderReadiness = Effect.fn("AcpRegistryDriver.checkProviderReadiness")(
+  function* (
+    input: SnapshotIdentity & {
+      readonly settings: AcpRegistrySettings;
+      readonly environment: NodeJS.ProcessEnv;
+    },
+  ): Effect.fn.Return<ServerProvider, never, AcpRegistrySupport.AcpRegistryCatalog> {
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    if (!input.settings.enabled) {
+      return yield* buildInitialAcpRegistrySnapshot(input);
+    }
+    const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
+    const inspected = yield* Effect.result(catalog.inspect(input.settings, input.environment));
+    const snapshot = buildCheckedAcpRegistrySnapshot({
+      ...input,
+      checkedAt,
+      inspection: Result.isFailure(inspected)
+        ? {
+            status: "failed",
+            message: `Could not inspect ACP Registry agent: ${inspected.failure.message}`,
+          }
+        : inspected.success,
+    });
+    return inspected._tag === "Success" && inspected.success.status === "ready"
       ? {
-          status: "failed",
-          message: `Could not inspect ACP Registry agent: ${inspected.failure.message}`,
+          ...snapshot,
+          message: "Checking ACP authentication, models, and commands in the background...",
         }
-      : inspected.success,
-  });
-  return inspected._tag === "Success" && inspected.success.status === "ready"
-    ? {
-        ...snapshot,
-        message: "Checking ACP authentication, models, and commands in the background...",
-      }
-    : snapshot;
-});
+      : snapshot;
+  },
+);
 
 export type AcpRegistryDriverEnv =
   | AcpRegistryAdapterV2DriverEnv
@@ -719,6 +754,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const lastObservedLiveRevision = yield* Ref.make(0);
     // Retains the last settled catalog so readiness stays populated after a probe clears live state.
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
+    const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
+      generation: 0,
+      entry: null,
+    });
     const observeLiveRevision = (revision: number) =>
       Ref.update(lastObservedLiveRevision, (current) => Math.max(current, revision));
     const isSyntheticDefaultOnly = (models: ReadonlyArray<ServerProviderModel>) => {
@@ -734,6 +773,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         yield* Ref.set(lastAcceptedCatalog, null);
       }
       if (input.installed) yield* learnedModelOptions.setVersion(input.version);
+      const cached = (yield* Ref.get(enrichmentCache)).entry;
       const provider =
         input.enabled &&
         input.installed &&
@@ -752,10 +792,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           isSyntheticDefaultOnly(candidate.models)
         ) {
           const custom = candidate.models.filter((model) => model.isCustom);
-          return withAcpRegistryLearnedModelOptions(
-            { ...candidate, models: [...accepted, ...custom] },
-            learned,
+          const models = withAudioInput(
+            [...accepted, ...custom],
+            (cached?.provider.models ?? accepted)[0]?.supportsAudioInput === true,
           );
+          return withAcpRegistryLearnedModelOptions({ ...candidate, models }, learned);
         }
         return withAcpRegistryLearnedModelOptions(candidate, learned);
       });
@@ -770,9 +811,20 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const liveSnapshot = yield* coordinator.getLiveConfigurationWithRevision(instanceId);
       yield* observeLiveRevision(liveSnapshot.revision);
       const base = yield* withAcceptedFallback(withCommands);
-      const withConfiguration = Option.isSome(liveSnapshot.configuration)
-        ? yield* applyLiveConfiguration(base, liveSnapshot.configuration.value)
-        : base;
+      let withConfiguration = base;
+      if (Option.isSome(liveSnapshot.configuration)) {
+        const configuration = liveSnapshot.configuration.value;
+        // A provisional probe can keep an older live catalog, but its handshake is newer.
+        withConfiguration = yield* applyLiveConfiguration(
+          base,
+          cached?.probeStartLiveRevision === liveSnapshot.revision
+            ? {
+                ...configuration,
+                supportsAudioInput: cached.provider.models[0]?.supportsAudioInput === true,
+              }
+            : configuration,
+        );
+      }
       return applyAcpRegistryUrlAuthAction(
         withConfiguration,
         yield* coordinator.getUrlAuthAction(instanceId),
@@ -782,14 +834,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const reportedLocalVersion = yield* Ref.make<string | null>(null);
     const checkProvider = checkAcpRegistryProviderReadiness(readinessInput).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
-      Effect.flatMap((provider) =>
-        Ref.get(reportedLocalVersion).pipe(
-          Effect.map((version) =>
-            provider.installed && provider.version === null && version !== null
-              ? { ...provider, version }
-              : provider,
-          ),
-        ),
+      Effect.zipWith(Ref.get(reportedLocalVersion), (provider, version) =>
+        provider.installed && provider.version === null && version !== null
+          ? { ...provider, version }
+          : provider,
       ),
       Effect.flatMap(withLiveRuntimeState),
     );
@@ -863,10 +911,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             .pipe(Effect.andThen(runtimeCoordinator.value.clearAvailableCommands(instanceId)))
         : Effect.void
     ).pipe(Effect.andThen(clearLearnedModels), Effect.andThen(Ref.set(lastAcceptedCatalog, null)));
-    const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
-      generation: 0,
-      entry: null,
-    });
     const liveSnapshotSemaphore = yield* Semaphore.make(1);
     const invalidateEnrichmentCache = Ref.update(enrichmentCache, (current) => ({
       generation: current.generation + 1,
@@ -943,16 +987,24 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         }
         if (enriched.status === "ready") {
           const completedAt = yield* Clock.currentTimeMillis;
+          // A new version or launch identity starts its own backoff. A local agent's new version
+          // is only known from the probe itself, so compare that too.
+          const sameRuntime = !runtimeChanged && cached?.provider.version === enriched.version;
+          const provisionalProbes = hasProvisionalCatalog(enriched)
+            ? (sameRuntime ? (cached?.provisionalProbes ?? 0) : 0) + 1
+            : 0;
           yield* Ref.update(enrichmentCache, (current) =>
             current.generation === cacheState.generation
               ? {
                   ...current,
                   entry: {
                     provider: enriched,
+                    probeStartLiveRevision,
                     ...(inspectedLaunchIdentity === undefined
                       ? {}
                       : { launchIdentity: inspectedLaunchIdentity }),
-                    expiresAt: completedAt + acpRegistryProbeTtlMs(enriched),
+                    provisionalProbes,
+                    expiresAt: completedAt + acpRegistryProbeTtlMs(enriched, provisionalProbes),
                   },
                 }
               : current,
@@ -1172,6 +1224,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
     );
 
+    const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
+      Effect.provideService(SecureRandom.SecureRandom, random),
+    );
     const provideAcpManagementServices = <A, E>(
       effect: Effect.Effect<
         A,
@@ -1257,15 +1312,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         environment: processEnvironment,
       }),
       acpSessionManagement: {
-        listSessions: ({ cwd, cursor }) =>
+        listSessions: (input) =>
           provideAcpManagementServices(
-            listAcpRegistrySessions({
-              instanceId,
-              settings: effectiveConfig,
-              cwd,
-              environment: processEnvironment,
-              ...(cursor === undefined ? {} : { cursor }),
-            }),
+            sessionPages.list(input, (cursor) =>
+              listAcpRegistrySessions({
+                instanceId,
+                settings: effectiveConfig,
+                cwd: input.cwd,
+                environment: processEnvironment,
+                ...(cursor === undefined ? {} : { cursor }),
+              }),
+            ),
           ),
         deleteSession: ({ cwd, sessionId }) =>
           provideAcpManagementServices(
@@ -1276,7 +1333,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               environment: processEnvironment,
               sessionId,
             }),
-          ),
+          ).pipe(Effect.tap(() => sessionPages.forgetSession(sessionId))),
         listProviders: (cwd) =>
           provideAcpManagementServices(
             listAcpRegistryProviders({

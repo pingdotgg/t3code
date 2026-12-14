@@ -2,7 +2,10 @@ import { useGT } from "gt-react-native";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
 import { composerImageGallery } from "../lib/composerImageGallery";
 import { SymbolView } from "./ui/AppSymbol";
+import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { imageMimeType } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -66,9 +69,21 @@ type ComposerAttachmentThumbnailProps = {
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
   const gt = useGT();
   const upload = useComposerAttachmentUploadState(props.environmentId, props.attachment.id);
+  const { attachment } = props;
+  const duration = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
+  const name = duration === null ? attachment.name : gt`Audio`;
   return (
-    <View style={{ width: props.size, height: props.size }}>
-      <ComposerAttachmentContent {...props} />
+    <View style={duration === null ? { width: props.size, height: props.size } : undefined}>
+      {duration !== null && attachment.type === "file" ? (
+        <ThreadInlineFilePreview
+          draft
+          source={{ kind: "document", attachment }}
+          voiceDuration={duration}
+          onOpen={props.onPressDocument ? () => props.onPressDocument?.(attachment) : undefined}
+        />
+      ) : (
+        <ComposerAttachmentContent {...props} />
+      )}
       {upload?.status === "failed" ? (
         <View
           pointerEvents="none"
@@ -81,11 +96,8 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
           accessibilityRole={upload.status === "failed" ? "button" : "text"}
           accessibilityLabel={
             upload.status === "failed"
-              ? gt("Retry uploading {name}", { name: props.attachment.name })
-              : gt("Uploading {name}, {percent}%", {
-                  name: props.attachment.name,
-                  percent: Math.floor(upload.progress * 100),
-                })
+              ? gt`Retry uploading ${{ name }}`
+              : gt`Uploading ${{ name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`
           }
           accessibilityHint={upload.status === "failed" ? upload.reason : undefined}
           disabled={upload.status !== "failed"}
@@ -94,6 +106,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
             retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
           }
           className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
+          style={duration === null ? undefined : { left: 54, bottom: 14 }}
         >
           <SymbolView
             name={upload.status === "failed" ? "arrow.clockwise" : "arrow.up"}
@@ -103,7 +116,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
           />
           {!props.compact ? (
             <Text className="text-2xs text-white">
-              {upload.status === "failed" ? gt("Retry") : `${Math.floor(upload.progress * 100)}%`}
+              {upload.status === "failed" ? gt`Retry` : `${wholeUploadPercent(upload.progress)}%`}
             </Text>
           ) : null}
         </Pressable>
@@ -156,7 +169,7 @@ function ComposerImageAttachment(
     <PresentationSource identifier={sourceIdentifier}>
       <Pressable
         accessibilityRole="imagebutton"
-        accessibilityLabel={gt("Open {name}", { name: attachment.name })}
+        accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
         disabled={!props.onPressPreview}
         onPress={() =>
           props.onPressPreview?.(
@@ -232,7 +245,7 @@ function ComposerFileAttachment(
       <PresentationSource identifier={sourceIdentifier}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Open {name}", { name: attachment.name })}
+          accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
           disabled={!canPreview && onPressDocument === undefined}
           onPress={() =>
             canPreview
@@ -298,6 +311,7 @@ function ComposerVideoAttachment(props: {
 
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const gt = useGT();
+  const audio = gt`Audio`;
   const gallery = composerImageGallery(props.attachments);
   const size = props.imageSize ?? 72;
   const radius = props.imageBorderRadius ?? 16;
@@ -324,7 +338,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               className="relative"
               style={{
                 paddingTop: removeButtonGutter,
-                paddingRight: removeButtonGutter,
+                paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
               }}
             >
               <ComposerAttachmentThumbnail
@@ -338,7 +352,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Remove {name}", { name: attachment.name })}
+                accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
                 className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
                 style={{
                   top: removeButtonPlacement === "gutter" ? 0 : 4,
@@ -360,7 +374,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
           {Array.from({ length: pendingImageCount }, (_, index) => (
             <View
               key={`pending-${index}`}
-              accessibilityLabel={gt("Preparing pasted image")}
+              accessibilityLabel={gt`Preparing pasted image`}
               className="items-center justify-center bg-subtle"
               style={{
                 width: size,

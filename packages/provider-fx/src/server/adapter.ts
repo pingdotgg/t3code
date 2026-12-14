@@ -1,7 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
-import { FxSettings } from "../settings.ts";
+import type { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -48,8 +49,6 @@ import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel
 
 export { FX_DRIVER_KIND } from "./acpSupport.ts";
 
-const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
-
 const FxProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
   sessions: {
@@ -64,6 +63,11 @@ const FxProviderCapabilitiesV2 = {
     ...AcpProviderCapabilitiesV2.tools,
     supportsMcpTools: true,
   },
+  turns: {
+    ...AcpProviderCapabilitiesV2.turns,
+    // fx steers with text only; a steer with attachments restarts the turn.
+    activeSteeringAcceptsAttachments: false,
+  },
   checkpointing: {
     ...AcpProviderCapabilitiesV2.checkpointing,
     providerCanReadConversationSnapshot: true,
@@ -74,6 +78,13 @@ const FxProviderCapabilitiesV2 = {
     emitsSubagentLifecycle: true,
   },
 } satisfies OrchestrationV2ProviderCapabilities;
+
+const decodeFxSteeringCapability = Schema.decodeUnknownOption(
+  Schema.Struct({ fx: Schema.Struct({ steering: Schema.Literal(true) }) }),
+);
+/** fx 0.0.18+ advertises steering; a `session/prompt` marked `fx.steer` then joins the running turn. */
+const fxSteersWithPrompt = (initializeResult: EffectAcpSchema.InitializeResponse) =>
+  Option.isSome(decodeFxSteeringCapability(initializeResult.agentCapabilities?._meta));
 
 const FxSubagentRequest = Schema.Union([
   Schema.Struct({
@@ -209,6 +220,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     driver: FX_DRIVER_KIND,
     runtimeHarness: "fx",
     capabilities: FxProviderCapabilitiesV2,
+    deferMcpTools: "proxy",
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
         Effect.map(withFxSessionMode),
@@ -228,6 +240,8 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     permissionDisposition: fxPermissionDisposition,
     extractSubagentUpdate: extractFxSubagentUpdate,
     isCancelledToolCall: fxToolCallWasCancelled,
+    steersWithPrompt: fxSteersWithPrompt,
+    steerPromptMeta: { fx: { steer: true } },
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
   };
 }
@@ -257,9 +271,6 @@ export type FxAdapterV2DriverEnv =
 export const makeFxAdapterV2Driver = (
   defaultChoice: (cwd: string) => Effect.Effect<FxModelChoice | undefined>,
 ): ProviderAdapterDriver<FxSettings, FxAdapterV2DriverEnv> => ({
-  driverKind: FX_DRIVER_KIND,
-  configSchema: FxSettings,
-  defaultConfig: (): FxSettings => DEFAULT_FX_SETTINGS,
   create: Effect.fn("FxAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<FxSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

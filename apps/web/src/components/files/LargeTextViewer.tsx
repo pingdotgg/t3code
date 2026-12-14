@@ -1,12 +1,16 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
+  LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_COLUMNS,
   PREVIEW_PAGE_ROWS,
   type TextPreviewResult,
@@ -15,6 +19,7 @@ import { previewFailureText } from "./previewFailureMessages";
 import VirtualTablePreview from "./VirtualTablePreview";
 
 const FIRST_SCREEN_BYTES = 16 * 1024;
+const PREFIX_WAIT_MS = 1_000;
 
 function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boolean) {
   if (!text || text.includes("\0")) return [];
@@ -23,6 +28,7 @@ function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boole
         maxRows: PREVIEW_PAGE_ROWS * 2 + 1,
         maxColumns: LARGE_TEXT_MAX_COLUMNS + 1,
         maxCellLength: FIRST_SCREEN_BYTES,
+        inputComplete: complete,
       }).rows
     : text
         .replace(/\r?\n$|\r$/, "")
@@ -70,7 +76,9 @@ export default function LargeTextViewer(props: {
   readonly name: string;
   readonly src?: string;
   readonly text?: string;
+  readonly truncated?: boolean;
   readonly sizeBytes?: number;
+  readonly isLocalFile?: boolean;
   readonly onRetry?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
   readonly delimiter: "," | "\t" | null;
@@ -80,6 +88,8 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
+  const countFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
@@ -87,9 +97,14 @@ export default function LargeTextViewer(props: {
   });
   const [meta, setMeta] = useState<Meta | null>(initial?.meta ?? null);
   const [pages, setPages] = useState(initial?.pages ?? new Map<number, string[][]>());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | null>(null);
+  const [loadAnyway, setLoadAnyway] = useState(false);
+  const allowLargeFile = props.isLocalFile === true || loadAnyway;
   const worker = useRef<Worker | null>(null);
+  const workerReady = useRef(false);
+  const clipboardSession = useRef<{ writing: boolean; staged?: string }>({ writing: false });
   const copyPending = useRef<{
+    waitingForIndex: boolean;
     resolve: (text: string) => void;
     reject: (cause: Error) => void;
   } | null>(null);
@@ -113,13 +128,18 @@ export default function LargeTextViewer(props: {
       setPages(screen.pages);
       setMeta(screen.meta);
     };
+    let workerStarted = false;
+    let prefixTimer: ReturnType<typeof setTimeout> | undefined;
     const startWorker = () => {
-      if (controller.signal.aborted) return;
+      clearTimeout(prefixTimer);
+      if (workerStarted || controller.signal.aborted) return;
+      workerStarted = true;
       const engine = new Worker(new URL("./largeText.worker.ts", import.meta.url), {
         type: "module",
       });
       worker.current = engine;
       engine.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
+        if (controller.signal.aborted) return;
         const result = event.data;
         if (result.type === "copy") {
           copyPending.current?.resolve(result.text);
@@ -127,9 +147,13 @@ export default function LargeTextViewer(props: {
         } else if (result.type === "error") {
           copyPending.current?.reject(new Error(previewFailureText(result)));
           copyPending.current = null;
-          if (result.operation !== "copy") setError(previewFailureText(result));
+          if (result.operation !== "copy") setError(result);
         } else if (result.type === "meta") {
           indexed = true;
+          if (result.complete && !workerReady.current) {
+            workerReady.current = true;
+            if (copyPending.current?.waitingForIndex) engine.postMessage({ type: "copy" }, []);
+          }
           if (prefetched) {
             // Keeps the painted first screen until the worker's own pages replace it.
             prefetched = false;
@@ -163,16 +187,23 @@ export default function LargeTextViewer(props: {
         }
       });
       engine.addEventListener("error", () => {
+        if (controller.signal.aborted) return;
         copyPending.current?.reject(new Error(m(msg("The text viewer stopped."))));
         copyPending.current = null;
-        setError(m(msg("Could not load the text viewer. Close the file and try again.")));
+        setError({
+          type: "error",
+          operation: "open",
+          message: m(msg("Could not load the text viewer. Close the file and try again.")),
+        });
       });
       engine.postMessage(
         {
           type: "open",
           src: props.src,
           text: props.text,
+          truncated: props.truncated,
           sizeBytes: props.sizeBytes,
+          allowLargeFile,
           delimiter: props.delimiter,
         },
         [],
@@ -185,7 +216,10 @@ export default function LargeTextViewer(props: {
     // Only this bounded prefix is parsed on the main thread. Indexing the full
     // file and fetching later pages remain in the worker.
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
-    if (props.sizeBytes === 0) {
+    if (
+      props.sizeBytes === 0 ||
+      (!allowLargeFile && (props.sizeBytes ?? 0) > LARGE_TEXT_MAX_BYTES)
+    ) {
       startWorker();
     } else if (cached) {
       paintFirstScreen(cached.text, cached.complete);
@@ -193,15 +227,22 @@ export default function LargeTextViewer(props: {
     } else if (props.text !== undefined) {
       paintFirstScreen(
         props.text.slice(0, FIRST_SCREEN_BYTES),
-        props.text.length <= FIRST_SCREEN_BYTES,
+        !props.truncated && props.text.length <= FIRST_SCREEN_BYTES,
       );
       scheduleWorker();
     } else if (props.src) {
       const src = props.src;
+      // A stalled prefix must neither hold back the worker nor keep its connection busy.
+      const prefix = new AbortController();
+      controller.signal.addEventListener("abort", () => prefix.abort(), { once: true });
+      prefixTimer = setTimeout(() => {
+        prefix.abort();
+        startWorker();
+      }, PREFIX_WAIT_MS);
       void fetch(src, {
         headers: { Range: `bytes=0-${FIRST_SCREEN_BYTES - 1}` },
         cache: "no-store",
-        signal: controller.signal,
+        signal: prefix.signal,
       })
         .then(async (response) => {
           if (
@@ -224,33 +265,87 @@ export default function LargeTextViewer(props: {
     } else startWorker();
     return () => {
       controller.abort();
+      clearTimeout(prefixTimer);
       copyPending.current?.reject(new Error(m(msg("Preview closed."))));
       copyPending.current = null;
       worker.current?.terminate();
       worker.current = null;
+      workerReady.current = false;
+      clipboardSession.current = { writing: false };
       pending.current.clear();
     };
-  }, [props.src, props.text, props.delimiter, props.sizeBytes]);
-  useImperativeHandle(
-    props.copyContents,
-    () => () =>
-      new Promise<string>((resolve, reject) => {
-        if (!worker.current) {
-          reject(new Error(m(msg("The file is unavailable."))));
+  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes, allowLargeFile]);
+  const readContents = (waitForIndex: boolean) =>
+    new Promise<string>((resolve, reject) => {
+      if (!worker.current && !waitForIndex) {
+        reject(new Error(m(msg("The file is unavailable."))));
+        return;
+      }
+      if (copyPending.current) {
+        reject(new Error(m(msg("Another copy is in progress."))));
+        return;
+      }
+      const waitingForIndex = waitForIndex && !workerReady.current;
+      copyPending.current = { resolve, reject, waitingForIndex };
+      if (!waitingForIndex) worker.current?.postMessage({ type: "copy" }, []);
+    });
+  useImperativeHandle(props.copyContents, () => () => readContents(false), [readContents]);
+  const copyAll = async (clipboard: DataTransfer) => {
+    const session = clipboardSession.current;
+    const available = props.text ?? session.staged;
+    if (available !== undefined) {
+      clipboard.setData("text/plain", available);
+      delete session.staged;
+      return;
+    }
+    if (session.writing || copyPending.current) {
+      toastManager.add({ type: "info", title: m(msg("Another copy is in progress.")) });
+      return;
+    }
+
+    session.writing = true;
+    try {
+      const text = readContents(true);
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        // Start the write within the copy gesture while the worker reads the full file.
+        const data = text.then((value) => new Blob([value], { type: "text/plain" }));
+        void data.catch(() => undefined);
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          session.writing = false;
           return;
+        } catch {
+          // A fresh native copy gesture can write the text if this async write is rejected.
         }
-        if (copyPending.current) {
-          reject(new Error(m(msg("Another copy is in progress."))));
-          return;
-        }
-        copyPending.current = { resolve, reject };
-        worker.current.postMessage({ type: "copy" }, []);
-      }),
-    [],
-  );
+      }
+      const staged = await text;
+      if (clipboardSession.current === session) {
+        session.staged = staged;
+        toastManager.add({ type: "info", title: gt`File ready to copy. Press Copy again.` });
+      }
+    } catch (cause) {
+      if (clipboardSession.current === session) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not copy file`,
+          description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+        });
+      }
+    }
+    session.writing = false;
+  };
   if (error)
     return (
-      <FileSurfaceFailure message={error} {...(props.onRetry ? { onRetry: props.onRetry } : {})} />
+      <FileSurfaceFailure
+        message={previewFailureText(error, messages)}
+        onRetry={error.code === "document-too-large" ? undefined : props.onRetry}
+        downloadSize={{ src: props.src, sizeBytes: error.sizeBytes }}
+        onLoadAnyway={
+          error.code === "document-too-large" && !allowLargeFile
+            ? () => setLoadAnyway(true)
+            : undefined
+        }
+      />
     );
   if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
   const header = props.delimiter ? pages.get(0)?.[0] : undefined;
@@ -266,19 +361,28 @@ export default function LargeTextViewer(props: {
         {!meta.complete
           ? null
           : props.delimiter
-            ? `${gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
-                count: rowCount,
-                formatted: rowCount.toLocaleString(),
-              })} · ${gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
-                count: columnCount,
-                formatted: columnCount.toLocaleString(),
-              })}`
-            : gt("{count, plural, one {{formatted} line} other {{formatted} lines}}", {
-                count: meta.count,
-                formatted: meta.count.toLocaleString(),
-              })}
+            ? `${gt`${plural(
+                { count: rowCount },
+                {
+                  one: part`${{ formatted: countFormat.format(rowCount) }} row`,
+                  other: part`${{ formatted: countFormat.format(rowCount) }} rows`,
+                },
+              )}`} · ${gt`${plural(
+                { count: columnCount },
+                {
+                  one: part`${{ formatted: countFormat.format(columnCount) }} column`,
+                  other: part`${{ formatted: countFormat.format(columnCount) }} columns`,
+                },
+              )}`}`
+            : gt`${plural(
+                { count: meta.count },
+                {
+                  one: part`${{ formatted: countFormat.format(meta.count) }} line`,
+                  other: part`${{ formatted: countFormat.format(meta.count) }} lines`,
+                },
+              )}`}
         {meta.complete && meta.sizeBytes !== undefined
-          ? ` · ${meta.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(meta.sizeBytes, messages)}`
+          ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
           : null}
       </div>
       {!meta.complete ? (
@@ -296,6 +400,7 @@ export default function LargeTextViewer(props: {
           name={props.name}
           count={meta.count}
           indexing={!meta.complete}
+          onCopyAll={copyAll}
           columns={meta.columns}
           header={header}
           source={!props.delimiter}

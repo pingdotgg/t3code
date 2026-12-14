@@ -44,18 +44,53 @@ export function threadRouteIsHydrating(input: {
 }
 
 /**
- * Replacing the route with a draft can't be undone, so a thread that may still arrive keeps its
- * route: a reconnecting environment often delivers it moments later, and Reconnect starts a
- * fresh connecting attempt.
+ * Replacing the route with a draft can't be undone, so only a thread this route already showed and
+ * the environment then deleted gives up its route. A linked thread that never arrived keeps waiting.
  */
 export function threadRouteOpensDraft(input: {
+  readonly detailStatus: EnvironmentThreadStatus;
+  readonly threadWasShown: boolean;
+}): boolean {
+  return input.detailStatus === "deleted" && input.threadWasShown;
+}
+
+/** Until its environment connects, a thread that hasn't arrived may still exist. */
+export function threadRouteConnectionWait(input: {
+  readonly environmentActive: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly detailStatus: EnvironmentThreadStatus;
-}): boolean {
-  if (input.detailStatus === "deleted") {
-    return true;
+}): "connecting" | "unreachable" | null {
+  if (!input.environmentActive || input.detailStatus === "deleted") {
+    return null;
   }
-  return input.connectionState !== "reconnecting" && input.connectionState !== "connecting";
+  switch (input.connectionState) {
+    case "available":
+    case "connecting":
+      return "connecting";
+    case "offline":
+    case "reconnecting":
+    case "error":
+      return "unreachable";
+    case "connected":
+    case "unsupported":
+      return null;
+  }
+}
+
+export type ThreadUnavailableReason =
+  | "missing"
+  | "switched-off"
+  | "unknown-environment"
+  | "unsupported";
+
+export function threadUnavailableReason(input: {
+  readonly environmentRegistered: boolean;
+  readonly environmentEnabled: boolean;
+  readonly connectionState: EnvironmentConnectionPhase;
+}): ThreadUnavailableReason {
+  if (!input.environmentRegistered) return "unknown-environment";
+  if (!input.environmentEnabled) return "switched-off";
+  return input.connectionState === "unsupported" ? "unsupported" : "missing";
 }
 
 /**
@@ -72,4 +107,40 @@ export function threadDetailErrorIsCurrent<E>(input: {
     Option.isSome(input.error) &&
     !(input.connectionState === "connected" && input.error === input.errorBeforeConnected)
   );
+}
+
+/**
+ * What a chat the workspace reopened by itself does while no shell row proves it. A removal the
+ * shell applied, or its detail, says it is archived or deleted. Cached detail can predate an
+ * unarchive elsewhere, so it closes the chat only when no synced read is coming. A chat with a
+ * page the user opened on it or in it is left alone: closing would take that page along.
+ */
+export function reopenedThreadOutcome(input: {
+  readonly alone: boolean;
+  /** The shell applied the chat's removal in this session, after the app reopened it. */
+  readonly removed: boolean;
+  readonly isLoadingConnections: boolean;
+  readonly environmentRegistered: boolean;
+  readonly connectionState: EnvironmentConnectionPhase;
+  readonly detailStatus: EnvironmentThreadStatus;
+  readonly detailHasError: boolean;
+  readonly thread: {
+    readonly archivedAt: string | null;
+    readonly deletedAt: string | null;
+  } | null;
+}): "keep" | "wait" | "close" {
+  const gone =
+    input.thread === null
+      ? input.detailStatus === "deleted"
+      : input.thread.archivedAt !== null || input.thread.deletedAt !== null;
+  if (!input.alone) return "keep";
+  if (input.removed) return "close";
+  if (!gone) return "keep";
+  const synced = input.thread === null || input.detailStatus === "live";
+  const syncComing =
+    !input.detailHasError &&
+    (input.isLoadingConnections ||
+      (input.environmentRegistered &&
+        (input.connectionState === "connecting" || input.connectionState === "connected")));
+  return !synced && syncComing ? "wait" : "close";
 }

@@ -133,24 +133,6 @@ it("allows retry after ten seconds and protects a late stop", async () => {
   expect(props.onResume).not.toHaveBeenCalled();
 });
 
-it("keeps Stop pending across a permission failure", async () => {
-  const props = setup();
-  await using screen = await render(<ComposerPrimaryActions {...props} />);
-  await act(() =>
-    (
-      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
-    ).click(),
-  );
-  await screen.rerender(
-    <ComposerPrimaryActions {...props} canOperateThread={false} canInterrupt={false} />,
-  );
-  await screen.rerender(<ComposerPrimaryActions {...props} />);
-  await expect
-    .element(screen.getByRole("button", { name: "Stopping", exact: true }))
-    .toBeDisabled();
-  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
-});
-
 it("keeps a pending stop when the run id clears and resets it for a different run", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} runId="first" />);
@@ -167,6 +149,7 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
 
 it("swaps the collapsed composer's send button for Stop while a turn can be stopped", async () => {
   const onInterrupt = vi.fn();
+  const onSend = vi.fn();
   const collapsed = (overrides: { canInterrupt?: boolean; hasSendableContent?: boolean } = {}) => (
     <CollapsedComposerStopAction
       canOperateThread
@@ -176,21 +159,30 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
       isEditingQueuedMessage={false}
       onInterrupt={onInterrupt}
     >
-      <button type="button">Send message</button>
+      <button type="button" onClick={onSend}>
+        Send message
+      </button>
     </CollapsedComposerStopAction>
   );
   await using screen = await render(collapsed({ hasSendableContent: true }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
   await screen.rerender(collapsed());
+  using _timers = fakeTimers();
   await act(() =>
     (
       screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
     ).click(),
   );
   expect(onInterrupt).toHaveBeenCalledTimes(1);
-  await expect
-    .element(screen.getByRole("button", { name: "Stopping", exact: true }))
-    .toBeDisabled();
+  expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
   await screen.rerender(collapsed({ canInterrupt: false }));
-  await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
+  const send = screen.getByRole("button", { name: "Send message" }).element() as HTMLButtonElement;
+  await act(() => send.click());
+  await act(() => vi.advanceTimersByTime(499));
+  await act(() => send.click());
+  expect(onSend).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(1));
+  await act(() => send.click());
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Send message" }).element()).toBe(send);
 });

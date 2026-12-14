@@ -236,8 +236,10 @@ export function useChildThreadInputs(ref: ScopedThreadRef) {
   return useAtomValue(environmentThreadShells.childThreadInputsAtom(ref));
 }
 
-export function useSideChats(ref: ScopedThreadRef) {
-  return useAtomValue(environmentThreadShells.sideChatsAtom(ref));
+const EMPTY_SIDE_CHATS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+
+export function useSideChats(ref: ScopedThreadRef | null) {
+  return useAtomValue(ref === null ? EMPTY_SIDE_CHATS : environmentThreadShells.sideChatsAtom(ref));
 }
 
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
@@ -264,9 +266,9 @@ export function useLiveThreadLinkLabels(
       // A thread only the message's environment can reach keeps its written name.
       const machine = linked.get(ref.environmentId);
       if (machine !== undefined) {
-        return label?.trim() || gt("Thread on {label}", { label: machine });
+        return label?.trim() || gt`Thread on ${{ label: machine }}`;
       }
-      return title && resolve(msg("Thread", { $context: "fallback title of a linked thread" }));
+      return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
     },
     resolve,
   );

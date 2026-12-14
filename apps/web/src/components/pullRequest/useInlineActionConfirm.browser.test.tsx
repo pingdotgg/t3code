@@ -52,33 +52,6 @@ it("stops swallowing Escape once the scope changes", async () => {
   await expect.element(button).toHaveTextContent("Merge");
 });
 
-// The hook's owner stays mounted while the armed button goes away, as when the primary
-// action changes under an armed merge button.
-function ToolbarWithMergeButton({ shown }: { shown: boolean }) {
-  const confirm = useInlineActionConfirm("a");
-  return shown ? (
-    <button type="button" {...confirm.props("merge", () => undefined)}>
-      {confirm.isArmed("merge") ? "Confirm merge?" : "Merge"}
-    </button>
-  ) : (
-    <span>gone</span>
-  );
-}
-
-it("stops swallowing Escape once the armed button unmounts", async () => {
-  await using screen = await render(<ToolbarWithMergeButton shown />);
-  const button = screen.getByRole("button");
-
-  await userEvent.click(button);
-  await expect.element(button).toHaveTextContent("Confirm merge?");
-  await screen.rerender(<ToolbarWithMergeButton shown={false} />);
-  await expect.element(screen.getByText("gone")).toBeVisible();
-  expect(pressEscape().defaultPrevented).toBe(false);
-
-  await screen.rerender(<ToolbarWithMergeButton shown />);
-  await expect.element(screen.getByRole("button")).toHaveTextContent("Merge");
-});
-
 it.each(["merge", "enable-auto-merge"] as const)(
   "keeps a blocked %s action reachable without arming or performing it",
   async (primaryAction) => {

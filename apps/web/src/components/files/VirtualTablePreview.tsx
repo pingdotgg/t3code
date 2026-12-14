@@ -4,6 +4,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedRowPositions = createPositionMemory<{
@@ -18,7 +19,10 @@ export default function VirtualTablePreview(props: {
   readonly getRows: (page: number) => readonly (readonly string[])[] | undefined;
   readonly loadPage?: (page: number) => void;
   readonly indexing?: boolean;
+  readonly onCopyAll?: (clipboard: DataTransfer) => void;
   readonly header?: readonly string[] | undefined;
+  readonly rowIndexes?: readonly number[] | undefined;
+  readonly columnIndexes?: readonly number[] | undefined;
   readonly source?: boolean;
   readonly wrap?: boolean;
   readonly revealLine?: number | null;
@@ -28,10 +32,17 @@ export default function VirtualTablePreview(props: {
   const [left, setLeft] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 600 });
   const { width } = size;
-  const widthRef = useRef(0);
+  // px-2 padding plus ~8px per text-xs digit; 56px holds five digits.
+  const rowHeader = Math.max(56, 16 + 8 * String(props.count).length);
+  const available = width - rowHeader;
   const measureRef = useRef<HTMLTableElement>(null);
-  const [measured, setMeasured] = useState<number[] | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the viewport before paint and observe container resizes to invalidate column measurements.
+  const [measurement, setMeasurement] = useState<{
+    available: number;
+    widths: number[];
+  } | null>(null);
+  const measured = measurement?.widths ?? null;
+  const remeasure = measurement?.available !== available;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the viewport before paint and observe container resizes.
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
@@ -39,26 +50,21 @@ export default function VirtualTablePreview(props: {
       const width = node.clientWidth;
       const height = node.clientHeight;
       setSize((old) => (old.width === width && old.height === height ? old : { width, height }));
-      if (widthRef.current !== width) {
-        widthRef.current = width;
-        setMeasured(null);
-      }
     };
     update();
     return observeResize(node, update);
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the browser's laid-out table column widths before displaying the virtual table.
   useLayoutEffect(() => {
-    if (!width || !props.header || !measureRef.current || measured) return;
+    if (!width || !props.header || !measureRef.current || !remeasure) return;
     const widths = [...measureRef.current.querySelectorAll("thead th")].map(
       (cell) => cell.getBoundingClientRect().width,
     );
-    if (widths.length) setMeasured(widths);
-  }, [measured, width, props.header]);
+    if (widths.length) setMeasurement({ available, widths });
+  }, [remeasure, available, width, props.header]);
   const columnWidth = props.source
     ? 0
-    : Math.max(128, Math.min(320, (width - 56) / Math.min(props.columns, 6)));
-  const rowHeader = 56;
+    : Math.max(128, Math.min(320, available / Math.min(props.columns, 6)));
   const sizes = Array.from(
     { length: props.columns },
     (_, column) => measured?.[column] ?? columnWidth,
@@ -93,12 +99,12 @@ export default function VirtualTablePreview(props: {
         setLeft(event.currentTarget.scrollLeft);
       }}
     >
-      {props.header && props.columns <= 30 && !measured && width > 0 ? (
+      {props.header && props.columns <= 30 && remeasure && width > 0 ? (
         <table
           ref={measureRef}
           aria-hidden="true"
           className="invisible absolute top-0 border-separate border-spacing-0 text-xs"
-          style={{ width: Math.max(width - rowHeader, props.columns * 128) }}
+          style={{ width: Math.max(available, props.columns * 128) }}
         >
           <thead>
             <tr>
@@ -139,13 +145,36 @@ export default function VirtualTablePreview(props: {
           aria-colcount={props.source ? undefined : props.columns}
           className="flex h-full min-h-0 flex-col text-xs"
           style={{ width: tableWidth }}
+          onKeyDown={selectRenderedContentOnSelectAll}
+          onCopy={
+            props.onCopyAll
+              ? (event) => {
+                  const table = event.currentTarget;
+                  const selection = table.ownerDocument.getSelection();
+                  if (selection?.rangeCount !== 1 || selection.isCollapsed) return;
+                  const range = selection.getRangeAt(0);
+                  if (
+                    range.startContainer !== table ||
+                    range.startOffset !== 0 ||
+                    range.endContainer !== table ||
+                    range.endOffset !== table.childNodes.length
+                  )
+                    return;
+                  event.preventDefault();
+                  props.onCopyAll?.(event.clipboardData);
+                }
+              : undefined
+          }
         >
           {!props.source ? (
             <div
               role="row"
               className="relative z-10 flex min-h-[29px] shrink-0 border-b border-border bg-muted/60 font-medium backdrop-blur"
             >
-              <div className="sticky left-0 z-10 w-14 shrink-0 border-r border-border bg-background" />
+              <div
+                className="sticky left-0 z-10 shrink-0 border-r border-border bg-background"
+                style={{ width: rowHeader }}
+              />
               <div style={{ width: offset(firstColumn), flexShrink: 0 }} />
               {columns.map((column) => (
                 <SharedTooltipTrigger
@@ -157,10 +186,13 @@ export default function VirtualTablePreview(props: {
                       className="shrink-0 overflow-hidden border-r border-border/40 px-3 py-1.5 text-ellipsis whitespace-pre"
                       style={{ width: sizes[column] }}
                     >
-                      {props.header?.[column] ?? columnLabel(column)}
+                      {props.header?.[column] ??
+                        columnLabel(props.columnIndexes?.[column] ?? column)}
                     </div>
                   }
-                  label={props.header?.[column] ?? columnLabel(column)}
+                  label={
+                    props.header?.[column] ?? columnLabel(props.columnIndexes?.[column] ?? column)
+                  }
                 />
               ))}
             </div>
@@ -235,7 +267,9 @@ function RowPage(
                 transform: props.source ? undefined : "translateX(var(--preview-scroll-left, 0px))",
               }}
             >
-              <span className="sticky top-0 block">{index + (props.header ? 0 : 1)}</span>
+              <span className="sticky top-0 block">
+                {(props.rowIndexes?.[index] ?? index - (props.header ? 1 : 0)) + 1}
+              </span>
             </div>
             {!props.source ? (
               <div
@@ -303,6 +337,15 @@ function pendingRevealAt(node: HTMLElement, pending: PendingReveal | null): Pend
   const clampedTop = Math.min(pending.expectedTop, node.scrollHeight - node.clientHeight);
   return Math.abs(node.scrollTop - clampedTop) > 1 ? null : pending;
 }
+
+// Other modified keys belong to the browser, OS, and app shortcuts.
+const MODIFIED_SCROLL_KEYS = new Set([
+  "Shift+ ",
+  "Alt+ArrowDown",
+  "Alt+ArrowUp",
+  "Control+Home",
+  "Control+End",
+]);
 
 function ScaledRows(
   props: Omit<Parameters<typeof RowPage>[0], "page" | "rowHeights"> & {
@@ -625,8 +668,19 @@ function ScaledRows(
     <div
       ref={ref}
       tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
       className="min-h-0 flex-1 overflow-auto"
       onKeyDown={(event) => {
+        const modifiers =
+          (event.altKey ? "Alt+" : "") +
+          (event.ctrlKey ? "Control+" : "") +
+          (event.metaKey ? "Meta+" : "") +
+          (event.shiftKey ? "Shift+" : "");
+        if (
+          event.defaultPrevented ||
+          (modifiers && !MODIFIED_SCROLL_KEYS.has(modifiers + event.key))
+        )
+          return;
         const node = event.currentTarget;
         const delta =
           event.key === "ArrowDown"
@@ -637,7 +691,9 @@ function ScaledRows(
                 ? node.clientHeight
                 : event.key === "PageUp"
                   ? -node.clientHeight
-                  : null;
+                  : event.key === " " && event.target === node
+                    ? (event.shiftKey ? -1 : 1) * node.clientHeight
+                    : null;
         if (delta !== null) {
           pendingEnd.current = null;
           if (pendingReveal.current?.expectedTop !== undefined) pendingReveal.current = null;

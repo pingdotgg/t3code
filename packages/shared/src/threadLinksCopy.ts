@@ -1,11 +1,12 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   formatThreadLink,
   replaceThreadLinks,
   threadLinkCandidates,
+  threadLinkLabelText,
   type ThreadLink,
 } from "./threadLinks.ts";
 
@@ -13,7 +14,7 @@ import {
 export function unknownThreadLinkLabel(
   link: ThreadLink,
   messageEnvironmentId: EnvironmentId,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return link.environmentId === null || link.environmentId === messageEnvironmentId
     ? resolve(msg("Thread no longer available"))
@@ -29,15 +30,17 @@ export function relabelThreadLinks(
   markdown: string,
   messageEnvironmentId: EnvironmentId,
   title: (ref: ScopedThreadRef, label: string | undefined) => string | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return replaceThreadLinks(markdown, (written, label) => {
+    // A title is plain text; the written label is Markdown, read as text so it is escaped once.
+    const text = label === undefined ? undefined : threadLinkLabelText(label);
     for (const ref of threadLinkCandidates(written, messageEnvironmentId)) {
-      const current = title(ref, label);
+      const current = title(ref, text);
       if (current === undefined) continue;
       return formatThreadLink(
         { environmentId: written.environmentId, threadId: ref.threadId },
-        current.trim() || label || ref.threadId,
+        current.trim() || text || ref.threadId,
       );
     }
     if (label !== undefined && written.environmentId === null) return undefined;

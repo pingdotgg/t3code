@@ -156,9 +156,7 @@ export function DeviceDuoViewport(props: {
         />
         <canvas
           ref={mountViewer}
-          aria-label={gt(
-            "Interactive 3D iPhone Duo. Drag the screen to interact. Drag outside it or swipe with two fingers to turn. Pinch over the device to open or close its hinge.",
-          )}
+          aria-label={gt`Interactive 3D iPhone Duo. Drag the screen to interact. Drag outside it or swipe with two fingers to turn. Pinch over the device to open or close its hinge.`}
           className="size-full touch-none"
           onPointerDown={(event) => {
             if (event.button !== 0) return;

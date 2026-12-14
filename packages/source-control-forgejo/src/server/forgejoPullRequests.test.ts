@@ -9,7 +9,11 @@ const decodeForgejoPullRequest = Schema.decodeEffect(ForgejoPullRequestSchema);
 
 it.effect("names a mounted server's heads by owner and repository, apart from forks", () =>
   Effect.gen(function* () {
-    for (const owner of ["maria", "reviewer"]) {
+    for (const { owner, repository, isCrossRepository } of [
+      { owner: "maria", repository: "maria/project", isCrossRepository: false },
+      { owner: "Maria", repository: "Maria/Project", isCrossRepository: false },
+      { owner: "reviewer", repository: "reviewer/project", isCrossRepository: true },
+    ]) {
       const changeRequest = toForgejoChangeRequest(
         yield* decodeForgejoPullRequest({
           number: 42,
@@ -25,14 +29,14 @@ it.effect("names a mounted server's heads by owner and repository, apart from fo
           head: {
             ref: "greeting",
             sha: "head",
-            repo: { full_name: `${owner}/project`, owner: { login: owner } },
+            repo: { full_name: repository, owner: { login: owner } },
           },
         }),
       );
       expect(changeRequest).toMatchObject({
         headRefName: "greeting",
-        isCrossRepository: owner !== "maria",
-        headRepositoryNameWithOwner: `${owner}/project`,
+        isCrossRepository,
+        headRepositoryNameWithOwner: repository,
         headRepositoryOwnerLogin: owner,
       });
       expect(

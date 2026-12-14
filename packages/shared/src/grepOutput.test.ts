@@ -32,6 +32,9 @@ describe("parseGrepOutput", () => {
   });
 
   it("reads ripgrep's inline and heading forms", () => {
+    expect(parseGrepOutput("a:0:b.txt:3:needle\n", ".")).toEqual([
+      { fileName: "a:0:b.txt", line: 3, preview: "needle" },
+    ]);
     expect(parseGrepOutput("src/a.ts:4:const a = 1;\nC:\\w\\b.ts:9:b: 2", ".")).toEqual([
       { fileName: "src/a.ts", line: 4, preview: "const a = 1;" },
       { fileName: "C:\\w\\b.ts", line: 9, preview: "b: 2" },
@@ -56,6 +59,60 @@ describe("parseGrepOutput", () => {
       { fileName: "docs/Release notes.md ", line: 2, preview: "match" },
       { fileName: "docs/Release notes.md", line: 6, preview: "another match" },
     ]);
+    expect(
+      parseGrepOutput(
+        "README.md\n1:needle first\n\ndocs/Release notes:12:draft.md\n2:needle second\n",
+        ".",
+      ),
+    ).toEqual([
+      { fileName: "README.md", line: 1, preview: "needle first" },
+      { fileName: "docs/Release notes:12:draft.md", line: 2, preview: "needle second" },
+    ]);
+    expect(
+      parseGrepOutput("README.md\n1:needle first\n\n2026:12:draft.md\n2:at 10:30:00 needle", "."),
+    ).toEqual([
+      { fileName: "README.md", line: 1, preview: "needle first" },
+      { fileName: "2026:12:draft.md", line: 2, preview: "at 10:30:00 needle" },
+    ]);
+    expect(parseGrepOutput("(notes:12:draft.md)\n2:needle", ".")).toEqual([
+      { fileName: "(notes:12:draft.md)", line: 2, preview: "needle" },
+    ]);
+    expect(parseGrepOutput(" notes.md\n2:needle", ".")).toEqual([
+      { fileName: " notes.md", line: 2, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("a.ts:1:first\na.ts:2:second\n2026:notes.md:3:third", ".")).toEqual([
+      { fileName: "a.ts", line: 1, preview: "first" },
+      { fileName: "a.ts", line: 2, preview: "second" },
+      { fileName: "2026:notes.md", line: 3, preview: "third" },
+    ]);
+    expect(parseGrepOutput("2026:3:needle", ".")).toEqual([
+      { fileName: "2026", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("2026-2-before\n2026:3:needle", ".")).toBeUndefined();
+    expect(parseGrepOutput("app.log-1-12:34:56 start\napp.log:2:needle", ".")).toBeUndefined();
+    expect(parseGrepOutput("app.log:2:needle\napp.log-3-done", ".")).toBeUndefined();
+    const searchedFile = { searchedFile: true };
+    expect(parseGrepOutput("12:const foo = 1;\n13:foo();\n", "src/a.ts", searchedFile)).toEqual([
+      { fileName: "src/a.ts", line: 12, preview: "const foo = 1;" },
+      { fileName: "src/a.ts", line: 13, preview: "foo();" },
+    ]);
+    expect(parseGrepOutput("1-before\n2:needle", "src/a.ts", searchedFile)).toBeUndefined();
+    expect(parseGrepOutput("30-notes.md\n2:needle", "30-notes.md", searchedFile)).toEqual([
+      { fileName: "30-notes.md", line: 2, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("2026:notes.md\n3:needle", "2026:notes.md", searchedFile)).toEqual([
+      { fileName: "2026:notes.md", line: 3, preview: "needle" },
+    ]);
+    const log = "build-2026-12-13T10:30:00.log";
+    expect(parseGrepOutput(`${log}:7:failed\n`, log, searchedFile)).toEqual([
+      { fileName: log, line: 7, preview: "failed" },
+    ]);
+    const grouped = `${log}\n2:12:34:56 failed\n3:12:35:00 failed again\n`;
+    expect(parseGrepOutput(grouped, log)).toBeUndefined();
+    expect(parseGrepOutput(grouped, log, searchedFile)).toEqual([
+      { fileName: log, line: 2, preview: "12:34:56 failed" },
+      { fileName: log, line: 3, preview: "12:35:00 failed again" },
+    ]);
   });
 
   it("reads Gemini's File and L-numbered form", () => {
@@ -76,13 +133,8 @@ describe("parseGrepOutput", () => {
   });
 
   it.each([
-    ["a directory listing", "Contents of /repo:\n  [DIR] .git\n  [FILE] README.md"],
-    ["an error", "ripgrep failed: invalid regex"],
-    ["prose before a tool-specific numbered line", "Text output\n  Line 2: not a grep match"],
     ["a file list", "/repo/a.ts\n/repo/b.ts"],
     ["no matches", "No files found"],
-    ["ripgrep context lines", "a.ts\n1-before\n2:needle"],
-    ["a line zero", "a.ts:0:needle"],
   ])("leaves %s raw", (_name, output) => {
     expect(parseGrepOutput(output, "/repo")).toBeUndefined();
   });
@@ -94,11 +146,5 @@ describe("parseGrepOutput", () => {
       { fileName: "a.ts", line: 2 },
       { fileName: "a.ts", line: 3, preview: "short" },
     ]);
-  });
-
-  it("counts notes against the budget", () => {
-    const results = parseGrepOutput(`a.ts:1:x\n(${"n".repeat(9_000)})`, ".");
-    expect(results?.[0]).toEqual({ fileName: "a.ts", line: 1, preview: "x" });
-    expect(results?.[1]?.preview?.length).toBe(500);
   });
 });

@@ -14,28 +14,22 @@ export interface HostedBrowserWebviewWrapperStyle {
   readonly pointerEvents: "auto" | "none";
   readonly borderRadius?: number;
   readonly visibility?: "hidden" | "visible";
+  readonly opacity?: number;
 }
 
 const HIDDEN_BROWSER_WEBVIEW_OFFSET = -100_000;
+// Translucent themes show the parked guest through the app; 0 would let the compositor skip it and stall captures.
+const PARKED_BROWSER_WEBVIEW_OPACITY = 0.01;
 
 export function resolveHostedBrowserWebviewWrapperStyle(input: {
   readonly active: boolean;
   readonly renderingActive: boolean;
-  readonly keepPaintableWhenInactive?: boolean;
   readonly cornerRadius?: number;
   readonly zIndex?: number;
   readonly rect: BrowserSurfaceRect | null;
   readonly hiddenSize: HostedBrowserWebviewSize;
 }): HostedBrowserWebviewWrapperStyle {
-  const {
-    active,
-    cornerRadius = 0,
-    hiddenSize,
-    keepPaintableWhenInactive = false,
-    rect,
-    renderingActive,
-    zIndex = 30,
-  } = input;
+  const { active, cornerRadius = 0, hiddenSize, rect, renderingActive, zIndex = 30 } = input;
   if (active && rect) {
     return {
       left: rect.x,
@@ -58,6 +52,7 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
       zIndex: -1,
       pointerEvents: "none",
       visibility: "visible",
+      opacity: PARKED_BROWSER_WEBVIEW_OPACITY,
     };
   }
 
@@ -68,6 +63,6 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
     height: hiddenSize.height,
     zIndex: -1,
     pointerEvents: "none",
-    visibility: keepPaintableWhenInactive ? "visible" : "hidden",
+    visibility: "hidden",
   };
 }

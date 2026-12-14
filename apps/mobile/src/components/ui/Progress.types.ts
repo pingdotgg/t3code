@@ -14,5 +14,7 @@ export function resolveProgress({ value, percent }: ProgressProps) {
   }
   if (value === undefined || !Number.isFinite(value)) return undefined;
   const fraction = Math.max(0, Math.min(1, value));
-  return { fraction, now: Math.floor(fraction * 100) };
+  const now = Math.floor(fraction * 100);
+  // 0.29 * 100 is 28.999...; compare in fraction space so exact percents are not floored down.
+  return { fraction, now: (now + 1) / 100 <= fraction ? now + 1 : now };
 }

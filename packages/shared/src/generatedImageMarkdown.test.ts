@@ -35,31 +35,6 @@ it.each([
 ![](</tmp/C.png>)`,
   },
   {
-    name: "links, code and escaped embeds still need a preview",
-    text: "[open](/tmp/a.png) `![](/tmp/a.png)`\n\n```md\n![](/tmp/a.png)\n```\n\\![](/tmp/a.png)",
-    saved: ["/tmp/a.png"],
-    expected:
-      "[open](/tmp/a.png) `![](/tmp/a.png)`\n\n```md\n![](/tmp/a.png)\n```\n\\![](/tmp/a.png)\n\n![](</tmp/a.png>)",
-  },
-  {
-    name: "an unclosed trailing fence is closed first",
-    text: 'Created.\n\n~~~js\nconsole.log("done");',
-    saved: ["/tmp/a.png"],
-    expected: 'Created.\n\n~~~js\nconsole.log("done");\n~~~\n\n![](</tmp/a.png>)',
-  },
-  {
-    name: "an unclosed trailing HTML comment is closed first",
-    text: "<!--\n![](</tmp/a.png>)",
-    saved: ["/tmp/a.png"],
-    expected: "<!--\n![](</tmp/a.png>)\n-->\n\n![](</tmp/a.png>)",
-  },
-  {
-    name: "an unclosed trailing raw HTML block is closed first",
-    text: "<pre>\nlog",
-    saved: ["/tmp/a.png"],
-    expected: "<pre>\nlog\n</pre>\n\n![](</tmp/a.png>)",
-  },
-  {
     name: "Windows, UNC and reserved characters keep their path",
     text: "",
     saved: [

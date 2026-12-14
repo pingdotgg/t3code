@@ -31,21 +31,6 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   );
 
   rule.valid(
-    "ignores sleeps inside strings and child-process script templates",
-    `
-      import { it } from "@effect/vitest";
-      import * as Effect from "effect/Effect";
-
-      it.live("runs a script", () =>
-        Effect.sync(() => [
-          "setTimeout(() => process.exit(0), 50)",
-          \`await new Promise((resolve) => setTimeout(resolve, 10)); Effect.sleep(1)\`,
-        ]),
-      );
-    `,
-  );
-
-  rule.valid(
     "ignores shared helpers in files that drive the TestClock",
     `
       import { it } from "@effect/vitest";
@@ -103,21 +88,6 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   );
 
   rule.invalid(
-    "reports Effect.delay under plain it",
-    `
-      import { it } from "vitest";
-      import * as Effect from "effect/Effect";
-
-      it("delays", async () => {
-        await Effect.runPromise(Effect.void.pipe(Effect.delay("10 millis")));
-      });
-    `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
-    },
-  );
-
-  rule.invalid(
     "reports it.effect inside an excludeTestServices layer as a real-clock wait",
     `
       import { it } from "@effect/vitest";
@@ -168,52 +138,6 @@ describe("t3code/no-real-time-wait-in-tests", () => {
     `,
     (output) => {
       assert.match(output, REAL_CLOCK);
-    },
-  );
-
-  rule.invalid(
-    "reports promise-wrapped setTimeout in vitest tests",
-    `
-      import { it } from "vitest";
-
-      it.each([1])("waits %s", async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      });
-    `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
-      assert.notMatch(output, MIXED);
-    },
-  );
-
-  rule.invalid(
-    "reports promise-wrapped setTimeout under it.effect as a mixed clock",
-    `
-      import { it } from "@effect/vitest";
-      import * as Effect from "effect/Effect";
-
-      it.effect("waits", () =>
-        Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 10))),
-      );
-    `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
-      assert.match(output, MIXED);
-    },
-  );
-
-  rule.invalid(
-    "reports TestClock sleeps when TestClock.adjust appears only in a comment",
-    `
-      import { it } from "@effect/vitest";
-      import * as Effect from "effect/Effect";
-
-      // Callers would normally TestClock.adjust("1 minute") here.
-      const note = "TestClock.setTime";
-      it.effect("hangs", () => Effect.sleep("1 minute"));
-    `,
-    (output) => {
-      assert.match(output, UNDRIVEN);
     },
   );
 

@@ -15,8 +15,8 @@ export function getTraitsSpeedDisplay(
     return {
       label:
         descriptor.currentValue === true
-          ? resolve(msg("Fast", { $context: "model speed" }))
-          : resolve(msg("Normal", { $context: "model speed" })),
+          ? resolve(msg({ context: "model speed" })`Fast`)
+          : resolve(msg({ context: "model speed" })`Normal`),
       speedIcon: descriptor.currentValue === true ? "fast" : null,
     };
   }
@@ -34,7 +34,7 @@ export function getTraitsSpeedDisplay(
     return {
       label:
         descriptor.options.find(({ id }) => id === currentValue)?.label ??
-        resolve(msg("Normal", { $context: "model speed" })),
+        resolve(msg({ context: "model speed" })`Normal`),
       speedIcon:
         ultrafastTier && currentValue === ultrafastTier.id
           ? "ultrafast"

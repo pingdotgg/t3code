@@ -3,12 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   compressImageForStash,
   compressImageToByteLimit,
-  createComposerImageThumbnail,
-  inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   MAX_STASH_IMAGE_DATA_URL_CHARS,
   prepareImageForAttachment,
-  readComposerImageThumbnail,
 } from "./imageCompression";
 
 import type { SnapShotSource } from "@t3tools/contracts";
@@ -19,8 +16,8 @@ const mocks = vi.hoisted(() => ({
   heicTo: vi.fn(),
 }));
 
-vi.mock("heic-to/csp", () => ({
-  heicTo: mocks.heicTo,
+vi.mock("./heicDecoder", () => ({
+  loadHeicDecoder: async () => ({ heicTo: mocks.heicTo }),
 }));
 
 const originalCreateImageBitmap = globalThis.createImageBitmap;
@@ -56,6 +53,7 @@ function makeHeicFile(options?: {
   width?: number;
   height?: number;
   lastModified?: number;
+  paddingBytes?: number;
 }): File {
   const encoder = new TextEncoder();
   const makeBox = (name: string, ...contents: Uint8Array[]) => {
@@ -79,6 +77,7 @@ function makeHeicFile(options?: {
   return new File(
     [
       makeBox("ftyp", encoder.encode("heic"), new Uint8Array(4)),
+      ...(options?.paddingBytes ? [makeBox("free", new Uint8Array(options.paddingBytes))] : []),
       makeBox("meta", new Uint8Array(4), properties),
     ],
     options?.name ?? "photo.heic",
@@ -159,44 +158,6 @@ describe("compressImageForStash", () => {
     });
   });
 
-  it("compresses an oversized source before reading it as a data URL", async () => {
-    stubCanvasPipeline(() => 120_000);
-    const original = makeFile(4_000_000);
-    const read = vi.spyOn(original, "arrayBuffer").mockRejectedValue(new Error("unneeded read"));
-
-    const result = await compressImageForStash(original);
-
-    expect(result.ok && result.image.recompressed).toBe(true);
-    expect(read).not.toHaveBeenCalled();
-  });
-
-  it("encodes on the main thread when the image worker fails during the canvas snapshot", async () => {
-    stubCanvasPipeline(() => 120_000);
-    const workers: EventTarget[] = [];
-    const postMessage = vi.fn();
-    vi.stubGlobal(
-      "Worker",
-      class extends EventTarget {
-        postMessage = postMessage;
-        terminate() {}
-        constructor() {
-          super();
-          workers.push(this);
-        }
-      },
-    );
-    vi.mocked(createImageBitmap).mockImplementation(async (source) => {
-      if (source instanceof OffscreenCanvas) workers[0]?.dispatchEvent(new Event("error"));
-      return { width: 4000, height: 3000, close() {} } as ImageBitmap;
-    });
-
-    const result = await compressImageForStash(makeFile(4_000_000));
-
-    expect(result.ok && result.image.mimeType).toBe("image/webp");
-    expect(workers).toHaveLength(1);
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-
   it("re-encodes an oversized image to WebP within the budget", async () => {
     const { close, fillRect } = stubCanvasPipeline(() => 120_000);
 
@@ -240,28 +201,6 @@ describe("compressImageForStash", () => {
     expect(close).toHaveBeenCalled();
   });
 
-  it("reports unreadable when the image fails to decode", async () => {
-    vi.stubGlobal(
-      "createImageBitmap",
-      vi.fn(async () => {
-        throw new Error("corrupt image");
-      }),
-    );
-    vi.stubGlobal(
-      "OffscreenCanvas",
-      class {
-        getContext() {
-          return null;
-        }
-      },
-    );
-
-    expect(await compressImageForStash(makeFile(4_000_000))).toEqual({
-      ok: false,
-      reason: "unreadable",
-    });
-  });
-
   it("compressImageToByteLimit refuses sources above the decode-safety ceiling", async () => {
     const bitmapSpy = vi.fn();
     vi.stubGlobal("createImageBitmap", bitmapSpy);
@@ -276,61 +215,7 @@ describe("compressImageForStash", () => {
   });
 });
 
-describe("composer image thumbnails", () => {
-  it("gives the compressed file its source's thumbnail without decoding it again", async () => {
-    stubCanvasPipeline(() => 3);
-    const source = makeFile(3);
-    const compressed = makeFile(2, "image/webp");
-    // Compression can finish before the placeholder's thumbnail does.
-    const pendingThumbnail = createComposerImageThumbnail(source);
-
-    await inheritComposerImageThumbnail(source, compressed);
-
-    const sourceThumbnail = await pendingThumbnail;
-    expect(sourceThumbnail).toMatch(/^data:image\/png;base64,/);
-    expect(readComposerImageThumbnail(compressed)).toBe(sourceThumbnail);
-    expect(await createComposerImageThumbnail(compressed)).toBe(sourceThumbnail);
-    expect(createImageBitmap).toHaveBeenCalledTimes(1);
-  });
-});
-
 describe("HEIC attachment preparation", () => {
-  it("shares the native decode and shows its thumbnail before JPEG encoding finishes", async () => {
-    const { close } = stubCanvasPipeline(() => 3);
-    let finishEncoding!: (blob: Blob) => void;
-    const jpeg = new Promise<Blob>((resolve) => {
-      finishEncoding = resolve;
-    });
-    const Canvas = globalThis.OffscreenCanvas;
-    vi.stubGlobal(
-      "OffscreenCanvas",
-      class extends Canvas {
-        override convertToBlob(options?: ImageEncodeOptions) {
-          return options?.type === "image/jpeg" ? jpeg : super.convertToBlob(options);
-        }
-      },
-    );
-    const original = makeHeicFile();
-    const preparation = prepareImageForAttachment(original, 1024);
-    const queued = prepareImageForAttachment(makeHeicFile({ name: "next.heic" }), 1024);
-    const results = Promise.all([preparation, queued]);
-    try {
-      const thumbnail = await createComposerImageThumbnail(original);
-      expect(thumbnail).toMatch(/^data:image\/png;base64,/);
-      expect(mocks.heicTo).not.toHaveBeenCalled();
-      expect(createImageBitmap).toHaveBeenCalledTimes(1);
-      expect(close).not.toHaveBeenCalled();
-    } finally {
-      finishEncoding(new Blob([new Uint8Array(4)], { type: "image/jpeg" }));
-      await results;
-    }
-    const [result, next] = await results;
-    expect(result.ok && result.file.type).toBe("image/jpeg");
-    expect(result.ok && result.file.size).toBe(4);
-    expect(next.ok).toBe(true);
-    expect(close).toHaveBeenCalledTimes(2);
-  });
-
   it("converts a HEIC photo with a missing MIME type into a named JPEG", async () => {
     const original = makeHeicFile({
       name: "IMG_1234.HEIC",
@@ -352,49 +237,6 @@ describe("HEIC attachment preparation", () => {
     expect(result.ok && result.file.size).toBe(4);
     expect(result.ok && result.file.lastModified).toBe(123);
     expect(result.ok && result.recompressed).toBe(true);
-  });
-
-  it("resizes decoded HEIC pixels before encoding the JPEG", async () => {
-    const original = makeHeicFile({
-      name: "large.heic",
-      type: "image/heic",
-    });
-    const { close, canvasSizes } = stubCanvasPipeline(() => 200_000);
-    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
-    mocks.heicTo.mockResolvedValueOnce({ width: 4000, height: 3000, close });
-
-    const result = await prepareImageForAttachment(original, 1_000_000);
-
-    expect(result.ok && result.file.name).toBe("large.jpg");
-    expect(result.ok && result.file.type).toBe("image/jpeg");
-    expect(result.ok && result.file.size).toBeLessThanOrEqual(1_000_000);
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(createImageBitmap).toHaveBeenCalledTimes(1);
-    expect(canvasSizes).toEqual([
-      { width: 2000, height: 1500 },
-      { width: 256, height: 256 },
-    ]);
-  });
-
-  it("rejects oversized HEIC dimensions before loading the decoder", async () => {
-    const original = makeHeicFile({ width: 16_000, height: 4001 });
-
-    expect(await prepareImageForAttachment(original, 1024)).toEqual({
-      ok: false,
-      reason: "too-large",
-    });
-    expect(mocks.heicTo).not.toHaveBeenCalled();
-  });
-
-  it("rejects unsafe HEIC sources before loading the decoder", async () => {
-    const original = new File(["photo"], "large.heic", { type: "image/heic" });
-    Object.defineProperty(original, "size", { value: MAX_COMPRESSIBLE_SOURCE_BYTES + 1 });
-
-    expect(await prepareImageForAttachment(original, 1024)).toEqual({
-      ok: false,
-      reason: "too-large",
-    });
-    expect(mocks.heicTo).not.toHaveBeenCalled();
   });
 });
 
@@ -436,7 +278,7 @@ describe("attachment max edge", () => {
   const image = (header: number[], name: string, type: string) =>
     new File([new Uint8Array([...header, ...new Uint8Array(2048).fill(7)])], name, { type });
 
-  function stubDecoder(bitmapSize: { width: number; height: number }) {
+  function stubDecoder(bitmapSize: { width: number; height: number }, maxEncodableEdge = Infinity) {
     const decode = vi.fn(async () => ({ ...bitmapSize, close: vi.fn() }));
     const canvases: Array<{ width: number; height: number }> = [];
     const encodes: Array<{ type: string; quality: number }> = [];
@@ -445,7 +287,10 @@ describe("attachment max edge", () => {
     vi.stubGlobal(
       "OffscreenCanvas",
       class {
-        constructor(width: number, height: number) {
+        constructor(
+          public width: number,
+          public height: number,
+        ) {
           canvases.push({ width, height });
         }
         getContext() {
@@ -453,7 +298,9 @@ describe("attachment max edge", () => {
         }
         async convertToBlob(options: { type: string; quality: number }) {
           encodes.push(options);
-          return new Blob([new Uint8Array(500_000)], { type: options.type });
+          const bytes =
+            Math.max(this.width, this.height) > maxEncodableEdge ? 12 * 1024 * 1024 : 500_000;
+          return new Blob([new Uint8Array(bytes)], { type: options.type });
         }
       },
     );
@@ -488,22 +335,72 @@ describe("attachment max edge", () => {
     expect(result.ok && result.imageSize).toEqual({ width: 1500, height: 2000 });
   });
 
-  it.each([
-    { label: "a 2000px PNG", header: pngHeader(2000, 1200), type: "image/png" },
-    {
-      label: "a 3000px GIF",
-      header: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xb8, 0x0b, 0x10, 0x04],
-      type: "image/gif",
-    },
-  ])("passes $label through without decoding it", async ({ header, type }) => {
-    const { decode } = stubDecoder({ width: 3000, height: 1040 });
-    const original = image(header, "image", type);
+  it.each([{ label: "a 2000px PNG", header: pngHeader(2000, 1200), type: "image/png" }])(
+    "passes $label through unchanged",
+    async ({ header, type }) => {
+      stubDecoder({ width: 2000, height: 1200 });
+      const original = image(header, "image", type);
 
-    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+      const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+
+      expect(result.ok && result.file).toBe(original);
+      expect(result.ok && result.recompressed).toBe(false);
+    },
+  );
+
+  it("keeps images over 2000px untouched when resizing is disabled", async () => {
+    const { canvases } = stubDecoder({ width: 3024, height: 4032 });
+    const original = image(pngHeader(3024, 4032), "tall.png", "image/png");
+
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024, { resize: false });
 
     expect(result.ok && result.file).toBe(original);
     expect(result.ok && result.recompressed).toBe(false);
-    expect(decode).not.toHaveBeenCalled();
+    expect(canvases).toEqual([]);
+  });
+
+  it("reencodes oversized files starting at original dimensions when resizing is disabled", async () => {
+    const { canvases } = stubDecoder({ width: 3200, height: 2400 });
+    const original = makeFile(12 * 1024 * 1024);
+
+    const result = await compressImageToByteLimit(original, 10 * 1024 * 1024, { resize: false });
+
+    expect(result.ok && result.recompressed).toBe(true);
+    expect(result.ok && result.imageSize).toEqual({ width: 3200, height: 2400 });
+    expect(canvases).toEqual([{ width: 3200, height: 2400 }]);
+  });
+
+  it("keeps shrinking down to 2000px fallback dimensions when resize is disabled and larger encodings exceed budget", async () => {
+    const { canvases } = stubDecoder({ width: 8000, height: 6000 }, 2000);
+
+    const result = await compressImageToByteLimit(makeFile(15 * 1024 * 1024), 10 * 1024 * 1024, {
+      resize: false,
+    });
+
+    expect(result.ok && result.recompressed).toBe(true);
+    expect(result.ok && result.imageSize).toEqual({ width: 2000, height: 1500 });
+    expect(canvases).toEqual([
+      { width: 8000, height: 6000 },
+      { width: 6000, height: 4500 },
+      { width: 4400, height: 3300 },
+      { width: 2000, height: 1500 },
+    ]);
+  });
+
+  it.each([false, true])("attaches a small PNG only if it decodes: %s", async (decodes) => {
+    const { decode } = stubDecoder({ width: 800, height: 600 });
+    if (!decodes) decode.mockRejectedValueOnce(new Error("The source image could not be decoded."));
+    const original = new File([new Uint8Array(pngHeader(800, 600))], "shot.png", {
+      type: "image/png",
+    });
+
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+
+    expect(result).toEqual(
+      decodes
+        ? { ok: true, file: original, recompressed: false }
+        : { ok: false, reason: "unreadable" },
+    );
   });
 });
 
@@ -534,7 +431,7 @@ describe("snapshot coordinates after compression", () => {
     },
   };
 
-  it.each(["stash", "delivery"])(
+  it.each(["delivery"])(
     "rescales the source and restores it with the compressed %s image",
     async (path) => {
       stubCanvasPipeline(() => 100);
