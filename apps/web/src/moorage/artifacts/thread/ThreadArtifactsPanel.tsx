@@ -63,7 +63,7 @@ function ArtifactList({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex shrink-0 items-center gap-2 border-b py-1.5 pr-2 pl-4 text-sm">
         <span className="min-w-0 flex-1 truncate text-muted-foreground">
-          {artifacts.length} in this thread
+          {artifacts.length}
           {artifacts.some((entry) => entry.file === undefined) ? " · Example data" : null}
         </span>
         <Button

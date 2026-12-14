@@ -31,14 +31,14 @@ function Tile({
       type="button"
       {...dragArtifact(artifact)}
       onClick={onOpen}
-      className={cn(TILE, "flex items-center", !alone && "@md/made:block")}
+      className={cn(TILE, "flex items-center", !alone && "@xl/made:block")}
     >
       <ArtifactPicture
         artifact={artifact}
         className={cn(
           "h-11 w-16 shrink-0 border-r",
           !alone &&
-            "@md/made:aspect-[16/10] @md/made:h-auto @md/made:w-full @md/made:border-r-0 @md/made:border-b",
+            "@xl/made:aspect-[16/10] @xl/made:h-auto @xl/made:w-full @xl/made:border-r-0 @xl/made:border-b",
         )}
       />
       <span className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-xs">
@@ -69,12 +69,12 @@ export function MadeHere({
     <div className="@container/made mt-3">
       <div
         className={cn(
-          "grid gap-1.5 @md/made:gap-2",
+          "grid gap-1.5 @xl/made:gap-2",
           made.length === 1
             ? "max-w-sm"
             : made.length < IN_ONE_LINE
-              ? "@md/made:grid-cols-3"
-              : "@md/made:grid-cols-4",
+              ? "@xl/made:grid-cols-3"
+              : "@md/made:grid-cols-2 @xl/made:grid-cols-4",
         )}
       >
         {shown.map((artifact) => (

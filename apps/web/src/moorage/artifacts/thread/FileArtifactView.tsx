@@ -104,12 +104,13 @@ export function FileArtifactView({
       <header className="shrink-0 border-b px-4 pt-1 pb-3">
         <h2 className="truncate text-xl leading-snug font-semibold">{artifact.title}</h2>
         <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
-          <span>By {artifact.by}</span>
-          <span>
-            <ArtifactAge artifact={artifact} full />
-          </span>
-          {file.sizeBytes ? <span>{formatAttachmentSize(file.sizeBytes, m, locale)}</span> : null}
-          <span className="flex-1" />
+          <div className="flex min-w-0 flex-1 flex-wrap gap-x-3 whitespace-nowrap">
+            <span>By {artifact.by}</span>
+            <span>
+              <ArtifactAge artifact={artifact} full />
+            </span>
+            {file.sizeBytes ? <span>{formatAttachmentSize(file.sizeBytes, m, locale)}</span> : null}
+          </div>
           <span ref={setFileActions} className="flex shrink-0 items-center gap-1" />
           <SharedTooltipTrigger
             label="Send to a thread"
