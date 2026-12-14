@@ -169,7 +169,7 @@ export function MicrophoneTest({
       current.startedAt = startedAt;
       current.elapsedTimer = setInterval(() => {
         setElapsed(Math.min(LOOPBACK_SECONDS, Math.floor((performance.now() - startedAt) / 1_000)));
-      }, 100);
+      }, 1_000);
       recorder.start();
       worklet.port.postMessage("start", []);
       setPhase("recording");

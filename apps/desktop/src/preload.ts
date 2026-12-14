@@ -159,12 +159,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
     return typeof result === "string" ? result : null;
   },
-  getPreferredSystemLanguages: () => {
-    const result: unknown = ipcRenderer.sendSync(
-      IpcChannels.GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL,
-    );
-    return Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
-  },
+  getPreferredSystemLanguages: (() => {
+    let cached: string[] | undefined;
+    return () => {
+      if (cached !== undefined) return cached;
+      const result: unknown = ipcRenderer.sendSync(
+        IpcChannels.GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL,
+      );
+      cached = Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
+      return cached;
+    };
+  })(),
   getLocalEnvironmentBootstraps: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
     if (!Array.isArray(result)) {

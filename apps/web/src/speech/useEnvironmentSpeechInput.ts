@@ -37,6 +37,7 @@ import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
+import { readBrowserRecordingPcm } from "./browserPcmCapture";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
@@ -392,8 +393,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ownerKey: owner,
       attachRecording: rawAudio
         ? async (uri, { signal }) => {
-            const response = await fetch(uri, { signal });
-            const samples = new Float32Array(await response.arrayBuffer());
+            const samples = await readBrowserRecordingPcm(uri, signal);
             signal.throwIfAborted();
             const current = latestRef.current.input;
             if (!live() || current.disabled || !current.attachAudio) {

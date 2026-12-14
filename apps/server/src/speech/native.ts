@@ -14,6 +14,7 @@ let threads;
 let vadModel;
 let vad;
 let session;
+let offlineSession;
 let stream;
 let audio;
 let options;
@@ -28,7 +29,8 @@ const warnVad = () => console.warn("Silero silence filtering unavailable; preser
 const resetAsr = () => {
   if (stream) stream.reset();
   if (session) session.dispose();
-  stream = session = undefined;
+  if (offlineSession) offlineSession.dispose();
+  stream = session = offlineSession = undefined;
 };
 const newAudio = (filterSilence) => createSpeechAudio({
   frameSamples: 512, filterSilence, nativeStreaming,
@@ -76,13 +78,9 @@ const begin = async (message, live) => {
 };
 const transcribe = async (pcm) => {
   try {
-    // model.transcribe would open its session with the library's default thread count.
-    const offline = model.createSession(threads);
-    try {
-      texts.push((await offline.run(pcm, options)).text);
-    } finally {
-      offline.dispose();
-    }
+    // Reuse the offline session across chunks within a recording rather than churning C++ state.
+    offlineSession ??= model.createSession(threads);
+    texts.push((await offlineSession.run(pcm, options)).text);
   } catch (error) {
     if ((error?.constructor?.name !== "OutputTruncated" &&
          error?.constructor?.name !== "InputTooLong") || pcm.length <= 4000) throw error;

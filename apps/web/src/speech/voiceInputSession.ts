@@ -140,6 +140,7 @@ export class VoiceInputSession {
   private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly listeners = new Set<() => void>();
   private readonly activityListeners = new Set<() => void>();
+  private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
@@ -197,7 +198,12 @@ export class VoiceInputSession {
       onLevel: (level: number) => {
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
-        this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
+        for (const listener of this.levelListeners) listener();
+        if (this.activityListeners.size > 0) {
+          this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
+        } else {
+          this.activity = { ...this.activity, level, levels: this.activity.levels + 1 };
+        }
       },
       onError: (message: string, code?: VoiceInputErrorCode) => {
         if (!this.disposed) void this.controller.interruptRecording(message, null, code);
@@ -328,6 +334,12 @@ export class VoiceInputSession {
     return () => this.activityListeners.delete(listener);
   };
 
+  /** Imperative level subscription for canvas meters so 20 Hz ticks never trigger React renders. */
+  readonly subscribeLevel = (listener: () => void): (() => void) => {
+    this.levelListeners.add(listener);
+    return () => this.levelListeners.delete(listener);
+  };
+
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
 
   /** The recording's levels so far, mutated in place as each one arrives. */
@@ -347,6 +359,7 @@ export class VoiceInputSession {
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
+    for (const listener of this.levelListeners) listener();
     this.publishActivity(SILENT_ACTIVITY);
     const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
     this.publish({ ...this.snapshot, target, draftHadText });

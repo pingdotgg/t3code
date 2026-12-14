@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
@@ -32,6 +32,17 @@ export function GlobalVoiceInputControl() {
   const retryable =
     phase === "error" && voice.state.errorCode !== "no-speech" && (openSettings || voice.canRetry);
 
+  const onCancel = useEffectEvent(() => voice.cancel());
+  const onStop = useEffectEvent(() => voice.stop());
+  const onRetry = useEffectEvent(() => {
+    if (openSettings) {
+      voice.cancel();
+      t3Platform().openAppSettings();
+      return;
+    }
+    voice.retry();
+  });
+
   useEffect(() => {
     if (!visible) {
       if (shownRef.current) {
@@ -47,18 +58,11 @@ export function GlobalVoiceInputControl() {
       statusLabel,
       elapsedText,
       retryable,
-      onCancel: () => voice.cancel(),
-      onStop: () => voice.stop(),
-      onRetry: () => {
-        if (openSettings) {
-          voice.cancel();
-          t3Platform().openAppSettings();
-          return;
-        }
-        voice.retry();
-      },
+      onCancel,
+      onStop,
+      onRetry,
     });
-  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, voice]);
+  }, [visible, phase, label, statusLabel, elapsedText, retryable]);
 
   useEffect(
     () => () => {

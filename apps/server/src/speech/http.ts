@@ -1,5 +1,5 @@
 import { SpeechSynthesisError } from "@t3tools/contracts";
-import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { decodeSpeechPcmRequestRaw } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -38,7 +38,7 @@ import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 
-const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
+const parseAudio = Option.liftThrowable(decodeSpeechPcmRequestRaw);
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 // The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
@@ -376,19 +376,27 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const text = yield* cloud
-            .transcribe(
-              args.params.provider,
-              decoded.value.pcm,
-              decoded.value.options,
-              args.query.model,
-            )
-            .pipe(
-              Effect.catchTags({
-                ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
-                SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
-              }),
-            );
+          const text = yield* (
+            decoded.value.encoding === "pcm16"
+              ? cloud.transcribe(
+                  args.params.provider,
+                  decoded.value.audio,
+                  decoded.value.options,
+                  args.query.model,
+                  "pcm16",
+                )
+              : cloud.transcribe(
+                  args.params.provider,
+                  decoded.value.audio,
+                  decoded.value.options,
+                  args.query.model,
+                )
+          ).pipe(
+            Effect.catchTags({
+              ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
+              SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
+            }),
+          );
           return { text };
         }),
       )
@@ -487,9 +495,11 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const text = yield* speech
-            .transcribe(decoded.value.pcm, decoded.value.options)
-            .pipe(mapSpeechError);
+          const text = yield* (
+            decoded.value.encoding === "pcm16"
+              ? speech.transcribe(decoded.value.audio, decoded.value.options, "pcm16")
+              : speech.transcribe(decoded.value.audio, decoded.value.options)
+          ).pipe(mapSpeechError);
           return { text };
         }),
       )

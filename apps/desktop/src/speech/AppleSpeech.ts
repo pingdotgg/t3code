@@ -53,10 +53,11 @@ function encodeSpeechWav(pcmBytes: Uint8Array): Uint8Array {
   view.setUint16(34, 16, true);
   ascii(36, "data");
   view.setUint32(40, samples.length * 2, true);
-  samples.forEach((sample, index) => {
-    const clamped = Number.isFinite(sample) ? Math.max(-1, Math.min(1, sample)) : 0;
+  for (let index = 0; index < samples.length; index++) {
+    const sample = samples[index]!;
+    const clamped = Number.isFinite(sample) ? (sample < -1 ? -1 : sample > 1 ? 1 : sample) : 0;
     view.setInt16(44 + index * 2, Math.round(clamped * 0x7fff), true);
-  });
+  }
   return wav;
 }
 
@@ -106,7 +107,11 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           if (helper === undefined) return unavailable;
           const handle = yield* spawner.spawn(
-            ChildProcess.make(helper, args, { stdin: "ignore", env: hostEnvironment }),
+            ChildProcess.make(helper, args, {
+              stdin: "ignore",
+              env: hostEnvironment,
+              detached: false,
+            }),
           );
           const [stdout, stderr, exitCode] = yield* Effect.all(
             [
@@ -137,7 +142,7 @@ export const layer = Layer.effect(
       );
 
     // Only a definite answer is kept; a slow or failed probe is asked again next time.
-    let locales: readonly string[] | undefined;
+    let locales: readonly string[] | undefined = helper === undefined ? [] : undefined;
     const supportedLocales = Effect.suspend(() =>
       locales === undefined
         ? run(["available"], Duration.seconds(10)).pipe(
@@ -150,15 +155,24 @@ export const layer = Layer.effect(
         : Effect.succeed(locales),
     );
 
+    const preparedLocales = new Map<string, DesktopAppleSpeechResult>();
     const pending = new Map<string, Effect.Effect<DesktopAppleSpeechResult>>();
     const preparePermit = yield* Semaphore.make(1);
     const getPendingPrepare = Effect.fn("AppleSpeech.getPendingPrepare")(function* (
       locale: string,
     ) {
+      const cached = preparedLocales.get(locale);
+      if (cached) return Effect.succeed(cached);
       const existing = pending.get(locale);
       if (existing) return existing;
       const preparation = yield* Effect.cached(
         run(["prepare", locale], PREPARE_TIMEOUT).pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              if (result.ok || result.code === "unsupported-locale")
+                preparedLocales.set(locale, result);
+            }),
+          ),
           Effect.ensuring(Effect.sync(() => pending.delete(locale))),
         ),
       );
@@ -179,10 +193,12 @@ export const layer = Layer.effect(
             const file = yield* fileSystem.makeTempFileScoped({ suffix: ".wav" });
             yield* fileSystem.writeFile(file, encodeSpeechWav(pcm));
             const seconds = pcm.byteLength / Float32Array.BYTES_PER_ELEMENT / SAMPLE_RATE;
-            return yield* run(
+            const result = yield* run(
               ["transcribe", locale, file],
               Duration.seconds(Math.max(MIN_TRANSCRIBE_TIMEOUT_SECONDS, seconds)),
             );
+            if (!result.ok) preparedLocales.delete(locale);
+            return result;
           }),
         ).pipe(Effect.orElseSucceed(() => failed));
       }),

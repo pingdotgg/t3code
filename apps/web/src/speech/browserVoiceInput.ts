@@ -1,4 +1,8 @@
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  encodeSpeechPcm16,
+} from "@t3tools/shared/speech";
 import {
   requireCloudSpeechKey,
   transcribeCloudPcm,
@@ -21,7 +25,7 @@ import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
-import { createBrowserPcmCapture } from "./browserPcmCapture";
+import { createBrowserPcmCapture, readBrowserRecordingPcm } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
@@ -53,8 +57,10 @@ export function createBrowserVoiceInputPlatform(input: {
       { signal: transcriptionSignal }: VoiceTranscriptionOptions,
     ) => {
       try {
-        const response = await fetch(uri, { signal: transcriptionSignal });
-        const pcm = new Uint8Array(await response.arrayBuffer());
+        const samples = await readBrowserRecordingPcm(uri, transcriptionSignal);
+        const pcm = input.prepared.descriptor?.capabilities.voicePcm16
+          ? { s16le: encodeSpeechPcm16(samples) }
+          : new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
         const result = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(
@@ -199,8 +205,8 @@ export function createAppleSpeechVoiceInputPlatform(input: {
     return {
       locale,
       transcribe: async (uri, { signal: transcriptionSignal }) => {
-        const response = await fetch(uri, { signal: transcriptionSignal });
-        const pcm = new Uint8Array(await response.arrayBuffer());
+        const samples = await readBrowserRecordingPcm(uri, transcriptionSignal);
+        const pcm = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
         if (!input.hasAudioConsent())
           throw new VoiceTranscriptionError({

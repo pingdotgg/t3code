@@ -14,6 +14,52 @@ import { m } from "../i18n/messages";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
+// In-memory store for browser recordings so stop -> transcribe/attach skips Blob + ObjectURL + fetch copies.
+const inMemoryRecordings = new Map<string, Float32Array<ArrayBuffer>>();
+let nextRecordingId = 1;
+
+function storeInMemoryRecording(chunks: readonly Float32Array<ArrayBuffer>[]): string {
+  let totalSamples = 0;
+  for (let i = 0; i < chunks.length; i++) totalSamples += chunks[i]!.length;
+  const merged = chunks.length === 1 ? chunks[0]! : new Float32Array(totalSamples);
+  if (chunks.length > 1) {
+    let offset = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      merged.set(chunks[i]!, offset);
+      offset += chunks[i]!.length;
+    }
+  }
+  const uri = `memory:t3-voice-${nextRecordingId++}`;
+  inMemoryRecordings.set(uri, merged);
+  return uri;
+}
+
+export async function readBrowserRecordingPcm(
+  uri: string,
+  signal?: AbortSignal,
+): Promise<Float32Array<ArrayBuffer>> {
+  const cached = inMemoryRecordings.get(uri);
+  if (cached) {
+    signal?.throwIfAborted();
+    return cached;
+  }
+  const response = await fetch(uri, signal ? { signal } : undefined);
+  return new Float32Array(await response.arrayBuffer());
+}
+
+function releaseRecordingUri(uri: string) {
+  if (!inMemoryRecordings.delete(uri)) URL.revokeObjectURL(uri);
+}
+
+function createCaptureAudioContext(): AudioContext {
+  // Prefer a native 16 kHz AudioContext so Chromium/WebKit resamples in C++ instead of our JS FIR.
+  try {
+    return new AudioContext({ sampleRate: 16_000 });
+  } catch {
+    return new AudioContext();
+  }
+}
+
 type PreparedBrowserTranscription = PreparedVoiceTranscription & {
   readonly streaming?: VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void };
 };
@@ -66,7 +112,7 @@ export function createBrowserPcmCapture(
       if (!captureSignal) throw new Error(m(msg("Voice transcription is not prepared.")));
       signal = captureSignal;
       captureSignal.throwIfAborted();
-      if (recordingUri) URL.revokeObjectURL(recordingUri);
+      if (recordingUri) releaseRecordingUri(recordingUri);
       recordingUri = null;
       chunks = [];
       const microphoneId = await input.getMicrophoneId();
@@ -93,7 +139,7 @@ export function createBrowserPcmCapture(
       }
       stream = captured;
       try {
-        const context = new AudioContext();
+        const context = createCaptureAudioContext();
         audioContext = context;
         await context.audioWorklet.addModule(workletUrl);
         captureSignal.throwIfAborted();
@@ -158,8 +204,7 @@ export function createBrowserPcmCapture(
       try {
         await pending;
         if (!feed && chunks.length) {
-          const blob = new Blob(chunks, { type: "application/octet-stream" });
-          recordingUri = URL.createObjectURL(blob);
+          recordingUri = storeInMemoryRecording(chunks);
         }
       } finally {
         clearTimeout(timeout);
@@ -172,7 +217,7 @@ export function createBrowserPcmCapture(
     recorder,
     cancelRecording: cleanupCapture,
     deleteRecording: (uri: string) => {
-      URL.revokeObjectURL(uri);
+      releaseRecordingUri(uri);
       if (recordingUri === uri) recordingUri = null;
     },
     transcriber: {
