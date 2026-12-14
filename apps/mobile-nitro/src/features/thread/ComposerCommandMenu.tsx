@@ -321,7 +321,7 @@ function slashItems(input: {
         type: "provider-slash-command",
         command,
         label: `/${command.name}`,
-        description: command.menuDescription ?? command.description ?? "",
+        description: command.description ?? "",
       });
     }
   }

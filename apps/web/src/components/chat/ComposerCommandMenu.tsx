@@ -303,10 +303,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
-  const menuDescription =
-    props.item.type === "provider-slash-command"
-      ? (props.item.command.menuDescription ?? props.item.description)
-      : props.item.description;
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [descriptionTruncated, setDescriptionTruncated] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
@@ -400,9 +396,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               />
             }
           >
-            {menuDescription}
+            {props.item.description}
           </TooltipTrigger>
-          <TooltipPopup>{menuDescription}</TooltipPopup>
+          <TooltipPopup>{props.item.description}</TooltipPopup>
         </Tooltip>
         {skillSourceKind ? (
           <SkillSourceBadge

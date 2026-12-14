@@ -60,8 +60,6 @@ export function getProviderSkillsForSlashMenu(
 
 export type ProviderSlashMenuCommand = ServerProviderSlashCommand & {
   readonly menuSkill?: ServerProviderSkill;
-  /** Display only. Searching this label as command text can shadow an explicit skill. */
-  readonly menuDescription?: string;
 };
 
 export function isExplicitSkillQuery(query: string): boolean {
@@ -108,19 +106,10 @@ export function getProviderSlashCommandsForSlashMenu(
     return slashCommands.filter((command) => !byName.has(command.name.trim().toLowerCase()));
   }
 
-  // Search runs before deduplication. Keep the plugin label searchable on the native row too.
+  // Search runs before deduplication, so the native row must also match on its skill's plugin label.
   return slashCommands.map((command) => {
     const menuSkill = byName.get(command.name.trim().toLowerCase());
-    if (!menuSkill) return command;
-    const label = menuSkill.displayName;
-    const detail = command.description ?? command.input?.hint;
-    return {
-      ...command,
-      menuSkill,
-      ...(label && label !== menuSkill.name && !detail?.includes(label)
-        ? { menuDescription: detail ? `${label} · ${detail}` : label }
-        : {}),
-    };
+    return menuSkill ? { ...command, menuSkill } : command;
   });
 }
 

@@ -99,8 +99,7 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
       [longer, skill],
       driver,
     );
-    expect(commands[1]?.menuDescription).toBe("tools:review");
-    expect(commands[1]?.description).toBeUndefined();
+    expect(commands[1]).toEqual({ ...command, menuSkill: skill });
     const matches = (query: string) =>
       matchingProviderSlashCommands(commands, query, (candidate) => candidate.name.length).map(
         (match) => match.name,
