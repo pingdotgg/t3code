@@ -1,4 +1,4 @@
-import { forkInboxDetail } from "@t3tools/contracts"; // fork: inbox
+import { forkInboxDetail, forkInboxTopic } from "@t3tools/contracts"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -1220,8 +1220,11 @@ const WorkRow = memo(function WorkRow(props: {
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
+  const topic = forkInboxTopic(item); // fork: inbox
   const label =
-    readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m));
+    topic ||
+    readTitle ||
+    (row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m));
   const usageLimit =
     item.type === "error" && item.failure.class === "usage_limit" && item.status !== "completed";
   const destructive =
@@ -1230,7 +1233,11 @@ const WorkRow = memo(function WorkRow(props: {
     (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = tool?.icon;
-  const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
+  const icon = topic
+    ? "checkmark.circle"
+    : item.type === "reasoning"
+      ? "brain"
+      : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
@@ -1287,7 +1294,9 @@ const WorkRow = memo(function WorkRow(props: {
             <Icon
               name={icon}
               size={14}
-              color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
+              color={
+                topic ? theme.online : (tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle))
+              }
             />
           </View>
           {answerPreview ? (

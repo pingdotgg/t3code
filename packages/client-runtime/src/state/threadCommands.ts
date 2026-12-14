@@ -51,6 +51,7 @@ import {
   linkThreadIssue,
   respondToThreadApproval,
   respondToThreadUserInput,
+  snoozeThreadUserInput, // fork: inbox
   dismissThreadUserInput,
   revertThreadCheckpoint,
   setThreadInteractionMode,
@@ -480,6 +481,13 @@ export function createThreadEnvironmentAtoms<R, E>(
     respondToUserInput: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:respond-to-user-input",
       execute: respondToThreadUserInput,
+      scheduler,
+      concurrency,
+    }),
+    // fork: inbox
+    snoozeUserInput: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:snooze-user-input",
+      execute: snoozeThreadUserInput,
       scheduler,
       concurrency,
     }),

@@ -240,6 +240,33 @@ describe("snoozed asks", () => {
     expect(afterBoth.snoozed).toEqual([]);
   });
 
+  it("wakes a decision at its deadline without duplicating its named ask or hiding its draft", () => {
+    const asleep = {
+      ...picker("ads", "t-ads", "2026-12-05T03:00:00Z"),
+      requestId: "fork:inbox:demo:1",
+      questions: [
+        {
+          header: "Ads",
+          question: "ADS-2: release?",
+          forkRevision: 1,
+          forkSnoozedUntil: "2026-12-05T15:00:00Z",
+        },
+      ],
+    };
+    const cards = (nowMs: number) =>
+      buildForkBotCards(
+        [asleep],
+        [item("ads", "t-ads", "ADS-2")],
+        [draft("t-ads", "d", "2026-12-05T01:00:00Z")],
+        { ...noSession, nowMs },
+      );
+    expect(cards(NOW).snoozedPickers).toEqual([asleep]);
+    expect(shape(cards(NOW))).toEqual([["draft+d"]]);
+    const awake = cards(Date.parse("2026-12-05T15:00:00Z"));
+    expect(awake.snoozedPickers).toEqual([]);
+    expect(shape(awake).flat().toSorted()).toEqual(["draft+d", "picker:ads"]);
+  });
+
   it("leave the same bot's draft and picker cards alone, and take no draft with them", () => {
     const result = buildForkBotCards(
       [picker("ads", "t-ads", "2026-12-05T03:00:00Z")],

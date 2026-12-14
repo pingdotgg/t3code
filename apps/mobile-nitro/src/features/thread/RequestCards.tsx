@@ -1,3 +1,4 @@
+import { ForkQuestionLater } from "./ForkQuestionSnooze.tsx"; // fork: inbox
 import { ForkInboxSignIn } from "./ForkInboxSignIn.tsx"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
@@ -564,17 +565,34 @@ export function PendingUserInputCard(props: {
         </View>
         {stop}
       </View>
-      {request.dismissible ? (
-        <Button
-          label={m(msg("Dismiss without answering"))}
-          tone="text"
-          fullWidth
-          disabled={!props.canOperate || responding}
-          onPress={() =>
-            props.task ? props.task.dismiss() : void dismissUserInput(props.threadRef, request)
-          }
-        />
-      ) : null}
+      {/* fork: inbox */}
+      {(request.dismissible || request.questions[0]?.forkRevision !== undefined) && (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          {request.questions[0]?.forkRevision !== undefined && (
+            <ForkQuestionLater
+              threadRef={props.threadRef}
+              request={request}
+              disabled={!props.canOperate || disabled}
+              onBack={props.onBackToChat}
+            />
+          )}
+          {request.dismissible ? (
+            <View layout={{ flex: 1 }}>
+              <Button
+                label={m(msg("Dismiss without answering"))}
+                tone="text"
+                fullWidth
+                disabled={!props.canOperate || responding}
+                onPress={() =>
+                  props.task
+                    ? props.task.dismiss()
+                    : void dismissUserInput(props.threadRef, request)
+                }
+              />
+            </View>
+          ) : null}
+        </View>
+      )}
       {props.task?.footer}
       {props.canOperate ? null : (
         <Text fontSize={12} color={theme.tertiary}>

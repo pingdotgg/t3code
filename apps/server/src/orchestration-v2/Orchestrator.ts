@@ -1,4 +1,4 @@
-import { recordInbox } from "./ForkInbox.ts"; // fork: inbox
+import { recordInbox, snoozeInbox } from "./ForkInbox.ts"; // fork: inbox
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -789,6 +789,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.edit":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
+    case "thread.user-input.snooze": // fork: inbox
     case "thread.user-input.dismiss":
     case "checkpoint.rollback":
     case "checkpoint.rollback.fail":
@@ -18289,6 +18290,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "runtime-request.respond":
         yield* dispatchRuntimeRequestRespond(command, events, effects);
+        break;
+      case "thread.user-input.snooze": // fork: inbox
+        yield* emit(
+          events,
+          command,
+        )(yield* snoozeInbox(command, projectionStore).pipe(mapDispatchError(command)));
         break;
       case "thread.user-input.dismiss":
         yield* dispatchThreadUserInputDismiss(command, events, effects);

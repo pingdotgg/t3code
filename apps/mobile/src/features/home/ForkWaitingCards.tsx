@@ -19,11 +19,14 @@ import { PendingUserInputCard, QuestionText } from "../threads/PendingUserInputC
 const keyOf = (t: EnvironmentThreadShell) => JSON.stringify([t.environmentId, t.id]);
 
 export function useForkWaitingThreads(threads: readonly EnvironmentThreadShell[]) {
-  const { tasks, secretThreads, drafts } = useForkWaiting();
+  const { tasks, secretThreads, drafts, questions } = useForkWaiting();
   const waiting = new Set(
-    [...secretThreads, ...tasks, ...drafts].map((ref) =>
-      JSON.stringify([ref.environmentId, ref.threadId]),
-    ),
+    [
+      ...secretThreads,
+      ...tasks,
+      ...drafts,
+      ...questions.filter((q) => q.questions[0]?.forkSnoozedUntil),
+    ].map((ref) => JSON.stringify([ref.environmentId, ref.threadId])),
   );
   return threads.filter(
     (t) => t.archivedAt === null && (t.hasPendingUserInput || waiting.has(keyOf(t))),
@@ -79,13 +82,16 @@ function WaitingThread({ thread }: { thread: EnvironmentThreadShell }) {
   const maxHeight = useDerivedValue(() => height * 0.58);
   const progress = useSharedValue(1);
   const coverage = useSharedValue(0);
-  if (!request) return null;
+  if (!request) return <ForkInboxBar {...inboxBar} />;
   return (
     <>
-      {inboxBar.choices.length > 1 && <ForkInboxBar {...inboxBar} />}
+      {(inboxBar.choices.length > 1 || inboxBar.snoozed.length > 0) && (
+        <ForkInboxBar {...inboxBar} />
+      )}
       <View className="px-4">
         <PendingUserInputCard
           inline
+          onLater={inboxBar.onLater}
           key={request.requestId}
           environmentId={environmentId}
           threadId={threadId}

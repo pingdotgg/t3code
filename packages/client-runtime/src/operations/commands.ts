@@ -1171,6 +1171,26 @@ export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondTo
   },
 );
 
+// fork: inbox
+export const snoozeThreadUserInput = Effect.fn("EnvironmentCommands.snoozeThreadUserInput")(
+  function* (
+    input: ThreadCommandInput & {
+      readonly requestId: RuntimeRequestId;
+      readonly revision: number;
+      readonly snoozedUntil: string | null;
+    },
+  ) {
+    return yield* dispatch({
+      type: "thread.user-input.snooze",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      requestId: input.requestId,
+      revision: input.revision,
+      snoozedUntil: input.snoozedUntil,
+    });
+  },
+);
+
 export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThreadUserInput")(
   function* (input: DismissThreadUserInputInput) {
     return yield* dispatch({

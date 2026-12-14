@@ -1,4 +1,4 @@
-import { forkInboxDetail } from "@t3tools/contracts"; // fork: inbox
+import { forkInboxDetail, forkInboxTopic } from "@t3tools/contracts"; // fork: inbox
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -1269,10 +1269,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const history = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
+  const topic = forkInboxTopic(row.projectedItem.item); // fork: inbox
   const answerPreview = history?.preview;
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
-    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
+    topic ??
+    readTitle ??
+    row.groupStandIn?.label ??
+    workEntryRowLabel(row.workEntry, expanded, messages);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
@@ -1282,7 +1286,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
-  const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const icon: WorkContentIcon = topic
+    ? "checkmark.circle"
+    : reasoning
+      ? "brain"
+      : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
   return (
     <Animated.View
@@ -1386,13 +1394,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   icon={icon}
                   color={props.iconSubtleColor}
                   colorClassName={
-                    isUsageLimit
-                      ? "accent-warning-foreground"
-                      : iconIsDestructive
-                        ? "accent-adaptive-rose-600-400"
-                        : failed
-                          ? "accent-danger-foreground/40"
-                          : undefined
+                    topic
+                      ? "accent-adaptive-emerald-600-400"
+                      : isUsageLimit
+                        ? "accent-warning-foreground"
+                        : iconIsDestructive
+                          ? "accent-adaptive-rose-600-400"
+                          : failed
+                            ? "accent-danger-foreground/40"
+                            : undefined
                   }
                 />
               )}

@@ -1,6 +1,7 @@
 import * as Dialog from "../components/ui/Dialog";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
+import { useForkQuestionSelection } from "./use-fork-question-selection"; // fork: inbox
 import { useEnvironmentServerConfig } from "./entities";
 import {
   questionAttachmentDraftKey,
@@ -34,7 +35,6 @@ import {
 } from "@t3tools/contracts";
 import {
   type PendingThreadRequests,
-  forkInboxSelection, // fork: inbox
   type ThreadUserInputQuestion,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
@@ -231,15 +231,12 @@ export function useThreadRequestsForInbox(
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
   // fork: inbox
-  const [selected, select] = useState<RuntimeRequestId | null>(null);
-  const { choices, active } = forkInboxSelection(
-    activePendingUserInputs,
-    first && !activePendingUserInputs.some((r) => r.requestId === selected)
-      ? (activePendingUserInputs[0]?.requestId ?? null)
-      : selected,
-  );
-  const activePendingUserInput = active[0] ?? null;
-  const inboxBar = { choices, selected: activePendingUserInput?.requestId ?? null, select };
+  const {
+    request: activePendingUserInput,
+    inboxBar,
+    updatingId,
+    canSubmit,
+  } = useForkQuestionSelection(selectedThreadShell, activePendingUserInputs, first);
   const questionServerConfig = useEnvironmentServerConfig(
     activePendingUserInput ? (selectedThreadShell?.environmentId ?? null) : null,
   );
@@ -402,6 +399,7 @@ export function useThreadRequestsForInbox(
     if (
       !selectedThreadShell ||
       !activePendingUserInput ||
+      !canSubmit() || // fork: inbox
       activePendingUserInput.responseCapability === "not_resumable" ||
       !activePendingUserInputAnswers ||
       !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
@@ -485,6 +483,7 @@ export function useThreadRequestsForInbox(
     if (
       !selectedThreadShell ||
       !activePendingUserInput ||
+      !canSubmit() || // fork: inbox
       !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
@@ -520,7 +519,7 @@ export function useThreadRequestsForInbox(
     activePendingUserInputDrafts,
     activePendingUserInputAnswers,
     respondingApprovalId,
-    respondingUserInputId,
+    respondingUserInputId: respondingUserInputId ?? updatingId, // fork: inbox
     onRespondToApproval,
     onSelectUserInputOption,
     onChangeUserInputCustomAnswer,

@@ -33,7 +33,7 @@ import {
   type OrchestrationV2UserInputQuestion,
   ThreadId,
 } from "@t3tools/contracts";
-import { timedSnoozePresets } from "@t3tools/client-runtime/state/thread-settled";
+import { ForkQuestionSnooze, SnoozeMenu } from "./chat/ForkInboxSnooze";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -50,7 +50,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { useClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
 import { usePendingUserInputAnswers } from "../questionAttachments";
 import { SecretRequestCard } from "./chat/SecretRequestCard";
@@ -67,7 +66,6 @@ import { ForkDecisionPrompt, ForkDecisionOption } from "./chat/ForkDecisionPromp
 import ChatMarkdown from "./ChatMarkdown";
 import { COMMA_DRAFT_ICON, commaDraftFailureMessage } from "./chat/CommaDraftCard";
 import { OptionRadio } from "./chat/ComposerPendingUserInputPanel";
-import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import {
   buildForkBotCards,
   buildForkBotDepartments,
@@ -109,12 +107,11 @@ import {
 } from "./ForkBotQuestions.logic";
 import { ForkBotQuestionsFilePane, useForkBotQuestionsPanel } from "./ForkBotQuestionsFilePane";
 import { ForkBotIcon } from "./Sidebar.forkBots";
-import { pickSnoozePreset, resolveSnoozePresets, snoozeWakeLabel } from "./Sidebar.snooze";
+import { snoozeWakeLabel } from "./Sidebar.snooze";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CheckboxMark } from "./ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "./ui/collapsible";
-import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "./ui/menu";
 import { ScrollArea } from "./ui/scroll-area";
 import { SidebarInset } from "./ui/sidebar";
 import { Spinner } from "./ui/spinner";
@@ -328,7 +325,11 @@ export function ForkBotQuestionsPage() {
         );
   const count = totalCardCount + secretThreads.length;
   const olderAsks = filterByForkBotDepartment(built.olderAsks, bots, activeDepartment);
-  const snoozed = filterByForkBotDepartment(built.snoozed, bots, activeDepartment);
+  const snoozed = filterByForkBotDepartment<QueueEntry | SnoozedPicker>(
+    [...built.snoozed, ...built.snoozedPickers],
+    bots,
+    activeDepartment,
+  ).toSorted((a, b) => Date.parse(wakeTime(a)) - Date.parse(wakeTime(b)));
   const selectedDepartmentLabel =
     departments.find((department) => department.id === activeDepartment)?.label ?? "";
   const panelThread = useForkBotQuestionsPanel(
@@ -834,6 +835,16 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
     (card.kind === "item" || (card.kind === "picker" && card.responseCapability === "message"))
       ? single
       : null;
+  const snoozeControl =
+    card.kind === "item" && card.item.kind === "decide" ? (
+      <ItemSnoozeMenu entry={card} disabled={!canOperate} />
+    ) : card.kind === "picker" && card.questions[0]?.forkRevision ? (
+      <ForkQuestionSnooze
+        environmentId={card.environmentId}
+        threadId={card.threadId}
+        request={card}
+      />
+    ) : null;
   const dismissQuestion = () => {
     if (card.kind === "item") dismissItem(card);
     else if (card.kind === "picker") dismissPicker(card);
@@ -969,9 +980,7 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
                     {error}
                   </p>
                 )}
-                {card.kind === "item" && card.item.kind === "decide" && (
-                  <SnoozeMenu entry={card} disabled={!canOperate} />
-                )}
+                {snoozeControl}
                 <ComposerPrimaryActions
                   compact
                   canOperateThread={answerable}
@@ -1039,10 +1048,7 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
               <T context="verb, drop a bot question without answering">Dismiss</T>
             </Button>
           ) : null}
-          {/* A live picker has an agent blocked on it, so only a logged ask can wait. */}
-          {card.kind === "item" && card.item.kind === "decide" ? (
-            <SnoozeMenu entry={card} disabled={!canOperate} />
-          ) : null}
+          {snoozeControl}
           <Button
             size="lg"
             variant={ready && answerable ? "default" : "secondary"}
@@ -1072,54 +1078,26 @@ function useSnoozeItem(entry: QueueEntry) {
     });
 }
 
-/** The thread snooze menu, for one logged ask: the same presets, then a custom time. */
-function SnoozeMenu(props: { readonly entry: QueueEntry; readonly disabled: boolean }) {
-  const { environmentId } = props.entry;
-  const [open, setOpen] = useState(false);
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const messages = useMessages();
+function ItemSnoozeMenu(props: { entry: QueueEntry; disabled: boolean }) {
   const snooze = useSnoozeItem(props.entry);
-  const presets = open
-    ? timedSnoozePresets(
-        // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
-        resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages),
-      )
-    : [];
   return (
-    <Menu open={open} onOpenChange={setOpen}>
-      <MenuTrigger render={<Button size="sm" variant="outline" disabled={props.disabled} />}>
-        <ClockIcon />
-        <T context="verb">Snooze</T>
-      </MenuTrigger>
-      <MenuPopup side="top" align="end">
-        {presets.map((preset) => (
-          <MenuItem
-            key={preset.id}
-            onClick={() => {
-              const picked = pickSnoozePreset(presets, preset.id, timestampFormat, environmentId);
-              if (picked) snooze(picked.snoozedUntil);
-            }}
-          >
-            {preset.label}
-            <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
-          </MenuItem>
-        ))}
-        {presets.length > 0 ? <MenuSeparator /> : null}
-        <MenuItem
-          onClick={async () => {
-            const choice = await requestCustomSnooze();
-            if (choice) snooze(choice.snoozedUntil);
-          }}
-        >
-          <T>Custom…</T>
-        </MenuItem>
-      </MenuPopup>
-    </Menu>
+    <SnoozeMenu
+      environmentId={props.entry.environmentId}
+      disabled={props.disabled}
+      snooze={snooze}
+    />
   );
 }
 
 /** Asks the user put off: out of the cards and the counts until their time, or until woken. */
-function SnoozedAsks(props: { readonly entries: ReadonlyArray<QueueEntry>; readonly now: string }) {
+type SnoozedPicker = ForkBotQuestion & { readonly environmentId: EnvironmentId };
+function wakeTime(entry: QueueEntry | SnoozedPicker) {
+  return ("item" in entry ? entry.item.snoozedUntil : entry.questions[0]?.forkSnoozedUntil) ?? "";
+}
+function SnoozedAsks(props: {
+  readonly entries: ReadonlyArray<QueueEntry | SnoozedPicker>;
+  readonly now: string;
+}) {
   const gt = useGT();
   return (
     <Collapsible data-testid="fork-bot-snoozed-asks">
@@ -1130,9 +1108,21 @@ function SnoozedAsks(props: { readonly entries: ReadonlyArray<QueueEntry>; reado
       </CollapsibleTrigger>
       <CollapsiblePanel>
         <ul className="mt-2 flex flex-col gap-1.5 text-xs text-muted-foreground">
-          {props.entries.map((entry) => (
-            <SnoozedAsk key={forkBotItemKey(entry)} entry={entry} now={props.now} />
-          ))}
+          {props.entries.map((entry) =>
+            "item" in entry ? (
+              <SnoozedAsk key={forkBotItemKey(entry)} entry={entry} now={props.now} />
+            ) : (
+              <li key={forkBotRequestKey(entry)} className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate">{entry.questions[0]?.question}</span>
+                <ForkQuestionSnooze
+                  environmentId={entry.environmentId}
+                  threadId={entry.threadId}
+                  request={entry}
+                  wake={{ now: props.now, until: wakeTime(entry) }}
+                />
+              </li>
+            ),
+          )}
         </ul>
       </CollapsiblePanel>
     </Collapsible>

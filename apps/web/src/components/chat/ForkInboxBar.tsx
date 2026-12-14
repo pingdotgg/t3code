@@ -1,3 +1,5 @@
+import { ForkQuestionSnooze } from "./ForkInboxSnooze";
+import { snoozedQuestionUntil } from "./ForkInboxSnooze.logic";
 import { lazy, Suspense, useState } from "react";
 import { forkInboxLabel } from "@t3tools/client-runtime/state/thread-requests";
 import { Link } from "@tanstack/react-router";
@@ -13,6 +15,7 @@ const BotDecisions = lazy(() =>
 export function ForkInboxBar(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
+  now: string;
   botAsks: number;
   requests: readonly PendingUserInput[];
   selected: RuntimeRequestId | null;
@@ -21,6 +24,9 @@ export function ForkInboxBar(props: {
   const gt = useGT();
   const [review, setReview] = useState(false);
   if (!props.requests.length && !props.botAsks) return null;
+  const nowMs = Date.parse(props.now);
+  const activeRequest = props.requests.find((r) => r.requestId === props.selected);
+  const count = props.requests.filter((r) => !snoozedQuestionUntil(r.questions[0], nowMs)).length;
   const bar = (
     <>
       {review && props.botAsks > 0 && !props.selected && (
@@ -34,7 +40,7 @@ export function ForkInboxBar(props: {
           className="shrink-0 font-medium text-muted-foreground hover:text-foreground"
         >
           {gt`Inbox`}
-          {props.requests.length > 0 && " · " + props.requests.length}
+          {count > 0 && " · " + count}
         </Link>
         <div className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {props.botAsks > 0 && (
@@ -53,6 +59,17 @@ export function ForkInboxBar(props: {
           {props.requests.map((request) => {
             const active = props.selected === request.requestId;
             const q = request.questions[0];
+            const until = snoozedQuestionUntil(q, nowMs);
+            if (until)
+              return (
+                <ForkQuestionSnooze
+                  key={request.requestId}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  request={request}
+                  wake={{ now: props.now, until, label: forkInboxLabel(request) }}
+                />
+              );
             if (active && props.requests.length === 1) return null;
             return (
               <Button
@@ -68,12 +85,21 @@ export function ForkInboxBar(props: {
                 }}
               >
                 <span className="max-w-48 truncate">
-                  {props.requests.length === 1 ? q?.question : forkInboxLabel(request)}
+                  {props.requests.length === 1 && !q?.forkRevision
+                    ? q?.question
+                    : forkInboxLabel(request)}
                 </span>
               </Button>
             );
           })}
         </div>
+        {activeRequest?.questions[0]?.forkRevision && (
+          <ForkQuestionSnooze
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            request={activeRequest}
+          />
+        )}
         {props.selected && (
           <Button
             variant="outline"

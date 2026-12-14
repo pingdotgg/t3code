@@ -97,7 +97,7 @@ export function setUserInputCustomAnswer(
   );
 }
 
-async function whileResponding<A>(requestId: RuntimeRequestId, run: () => Promise<A>) {
+export async function whileResponding<A>(requestId: RuntimeRequestId, run: () => Promise<A>) {
   const current = appAtomRegistry.get(respondingRequestsAtom);
   if (current[requestId]) return undefined;
   appAtomRegistry.set(respondingRequestsAtom, { ...current, [requestId]: true });
@@ -154,9 +154,21 @@ export async function declineForSend(
   return declinePendingApprovals(approvals, respond);
 }
 
+// fork: inbox — a stale native tap must not answer a revised or sleeping question.
+function currentInput(ref: ThreadRef, request: ThreadPendingUserInput) {
+  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return false;
+  const revision = request.questions[0]?.forkRevision;
+  if (revision === undefined) return true;
+  const current = appAtomRegistry
+    .get(environmentThreadDetails.pendingRequestsAtom(ref))
+    ?.userInputs.find((entry) => entry.requestId === request.requestId)?.questions[0];
+  return (
+    current?.forkRevision === revision &&
+    (!current.forkSnoozedUntil || Date.parse(current.forkSnoozedUntil) <= Date.now())
+  );
+}
 export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
-  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope))
-    return Promise.resolve(undefined); // fork: inbox
+  if (!currentInput(ref, request)) return Promise.resolve(undefined); // fork: inbox
   const answers = buildPendingUserInputAnswers(
     request.questions,
     userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
@@ -173,8 +185,7 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
 }
 
 export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
-  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope))
-    return Promise.resolve(undefined); // fork: inbox
+  if (!currentInput(ref, request)) return Promise.resolve(undefined); // fork: inbox
   return whileResponding(request.requestId, () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.dismissUserInput, {
       environmentId: ref.environmentId,

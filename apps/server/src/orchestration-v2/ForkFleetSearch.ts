@@ -23,7 +23,9 @@ export const upgradeFleetMessageSearch = Effect.fn("ForkFleetSearch.upgradeIndex
     SELECT sql FROM sqlite_master WHERE name = 'orchestration_v2_message_search_insert'
   `;
   const trigger = triggers[0];
-  if (trigger === undefined || trigger.sql.includes(FLEET_SEARCH_MARKER)) return;
+  if (trigger === undefined) return;
+  yield* ensureInboxSearch(sql);
+  if (trigger.sql.includes(FLEET_SEARCH_MARKER)) return;
   yield* sql.withTransaction(
     Effect.gen(function* () {
       yield* recreateMessageSearchTriggers(sql);
@@ -157,15 +159,60 @@ export const mergeRankedMatches = <
   return merged;
 };
 
-// Bound the unindexed read to recent Inbox cards. The primary-key prefix excludes unrelated tool payloads.
+// The same allowlist drives the initial backfill, live edits and SQLite's
+// non-trigram fallback. Never include the surrounding tool payload.
+function inboxDocument(sql: SqlClient.SqlClient, row: "new" | "i") {
+  const payload = sql.literal(row + ".payload_json");
+  return sql`replace(replace(
+      coalesce(json_extract(${payload},'$.questions[0].header'),'') || char(10) ||
+      json_extract(${payload},'$.questions[0].question') || char(10) ||
+      coalesce(json_extract(${payload},'$.questions[0].forkContext'),'') || char(10) ||
+      coalesce((SELECT group_concat(json_extract(value,'$.label')||' '||json_extract(value,'$.description'),char(10)) FROM json_each(${payload},'$.questions[0].options')),'') || char(10) ||
+      coalesce((SELECT group_concat(atom, ', ') FROM json_tree(${payload},'$.questionAnswer.answers') WHERE type='text'),'') || char(10) ||
+      coalesce(json_extract(${payload},'$.title'),'') || char(10) ||
+      coalesce((SELECT group_concat(atom, char(10)) FROM json_tree(${payload},'$.forkPriorQuestions') WHERE key IN ('question','forkContext','label','description') AND type='text'),''), '’', ''''), '‘', '''')`;
+}
+
+const ensureInboxSearch = Effect.fn("ForkFleetSearch.ensureInboxSearch")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const existing = yield* sql`SELECT 1 FROM sqlite_master WHERE name='fork_inbox_search_insert'`;
+  if (existing.length) return;
+  // Store the stable item key, since VACUUM can reassign the projection's rowids.
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`CREATE VIRTUAL TABLE IF NOT EXISTS fork_inbox_search USING fts5(item_id, text, tokenize='trigram remove_diacritics 1')`;
+      yield* sql`CREATE TRIGGER IF NOT EXISTS fork_inbox_search_insert AFTER INSERT ON orchestration_v2_projection_turn_items
+  WHEN new.turn_item_id GLOB 'item:fork:inbox:*' AND new.type='user_input_request'
+  BEGIN INSERT INTO fork_inbox_search(item_id,text) VALUES(new.turn_item_id,${inboxDocument(sql, "new")}); END`;
+      const remove = sql`DELETE FROM fork_inbox_search WHERE item_id MATCH '"'||replace(old.turn_item_id,'"','""')||'"' AND item_id=old.turn_item_id`;
+      yield* sql`CREATE TRIGGER IF NOT EXISTS fork_inbox_search_delete AFTER DELETE ON orchestration_v2_projection_turn_items
+  WHEN old.turn_item_id GLOB 'item:fork:inbox:*'
+  BEGIN ${remove}; END`;
+      yield* sql`CREATE TRIGGER IF NOT EXISTS fork_inbox_search_update AFTER UPDATE OF payload_json ON orchestration_v2_projection_turn_items
+  WHEN new.turn_item_id GLOB 'item:fork:inbox:*'
+  BEGIN ${remove};
+  INSERT INTO fork_inbox_search(item_id,text) SELECT new.turn_item_id,${inboxDocument(sql, "new")} WHERE new.type='user_input_request'; END`;
+      yield* sql`INSERT INTO fork_inbox_search(item_id,text)
+  SELECT i.turn_item_id,${inboxDocument(sql, "i")} FROM orchestration_v2_projection_turn_items i
+  WHERE i.turn_item_id GLOB 'item:fork:inbox:*' AND i.type='user_input_request'`;
+    }),
+  );
+});
+
 export const inboxHitsQuery = (
   sql: SqlClient.SqlClient,
-  input: Parameters<typeof pickerAnswerHitsQuery>[1] & { readonly fleet?: boolean },
+  input: Parameters<typeof pickerAnswerHitsQuery>[1] & {
+    readonly fleet?: boolean;
+    readonly match: string | null;
+  },
 ) => sql`
-  WITH cards AS MATERIALIZED (
+  WITH documents AS (
     SELECT i.thread_id AS "threadId", i.turn_item_id AS "messageId", i.updated_at AS "messageCreatedAt",
-      threads.project_id AS "projectId", i.payload_json AS payload
+      threads.project_id AS "projectId", 'assistant' AS source, 'agent' AS author,
+      ${input.match === null ? inboxDocument(sql, "i") : sql`hits.text`} AS text
     FROM orchestration_v2_projection_turn_items i
+    ${input.match === null ? sql`` : sql`JOIN fork_inbox_search hits ON hits.item_id=i.turn_item_id AND hits.text MATCH ${input.match}`}
     JOIN orchestration_v2_projection_threads threads ON threads.thread_id=i.thread_id
     JOIN projection_projects projects ON projects.project_id=threads.project_id
     WHERE i.turn_item_id GLOB 'item:fork:inbox:*' AND i.type='user_input_request'
@@ -174,20 +221,10 @@ export const inboxHitsQuery = (
       AND (${input.projectIds} IS NULL OR threads.project_id IN (SELECT value FROM json_each(${input.projectIds})))
       AND i.thread_id NOT IN (SELECT value FROM json_each(${input.excludedThreadIds}))
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.run_id=i.run_id AND r.status='rolled_back')
-    ORDER BY i.updated_at DESC LIMIT 1000
-  ), documents AS MATERIALIZED (
-    SELECT "threadId","messageId","messageCreatedAt","projectId",'assistant' AS source,'agent' AS author,
-      json_extract(payload,'$.questions[0].question') || char(10) ||
-      json_extract(payload,'$.questions[0].forkContext') || char(10) ||
-      coalesce((SELECT group_concat(json_extract(value,'$.label')||' '||json_extract(value,'$.description'),char(10)) FROM json_each(payload,'$.questions[0].options')),'') || char(10) ||
-      coalesce((SELECT group_concat(atom, ', ') FROM json_tree(payload,'$.questionAnswer.answers') WHERE type='text'),'') || char(10) ||
-      coalesce(json_extract(payload,'$.title'),'') || char(10) ||
-      coalesce((SELECT group_concat(atom, char(10)) FROM json_tree(payload,'$.forkPriorQuestions') WHERE key IN ('question','forkContext','label','description') AND type='text'),'') AS text
-    FROM cards
   )
   SELECT * FROM documents WHERE text IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM json_each(${input.substrings}) AS substring
     WHERE instr(lower(documents.text), json_extract(substring.value,'$.token'))=0
     AND NOT documents.text GLOB json_extract(substring.value,'$.accentInsensitive'))
-  LIMIT ${input.hitLimit}
+  ORDER BY "messageCreatedAt" DESC LIMIT ${input.hitLimit}
 `;

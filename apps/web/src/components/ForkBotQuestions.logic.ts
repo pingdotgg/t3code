@@ -1,3 +1,4 @@
+import { snoozedQuestionUntil } from "./chat/ForkInboxSnooze.logic";
 import { pickerNamesItem, forkBotItemKey } from "@t3tools/client-runtime/state/fork-bots";
 export { pickerNamesItem, forkBotItemKey };
 import { FORK_BOT_DISMISS_TEXT } from "@t3tools/client-runtime/state/fork-bots";
@@ -27,7 +28,12 @@ interface CardSource {
 interface PickerSource extends CardSource {
   readonly requestId?: string;
   readonly createdAt: string;
-  readonly questions: ReadonlyArray<{ readonly header: string; readonly question: string }>;
+  readonly questions: ReadonlyArray<{
+    readonly header: string;
+    readonly question: string;
+    readonly forkSnoozedUntil?: string | null | undefined;
+    readonly forkRevision?: number | undefined;
+  }>;
 }
 
 /** An open Comma draft a bot wrote, which goes out or not with the card it sits on. */
@@ -118,20 +124,23 @@ export function buildForkBotCards<
     draftsOf.set(picker, [...(draftsOf.get(picker) ?? []), draft]);
   }
 
-  const pickerCards = pickers.map((picker) => {
-    const dues = items.flatMap((entry) =>
-      sameThread(entry, picker) && pickerNamesItem(picker, entry.item.id)
-        ? (dueOf(entry.item) ?? [])
-        : [],
-    );
-    return {
-      ...picker,
-      kind: "picker" as const,
-      due: dues.length > 0 ? Math.min(...dues) : null,
-      followUpTo: picker.requestId?.startsWith("fork:inbox:") ? null : followUpTo(picker),
-      drafts: draftsOf.get(picker) ?? [],
-    };
-  });
+  const snoozedPickers = pickers.filter((p) => snoozedQuestionUntil(p.questions[0], input.nowMs));
+  const pickerCards = pickers
+    .filter((p) => !snoozedQuestionUntil(p.questions[0], input.nowMs))
+    .map((picker) => {
+      const dues = items.flatMap((entry) =>
+        sameThread(entry, picker) && pickerNamesItem(picker, entry.item.id)
+          ? (dueOf(entry.item) ?? [])
+          : [],
+      );
+      return {
+        ...picker,
+        kind: "picker" as const,
+        due: dues.length > 0 ? Math.min(...dues) : null,
+        followUpTo: picker.requestId?.startsWith("fork:inbox:") ? null : followUpTo(picker),
+        drafts: draftsOf.get(picker) ?? [],
+      };
+    });
   const draftCards = (draftsOf.get(undefined) ?? []).map((draft) => ({
     ...draft,
     kind: "draft" as const,
@@ -184,6 +193,7 @@ export function buildForkBotCards<
     ),
     /** Asks the user snoozed past `nowMs`, which have no card: soonest to return first. */
     snoozed,
+    snoozedPickers,
   };
 }
 

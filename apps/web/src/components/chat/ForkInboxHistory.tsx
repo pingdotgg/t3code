@@ -1,3 +1,4 @@
+import { CircleCheckIcon, CircleMinusIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { forkInboxHistory, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { use } from "react";
 import { useGT } from "gt-react";
@@ -25,22 +26,65 @@ export function ForkInboxHistory({
           ? gt`Withdrawn`
           : gt`Dismissed`
         : gt`Answered`;
+  const hasAnswer = Boolean(record.answer);
+  const { topic } = record;
+  const Icon = hasAnswer
+    ? CircleCheckIcon
+    : item.status === "waiting"
+      ? MessageCircleQuestionIcon
+      : CircleMinusIcon;
   return (
     <details
       key={find?.activeFindMatch?.entryId === item.id ? "match" : "normal"}
       open={find?.activeFindMatch?.entryId === item.id}
-      className="my-2 rounded-lg border bg-muted/20 px-3 py-2 text-sm"
+      className="group/decision my-1 text-sm"
     >
-      <summary className="cursor-pointer break-words">
-        <span className="text-xs font-medium text-muted-foreground">{status} · </span>
-        <span data-thread-find-text="true">{record.question}</span>
-        {record.answer && (
-          <span className="mt-1 block whitespace-pre-wrap font-medium" data-thread-find-text="true">
-            {record.answer}
+      <summary
+        className="-mx-1.5 flex w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-lg px-1.5 py-1.5 text-muted-foreground hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+        aria-label={[status, record.question, record.answer].filter(Boolean).join(". ")}
+      >
+        <Icon
+          aria-hidden
+          className={
+            hasAnswer
+              ? "size-4 shrink-0 text-success"
+              : item.status === "waiting"
+                ? "size-4 shrink-0 text-primary"
+                : "size-4 shrink-0"
+          }
+        />
+        {topic ? (
+          <span
+            className="max-w-[50%] truncate group-open/decision:whitespace-normal group-open/decision:wrap-anywhere"
+            data-thread-find-text="true"
+          >
+            {topic}
+          </span>
+        ) : (
+          <span
+            className="line-clamp-2 break-words group-open/decision:line-clamp-none"
+            data-thread-find-text="true"
+          >
+            {record.question}
           </span>
         )}
+        {hasAnswer ? (
+          <span
+            className="line-clamp-1 min-w-0 break-words font-medium text-foreground group-open/decision:line-clamp-none group-open/decision:whitespace-pre-wrap"
+            data-thread-find-text="true"
+          >
+            {record.answer}
+          </span>
+        ) : item.status === "cancelled" ? (
+          <span className="shrink-0 text-xs">{status}</span>
+        ) : null}
       </summary>
-      <div className="mt-2 space-y-2 border-t pt-2 text-muted-foreground">
+      <div className="ms-3 mb-3 mt-1 space-y-2 border-s-2 ps-4 text-muted-foreground">
+        {topic && (
+          <p className="font-medium text-foreground" data-thread-find-text="true">
+            {record.question}
+          </p>
+        )}
         <div data-thread-find-text="true">
           <ChatMarkdown
             text={record.context}

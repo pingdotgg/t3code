@@ -2,6 +2,7 @@ import {
   forkInboxRequestId,
   NodeId,
   TurnItemId,
+  type ForkInboxSnooze,
   type ForkInboxCommand,
   type ForkInboxQuestion,
   type OrchestrationV2DomainEvent,
@@ -25,6 +26,41 @@ function question(input: typeof ForkInboxQuestion.Type, revision: number) {
     forkRevision: revision,
   };
 }
+
+// Snoozing changes presentation only. The original request and its revision stay answerable.
+export const snoozeInbox = Effect.fn("ForkInbox.snooze")(function* (
+  command: ForkInboxSnooze,
+  store: Pick<ProjectionStoreV2Shape, "getRuntimeResponseContext">,
+) {
+  const { threadId, requestId, revision, snoozedUntil } = command;
+  const { node, item, request } = yield* store.getRuntimeResponseContext(threadId, requestId);
+  if (
+    !node ||
+    node.threadId !== threadId ||
+    request?.status !== "pending" ||
+    request.responseCapability.type !== "message" ||
+    item?.type !== "user_input_request" ||
+    item.threadId !== threadId ||
+    item.requestId !== requestId ||
+    !requestId.startsWith("fork:inbox:") ||
+    item.questions.length !== 1 ||
+    item.questions[0]?.forkRevision !== revision
+  )
+    return yield* Effect.fail("This question changed or closed. Check the current revision.");
+  const now = yield* DateTime.now;
+  return {
+    type: "turn-item.updated" as const,
+    threadId,
+    nodeId: node.id,
+    ...(node.runId ? { runId: node.runId } : {}),
+    occurredAt: now,
+    payload: {
+      ...item,
+      questions: [{ ...item.questions[0], forkSnoozedUntil: snoozedUntil }],
+      updatedAt: now,
+    },
+  };
+});
 
 export const recordInbox = Effect.fn("ForkInbox.record")(function* (
   command: ForkInboxCommand,

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { ScrollView } from "react-native";
 import type { RuntimeRequestId } from "@t3tools/contracts";
 import {
@@ -8,14 +9,26 @@ import { Chip } from "../../components/ui/Chip";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 
 export interface ForkInboxBarProps {
+  readonly snoozed?: readonly ThreadPendingUserInput[];
+  readonly updatingId?: RuntimeRequestId | null;
+  readonly onWake?: (request: ThreadPendingUserInput) => void;
+  readonly onLater?: ((until: string) => void) | undefined;
   readonly choices: readonly ThreadPendingUserInput[];
   readonly selected: RuntimeRequestId | null;
   readonly select: (id: RuntimeRequestId | null) => void;
 }
-export function ForkInboxBar({ choices, selected, select }: ForkInboxBarProps) {
+export function ForkInboxBar({
+  choices,
+  selected,
+  select,
+  snoozed = [],
+  onWake,
+  updatingId,
+}: ForkInboxBarProps) {
   const { colorScheme } = useControlTheme();
-  if (!choices.length) return null;
-  const single = choices.length === 1;
+  const gt = useGT();
+  if (!choices.length && !snoozed.length) return null;
+  const single = choices.length + snoozed.length === 1;
   return (
     <ScrollView
       horizontal
@@ -27,7 +40,8 @@ export function ForkInboxBar({ choices, selected, select }: ForkInboxBarProps) {
     >
       {choices.map((request) => {
         const question = request.questions[0]?.question;
-        const label = single ? question : forkInboxLabel(request);
+        const label =
+          single && !request.questions[0]?.forkRevision ? question : forkInboxLabel(request);
         return (
           <Chip
             key={request.requestId}
@@ -41,6 +55,15 @@ export function ForkInboxBar({ choices, selected, select }: ForkInboxBarProps) {
           />
         );
       })}
+      {snoozed.map((request) => (
+        <Chip
+          key={request.requestId}
+          icon="clock"
+          label={gt`Unsnooze` + " " + (request.questions[0]?.question ?? "")}
+          disabled={!onWake || updatingId != null}
+          onPress={() => onWake?.(request)}
+        />
+      ))}
     </ScrollView>
   );
 }

@@ -1,4 +1,4 @@
-import { ForkInboxCommand } from "./forkInbox.ts"; // fork: inbox
+import { ForkInboxCommand, ForkInboxSnooze } from "./forkInbox.ts"; // fork: inbox
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { ForkCommaDraftFields, ForkCommaDraftRecordCommand } from "./forkCommaDrafts.ts"; // fork: comma-drafts
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
@@ -1728,6 +1728,7 @@ export const OrchestrationV2PlanStep = Schema.Struct({
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
 
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
+  forkSnoozedUntil: Schema.optional(Schema.NullOr(IsoDateTime)), // fork: inbox
   forkSignInInstanceId: Schema.optional(ProviderInstanceId), // fork: inbox
   forkContext: Schema.optional(Schema.String), // fork: inbox
   forkRevision: Schema.optional(PositiveInt), // fork: inbox
@@ -4026,6 +4027,7 @@ export const OrchestrationV2Command = Schema.Union([
     createdBy: Schema.optional(OrchestrationV2Actor),
     creationSource: Schema.optional(OrchestrationV2CreationSource),
   }),
+  ForkInboxSnooze, // fork: inbox
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
     forkRevision: Schema.optional(PositiveInt), // fork: inbox

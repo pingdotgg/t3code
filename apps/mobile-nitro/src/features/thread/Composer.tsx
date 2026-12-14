@@ -570,6 +570,7 @@ export function Composer(props: {
   readonly run?: {
     readonly controls: ThreadRunControls;
     readonly inbox?: {
+      sleeping: ReadonlySet<string>;
       choices: readonly ThreadPendingUserInput[];
       select: (id: string | null) => void;
     }; // fork: inbox
@@ -1344,7 +1345,9 @@ export function Composer(props: {
       {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
       {/* fork: inbox */}
-      {props.run?.inbox && !props.run.userInput && <ForkInboxBar {...props.run.inbox} />}
+      {props.run?.inbox && !props.run.userInput && (
+        <ForkInboxBar threadRef={props.threadRef} {...props.run.inbox} />
+      )}
       {props.run?.userInput ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}

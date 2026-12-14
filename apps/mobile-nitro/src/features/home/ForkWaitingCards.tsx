@@ -1,3 +1,4 @@
+import { useSleepingQuestions } from "../thread/ForkQuestionSnooze.tsx";
 import { truncateEnd } from "@t3tools/client-runtime/thread-pull-requests";
 import { ForkInboxBar } from "../thread/ForkInboxBar.tsx";
 import { useAtomValue } from "@effect/atom-react";
@@ -43,7 +44,9 @@ function WaitingThread({ thread }: { thread: EnvironmentThreadShell }) {
   const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const [selected, setSelected] = useState("");
   const choices = pending?.userInputs ?? [];
-  const request = choices.find((r) => r.requestId === selected) ?? choices[0];
+  const sleeping = useSleepingQuestions(choices);
+  const awake = choices.filter((r) => !sleeping.has(r.requestId));
+  const request = awake.find((r) => r.requestId === selected) ?? awake[0];
   const { drafts } = useAtomValue(forkInbox.inboxAtom);
   const visible = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const actionable = visible.filter(
@@ -82,21 +85,25 @@ function WaitingThread({ thread }: { thread: EnvironmentThreadShell }) {
       })}
       <View layout={{ gap: 8, paddingHorizontal: 16 }}>
         {thread.botId && <ForkTaskBar thread={thread} inline />}
+        {(choices.length > 1 || sleeping.size > 0) && (
+          <ForkInboxBar
+            choices={choices}
+            threadRef={threadRef}
+            sleeping={sleeping}
+            selected={request?.requestId ?? ""}
+            select={setSelected}
+          />
+        )}
         {request && (
-          <>
-            {choices.length > 1 && (
-              <ForkInboxBar choices={choices} selected={request.requestId} select={setSelected} />
-            )}
-            <PendingUserInputCard
-              inline
-              key={request.requestId}
-              threadRef={threadRef}
-              request={request}
-              canOperate={canOperate}
-              onStop={null}
-              composerShowsStop={false}
-            />
-          </>
+          <PendingUserInputCard
+            inline
+            key={request.requestId}
+            threadRef={threadRef}
+            request={request}
+            canOperate={canOperate}
+            onStop={null}
+            composerShowsStop={false}
+          />
         )}
       </View>
     </View>

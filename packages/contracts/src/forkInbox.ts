@@ -2,11 +2,22 @@ import { ProviderInstanceId } from "./providerInstance.ts";
 import * as Schema from "effect/Schema";
 import {
   CommandId,
+  IsoDateTime,
   PositiveInt,
   RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+
+export const ForkInboxSnooze = Schema.Struct({
+  type: Schema.Literal("thread.user-input.snooze"),
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  commandId: CommandId,
+  revision: PositiveInt,
+  snoozedUntil: Schema.NullOr(IsoDateTime),
+});
+export type ForkInboxSnooze = typeof ForkInboxSnooze.Type;
 
 const label = TrimmedNonEmptyString.check(Schema.isMaxLength(240));
 export const ForkInboxQuestion = Schema.Struct({
@@ -57,7 +68,9 @@ export function forkInboxHistory(item: import("./orchestrationV2.ts").Orchestrat
   if (!q?.forkRevision) return undefined;
   const answer = item.questionAnswer?.answers[q.id];
   const text = typeof answer === "string" ? answer : Array.isArray(answer) ? answer.join(", ") : "";
+  const topic = forkInboxTopic(item);
   return {
+    topic: topic === q.question ? undefined : topic,
     revisions: (item.forkPriorQuestions ?? []).map((previous) => ({
       id: previous.id,
       version: previous.forkRevision,
@@ -97,4 +110,16 @@ export function forkInboxDetail(item: import("./orchestrationV2.ts").Orchestrati
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+export function forkInboxTopic(item: import("./orchestrationV2.ts").OrchestrationV2TurnItem) {
+  if (item.type !== "user_input_request") return undefined;
+  const q = item.questions[0];
+  if (!q?.forkRevision || !item.questionAnswer) return undefined;
+  const topic = q.header.trim();
+  return topic &&
+    !/^(question|decision|option|answer)(\s+\d+)?$/i.test(topic) &&
+    topic.length < q.question.length
+    ? topic
+    : q.question;
 }

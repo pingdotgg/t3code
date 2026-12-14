@@ -1,3 +1,4 @@
+import { ForkQuestionLater } from "./ForkQuestionLater"; // fork: inbox
 import { ForkInboxSignIn } from "./ForkInboxSignIn"; // fork: inbox
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
@@ -43,6 +44,7 @@ import {
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {
+  readonly onLater?: ((until: string) => void) | undefined; // fork: inbox
   readonly inline?: boolean; // fork: inbox
   readonly textOnly?: boolean; // fork: inbox
   readonly environmentId: EnvironmentId;
@@ -413,12 +415,27 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         {stopButton(false)}
       </View>
       {props.pendingUserInput.dismissible ? (
-        <Button
-          label={gt`Dismiss without answering`}
-          tone="text"
-          disabled={!props.canOperateThread || isResponding}
-          onPress={() => void props.onDismiss()}
-        />
+        <View className="flex-row items-center gap-2">
+          <View className="min-w-0 flex-1">
+            <Button
+              label={gt`Dismiss without answering`}
+              tone="text"
+              disabled={!props.canOperateThread || isResponding}
+              onPress={() => void props.onDismiss()}
+            />
+          </View>
+          {props.onLater && (
+            <ForkQuestionLater
+              key={
+                props.pendingUserInput.requestId +
+                ":" +
+                props.pendingUserInput.questions[0]?.forkRevision
+              }
+              onLater={props.onLater}
+              disabled={!props.canOperateThread || responseDisabled}
+            />
+          )}
+        </View>
       ) : null}
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-tertiary">

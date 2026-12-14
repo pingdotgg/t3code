@@ -192,7 +192,7 @@ it.layer(layerTest)("fork fleet search", (it) => {
         {
           id: "decision-1",
           question: "Which version?",
-          header: "Mix",
+          header: "Crossfade",
           options: [],
           forkRevision: 1,
           forkContext: "Compare the harpsichord intros.",
@@ -213,7 +213,13 @@ it.layer(layerTest)("fork fleet search", (it) => {
       yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved' WHERE runtime_request_id=${requestId}`;
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET status='completed', payload_json=${JSON.stringify({ requestId, questions, questionAnswer: { answers: { "decision-1": "Overture" } } })} WHERE turn_item_id=${"item:" + requestId}`;
       assert.lengthOf((yield* inbox).questions, 0);
-      for (const query of ["harpsichord", "Overture"]) {
+      yield* sql`WITH RECURSIVE newer(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM newer WHERE n<1001)
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,node_id,ordinal,type,status,updated_at,payload_json)
+      SELECT 'item:fork:inbox:newer:'||n,${tid},'node:new:'||n,1+n,'user_input_request','completed',${DateTime.formatIso(at(2))},
+        ${JSON.stringify({ questions: [{ ...questions[0], header: "Mix", forkContext: "Compare the piano intros." }], internal: "neverindexmetadata" })} FROM newer`;
+      assert.lengthOf((yield* search.search({ query: "neverindexmetadata" })).matches, 0);
+      for (const query of ["harpsichord", "Overture", "Crossfade"]) {
         assert.deepStrictEqual(
           (yield* search.search({ query })).matches.map((m) => m.threadId),
           [tid],
@@ -225,6 +231,8 @@ it.layer(layerTest)("fork fleet search", (it) => {
           [tid],
         );
       }
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id=${"item:" + requestId}`;
+      assert.lengthOf(yield* sql`SELECT 1 FROM fork_inbox_search WHERE text MATCH 'Overture'`, 0);
     }),
   );
   it.effect("finds messages agents sent in, as bot-sent, and keeps them out of client search", () =>

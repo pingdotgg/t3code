@@ -44,6 +44,29 @@ it.effect.each(["active", "unread", "recovered"] as const)(
       ],
     });
     const third = forkInboxRequestId(askId, 2);
+    const snooze = (snoozedUntil: string | null, revision = 1): CommandBuilder => ({
+      _tag: "CommandBuilder",
+      threadId,
+      label: "snooze",
+      build: (ctx, tid) =>
+        Effect.succeed({
+          type: "thread.user-input.snooze",
+          commandId: ctx.nextCommandId("snooze"),
+          threadId: tid,
+          requestId: third,
+          revision,
+          snoozedUntil,
+        }),
+    });
+    const until = "2038-01-01T00:00:00.000Z";
+    const checkWake = (expected: string | null | undefined) =>
+      Story.projection(threadId, (p) => {
+        const item = p.turnItems.find(
+          (i) => i.type === "user_input_request" && i.requestId === third,
+        );
+        assert.ok(item?.type === "user_input_request");
+        assert.equal(item.questions[0]?.forkSnoozedUntil, expected);
+      });
     const open = (...indices: number[]) =>
       Story.projection(threadId, (projection) => {
         const ids = indices.map((i) => forkInboxRequestId(askId, i)).toSorted();
@@ -71,6 +94,12 @@ it.effect.each(["active", "unread", "recovered"] as const)(
       Story.when(ask),
       Story.when(ask),
       open(0, 1, 2, 3),
+      Story.when(snooze(until)),
+      checkWake(until),
+      open(0, 1, 2, 3),
+      Story.when(snooze(null)),
+      checkWake(null),
+      Story.when(snooze(until)),
       Story.when(Thread.steer(threadId, "Also check the track lengths.")),
       Story.call(Provider.steerTurn, { threadId }),
       Story.succeed(Provider.steerTurn),
@@ -94,6 +123,9 @@ it.effect.each(["active", "unread", "recovered"] as const)(
       Story.shell(threadId, (shell) =>
         assert.isAbove(DateTime.toEpochMillis(shell.updatedAt), beforeRevision),
       ),
+      checkWake(undefined),
+      Story.when(snooze(until)),
+      Story.rejected("OrchestratorDispatchError", /revision/i),
       Story.when(Thread.respond(threadId, third, { decision: "cancel" })),
       Story.rejected("OrchestratorDispatchError", /revision/i),
       Story.when(Thread.respond(threadId, third, { answers: { "decision-1": "First" } })),
