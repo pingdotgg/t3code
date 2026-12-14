@@ -1,9 +1,32 @@
+diff --git a/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt b/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
+index b9dd53fc69b733f064032ed4c472184a86a613bf..efce24590a89e74f4057d3067969c2b516e82686 100644
+--- a/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
++++ b/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
+@@ -67,10 +67,17 @@ class ClerkExpoModule : Module() {
+ 
+         Constant("bridgeVersion") { 2 }
+ 
+-        OnCreate {
++        // Collecting these flows initializes the Clerk SDK, so it waits until JS listens
++        // (useAuthViewState) instead of running when Expo creates every module.
++        OnStartObserving(NATIVE_AUTH_FLOW_CHANGED_EVENT) {
+             startAuthFlowStateObserver()
+         }
+ 
++        OnStopObserving(NATIVE_AUTH_FLOW_CHANGED_EVENT) {
++            authFlowStateObserverJob?.cancel()
++            authFlowStateObserverJob = null
++        }
++
+         OnDestroy {
+             authFlowStateObserverJob?.cancel()
+             authFlowStateObserverJob = null
 diff --git a/ios/ClerkAuthNativeView.swift b/ios/ClerkAuthNativeView.swift
-index 5f8d2ba..b170304 100644
+index 1c1941bdde83b695a60d7dea9cc13a915db02d7b..496579ba4ff39449f1b3bc4d4b35d5166d28117c 100644
 --- a/ios/ClerkAuthNativeView.swift
 +++ b/ios/ClerkAuthNativeView.swift
-@@ -111,7 +111,12 @@ public class ClerkAuthNativeView: ClerkNativeViewHost {
-
+@@ -116,7 +116,12 @@ public class ClerkAuthNativeView: ClerkNativeViewHost {
+ 
    override func makeHostedController() -> UIViewController? {
      let hostBackAction: (() -> Void)? = currentHostBackButton
 -      ? { [weak self] in self?.onHostBack([:]) }
@@ -14,30 +37,13 @@ index 5f8d2ba..b170304 100644
 +          }
 +      }
        : nil
-
+ 
      return ClerkNativeBridge.shared.makeAuthViewController(
-diff --git a/ios/ClerkUserProfileNativeView.swift b/ios/ClerkUserProfileNativeView.swift
-index f2ca604..46f406d 100644
---- a/ios/ClerkUserProfileNativeView.swift
-+++ b/ios/ClerkUserProfileNativeView.swift
-@@ -47,7 +47,12 @@ public class ClerkUserProfileNativeView: ClerkUserProfileCustomPageHost {
-
-   override func makeHostedController() -> UIViewController? {
-     let hostBackAction: (() -> Void)? = currentHostBackButton
--      ? { [weak self] in self?.onHostBack([:]) }
-+      ? { [weak self] in
-+          guard let self else { return }
-+          if !self.popEnclosingNavigationRoute() {
-+            self.onHostBack([:])
-+          }
-+      }
-       : nil
-
-     return ClerkNativeBridge.shared.makeUserProfileViewController(
 diff --git a/ios/ClerkNativeViewHost.swift b/ios/ClerkNativeViewHost.swift
+index 4e6540aceeaaab56ddf327bb3f16e120438f066f..7429f0ceabc2e0252e6c371f756591e4c25c1edd 100644
 --- a/ios/ClerkNativeViewHost.swift
 +++ b/ios/ClerkNativeViewHost.swift
-@@ -5,6 +5,7 @@
+@@ -5,6 +5,7 @@ public class ClerkNativeViewHost: ExpoView {
    private lazy var hostingCoordinator = ClerkNativeHostingCoordinator(containerView: self)
    private var hasInitialized: Bool = false
    private var configuredObserver: NSObjectProtocol?
@@ -45,7 +51,7 @@ diff --git a/ios/ClerkNativeViewHost.swift b/ios/ClerkNativeViewHost.swift
  
    public required init(appContext: AppContext? = nil) {
      super.init(appContext: appContext)
-@@ -23,6 +24,7 @@
+@@ -23,6 +24,7 @@ public class ClerkNativeViewHost: ExpoView {
      super.didMoveToWindow()
  
      guard window != nil else {
@@ -53,7 +59,7 @@ diff --git a/ios/ClerkNativeViewHost.swift b/ios/ClerkNativeViewHost.swift
        if hasInitialized {
          hostedViewDidDetachFromWindow()
        }
-@@ -58,6 +60,39 @@
+@@ -58,6 +60,39 @@ public class ClerkNativeViewHost: ExpoView {
  
    func hostedViewDidDetachFromWindow() {}
  
@@ -93,7 +99,7 @@ diff --git a/ios/ClerkNativeViewHost.swift b/ios/ClerkNativeViewHost.swift
    private func addConfiguredObserver() {
      guard configuredObserver == nil else { return }
  
-@@ -162,7 +197,7 @@
+@@ -162,7 +197,7 @@ private final class ClerkNativeHostingCoordinator {
      controller.view.frame = containerView.bounds
      controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
  
@@ -102,11 +108,12 @@ diff --git a/ios/ClerkNativeViewHost.swift b/ios/ClerkNativeViewHost.swift
        parentVC.addChild(controller)
        containerView.addSubview(controller.view)
        controller.didMove(toParent: parentVC)
-@@ -190,15 +225,15 @@
+@@ -190,15 +225,15 @@ private final class ClerkNativeHostingCoordinator {
      guard let containerView else { return }
      hostingController?.view.frame = containerView.bounds
    }
--
++}
+ 
 -  private func findViewController(from view: UIView) -> UIViewController? {
 -    var responder: UIResponder? = view
 -    while let nextResponder = responder?.next {
@@ -114,19 +121,32 @@ diff --git a/ios/ClerkNativeViewHost.swift b/ios/ClerkNativeViewHost.swift
 -        return vc
 -      }
 -      responder = nextResponder
--    }
--    return nil
--  }
--}
-+}
-+
 +private func enclosingViewController(of view: UIView) -> UIViewController? {
 +  var responder: UIResponder? = view
 +  while let nextResponder = responder?.next {
 +    if let viewController = nextResponder as? UIViewController {
 +      return viewController
-+    }
+     }
+-    return nil
 +    responder = nextResponder
-+  }
+   }
 +  return nil
-+}
+ }
+diff --git a/ios/ClerkUserProfileNativeView.swift b/ios/ClerkUserProfileNativeView.swift
+index f2ca604d41f50d05de8ac334879126cdc0414f84..46f406d5361b9a560a7c4ce855e344cbddd1d0b6 100644
+--- a/ios/ClerkUserProfileNativeView.swift
++++ b/ios/ClerkUserProfileNativeView.swift
+@@ -47,7 +47,12 @@ public class ClerkUserProfileNativeView: ClerkUserProfileCustomPageHost {
+ 
+   override func makeHostedController() -> UIViewController? {
+     let hostBackAction: (() -> Void)? = currentHostBackButton
+-      ? { [weak self] in self?.onHostBack([:]) }
++      ? { [weak self] in
++          guard let self else { return }
++          if !self.popEnclosingNavigationRoute() {
++            self.onHostBack([:])
++          }
++      }
+       : nil
+ 
+     return ClerkNativeBridge.shared.makeUserProfileViewController(

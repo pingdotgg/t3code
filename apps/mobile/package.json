@@ -185,7 +185,11 @@
         "expo-audio",
         "expo-video",
         "expo-network",
-        "expo-sharing"
+        "expo-sharing",
+        "expo-secure-store",
+        "expo-observe",
+        "expo-app-metrics",
+        "expo-clipboard"
       ],
       "ios": {
         "exclude": [

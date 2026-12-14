@@ -1,0 +1,36 @@
+diff --git a/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt b/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
+index a8e50e8874b775ca852765ee0f782e3c44a95f1d..fcad4a4e4e791b9032f3ffbb942c08514065926f 100644
+--- a/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
++++ b/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
+@@ -27,9 +27,12 @@ open class SecureStoreModule : Module() {
+   open val reactContext: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+ 
+-  private lateinit var keyStore: KeyStore
+-  private lateinit var hybridAESEncryptor: HybridAESEncryptor
+-  private lateinit var authenticationHelper: AuthenticationHelper
++  // Loaded on first use: opening the Android keystore is a Binder round trip at module creation.
++  private val keyStore: KeyStore by lazy {
++    KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
++  }
++  private val hybridAESEncryptor by lazy { HybridAESEncryptor(reactContext, mAESEncryptor) }
++  private val authenticationHelper by lazy { AuthenticationHelper(reactContext, appContext.legacyModuleRegistry) }
+ 
+   override fun definition() = ModuleDefinition {
+     Name("ExpoSecureStore")
+@@ -74,15 +77,6 @@ open class SecureStoreModule : Module() {
+         false
+       }
+     }
+-
+-    OnCreate {
+-      authenticationHelper = AuthenticationHelper(reactContext, appContext.legacyModuleRegistry)
+-      hybridAESEncryptor = HybridAESEncryptor(reactContext, mAESEncryptor)
+-
+-      val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER)
+-      keyStore.load(null)
+-      this@SecureStoreModule.keyStore = keyStore
+-    }
+   }
+ 
+   private suspend fun getItemImpl(key: String, options: SecureStoreOptions): String? {

@@ -1,0 +1,34 @@
+diff --git a/android/src/main/java/expo/modules/observe/ObserveModule.kt b/android/src/main/java/expo/modules/observe/ObserveModule.kt
+index f6fd70eb1f6492a85287c3957b5fcb93f6a34f62..432fb6b1d7e456f5316d7c0ef173033995d26217 100644
+--- a/android/src/main/java/expo/modules/observe/ObserveModule.kt
++++ b/android/src/main/java/expo/modules/observe/ObserveModule.kt
+@@ -33,7 +33,15 @@ class ObserveModule : Module() {
+   private val context: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+ 
+-  private lateinit var observabilityManager: ObservabilityManager
++  // Created on first dispatch or backgrounding: it parses the embedded app config and builds an
++  // OkHttpClient, neither of which launch needs.
++  private val observabilityManager by lazy {
++    ObservabilityManager(
++      context,
++      appContext.service<ConstantsInterface>(),
++      sessionManager = appMetricsModule.sessionManager
++    )
++  }
+   private lateinit var appMetricsModule: AppMetricsModule
+ 
+   private var lastIntegrations: Map<String, Any?> = emptyMap()
+@@ -48,12 +56,6 @@ class ObserveModule : Module() {
+         appMetricsModule = checkNotNull(appContext.registry.getModule<AppMetricsModule>()) {
+           "AppMetricsModule is required by ObserveModule. Make sure expo-app-metrics is installed."
+         }
+-        val sessionManager = appMetricsModule.sessionManager
+-        observabilityManager = ObservabilityManager(
+-          context,
+-          appContext.service<ConstantsInterface>(),
+-          sessionManager = sessionManager
+-        )
+       }
+ 
+       OnActivityEntersBackground {
