@@ -39,6 +39,8 @@ export interface ComposerEditorState {
 export declare class ComposerEditorView extends View {
   public constructor();
   placeholder: string;
+  /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. Empty for none. */
+  placeholderHint: string;
   textColor: string;
   placeholderColor: string;
   fontSize: number;

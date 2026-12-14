@@ -72,6 +72,7 @@ vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   ...(await original()),
   useScratchProject: (() => ({
     scratchEnvironmentId: () => "local",
+    scratchWorkspaceRootFor: () => "/scratch",
     openScratchProject: state.openScratchProject,
   })) as never,
 }));
@@ -230,9 +231,10 @@ it.each([["github.com", "pull/9339/commits"]])(
         "diff",
       );
     });
-    expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, threadRef),
-    ).toMatchObject({ kind: "commit", sha });
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), threadRef)).toMatchObject({
+      kind: "commit",
+      sha,
+    });
     expect(state.preview).toHaveBeenCalledExactlyOnceWith({
       environmentId,
       input: expect.objectContaining({ cwd: "/workspace/effect", commitSha: sha }),
@@ -241,6 +243,14 @@ it.each([["github.com", "pull/9339/commits"]])(
     expect(state.openLink).not.toHaveBeenCalled();
   },
 );
+
+it("starts a webpage's browser thread on the backend of the thread on screen", async () => {
+  setup();
+  state.routeParams = { environmentId: "vps", threadId: "remote-thread" };
+  await using _coordinator = await mount("https://example.com/docs");
+  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalled());
+  expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith("vps", expect.any(String));
+});
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {
   setup();

@@ -98,6 +98,17 @@ const Panel = Schema.Struct({
 });
 export type Panel = typeof Panel.Type;
 
+const Load = Schema.Struct({
+  page: Schema.Literals(["thread", "welcome"]),
+  cache: Schema.Literals(["cold", "cached"]),
+  readyMs: Schema.Number,
+  blockedMs: Schema.Number,
+  requests: Schema.Number,
+  scripts: Schema.Number,
+  scriptKiB: Schema.Number,
+});
+export type Load = typeof Load.Type;
+
 const Memory = Schema.Struct({
   label: Schema.String,
   heapMB: Schema.Number,
@@ -128,6 +139,7 @@ const SoakSample = Schema.Struct({
 export type SoakSample = typeof SoakSample.Type;
 
 const Run = Schema.Struct({
+  loads: Schema.optional(Schema.Array(Load)),
   switches: Schema.Array(Switch),
   steps: Schema.optional(Schema.Array(Step)),
   panels: Schema.optional(Schema.Array(Panel)),
@@ -225,6 +237,14 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
       if (value === null || value === undefined || !Number.isFinite(value)) return;
       inRun.set(key, [...(inRun.get(key) ?? []), value]);
     };
+    for (const entry of run.loads ?? []) {
+      const key = `load.${entry.page}.${entry.cache}`;
+      add(`${key}.readyMs`, entry.readyMs);
+      add(`${key}.blockedMs`, entry.blockedMs);
+      add(`${key}.requests`, entry.requests);
+      add(`${key}.scripts`, entry.scripts);
+      add(`${key}.scriptKiB`, entry.scriptKiB);
+    }
     const groups = new Map<string, Switch[]>();
     for (const entry of run.switches) {
       const key = `switch.${entry.case}.${entry.visit}`;
@@ -278,7 +298,7 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
 }
 
 /** Settings that change what shared metrics measure, recorded in each file's meta. */
-export const WORKLOAD_KEYS = ["cases", "switchRounds", "longTurns"] as const;
+export const WORKLOAD_KEYS = ["cases", "loads", "switchRounds", "longTurns"] as const;
 /** Settings that change timing without changing the workload: the render probe and the build. */
 export const PROBE_KEYS = ["renders", "minified"] as const;
 
@@ -316,6 +336,9 @@ export function summaryTable(metrics: ClientMetrics) {
     "",
     `\`${metrics.meta.commit}\`, ${metrics.runs.length} run(s), ${metrics.meta.platform}, Chromium ${metrics.meta.chromium}`,
   ];
+  for (const [metric, values] of flatten(metrics)) {
+    if (metric.startsWith("load.")) lines.push(`\n${metric}: ${cell(median(values))}`);
+  }
   if (switches.length > 0) {
     lines.push(
       "",
