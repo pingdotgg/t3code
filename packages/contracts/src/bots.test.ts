@@ -90,6 +90,30 @@ describe("bots contract", () => {
     expect(bot.rulesRev).toBe(1);
   });
 
+  it("decodes an older stored bot without a character, and keeps a character it stores", () => {
+    const stored = {
+      ...upsert,
+      id: "bot-1",
+      owner: "owner",
+      avatar: "pip",
+      rulesRev: 1,
+      createdAt: AT,
+      updatedAt: AT,
+    };
+    expect(decodeBot(stored).avatarCharacter).toBeUndefined();
+    expect(decodeBot({ ...stored, avatarCharacter: "sprout-2" }).avatarCharacter).toBe("sprout-2");
+  });
+
+  it("accepts only short lowercase character ids, and null to clear one", () => {
+    expect(decodeUpsert({ ...upsert, avatarCharacter: null }).avatarCharacter).toBeNull();
+    expect(decodeUpsert({ ...upsert, avatarCharacter: "a".repeat(32) }).avatarCharacter).toBe(
+      "a".repeat(32),
+    );
+    for (const avatarCharacter of ["a".repeat(33), "Sprout", "sp rout", "../x", ""]) {
+      expect(() => decodeUpsert({ ...upsert, avatarCharacter })).toThrow();
+    }
+  });
+
   it("turns bots on by default, in full access", () => {
     expect(DEFAULT_SERVER_SETTINGS.botsEnabled).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.botsDefaultRuntimeMode).toBe("full-access");

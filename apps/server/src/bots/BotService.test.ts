@@ -398,6 +398,31 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
+  it.effect("stores a bot's character, keeps it when left out, and clears it on null", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(
+            botInput({ avatar: "pip", avatarCharacter: "sprout-2" }),
+          );
+          assert.strictEqual(bot.avatarCharacter, "sprout-2");
+          const kept = yield* bots.upsert(botInput({ id: bot.id, name: "Renamed" }));
+          assert.strictEqual(kept.bot.avatarCharacter, "sprout-2");
+          assert.deepStrictEqual(
+            (yield* bots.list()).bots.map((entry) => [entry.avatar, entry.avatarCharacter]),
+            [["pip", "sprout-2"]],
+          );
+          const cleared = yield* bots.upsert(botInput({ id: bot.id, avatarCharacter: null }));
+          assert.isUndefined(cleared.bot.avatarCharacter);
+          assert.isUndefined((yield* bots.list()).bots[0]?.avatarCharacter);
+        }),
+      );
+    }),
+  );
+
   it.effect("gives a bot saved without a project its own brain folder, kept across renames", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

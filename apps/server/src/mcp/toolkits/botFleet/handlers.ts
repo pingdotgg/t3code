@@ -113,6 +113,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
             kind: bot.kind,
             ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
             ...(bot.avatarColor === undefined ? {} : { avatarColor: bot.avatarColor }),
+            ...(bot.avatarCharacter === undefined ? {} : { avatarCharacter: bot.avatarCharacter }),
             enabled: bot.enabled,
             instructionsPreview: previewInstructions(bot.instructions),
             ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
@@ -181,6 +182,9 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
           kind: params.kind ?? "personal",
           ...(params.avatar === undefined ? {} : { avatar: params.avatar }),
           ...(params.avatarColor === undefined ? {} : { avatarColor: params.avatarColor }),
+          ...(params.avatarCharacter === undefined
+            ? {}
+            : { avatarCharacter: params.avatarCharacter }),
           instructions: params.instructions,
           modelSelection,
           runtimeMode: params.runtimeMode ?? "full-access",
@@ -201,6 +205,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
           kind: bot.kind,
           ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
           ...(bot.avatarColor === undefined ? {} : { avatarColor: bot.avatarColor }),
+          ...(bot.avatarCharacter === undefined ? {} : { avatarCharacter: bot.avatarCharacter }),
           enabled: bot.enabled,
           ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
           ...(bot.browserProfileId === undefined ? {} : { browserProfileId: bot.browserProfileId }),

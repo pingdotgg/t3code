@@ -1,5 +1,6 @@
 import type {
   Bot,
+  BotAvatarCharacter,
   BotAvatarColor,
   BotAvatarId,
   BotGatewayInput,
@@ -54,6 +55,7 @@ export interface BotDraft {
   readonly kind: BotKind;
   readonly avatar: BotAvatarId | null;
   readonly avatarColor: BotAvatarColor | null;
+  readonly avatarCharacter: BotAvatarCharacter | null;
   readonly instructions: string;
   readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
@@ -137,6 +139,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   kind: "personal",
   avatar: null,
   avatarColor: null,
+  avatarCharacter: null,
   instructions: "",
   modelSelection: null,
   runtimeMode: "full-access",
@@ -161,6 +164,7 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   kind: bot.kind,
   avatar: bot.avatar ?? null,
   avatarColor: bot.avatarColor ?? null,
+  avatarCharacter: bot.avatarCharacter ?? null,
   instructions: bot.instructions,
   modelSelection: bot.modelSelection,
   runtimeMode: bot.runtimeMode,
@@ -183,15 +187,18 @@ export function botUpsertInput(
   draft: BotDraft,
   selection: ModelSelection,
   selectedProjectId?: ProjectId,
-  savedAvatarColor: BotAvatarColor | null = null,
+  saved: Pick<BotDraft, "avatarColor" | "avatarCharacter"> = EMPTY_BOT_DRAFT,
 ): BotUpsertInput {
   return {
     ...(draft.id ? { id: draft.id } : {}),
     name: draft.name.trim(),
     kind: draft.kind,
     ...(draft.avatar !== null ? { avatar: draft.avatar } : {}),
-    // Omitted keeps the stored color; null clears it.
-    ...(draft.avatarColor !== savedAvatarColor ? { avatarColor: draft.avatarColor } : {}),
+    // Omitted keeps the stored choice; null clears it.
+    ...(draft.avatarColor !== saved.avatarColor ? { avatarColor: draft.avatarColor } : {}),
+    ...(draft.avatarCharacter !== saved.avatarCharacter
+      ? { avatarCharacter: draft.avatarCharacter }
+      : {}),
     instructions: draft.instructions,
     modelSelection: selection,
     runtimeMode: draft.runtimeMode,

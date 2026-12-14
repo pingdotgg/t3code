@@ -174,6 +174,7 @@ const make = Effect.gen(function* () {
         kind: bot.kind,
         ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
         ...(bot.avatarColor === undefined ? {} : { avatarColor: bot.avatarColor }),
+        ...(bot.avatarCharacter === undefined ? {} : { avatarCharacter: bot.avatarCharacter }),
         instructions: bot.instructions,
         modelSelection: {
           provider: driverOf(instances, instanceId),
@@ -240,6 +241,9 @@ const make = Effect.gen(function* () {
       kind: bundle.bot.kind,
       ...(bundle.bot.avatar === undefined ? {} : { avatar: bundle.bot.avatar }),
       ...(bundle.bot.avatarColor === undefined ? {} : { avatarColor: bundle.bot.avatarColor }),
+      ...(bundle.bot.avatarCharacter === undefined
+        ? {}
+        : { avatarCharacter: bundle.bot.avatarCharacter }),
       instructions: bundle.bot.instructions,
       modelSelection,
       runtimeMode: bundle.bot.runtimeMode,
