@@ -9,7 +9,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 
 import "~/index.css";
-import { readConfirmDialogState, subscribeConfirmDialogHost } from "~/confirmDialog";
+import { isConfirmDialogActive } from "~/confirmDialog";
 import { fakeTimers, render } from "../../../test/render";
 
 const DOCUMENT_PROOF = "document-proof";
@@ -171,8 +171,6 @@ describe("McpAppFrame", () => {
         DOCUMENT_PROOF,
         readOnly,
       );
-      const unsubscribe = subscribeConfirmDialogHost(() => undefined);
-      using _confirmationHost = { [Symbol.dispose]: unsubscribe };
       const preview = (conversation = "thread") => (
         <McpAppFrame
           environmentId={EnvironmentId.make("environment")}
@@ -193,10 +191,10 @@ describe("McpAppFrame", () => {
       const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
       await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "777px" });
       if (!readOnly) {
-        expect(readConfirmDialogState().status).toBe("idle");
-        expect(page.getByRole("alertdialog").query()).toBeNull();
         const review = screen.getByRole("button", { name: "Review tool request" });
         await expect.element(review).toBeInTheDocument();
+        expect(isConfirmDialogActive()).toBe(false);
+        expect(page.getByRole("alertdialog").query()).toBeNull();
         expect(commands.labels).not.toContain("environment-command:mcp-apps:call-tool");
         await userEvent.click(review);
         const dialog = page.getByRole("alertdialog", { name: "Allow Demo to run list?" });
