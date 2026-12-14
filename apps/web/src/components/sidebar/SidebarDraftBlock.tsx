@@ -301,6 +301,7 @@ function listedDraftComposer(draftId: string | null): ComposerThreadDraftState |
  */
 export function useSidebarDrafts(
   scopedProjectKeys: ReadonlySet<string> | null,
+  excludedProjectKeys: ReadonlySet<string>,
   routeDraftId: string | null,
   terminalLabels: ReadonlyMap<string, string>,
 ): { draftIds: readonly DraftId[]; routeDraftComposer: ComposerThreadDraftState | null } {
@@ -318,12 +319,9 @@ export function useSidebarDrafts(
       const listed: [string, DraftSessionState][] = [];
       for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
         if (session.promotedTo != null) continue;
-        if (
-          scopedProjectKeys !== null &&
-          !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
-        ) {
-          continue;
-        }
+        const projectKey = `${session.environmentId}:${session.projectId}`;
+        if (scopedProjectKeys !== null && !scopedProjectKeys.has(projectKey)) continue;
+        if (excludedProjectKeys.has(projectKey)) continue;
         // Composer edits stay frozen while open; terminals come and go live.
         const isListed =
           draftTerminalLabel(session, terminalLabels) !== null ||

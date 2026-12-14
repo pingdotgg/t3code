@@ -1093,7 +1093,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
-  const { startScratchThreadNear } = useScratchProject();
+  const { scratchEnvironmentId, startScratchThread, startScratchThreadNear } = useScratchProject();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1343,11 +1343,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Older settled rows load per project, so Projects asks for every known project but scratch.
   const settledScopeProjectKeys = scopedProjectKeys ?? projectsTabKeys;
   const excludeAgentCreated = inNoProjectTab && !showAgentStartedThreads;
+  const viewedThread = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
   const setThreadTab = useStableCallback((tab: ThreadListTab) => {
     if (tab === threadTab) return;
     clearSelection();
     setPersistedThreadTab(tab);
     scrollSidebarToTop(sidebarContentRef.current);
+    // The phone sheet covers the main pane, so the draft would open unseen behind it.
+    if (tab !== "no-project" || isMobile) return;
+    if (
+      viewedThread != null &&
+      noProjectTabKeys.has(`${viewedThread.environmentId}:${viewedThread.projectId}`)
+    ) {
+      return;
+    }
+    const environmentId = scratchEnvironmentId(viewedThread?.environmentId ?? null);
+    if (environmentId !== null) void startScratchThread(environmentId);
   });
   const awaitingUserCount = (tab: ThreadListTab) =>
     countThreadsAwaitingUser(threads, {
@@ -1660,6 +1671,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const { draftIds, routeDraftComposer } = useSidebarDrafts(
     scopedProjectKeys,
+    excludedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
   );
@@ -3630,11 +3642,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     if (inNoProjectTab && !(event?.shiftKey ?? false)) {
       if (isMobile) setOpenMobile(false);
-      startScratchThreadNear(
-        newThreadContext.activeThread?.environmentId ??
-          newThreadContext.activeDraftThread?.environmentId ??
-          null,
-      );
+      startScratchThreadNear(viewedThread?.environmentId ?? null);
       return;
     }
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
