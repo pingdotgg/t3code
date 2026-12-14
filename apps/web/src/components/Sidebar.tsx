@@ -1093,7 +1093,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
-  const { startScratchThreadNear } = useScratchProject();
+  const { scratchEnvironmentId, startScratchThread, startScratchThreadNear } = useScratchProject();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1349,13 +1349,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     clearSelection();
     setPersistedThreadTab(tab);
     scrollSidebarToTop(sidebarContentRef.current);
+    // The phone sheet covers the main pane, so the draft would open unseen behind it.
+    if (tab !== "no-project" || isMobile) return;
     if (
-      tab === "no-project" &&
-      (viewedThread == null ||
-        !noProjectTabKeys.has(`${viewedThread.environmentId}:${viewedThread.projectId}`))
+      viewedThread != null &&
+      noProjectTabKeys.has(`${viewedThread.environmentId}:${viewedThread.projectId}`)
     ) {
-      startScratchThreadNear(viewedThread?.environmentId ?? null);
+      return;
     }
+    const environmentId = scratchEnvironmentId(viewedThread?.environmentId ?? null);
+    if (environmentId !== null) void startScratchThread(environmentId);
   });
   const awaitingUserCount = (tab: ThreadListTab) =>
     countThreadsAwaitingUser(threads, {
@@ -1668,6 +1671,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const { draftIds, routeDraftComposer } = useSidebarDrafts(
     scopedProjectKeys,
+    excludedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
   );

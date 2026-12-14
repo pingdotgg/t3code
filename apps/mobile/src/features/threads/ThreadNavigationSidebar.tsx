@@ -1,5 +1,4 @@
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
-import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -864,32 +863,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ) : null}
     </View>
   );
-  const openNoProjectDraftHere = (focusComposer: boolean) =>
-    void openNoProjectDraft({
-      environmentId: options.selectedEnvironmentId,
-      focusComposer,
-      selectThreadRoute: (params) => selectDetail({ name: "Thread", params }),
-    });
-  const changeTab = (tab: ThreadListTab) => {
-    if (tab === listTab.tab) return;
-    listTab.setTab(tab);
-    if (tab !== "no-project") return;
-    const shownThread = threads.find(
-      (thread) => scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey,
-    );
-    const shownInScratch = projects.some(
-      (project) =>
-        project.isScratch &&
-        project.environmentId === shownThread?.environmentId &&
-        project.id === shownThread.projectId,
-    );
-    if (!shownInScratch) openNoProjectDraftHere(false);
-  };
   const tabSwitch = (
     <ThreadListTabSwitch
       tab={listTab.tab}
       awaitingUser={listTab.awaitingUser}
-      onTabChange={changeTab}
+      onTabChange={listTab.setTab}
       className="px-3 pb-2"
     />
   );
@@ -901,7 +879,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       selectionBar={selectionBar}
       dock={
         showsNoProjectBar ? (
-          <NoProjectTaskBar onPress={() => openNoProjectDraftHere(true)} />
+          <NoProjectTaskBar
+            onPress={() =>
+              void openNoProjectDraft({
+                environmentId: options.selectedEnvironmentId,
+                focusComposer: true,
+                selectThreadRoute: (params) => selectDetail({ name: "Thread", params }),
+              })
+            }
+          />
         ) : undefined
       }
     />
