@@ -18644,5 +18644,8 @@
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
   "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Linhagem e conversas paralelas",
-  "7c2184e604649f63": "Pare o turno atual para trocar de worktree."
+  "7c2184e604649f63": "Pare o turno atual para trocar de worktree.",
+  "5e44213d3518a6cd": "beta grupo threads relacionadas barra lateral máquinas adicionar ao grupo mover para o grupo organizar por assunto tema projetos forks subagentes",
+  "163de303cac06994": "Na barra lateral, escolha “Adicionar ao grupo…” ou “Mover para o grupo…” (em “Organizar”, se aparecer). Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
+  "dbffeb94bb6f66bb": "Copiar outros"
 }

@@ -18496,5 +18496,8 @@
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
   "65ffeb57c792abf4": "Härkomst och sidochattar",
-  "7c2184e604649f63": "Stoppa den aktuella omgången för att byta worktree."
+  "7c2184e604649f63": "Stoppa den aktuella omgången för att byta worktree.",
+  "5e44213d3518a6cd": "beta grupp relaterade trådar sidofält datorer lägg till i grupp flytta till grupp organisera efter ämne projekt förgreningar subagenter",
+  "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
+  "dbffeb94bb6f66bb": "Kopiera annat"
 }

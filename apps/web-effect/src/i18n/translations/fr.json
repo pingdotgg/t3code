@@ -18737,5 +18737,8 @@
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
   "0114626b2f60c7b9": ["Compactage automatique vers ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Lignée et discussions annexes",
-  "7c2184e604649f63": "Arrêtez le tour en cours pour changer de worktree."
+  "7c2184e604649f63": "Arrêtez le tour en cours pour changer de worktree.",
+  "5e44213d3518a6cd": "bêta groupe fils liés barre latérale machines ajouter à un groupe déplacer vers un groupe organiser par sujet projets forks sous-agents",
+  "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
+  "dbffeb94bb6f66bb": "Copier autre chose"
 }

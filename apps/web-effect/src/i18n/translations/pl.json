@@ -20084,5 +20084,8 @@
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
   "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
-  "7c2184e604649f63": "Zatrzymaj bieżącą turę, aby przełączyć worktree."
+  "7c2184e604649f63": "Zatrzymaj bieżącą turę, aby przełączyć worktree.",
+  "5e44213d3518a6cd": "beta grupa powiązane wątki panel boczny komputery dodaj do grupy przenieś do grupy organizuj uporządkuj według tematu projekty forki subagenci",
+  "163de303cac06994": "Na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
+  "dbffeb94bb6f66bb": "Kopiuj inne"
 }

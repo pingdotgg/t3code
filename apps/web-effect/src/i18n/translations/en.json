@@ -18112,5 +18112,8 @@
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Lineage and side chats",
-  "7c2184e604649f63": "Stop the current turn to switch worktrees."
+  "7c2184e604649f63": "Stop the current turn to switch worktrees.",
+  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
+  "dbffeb94bb6f66bb": "Copy other"
 }

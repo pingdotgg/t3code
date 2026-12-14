@@ -18739,5 +18739,8 @@
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
   "65ffeb57c792abf4": "Herkunft und Nebenchats",
-  "7c2184e604649f63": "Stoppe die aktuelle Runde, um den Worktree zu wechseln."
+  "7c2184e604649f63": "Stoppe die aktuelle Runde, um den Worktree zu wechseln.",
+  "5e44213d3518a6cd": "beta gruppe zusammengehörige threads seitenleiste rechner zur Gruppe hinzufügen in Gruppe verschieben organisieren nach Thema Projekte Forks Subagenten",
+  "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
+  "dbffeb94bb6f66bb": "Anderes kopieren"
 }

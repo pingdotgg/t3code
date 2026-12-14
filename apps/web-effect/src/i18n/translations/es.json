@@ -18652,5 +18652,8 @@
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
   "0114626b2f60c7b9": ["Se compacta automáticamente hacia los ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Linaje y chats laterales",
-  "7c2184e604649f63": "Detén el turno actual para cambiar de worktree."
+  "7c2184e604649f63": "Detén el turno actual para cambiar de worktree.",
+  "5e44213d3518a6cd": "beta grupo hilos relacionados barra lateral máquinas añadir a un grupo mover a un grupo organizar por tema proyectos bifurcaciones subagentes",
+  "163de303cac06994": "En la barra lateral, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
+  "dbffeb94bb6f66bb": "Copiar otros"
 }

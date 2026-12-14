@@ -1,4 +1,3 @@
-import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { lastUsedProjectOf } from "./newThread/lastUsedProject.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
