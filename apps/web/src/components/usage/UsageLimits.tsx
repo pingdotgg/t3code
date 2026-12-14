@@ -13,6 +13,7 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import {
   resetCreditFailureText,
   selectEnvironmentsForUsageLimits,
+  selectUsageLimitIdentityContext,
 } from "@t3tools/client-runtime/state/usage";
 import {
   type LimitPace,
@@ -411,7 +412,8 @@ export function UsageLimitsSection({
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
-  const environments = selectEnvironmentsForUsageLimits(presentations, selectedEnvironmentIds);
+  const identityContext = selectUsageLimitIdentityContext(presentations, selectedEnvironmentIds);
+  const environments = selectEnvironmentsForUsageLimits(identityContext);
   const selected = new Map(
     [...environments].flatMap(([id, presentation]) => {
       const config = presentation.serverConfig;
@@ -436,5 +438,5 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return <UsageLimitsPooled presentations={selected} identityContext={identityContext} now={now} />;
 }

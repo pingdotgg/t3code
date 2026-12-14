@@ -20,16 +20,16 @@ import type { MessageResolver } from "../i18n/messages";
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
 function makeSnapshotAtom(resolve: MessageResolver) {
-  return Atom.make((get) =>
-    buildSubscriptionUsageSnapshot(
-      selectEnvironmentsForUsageLimits(
-        get(environmentPresentations.presentationsWithProvidersAtom),
-      ),
+  return Atom.make((get) => {
+    const presentations = get(environmentPresentations.presentationsWithProvidersAtom);
+    return buildSubscriptionUsageSnapshot(
+      selectEnvironmentsForUsageLimits(presentations),
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
       Platform.OS === "android" ? Infinity : 6,
       resolve,
-    ),
-  ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
+      presentations,
+    );
+  }).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
 
 function snapshotAtom(locale: string, resolve: MessageResolver) {
