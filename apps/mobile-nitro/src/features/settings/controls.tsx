@@ -200,6 +200,8 @@ export function ConfirmRow(props: {
   readonly detail?: string;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
+  /** The first tap, for a caller that fixes what the second tap confirms. */
+  readonly onArm?: () => void;
   readonly onConfirm: () => void;
 }) {
   const theme = useTheme();
@@ -243,6 +245,7 @@ export function ConfirmRow(props: {
       onPress={() => {
         if (!armed) {
           setArmed(true);
+          props.onArm?.();
           return;
         }
         setArmed(false);

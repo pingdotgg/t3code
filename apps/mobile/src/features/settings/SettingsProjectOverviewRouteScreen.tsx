@@ -22,7 +22,7 @@ import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
-import { useThreadShells } from "../../state/entities";
+import { readThreadShells } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   clearComposerDraft,
@@ -153,7 +153,6 @@ function ProjectOverviewContent(props: {
   });
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const threads = useThreadShells();
   const allMembers = props.group.members.map((member) => member.project);
   const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
@@ -235,6 +234,8 @@ function ProjectOverviewContent(props: {
   const removeMembers = (members: readonly EnvironmentProject[]) => {
     if (!checkRemovalAccess(members) || !startRemoval()) return;
     const projectKey = props.projectKey;
+    // Read now, not at render: a confirm asked again must count the threads that arrived since.
+    const threads = readThreadShells();
     const plan = planProjectRemoval(
       {
         members: members.map((member) => ({
@@ -262,14 +263,21 @@ function ProjectOverviewContent(props: {
       destructive: true,
       onCancel: finishRemoval,
       onConfirm: () => {
+        const authorizations = plan.deleteAuthorizations(readThreadShells());
+        // An older server cannot bound the delete to what was confirmed, so the changed count is asked.
+        if (authorizations === null) {
+          finishRemoval();
+          removeMembers(members);
+          return;
+        }
         void (async () => {
           setIsRemoving(true);
           if (!checkRemovalAccess(members)) return;
-          for (const member of members) {
+          for (const [index, member] of members.entries()) {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, ...plan.deleteAuthorization(member) },
+              input: { projectId: member.id, ...authorizations[index]! },
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {

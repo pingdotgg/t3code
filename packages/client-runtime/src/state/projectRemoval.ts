@@ -2,7 +2,6 @@ import {
   type EnvironmentId,
   isListedThreadLineage,
   type ProjectDeleteConfirmedThreads,
-  type ProjectId,
 } from "@t3tools/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
@@ -102,28 +101,43 @@ export function planProjectRemoval<
         [member.environmentId, options.olderSettledBefore?.(member.environmentId)] as const,
     ),
   );
+  const confirmedIds = new Set(projectThreads.map((thread) => thread.id));
   /**
-   * What to send with one member's delete. A server that does not advertise the bound would drop
-   * it and refuse every project that has threads, so it gets the unconditional delete it knows.
+   * What to send with each member's delete, in `members` order. A server that does not advertise
+   * the bound cannot enforce it and refuses every project that has threads without `force`. It gets
+   * `force` only while `currentThreads` holds no listed thread the confirm left out; otherwise the
+   * result is null and the caller asks again.
    */
-  const deleteAuthorization = (member: {
-    readonly environmentId: EnvironmentId;
-    readonly id: ProjectId;
-  }): { readonly force: true } | { readonly confirmedThreads: ProjectDeleteConfirmedThreads } => {
-    if (options.honorsConfirmedThreads?.(member.environmentId) !== true) return { force: true };
-    const before = olderSettledBefore.get(member.environmentId);
-    return {
-      confirmedThreads: {
-        threadIds: projectThreads
-          .filter(
-            (thread) =>
-              thread.environmentId === member.environmentId && thread.projectId === member.id,
-          )
-          .map((thread) => thread.id),
-        ...(before == null ? {} : { olderSettledBefore: before }),
-      },
-    };
+  const deleteAuthorizations = (
+    currentThreads: ReadonlyArray<Thread>,
+  ): ReadonlyArray<
+    { readonly force: true } | { readonly confirmedThreads: ProjectDeleteConfirmedThreads }
+  > | null => {
+    const authorizations = [];
+    for (const member of members) {
+      const ofMember = (thread: Thread) =>
+        thread.environmentId === member.environmentId && thread.projectId === member.id;
+      if (options.honorsConfirmedThreads?.(member.environmentId) !== true) {
+        const gainedThread = currentThreads.some(
+          (thread) =>
+            ofMember(thread) &&
+            isListedThreadLineage(thread.lineage) &&
+            !confirmedIds.has(thread.id),
+        );
+        if (gainedThread) return null;
+        authorizations.push({ force: true } as const);
+        continue;
+      }
+      const before = olderSettledBefore.get(member.environmentId);
+      authorizations.push({
+        confirmedThreads: {
+          threadIds: projectThreads.filter(ofMember).map((thread) => thread.id),
+          ...(before == null ? {} : { olderSettledBefore: before }),
+        },
+      });
+    }
+    return authorizations;
   };
 
-  return { projectThreads, isWholeGroup, targetKind, confirmationMessage, deleteAuthorization };
+  return { projectThreads, isWholeGroup, targetKind, confirmationMessage, deleteAuthorizations };
 }

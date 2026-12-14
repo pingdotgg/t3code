@@ -128,18 +128,21 @@ describe("project removal confirmation", () => {
       projectId: member.id,
       lineage,
     });
+    const threads = [
+      thread("parent", local),
+      thread("subagent", local, { ...child, relationshipToParent: "subagent" }),
+      thread("side-chat", local, { ...child, relationshipToParent: "fork", sideChat: true }),
+      thread("remote", remote),
+    ];
+    // What the shell holds once another client has started a thread behind the open confirm.
+    const afterNewThread = [...threads, thread("later", local)];
     const planFor = (honorsConfirmedThreads: boolean) =>
       planProjectRemoval({
         members: [local],
         groupMemberCount: 2,
         hasOtherMembers: false,
         displayName: "Repo",
-        threads: [
-          thread("parent", local),
-          thread("subagent", local, { ...child, relationshipToParent: "subagent" }),
-          thread("side-chat", local, { ...child, relationshipToParent: "fork", sideChat: true }),
-          thread("remote", remote),
-        ],
+        threads,
         olderSettledBefore: () => "2026-03-01T00:00:00.000Z",
         honorsConfirmedThreads: () => honorsConfirmedThreads,
       });
@@ -148,14 +151,18 @@ describe("project removal confirmation", () => {
     expect(plan.confirmationMessage).toBe(
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
-    // The delete is bounded to what this confirm showed, so a thread created later is refused.
-    expect(plan.deleteAuthorization(local)).toEqual({
-      confirmedThreads: {
-        threadIds: ["parent", "subagent", "side-chat"],
-        olderSettledBefore: "2026-03-01T00:00:00.000Z",
+    // The delete stays bounded to what this confirm showed, so the server refuses the later thread.
+    expect(plan.deleteAuthorizations(afterNewThread)).toEqual([
+      {
+        confirmedThreads: {
+          threadIds: ["parent", "subagent", "side-chat"],
+          olderSettledBefore: "2026-03-01T00:00:00.000Z",
+        },
       },
-    });
-    // A server from before the bound would drop it and refuse, so it gets the delete it knows.
-    expect(planFor(false).deleteAuthorization(local)).toEqual({ force: true });
+    ]);
+    // A server from before the bound would drop it and refuse an unchanged project, so that gets
+    // the delete it knows, and nothing at all once a thread the confirm left out has arrived.
+    expect(planFor(false).deleteAuthorizations(threads)).toEqual([{ force: true }]);
+    expect(planFor(false).deleteAuthorizations(afterNewThread)).toBeNull();
   });
 });

@@ -363,7 +363,7 @@ function ProjectDetail({
     if (!api) return;
 
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage, deleteAuthorization } =
+    const { projectThreads, isWholeGroup, confirmationMessage, deleteAuthorizations } =
       planProjectRemoval(
         {
           members,
@@ -384,6 +384,9 @@ function ProjectDetail({
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return;
     if (checkProjectAccess(members, gt`Failed to remove project`)) return;
+    const authorizations = deleteAuthorizations(readThreadShells());
+    // An older server cannot bound the delete to what was confirmed, so the changed count is asked.
+    if (authorizations === null) return removeMembers(members);
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
@@ -393,7 +396,7 @@ function ProjectDetail({
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of members) {
+    for (const [index, member] of members.entries()) {
       if (checkProjectAccess([member], gt`Failed to remove project`)) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
@@ -403,7 +406,7 @@ function ProjectDetail({
           environmentId: member.environmentId,
           input: {
             projectId: member.id,
-            ...deleteAuthorization(member),
+            ...authorizations[index]!,
           },
         }),
         () => undefined,

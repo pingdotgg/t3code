@@ -180,18 +180,27 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       },
       m,
     );
-  const remove = (targets: ReadonlyArray<EnvironmentProject>) => {
-    // The plan of the render whose confirm text was pressed.
-    const { deleteAuthorization } = plan(targets);
-    void runAll(targets, (member) =>
-      runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
-        environmentId: member.environmentId,
-        input: { projectId: member.id, ...deleteAuthorization(member) },
-      }),
-    ).then((removed) => {
-      if (removed && targets.length === members.length) navigation.goBack();
-    });
-  };
+  // The plan of the first tap: threads that arrive while a row is armed are not part of it.
+  const [armedPlans, setArmedPlans] = useState<ReadonlyMap<string, ReturnType<typeof plan>>>(
+    new Map(),
+  );
+  const removal = (key: string, targets: ReadonlyArray<EnvironmentProject>) => ({
+    confirmTitle: (armedPlans.get(key) ?? plan(targets)).confirmationMessage,
+    onArm: () => setArmedPlans((plans) => new Map(plans).set(key, plan(targets))),
+    onConfirm: () => {
+      const authorizations = (armedPlans.get(key) ?? plan(targets)).deleteAuthorizations(threads);
+      // An older server cannot bound the delete; the disarmed row asks again with the new count.
+      if (authorizations === null) return;
+      void runAll(targets, (member) =>
+        runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
+          environmentId: member.environmentId,
+          input: { projectId: member.id, ...authorizations[targets.indexOf(member)]! },
+        }),
+      ).then((removed) => {
+        if (removed && targets.length === members.length) navigation.goBack();
+      });
+    },
+  });
   const trimmed = name.trim();
 
   return (
@@ -244,10 +253,9 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
                   key={`${member.environmentId}:${member.id}:remove`}
                   icon="minus.circle"
                   title={m(msg("Remove checkout"))}
-                  confirmTitle={plan([member]).confirmationMessage}
                   destructive
                   disabled={pending || !connected(member)}
-                  onConfirm={() => remove([member])}
+                  {...removal(`${member.environmentId}:${member.id}`, [member])}
                 />,
               ]
             : []),
@@ -268,10 +276,9 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         <ConfirmRow
           icon="trash"
           title={m(msg("Remove project"))}
-          confirmTitle={plan(members).confirmationMessage}
           destructive
           disabled={pending || !members.every(connected)}
-          onConfirm={() => remove(members)}
+          {...removal("project", members)}
         />
       </GroupedSection>
       {error === null ? null : <Note tone="danger">{error}</Note>}
