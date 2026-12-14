@@ -23453,5 +23453,13 @@
   "a1cf50ddc345b7f3": "Buscar hilos archivados",
   "7396d44bd1e6a2d7": "Borrar búsqueda",
   "17465962a6b31078": "No hay hilos archivados que coincidan",
-  "bf48d23c0e9359d6": "Prueba otro título, proyecto o entorno."
+  "bf48d23c0e9359d6": "Prueba otro título, proyecto o entorno.",
+  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
+  "c38ec1ad5100c82e": "Se requiere una actualización manual",
+  "bfd4ecb7c3b3287e": "Abrir descargas",
+  "f463760dbdf1e4fa": [
+    "Actualiza T3 Code a la versión ",
+    ["version"],
+    " manualmente en este equipo."
+  ]
 }
