@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
-import type { ThreadListV2GroupHeading } from "@t3tools/client-runtime/state/thread-list";
+import type { ThreadListGroupHeading } from "@t3tools/client-runtime/state/thread-list";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-export function useThreadListV2ShelfPreferences() {
+export function useThreadListShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const loaded = AsyncResult.isSuccess(preferencesResult);
@@ -65,7 +65,7 @@ export function useThreadListV2ShelfPreferences() {
     });
   };
 
-  const toggleThreadGroup = ({ section, group }: ThreadListV2GroupHeading) => {
+  const toggleThreadGroup = ({ section, group }: ThreadListGroupHeading) => {
     if (!loaded) return;
     void savePreferences({
       transform: (current) => ({
