@@ -64,4 +64,19 @@ describe("page scroll helpers", () => {
       getTimelinePageScrollKey(composerPageScrollEvent({ scrollHeight: 600, scrollTop: 400 })),
     ).toBe("PageDown");
   });
+
+  test.each(["Home", "End"])(
+    "keeps %s in the composer even at the caret boundary or with an empty draft (#55670)",
+    (key) => {
+      expect(
+        getTimelinePageScrollKey(
+          composerPageScrollEvent({
+            key,
+            caretAtBoundary: true,
+            keyCode: key === "Home" ? 36 : 35,
+          }),
+        ),
+      ).toBeNull();
+    },
+  );
 });
