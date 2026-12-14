@@ -8906,9 +8906,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         yield* writeTextFile(cwd, "listed.txt", "listed\n");
+        NodeFS.rmSync(NodePath.join(cwd, "README.md"));
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
         let lateFileWritten = false;
-        // The file appears after the status read, just before git add runs.
+        // The files appear after the status read, just before git add runs. One takes the place
+        // of the listed deletion, which must not make it count as listed.
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.suspend(() => {
             if (
@@ -8918,6 +8920,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             ) {
               lateFileWritten = true;
               NodeFS.writeFileSync(NodePath.join(cwd, "late.txt"), "late\n");
+              NodeFS.mkdirSync(NodePath.join(cwd, "README.md"));
+              NodeFS.writeFileSync(NodePath.join(cwd, "README.md/late.txt"), "late\n");
             }
             return delegate.spawn(command);
           }),
@@ -8926,11 +8930,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
-        yield* driver.commit(cwd, "Listed", "", { stage: { filePaths: ["listed.txt"] } });
+        yield* driver.commit(cwd, "Listed", "", {
+          stage: { filePaths: ["listed.txt", "README.md"] },
+        });
 
         assert.isTrue(lateFileWritten);
-        assert.equal(yield* git(cwd, ["show", "--name-only", "--format=", "HEAD"]), "listed.txt");
-        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "?? late.txt");
+        assert.equal(
+          yield* git(cwd, ["show", "--name-status", "--format=", "HEAD"]),
+          "D\tREADME.md\nA\tlisted.txt",
+        );
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "?? README.md/\n?? late.txt");
       }),
     );
 

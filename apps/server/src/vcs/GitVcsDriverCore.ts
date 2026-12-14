@@ -4762,13 +4762,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
     const selected = filePaths && filePaths.length > 0 ? new Set(filePaths) : undefined;
-    // Status lists an untracked directory as "dir/"; the index lists the files inside it.
+    // Status lists an untracked directory as "dir/"; the index lists the files inside it. A
+    // listed file covers itself only: one deleted from "dir" says nothing about "dir/late".
     const isSelected = (file: string) =>
       selected === undefined ||
       selected.has(file) ||
-      [...gitPathParents(file)].some(
-        (parent) => selected.has(parent) || selected.has(`${parent}/`),
-      );
+      [...gitPathParents(file)].some((parent) => selected.has(`${parent}/`));
     if (filePaths && selected && !(yield* coversEveryChange(cwd, selected))) {
       // Check before read-tree or reset discards the unmerged entries that show the conflict.
       yield* rejectConflictMarkers(cwd, env, isSelected);
