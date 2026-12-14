@@ -122,6 +122,7 @@ export const make = (
     return { scope, cwd: input.cwd, directory };
   };
   type Location = ReturnType<typeof locate>;
+  let lastSaved: Location | undefined;
 
   /**
    * What decides the blob `git add` records for a file whose stat is unchanged, outside the files
@@ -355,22 +356,38 @@ export const make = (
       readonly env: NodeJS.ProcessEnv;
       readonly indexConfig: ReadonlyArray<string>;
     }) {
-      const metaFile = path.join(input.location.directory, "meta.json");
-      const raw = yield* fileSystem.readFileString(metaFile);
-      // Claimed before use: a capture that fails from here on leaves nothing to trust.
-      yield* fileSystem.remove(metaFile);
-      const meta = yield* decodeMeta(raw);
-      // A rename keeps the index's timestamp, which Git's racy-entry check depends on.
-      yield* fileSystem.rename(
-        path.join(input.location.directory, `index.${meta.tree}`),
-        input.indexFile,
-      );
+      const { location } = input;
+      const recent = lastSaved;
+      const source =
+        recent !== undefined &&
+        recent.cwd === location.cwd &&
+        recent.directory !== location.directory &&
+        path.dirname(recent.directory) === path.dirname(location.directory) &&
+        !(yield* fileSystem.exists(path.join(location.directory, "meta.json")))
+          ? recent
+          : location;
+      const metaFile = path.join(source.directory, "meta.json");
+      const meta = yield* decodeMeta(yield* fileSystem.readFileString(metaFile));
       if (
-        meta.scope !== input.location.scope ||
-        meta.cwd !== input.location.cwd ||
+        meta.scope !== source.scope ||
+        meta.cwd !== location.cwd ||
         meta.fingerprint !== input.fingerprint
       ) {
         return undefined;
+      }
+      const index = path.join(source.directory, `index.${meta.tree}`);
+      if (source === location) {
+        yield* fileSystem.remove(metaFile);
+        yield* fileSystem.rename(index, input.indexFile);
+      } else {
+        // Leave the other scope's index available for its own diff and next capture. A copy
+        // advances the timestamp Git uses to detect racy edits, so round it down to the source's.
+        const { mtime } = yield* fileSystem.stat(index);
+        if (Option.isNone(mtime)) return undefined;
+        const at = Math.floor((mtime.value.getTime() - 1) / 1000);
+        if (at <= 0) return undefined;
+        yield* fileSystem.copyFile(index, input.indexFile);
+        yield* fileSystem.utimes(input.indexFile, at, at);
       }
       const staged = stagedPaths(input);
       if (staged === undefined) return undefined;
@@ -643,6 +660,7 @@ export const make = (
         }),
       );
       yield* fileSystem.rename(`${metaFile}.tmp`, metaFile);
+      lastSaved = input.location;
       yield* Effect.forEach(
         (yield* fileSystem.readDirectory(directory)).filter(
           (entry) => entry.startsWith("index.") && entry !== indexName,
