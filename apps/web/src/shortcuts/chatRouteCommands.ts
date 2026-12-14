@@ -142,19 +142,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   const startWithoutProject: CommandHandler = (event) => {
     claim(event);
     const { activeThread, activeDraftThread } = readThreadContext();
-    const environmentId = scratch.scratchEnvironmentId(
+    scratch.startScratchThreadNear(
       activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
     );
-    if (environmentId === null) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "info",
-          title: m(msg("None of your machines can start a thread without a project right now.")),
-        }),
-      );
-      return;
-    }
-    void scratch.startScratchThread(environmentId);
   };
 
   return registerCommands(
