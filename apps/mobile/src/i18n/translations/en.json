@@ -14171,8 +14171,6 @@
   "8a1f9bbe21d7c3c8": "Previous",
   "3a715cdd915d06c5": "Replay",
   "5eb8c8980296dbfb": "Next",
-  "019f6229560b4701": "machine",
-  "d7e4bd5857bed1e7": "machines",
   "c10135774247a3fc": "Early Bird",
   "ad1c20d8a752b41c": "Morning Person",
   "f441b552836f6ec6": "Afternoon Ace",
@@ -14186,26 +14184,122 @@
   "23cdbd9b668303c9": "Shuffle.",
   "9ed5508f0bc1e2fa": "Other models",
   "2c5be8dd09cd39a5": "Around the clock",
-  "5ba68b97d107bd1a": "prompts",
   "891e8f277ee11d1c": "Peak hour",
   "25c7dc9c08f8363a": "Tie",
   "9064e4d7d19a2d66": "Active days",
   "a6d33cb1253afcc8": "Top model",
-  "25a6a6ae1261c22a": "commits before beta",
-  "1bafefe7248cdf6c": "thread",
-  "5234e37f28c1f6f1": "threads",
-  "0a9c60e2623aa118": "of all prompts",
   "bbbb8ce239c33ce3": "First saved thread",
-  "479218df21bffd10": "prompt",
-  "4c06df2e107eb8f2": "active day",
-  "b123d2201cef0876": "active days",
-  "f378f6bbe81a8d7d": "mobile prompt",
-  "967d46f59e1b998c": "mobile prompts",
-  "3865347da09cc119": "Busiest days",
-  "792aea77c5ad1101": "Busiest day",
-  "798394eff100122d": "prompts each",
   "e5c030bda7493a5c": "Class of",
   "3418dbdf4137ad44": "No machines available for Wrapped.",
-  "a36d7d1c9b34f3e7": "Partial history",
-  "c07dc824e9f93bc0": "No saved prompts in 2026."
+  "c07dc824e9f93bc0": "No saved prompts in 2026.",
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "prompts"
+      }
+    ]
+  ],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " machine"],
+        "other": [["count"], " machines"]
+      }
+    ]
+  ],
+  "b01c1b824d3c5901": [["percent"], " of all prompts"],
+  "25330f0b308c5a0c": [
+    [
+      "active",
+      "plural",
+      {
+        "one": "active day",
+        "other": "active days"
+      }
+    ]
+  ],
+  "3ad231aa19fdfad6": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": "mobile prompt",
+        "other": "mobile prompts"
+      }
+    ]
+  ],
+  "7212e2c477cdd40f": [
+    [
+      "days",
+      "plural",
+      {
+        "one": "Busiest day",
+        "other": "Busiest days"
+      }
+    ]
+  ],
+  "4862c02d6cfb091c": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": "prompt each",
+        "other": "prompts each"
+      }
+    ]
+  ],
+  "0cc00ae3b59eb857": [
+    "Partial history · ",
+    ["ready"],
+    "/",
+    [
+      "expected",
+      "plural",
+      {
+        "one": [["expected"], " machine"],
+        "other": [["expected"], " machines"]
+      }
+    ]
+  ],
+  "a2527d6d7395ea34": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["value"], " commit before beta"],
+        "other": [["value"], " commits before beta"]
+      }
+    ]
+  ],
+  "176a2b54b54ff756": [
+    [
+      "threads",
+      "plural",
+      {
+        "one": [["value"], " thread"],
+        "other": [["value"], " threads"]
+      }
+    ],
+    " · ",
+    ["machines"]
+  ],
+  "500f9de9e4c2b932": [
+    [
+      "windowTotal",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " prompts"]
+      }
+    ],
+    " · ",
+    ["from"],
+    "–",
+    ["to"]
+  ]
 }

@@ -1,6 +1,6 @@
 import type { WrappedSummary } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import { msg, type M } from "gt-i18n";
+import { msg, part, plural, type M } from "gt-i18n";
 import { summarizeWrapped } from "./wrapped.ts";
 
 function escapeText(value: string) {
@@ -102,6 +102,10 @@ function modelName(id: string) {
   const label = formatModelSlugName(id).replace(/^(GPT-[\d.]+)-Astra$/, "$1 Astra");
   return label.length > 24 ? label.slice(0, 23) + "…" : label;
 }
+function promptLabel(count: number, m: M) {
+  return m(msg`${plural({ count }, { one: part`prompt`, other: part`prompts` })}`);
+}
+
 export function wrappedSlides(
   selected: readonly WrappedSummary[],
   timeZone: string,
@@ -137,8 +141,9 @@ export function wrappedSlides(
   const clock = new Intl.DateTimeFormat(locale, { hour: "numeric", timeZone: "UTC" });
   const hour = (h: number) => clock.format(h * 3600000);
   const range = [first, last].map((d) => dateLabel(d).toUpperCase()).join(" – ");
-  const machines =
-    selected.length + " " + (selected.length === 1 ? m(msg("machine")) : m(msg("machines")));
+  const machines = m(
+    msg`${plural({ count: selected.length }, { one: part`${{ count: selected.length }} machine`, other: part`${{ count: selected.length }} machines` })}`,
+  );
   const peaks = dates.filter((_, i) => days[i] === peak),
     multi = peaks.length > 1;
   const best = peaks[0] ?? first;
@@ -191,7 +196,9 @@ export function wrappedSlides(
   const timeText =
     time === 5
       ? m(msg("Around the clock"))
-      : num(windowTotal) + " " + m(msg("prompts")) + " · " + hour(from) + "–" + hour(to);
+      : m(
+          msg`${plural({ windowTotal }, { one: part`${{ value: num(windowTotal) }} prompt`, other: part`${{ value: num(windowTotal) }} prompts` })} · ${{ from: hour(from) }}–${{ to: hour(to) }}`,
+        );
   const peakText = m(msg("Peak hour")) + " · " + (tied > 1 ? m(msg("Tie")) : hour(h));
   const stats = [
     m(msg("Threads")),
@@ -205,22 +212,35 @@ export function wrappedSlides(
     top ? modelName(top).replace("Claude ", "") : num(streak),
     tied > 1 ? m(msg("Tie")) : hour(h),
   ];
+  const commits = origin?.commitsBeforeBeta ?? 0;
   const betaText =
-    era === "Beta" ? "" : num(origin?.commitsBeforeBeta ?? 0) + " " + m(msg("commits before beta"));
-  const threadText =
-    num(threads) + " " + (threads === 1 ? m(msg("thread")) : m(msg("threads"))) + " · " + machines;
-  const pct =
-    new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(
-      mobile / total,
-    ) +
-    " " +
-    m(msg("of all prompts"));
+    era === "Beta"
+      ? ""
+      : m(
+          msg`${plural({ commits }, { one: part`${{ value: num(commits) }} commit before beta`, other: part`${{ value: num(commits) }} commits before beta` })}`,
+        );
+  const threadText = m(
+    msg`${plural({ threads }, { one: part`${{ value: num(threads) }} thread`, other: part`${{ value: num(threads) }} threads` })} · ${{ machines }}`,
+  );
+  const percent = new Intl.NumberFormat(locale, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  }).format(mobile / total);
+  const pct = m(msg`${{ percent }} of all prompts`);
   const datesText = m(msg("First saved thread")) + " · " + firstDay;
-  const prompts = total === 1 ? m(msg("prompt")) : m(msg("prompts"));
-  const activeLabel = active === 1 ? m(msg("active day")) : m(msg("active days"));
-  const mobileLabel = mobile === 1 ? m(msg("mobile prompt")) : m(msg("mobile prompts"));
-  const busiest = multi ? m(msg("Busiest days")) : m(msg("Busiest day"));
-  const each = multi ? m(msg("prompts each")) : peak === 1 ? m(msg("prompt")) : m(msg("prompts"));
+  const prompts = promptLabel(total, m);
+  const activeLabel = m(
+    msg`${plural({ active }, { one: part`active day`, other: part`active days` })}`,
+  );
+  const mobileLabel = m(
+    msg`${plural({ mobile }, { one: part`mobile prompt`, other: part`mobile prompts` })}`,
+  );
+  const busiest = m(
+    msg`${plural({ days: peaks.length }, { one: part`Busiest day`, other: part`Busiest days` })}`,
+  );
+  const each = multi
+    ? m(msg`${plural({ peak }, { one: part`prompt each`, other: part`prompts each` })}`)
+    : promptLabel(peak, m);
   const maxCount = Math.max(...list.map(([, count]) => count));
   const classOf = m(msg("Class of"));
   const page = (id: string, bg: string, fg: string, body: string) =>
@@ -649,7 +669,9 @@ export function wrappedStatus(
   if (!ready) return m(msg("No machines available for Wrapped."));
   const coverage =
     ready < expected
-      ? m(msg("Partial history")) + " · " + ready + "/" + expected + " " + m(msg("machines"))
+      ? m(
+          msg`Partial history · ${{ ready }}/${plural({ expected }, { one: part`${{ expected }} machine`, other: part`${{ expected }} machines` })}`,
+        )
       : "";
   return [coverage, empty ? m(msg("No saved prompts in 2026.")) : ""].filter(Boolean).join(" · ");
 }

@@ -25347,8 +25347,6 @@
   ],
   "c9dfe145a351c5d0": "Widżet ekranu głównego",
   "f50e3d0a2b067ba7": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
-  "019f6229560b4701": "maszyna",
-  "d7e4bd5857bed1e7": "maszyny",
   "c10135774247a3fc": "Ranny ptaszek",
   "ad1c20d8a752b41c": "Poranny typ",
   "f441b552836f6ec6": "Mistrz popołudnia",
@@ -25361,30 +25359,146 @@
   "972c959356d9a04e": "Duet.",
   "23cdbd9b668303c9": "Losowo.",
   "2c5be8dd09cd39a5": "O każdej porze",
-  "5ba68b97d107bd1a": "prompty",
   "891e8f277ee11d1c": "Godzina szczytu",
   "25c7dc9c08f8363a": "Remis",
   "9064e4d7d19a2d66": "Aktywne dni",
   "a6d33cb1253afcc8": "Top model",
-  "25a6a6ae1261c22a": "commitów przed betą",
-  "1bafefe7248cdf6c": "wątek",
-  "5234e37f28c1f6f1": "wątki",
-  "0a9c60e2623aa118": "wszystkich promptów",
   "bbbb8ce239c33ce3": "Pierwszy zapisany wątek",
-  "479218df21bffd10": "prompt",
-  "4c06df2e107eb8f2": "aktywny dzień",
-  "b123d2201cef0876": "aktywne dni",
-  "f378f6bbe81a8d7d": "prompt mobilny",
-  "967d46f59e1b998c": "prompty mobilne",
-  "3865347da09cc119": "Rekordowe dni",
-  "792aea77c5ad1101": "Rekordowy dzień",
-  "798394eff100122d": "promptów dziennie",
   "e5c030bda7493a5c": "Rocznik",
   "3418dbdf4137ad44": "Brak dostępnych maszyn dla Wrapped.",
-  "a36d7d1c9b34f3e7": "Część historii",
   "c07dc824e9f93bc0": "Brak zapisanych promptów w 2026 r.",
   "10999f6a61e342f5": "T3 Wrapped 2026",
   "8a1f9bbe21d7c3c8": "Wstecz",
   "3a715cdd915d06c5": "Powtórz",
-  "5eb8c8980296dbfb": "Dalej"
+  "5eb8c8980296dbfb": "Dalej",
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "prompty",
+        "few": "prompty",
+        "many": "promptów"
+      }
+    ]
+  ],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " maszyna"],
+        "other": [["count"], " maszyny"],
+        "few": [["count"], " maszyny"],
+        "many": [["count"], " maszyn"]
+      }
+    ]
+  ],
+  "b01c1b824d3c5901": [["percent"], " wszystkich promptów"],
+  "25330f0b308c5a0c": [
+    [
+      "active",
+      "plural",
+      {
+        "one": "aktywny dzień",
+        "other": "aktywne dni",
+        "few": "aktywne dni",
+        "many": "aktywnych dni"
+      }
+    ]
+  ],
+  "3ad231aa19fdfad6": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": "prompt mobilny",
+        "other": "prompty mobilne",
+        "few": "prompty mobilne",
+        "many": "promptów mobilnych"
+      }
+    ]
+  ],
+  "7212e2c477cdd40f": [
+    [
+      "days",
+      "plural",
+      {
+        "one": "Rekordowy dzień",
+        "other": "Rekordowe dni",
+        "few": "Rekordowe dni",
+        "many": "Rekordowe dni"
+      }
+    ]
+  ],
+  "4862c02d6cfb091c": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": "prompt dziennie",
+        "other": "promptów dziennie",
+        "few": "prompty dziennie",
+        "many": "promptów dziennie"
+      }
+    ]
+  ],
+  "0cc00ae3b59eb857": [
+    "Część historii · ",
+    ["ready"],
+    "/",
+    [
+      "expected",
+      "plural",
+      {
+        "one": [["expected"], " maszyna"],
+        "other": [["expected"], " maszyny"],
+        "few": [["expected"], " maszyny"],
+        "many": [["expected"], " maszyn"]
+      }
+    ]
+  ],
+  "a2527d6d7395ea34": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["value"], " commit przed betą"],
+        "other": [["value"], " commitów przed betą"],
+        "few": [["value"], " commity przed betą"],
+        "many": [["value"], " commitów przed betą"]
+      }
+    ]
+  ],
+  "176a2b54b54ff756": [
+    [
+      "threads",
+      "plural",
+      {
+        "one": [["value"], " wątek"],
+        "other": [["value"], " wątki"],
+        "few": [["value"], " wątki"],
+        "many": [["value"], " wątków"]
+      }
+    ],
+    " · ",
+    ["machines"]
+  ],
+  "500f9de9e4c2b932": [
+    [
+      "windowTotal",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " prompty"],
+        "few": [["value"], " prompty"],
+        "many": [["value"], " promptów"]
+      }
+    ],
+    " · ",
+    ["from"],
+    "–",
+    ["to"]
+  ]
 }

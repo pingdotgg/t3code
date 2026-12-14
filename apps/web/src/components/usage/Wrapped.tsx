@@ -14,19 +14,24 @@ import { Button } from "../ui/button";
 const bannerArt = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(wrappedBannerArt());
 export function Wrapped({ timeZone }: { timeZone: string }) {
   const m = useMessages();
-  const [open, setOpen] = useState(false);
-  if (open) return <Story timeZone={timeZone} close={() => setOpen(false)} />;
+  const [state, setState] = useState<"initial" | "open" | "closed">("initial");
+  if (state === "open") return <Story timeZone={timeZone} close={() => setState("closed")} />;
   return (
     <button
       type="button"
       className="mb-4 flex w-full cursor-pointer items-center justify-between overflow-hidden rounded-xl bg-foreground ps-5 text-start text-xl font-black tracking-tight text-background hover:opacity-90 focus-visible:outline-2"
-      onClick={() => setOpen(true)}
+      autoFocus={state === "closed"}
+      onClick={() => setState("open")}
     >
       <span>{m(msg("T3 Wrapped 2026"))}</span>
       <img src={bannerArt} className="h-16 w-2/5 max-w-48 object-cover object-left" alt="" />
     </button>
   );
 }
+function focusStory(section: HTMLElement | null) {
+  section?.focus({ preventScroll: true });
+}
+
 function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
   const m = useMessages();
   const locale = useLocale();
@@ -41,6 +46,8 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
   const back = () => setPosition(previous);
   return (
     <section
+      ref={focusStory}
+      tabIndex={-1}
       className="mb-5 flex flex-col items-center gap-3"
       aria-label={m(msg("T3 Wrapped 2026"))}
       onKeyDownCapture={(event) => {
@@ -95,7 +102,7 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
             <span aria-live="polite" className="text-sm tabular-nums">
               {index + 1} / {pages.length}
             </span>
-            <Button autoFocus onClick={next}>
+            <Button onClick={next}>
               {index === pages.length - 1 ? m(msg("Replay")) : m(msg("Next"))}
             </Button>
           </>

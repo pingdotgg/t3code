@@ -14388,8 +14388,6 @@
   "8a1f9bbe21d7c3c8": "Anterior",
   "3a715cdd915d06c5": "Rever",
   "5eb8c8980296dbfb": "Próximo",
-  "019f6229560b4701": "máquina",
-  "d7e4bd5857bed1e7": "máquinas",
   "c10135774247a3fc": "Madrugador",
   "ad1c20d8a752b41c": "Matinal",
   "f441b552836f6ec6": "Ás vespertino",
@@ -14403,26 +14401,122 @@
   "23cdbd9b668303c9": "Aleatório.",
   "9ed5508f0bc1e2fa": "Outros modelos",
   "2c5be8dd09cd39a5": "A toda hora",
-  "5ba68b97d107bd1a": "prompts",
   "891e8f277ee11d1c": "Hora de pico",
   "25c7dc9c08f8363a": "Empate",
   "9064e4d7d19a2d66": "Dias ativos",
   "a6d33cb1253afcc8": "Modelo favorito",
-  "25a6a6ae1261c22a": "commits antes do beta",
-  "1bafefe7248cdf6c": "conversa",
-  "5234e37f28c1f6f1": "conversas",
-  "0a9c60e2623aa118": "dos prompts",
   "bbbb8ce239c33ce3": "Primeira conversa salva",
-  "479218df21bffd10": "prompt",
-  "4c06df2e107eb8f2": "dia ativo",
-  "b123d2201cef0876": "dias ativos",
-  "f378f6bbe81a8d7d": "prompt móvel",
-  "967d46f59e1b998c": "prompts móveis",
-  "3865347da09cc119": "Dias recordistas",
-  "792aea77c5ad1101": "Dia recordista",
-  "798394eff100122d": "prompts por dia",
   "e5c030bda7493a5c": "Turma",
   "3418dbdf4137ad44": "Nenhuma máquina disponível para o Wrapped.",
-  "a36d7d1c9b34f3e7": "Histórico parcial",
-  "c07dc824e9f93bc0": "Nenhum prompt salvo em 2026."
+  "c07dc824e9f93bc0": "Nenhum prompt salvo em 2026.",
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "prompts"
+      }
+    ]
+  ],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " máquina"],
+        "other": [["count"], " máquinas"]
+      }
+    ]
+  ],
+  "b01c1b824d3c5901": [["percent"], " dos prompts"],
+  "25330f0b308c5a0c": [
+    [
+      "active",
+      "plural",
+      {
+        "one": "dia ativo",
+        "other": "dias ativos"
+      }
+    ]
+  ],
+  "3ad231aa19fdfad6": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": "prompt móvel",
+        "other": "prompts móveis"
+      }
+    ]
+  ],
+  "7212e2c477cdd40f": [
+    [
+      "days",
+      "plural",
+      {
+        "one": "Dia recordista",
+        "other": "Dias recordistas"
+      }
+    ]
+  ],
+  "4862c02d6cfb091c": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": "prompt por dia",
+        "other": "prompts por dia"
+      }
+    ]
+  ],
+  "0cc00ae3b59eb857": [
+    "Histórico parcial · ",
+    ["ready"],
+    "/",
+    [
+      "expected",
+      "plural",
+      {
+        "one": [["expected"], " máquina"],
+        "other": [["expected"], " máquinas"]
+      }
+    ]
+  ],
+  "a2527d6d7395ea34": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["value"], " commit antes do beta"],
+        "other": [["value"], " commits antes do beta"]
+      }
+    ]
+  ],
+  "176a2b54b54ff756": [
+    [
+      "threads",
+      "plural",
+      {
+        "one": [["value"], " conversa"],
+        "other": [["value"], " conversas"]
+      }
+    ],
+    " · ",
+    ["machines"]
+  ],
+  "500f9de9e4c2b932": [
+    [
+      "windowTotal",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " prompts"]
+      }
+    ],
+    " · ",
+    ["from"],
+    "–",
+    ["to"]
+  ]
 }

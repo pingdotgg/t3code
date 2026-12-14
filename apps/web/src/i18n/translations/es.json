@@ -23646,8 +23646,6 @@
   ],
   "c9dfe145a351c5d0": "Widget de la pantalla de inicio",
   "f50e3d0a2b067ba7": "Los widgets de la pantalla de inicio no son compatibles con esta plataforma. La próxima versión de la app de T3 Code para teléfonos podrá añadir este widget.",
-  "019f6229560b4701": "equipo",
-  "d7e4bd5857bed1e7": "equipos",
   "c10135774247a3fc": "Madrugador",
   "ad1c20d8a752b41c": "De mañana",
   "f441b552836f6ec6": "As vespertino",
@@ -23660,30 +23658,126 @@
   "972c959356d9a04e": "Dúo.",
   "23cdbd9b668303c9": "Aleatorio.",
   "2c5be8dd09cd39a5": "A todas horas",
-  "5ba68b97d107bd1a": "prompts",
   "891e8f277ee11d1c": "Hora punta",
   "25c7dc9c08f8363a": "Empate",
   "9064e4d7d19a2d66": "Días activos",
   "a6d33cb1253afcc8": "Modelo favorito",
-  "25a6a6ae1261c22a": "commits antes de la beta",
-  "1bafefe7248cdf6c": "hilo",
-  "5234e37f28c1f6f1": "hilos",
-  "0a9c60e2623aa118": "de los prompts",
   "bbbb8ce239c33ce3": "Primer hilo guardado",
-  "479218df21bffd10": "prompt",
-  "4c06df2e107eb8f2": "día activo",
-  "b123d2201cef0876": "días activos",
-  "f378f6bbe81a8d7d": "prompt móvil",
-  "967d46f59e1b998c": "prompts móviles",
-  "3865347da09cc119": "Días récord",
-  "792aea77c5ad1101": "Día récord",
-  "798394eff100122d": "prompts por día",
   "e5c030bda7493a5c": "Generación",
   "3418dbdf4137ad44": "No hay equipos disponibles para Wrapped.",
-  "a36d7d1c9b34f3e7": "Historial parcial",
   "c07dc824e9f93bc0": "No hay prompts guardados en 2026.",
   "10999f6a61e342f5": "T3 Wrapped 2026",
   "8a1f9bbe21d7c3c8": "Anterior",
   "3a715cdd915d06c5": "Repetir",
-  "5eb8c8980296dbfb": "Siguiente"
+  "5eb8c8980296dbfb": "Siguiente",
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "prompts"
+      }
+    ]
+  ],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " equipo"],
+        "other": [["count"], " equipos"]
+      }
+    ]
+  ],
+  "b01c1b824d3c5901": [["percent"], " de los prompts"],
+  "25330f0b308c5a0c": [
+    [
+      "active",
+      "plural",
+      {
+        "one": "día activo",
+        "other": "días activos"
+      }
+    ]
+  ],
+  "3ad231aa19fdfad6": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": "prompt móvil",
+        "other": "prompts móviles"
+      }
+    ]
+  ],
+  "7212e2c477cdd40f": [
+    [
+      "days",
+      "plural",
+      {
+        "one": "Día récord",
+        "other": "Días récord"
+      }
+    ]
+  ],
+  "4862c02d6cfb091c": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": "prompt por día",
+        "other": "prompts por día"
+      }
+    ]
+  ],
+  "0cc00ae3b59eb857": [
+    "Historial parcial · ",
+    ["ready"],
+    "/",
+    [
+      "expected",
+      "plural",
+      {
+        "one": [["expected"], " equipo"],
+        "other": [["expected"], " equipos"]
+      }
+    ]
+  ],
+  "a2527d6d7395ea34": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["value"], " commit antes de la beta"],
+        "other": [["value"], " commits antes de la beta"]
+      }
+    ]
+  ],
+  "176a2b54b54ff756": [
+    [
+      "threads",
+      "plural",
+      {
+        "one": [["value"], " hilo"],
+        "other": [["value"], " hilos"]
+      }
+    ],
+    " · ",
+    ["machines"]
+  ],
+  "500f9de9e4c2b932": [
+    [
+      "windowTotal",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " prompts"]
+      }
+    ],
+    " · ",
+    ["from"],
+    "–",
+    ["to"]
+  ]
 }

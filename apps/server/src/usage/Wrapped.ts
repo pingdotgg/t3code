@@ -1,3 +1,5 @@
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import betaCommits from "./betaCommits.json" with { type: "json" };
 import { UsageReadError, type WrappedSummary } from "@t3tools/contracts";
@@ -5,9 +7,8 @@ import * as Effect from "effect/Effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 
 // Sorted Unix timestamps from git log --first-parent --format=%ct v0.1.0.
-function commitsBeforeBeta(at: string | null) {
-  if (!at) return 0;
-  const start = Date.parse(at) / 1000;
+function commitsBeforeBeta(at: number) {
+  const start = at / 1000;
   return betaCommits.reduce((count, second) => count + Number(second > start), 0);
 }
 
@@ -72,9 +73,9 @@ export const readWrapped = Effect.fn("UsageService.readWrapped")(
     let mobile = 0,
       unknownSurface = 0;
     for (const row of rows) {
-      const stamp = Date.parse(row.at);
-      if (!Number.isFinite(stamp)) continue;
-      const local = format.format(stamp);
+      const stamp = DateTime.make(row.at);
+      if (Option.isNone(stamp)) continue;
+      const local = format.format(DateTime.toEpochMillis(stamp.value));
       if (!local.startsWith("2026-")) continue;
       const day = local.slice(0, 10);
       const hour = Number(local.slice(-2));
@@ -91,15 +92,12 @@ export const readWrapped = Effect.fn("UsageService.readWrapped")(
       )
         models.set(row.model, (models.get(row.model) ?? 0) + 1);
     }
-    const firstThread =
-      first?.at &&
-      Number.isFinite(Date.parse(first.at)) &&
-      format.format(Date.parse(first.at)).slice(0, 4) <= "2026"
-        ? first.at
-        : null;
+    const date = first?.at ? DateTime.make(first.at) : Option.none();
+    const firstMs = Option.isSome(date) ? DateTime.toEpochMillis(date.value) : null;
+    const eligible = firstMs !== null && format.format(firstMs).slice(0, 4) <= "2026";
     return {
-      firstThread,
-      commitsBeforeBeta: commitsBeforeBeta(firstThread),
+      firstThread: eligible ? (first?.at ?? null) : null,
+      commitsBeforeBeta: eligible ? commitsBeforeBeta(firstMs) : 0,
       threads: threads.size,
       mobile,
       unknownSurface,

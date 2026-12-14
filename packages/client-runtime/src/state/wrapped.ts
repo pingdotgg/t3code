@@ -1,15 +1,11 @@
 import * as DateTime from "effect/DateTime";
-import {
-  AuthOrchestrationReadScope,
-  sessionGrantsScope,
-  type WrappedSummary,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type WrappedSummary } from "@t3tools/contracts";
 import { Atom, AsyncResult, type AtomRegistry } from "effect/reactivity";
 import type { createEnvironmentCatalogAtoms } from "./connections.ts";
 import { runAtomCommand } from "./runtime.ts";
 import type { createEnvironmentPresentationAtoms } from "./presentation.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
-import type { createEnvironmentSessionAtoms } from "./session.ts";
+import { sessionDeniesScope, type createEnvironmentSessionAtoms } from "./session.ts";
 
 export function createWrappedAtom(
   presentations: ReturnType<typeof createEnvironmentPresentationAtoms>,
@@ -27,9 +23,9 @@ export function createWrappedAtom(
       const retries: Array<() => void> = [];
       for (const [environmentId, presentation] of machines) {
         if (!presentation.entry.enabled) continue;
-        expected++;
         const { phase, awaitingApproval } = presentation.connection;
         if (phase !== "connected") {
+          expected++;
           if (
             !awaitingApproval &&
             (phase === "reconnecting" || phase === "error" || phase === "offline")
@@ -44,6 +40,8 @@ export function createWrappedAtom(
         }
         if (!presentation.serverConfig?.environment.capabilities.wrapped2026) continue;
         const access = get(sessions.sessionStateAtom(environmentId));
+        if (sessionDeniesScope(access, AuthOrchestrationReadScope)) continue;
+        expected++;
         if (access._tag === "Initial") {
           pending = true;
           continue;
@@ -52,7 +50,6 @@ export function createWrappedAtom(
           retries.push(() => registry.refresh(sessions.sessionStateAtom(environmentId)));
           continue;
         }
-        if (!sessionGrantsScope(access.value, AuthOrchestrationReadScope)) continue;
         const query = server.wrapped({ environmentId, input: { timeZone } });
         const result = get(query);
         if (result._tag === "Initial" || result.waiting) pending = true;

@@ -14257,8 +14257,6 @@
   "8a1f9bbe21d7c3c8": "Föregående",
   "3a715cdd915d06c5": "Spela igen",
   "5eb8c8980296dbfb": "Nästa",
-  "019f6229560b4701": "dator",
-  "d7e4bd5857bed1e7": "datorer",
   "c10135774247a3fc": "Morgonfågel",
   "ad1c20d8a752b41c": "Förmiddagsproffs",
   "f441b552836f6ec6": "Eftermiddagsess",
@@ -14272,26 +14270,122 @@
   "23cdbd9b668303c9": "Blandat.",
   "9ed5508f0bc1e2fa": "Andra modeller",
   "2c5be8dd09cd39a5": "Dygnet runt",
-  "5ba68b97d107bd1a": "promptar",
   "891e8f277ee11d1c": "Topptimme",
   "25c7dc9c08f8363a": "Lika",
   "9064e4d7d19a2d66": "Aktiva dagar",
   "a6d33cb1253afcc8": "Toppmodell",
-  "25a6a6ae1261c22a": "committar före betan",
-  "1bafefe7248cdf6c": "tråd",
-  "5234e37f28c1f6f1": "trådar",
-  "0a9c60e2623aa118": "av alla promptar",
   "bbbb8ce239c33ce3": "Första sparade tråd",
-  "479218df21bffd10": "prompt",
-  "4c06df2e107eb8f2": "aktiv dag",
-  "b123d2201cef0876": "aktiva dagar",
-  "f378f6bbe81a8d7d": "mobilprompt",
-  "967d46f59e1b998c": "mobilpromptar",
-  "3865347da09cc119": "Toppdagar",
-  "792aea77c5ad1101": "Toppdag",
-  "798394eff100122d": "promptar var",
   "e5c030bda7493a5c": "Årskull",
   "3418dbdf4137ad44": "Inga datorer tillgängliga för Wrapped.",
-  "a36d7d1c9b34f3e7": "Delvis historik",
-  "c07dc824e9f93bc0": "Inga sparade promptar under 2026."
+  "c07dc824e9f93bc0": "Inga sparade promptar under 2026.",
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "promptar"
+      }
+    ]
+  ],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dator"],
+        "other": [["count"], " datorer"]
+      }
+    ]
+  ],
+  "b01c1b824d3c5901": [["percent"], " av alla promptar"],
+  "25330f0b308c5a0c": [
+    [
+      "active",
+      "plural",
+      {
+        "one": "aktiv dag",
+        "other": "aktiva dagar"
+      }
+    ]
+  ],
+  "3ad231aa19fdfad6": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": "mobilprompt",
+        "other": "mobilpromptar"
+      }
+    ]
+  ],
+  "7212e2c477cdd40f": [
+    [
+      "days",
+      "plural",
+      {
+        "one": "Toppdag",
+        "other": "Toppdagar"
+      }
+    ]
+  ],
+  "4862c02d6cfb091c": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": "prompt var",
+        "other": "promptar var"
+      }
+    ]
+  ],
+  "0cc00ae3b59eb857": [
+    "Delvis historik · ",
+    ["ready"],
+    "/",
+    [
+      "expected",
+      "plural",
+      {
+        "one": [["expected"], " dator"],
+        "other": [["expected"], " datorer"]
+      }
+    ]
+  ],
+  "a2527d6d7395ea34": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["value"], " commit före betan"],
+        "other": [["value"], " committar före betan"]
+      }
+    ]
+  ],
+  "176a2b54b54ff756": [
+    [
+      "threads",
+      "plural",
+      {
+        "one": [["value"], " tråd"],
+        "other": [["value"], " trådar"]
+      }
+    ],
+    " · ",
+    ["machines"]
+  ],
+  "500f9de9e4c2b932": [
+    [
+      "windowTotal",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " promptar"]
+      }
+    ],
+    " · ",
+    ["from"],
+    "–",
+    ["to"]
+  ]
 }
