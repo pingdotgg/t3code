@@ -132,12 +132,20 @@ export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftK
   return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
 }
 
+// French AZERTY types "." on Shift+Comma. Keep the two Ctrl+Shift effort keys
+// distinct when recording and matching, including when one has been unassigned.
+export function shortcutLayoutKey(event: ShortcutEventLike): string {
+  const ctrlShift = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
+  if (ctrlShift && event.code === "Comma" && event.key === ".") return ",";
+  return normalizeEventKey(event.key);
+}
+
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
   allowDottedIFallback = false,
 ): Set<string> {
-  const layoutKey = normalizeEventKey(event.key);
+  const layoutKey = shortcutLayoutKey(event);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
   const bracketKey = shiftedBracketKey(event);
