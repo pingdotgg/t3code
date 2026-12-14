@@ -723,6 +723,12 @@ describe("wordsHast", () => {
     ).toEqual(["pick {a} or [b]"]);
   });
 
+  it("loosens a list for the wide items after a directive becomes a paragraph", () => {
+    expect(wordsHtml("-      one\n-      two\n- ::artifact-template{}\n-      three")).toBe(
+      '<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n<li>\n<p>::artifact-template{}</p>\n</li>\n<li>\n<p>three</p>\n</li>\n</ul>',
+    );
+  });
+
   it.each([
     [
       ':codex-followup[try :codex-followup[inner]{prompt="i"} then]{prompt="o"} end',
