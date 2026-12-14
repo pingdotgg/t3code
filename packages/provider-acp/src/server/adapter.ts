@@ -3466,7 +3466,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             offered,
           }));
         });
-        const continuationRequested = yield* Ref.make(false);
+        const continuationRequested = yield* Ref.make<false | "worker" | "provider">(false);
         const continuationGeneration = yield* Ref.make(0);
         const continuationPermit = yield* Semaphore.make(1);
         const continuationClosed = yield* Ref.make(false);
@@ -6583,7 +6583,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                     }
                     if ([...unchanged.keys()].some((taskId) => reported.atWork.includes(taskId))) {
-                      yield* offerContinuationRun(sessionId);
+                      yield* offerContinuationRun(sessionId, "worker");
                     }
                   }),
                 );
@@ -7574,7 +7574,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           });
 
-        const offerContinuationRun = Effect.fnUntraced(function* (_sessionId: string) {
+        const offerContinuationRun = Effect.fnUntraced(function* (
+          _sessionId: string,
+          source: "worker" | "provider" = "provider",
+        ) {
           if (continuationRequests === undefined) {
             return false;
           }
@@ -7585,7 +7588,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (yield* Ref.get(continuationRequested)) return Option.none();
               const route = yield* Ref.get(lastTurnRoute);
               if (route === null) return Option.none();
-              yield* Ref.set(continuationRequested, true);
+              yield* Ref.set(continuationRequested, source);
               const generation = yield* Ref.updateAndGet(
                 continuationGeneration,
                 (value) => value + 1,
@@ -12510,7 +12513,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               Effect.gen(function* () {
                 const wasRequested = yield* Ref.get(continuationRequested);
                 const preserveBufferedContinuation = acpTurnStartShouldPreserveContinuation({
-                  continuationRequested: wasRequested,
+                  continuationRequested: wasRequested !== false,
                   isContinuationTurn,
                   wakeBufferLength: (yield* Ref.get(wakeBuffer)).length,
                 });
@@ -12814,7 +12817,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* runtimeCallbackPermit.withPermit(reconcileOutlivingSubagents(context));
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {
-                  if (flavor.replyEndsWithUsageUpdate === true) {
+                  // A roster wake has no coordinator reply to close with a usage update.
+                  if (
+                    continuationWasRequested !== "worker" &&
+                    flavor.replyEndsWithUsageUpdate === true
+                  ) {
                     context.replyOpen = true;
                   }
                   yield* schedulePostSettleHoldExpiry(context);

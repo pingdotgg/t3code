@@ -2619,7 +2619,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* Queue.clear(agy.scheduledFinalizes);
         yield* profile.writeMembers("worker-1", "mentions");
         yield* TestClock.adjust("5 seconds");
-        yield* Queue.take(agy.scheduledFinalizes);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         assert.equal((yield* wake.awaitTerminal()).status, "completed");
         assert.deepInclude(agy.harness.subagents().at(-1), { status: "idle", parked: true });
