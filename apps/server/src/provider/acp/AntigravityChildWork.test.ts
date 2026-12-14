@@ -1407,6 +1407,57 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
     }),
   );
 
+  it.effect("keeps a child at work while a reply's line lands after its own results", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* profile.child(CHILD, "call_child");
+      yield* profile.report(CHILD, "report", T0 + 60 * SECOND);
+      // Reply 4 still streams, so only the result of the call it started is written; the
+      // longest stream seen in real transcripts ran 6.5 minutes.
+      const streaming = [
+        CALLING_TOOL,
+        { ...FINISHED_TOOL, step_index: 3 },
+        { ...FINISHED_TOOL, step_index: 5 },
+      ];
+      yield* profile.transcript(CHILD, streaming, T0 + 90 * SECOND);
+      yield* TestClock.setTime(T0 + 90 * SECOND + 7 * 60 * SECOND);
+      expect((yield* profile.list)._tag).toBe("active");
+    }),
+  );
+
+  it.effect("reads a quiet child's turn as far back as the transcript's bounded tail", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* profile.child(CHILD, "call_child");
+      const quietTurn = (lines: ReadonlyArray<Record<string, unknown>>) =>
+        profile.transcript(CHILD, lines, T0 + 60 * SECOND);
+      yield* TestClock.setTime(T0 + 60 * SECOND + 20 * 60 * SECOND);
+      const views = (count: number, from: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          step_index: from + index,
+          type: "VIEW_FILE",
+          status: "DONE",
+          content: "x".repeat(30 * 1024),
+        }));
+      const viewing = (count: number) => Array.from({ length: count }, () => "view_file");
+      const background = { step_index: 3, type: "RUN_COMMAND", status: "RUNNING" };
+
+      // Past the first 64 KiB, and the turn's start still within the 256 KiB tail.
+      yield* quietTurn([callingTools("run_command", ...viewing(4)), background, ...views(4, 4)]);
+      expect((yield* profile.list)._tag).toBe("active");
+
+      // Without a turn start in the tail, the steps it holds decide, and no older one counts.
+      yield* quietTurn([
+        callingTools(...viewing(9), "run_command"),
+        ...views(9, 3),
+        { ...background, step_index: 12 },
+      ]);
+      expect((yield* profile.list)._tag).toBe("active");
+      yield* quietTurn([callingTools("run_command", ...viewing(9)), background, ...views(9, 4)]);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+    }),
+  );
+
   it.effect("treats more active children or messages than it reads as possibly at work", () =>
     Effect.gen(function* () {
       const crowded = yield* detachedProfile();
@@ -1428,6 +1479,19 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
         { concurrency: 16, discard: true },
       );
       expect(yield* busyChild.list).toEqual({ _tag: "bounded_unknown" });
+
+      // The root keeps its newest 1024 messages, and reads no inbox of more than 4096 entries.
+      const busyRoot = yield* detachedProfile();
+      yield* busyRoot.child(CHILD, "call_child");
+      yield* busyRoot.report(CHILD, "report", T0 + 60 * SECOND);
+      yield* Effect.forEach(
+        Array.from({ length: 4095 }, (_, index) => `other-${index}`),
+        (name) => busyRoot.report("other", name, T0 + 30 * SECOND),
+        { concurrency: 64, discard: true },
+      );
+      expect(yield* busyRoot.list).toEqual({ _tag: "none", recorded: true });
+      yield* busyRoot.report("other", "one-more", T0 + 30 * SECOND);
+      expect(yield* busyRoot.list).toEqual({ _tag: "bounded_unknown" });
     }),
   );
 

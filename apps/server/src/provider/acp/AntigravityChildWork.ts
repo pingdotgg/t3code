@@ -57,6 +57,8 @@ const TOOL_INPUT_CAP = 1_000;
 const MAX_MESSAGE_FILES = 256;
 // Every child reports into the root's inbox, every turn, so it outgrows a child's.
 const MAX_ROOT_MESSAGE_FILES = 1024;
+// Finding an inbox's newest messages takes a stat of every entry, so it stops this far past.
+const INBOX_ENTRIES_PER_KEPT_FILE = 4;
 const MAX_INBOX_BYTES = 32 * 1024 * 1024;
 // Child records a listing stats; only children active within the window are read in full.
 const MAX_CHILD_RECORDS = 1024;
@@ -1275,8 +1277,9 @@ const childRecordSegments = (rootSessionId: string, childId: string) =>
 
 /**
  * A conversation's newest messages, within `maxFiles` and `MAX_INBOX_BYTES`. `complete` is false
- * when a file was left out past a bound, linked, oversized or unreadable. A file that reads but
- * does not decode as a message says nothing this reader uses.
+ * when a file was left out past a bound, linked, oversized or unreadable; undefined when the inbox
+ * has too many entries to find its newest. A file that reads but does not decode as a message
+ * says nothing this reader uses.
  */
 async function readInbox(
   profileRoot: string,
@@ -1293,6 +1296,7 @@ async function readInbox(
   const names = (await NodeFSP.readdir(inbox.path)).filter(
     (name) => name.endsWith(".json") && name !== "read.json",
   );
+  if (names.length > maxFiles * INBOX_ENTRIES_PER_KEPT_FILE) return undefined;
   // The directory is proven unlinked, so an entry that is itself a plain file is too.
   const files = (
     await Promise.all(
@@ -1326,7 +1330,7 @@ async function readInbox(
   return { messages, complete };
 }
 
-type ChildMessage = Awaited<ReturnType<typeof readInbox>>["messages"][number];
+type ChildMessage = NonNullable<Awaited<ReturnType<typeof readInbox>>>["messages"][number];
 
 async function listDetachedChildIds(
   profileRoot: string,
@@ -1660,9 +1664,10 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
-// A child that changed none of its files for this long is no longer at work, as a prompt silent
-// that long is stalled: one that crashed never reports, and a dead one keeps its record. A tool
-// writes nothing while it runs, so one still running holds it as long as a silent command.
+// A child that changed none of its files for this long is no longer at work: one that crashed
+// never reports, and a dead one keeps its record. It outlasts any model stream, as agy writes a
+// reply's line only once its stream ends, after its first calls' results. A running tool, which
+// writes nothing, holds the child as long as a silent command.
 const CHILD_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
 const FINISHED_STEP_STATUSES = new Set([
   "DONE",
@@ -1844,13 +1849,13 @@ export const listActiveDetachedAntigravityChildren = Effect.fn(
     if (live.length === 0) return { _tag: "none", recorded: true };
     if (live.length > MAX_DETACHED_CHILDREN) return { _tag: "bounded_unknown" };
     // The newest reports hold each active child's latest one.
-    const rootInbox = (await readInbox(profileRoot, rootSessionId, MAX_ROOT_MESSAGE_FILES))
-      .messages;
+    const rootInbox = await readInbox(profileRoot, rootSessionId, MAX_ROOT_MESSAGE_FILES);
+    if (rootInbox === undefined) return { _tag: "bounded_unknown" };
     const children: Array<{ conversationId: string; launchCallIds: ReadonlyArray<string> }> = [];
     for (const { childId, swarmMember, transcriptWrittenAtMs, toolRunning } of live) {
       const childInbox = await readInbox(profileRoot, childId);
       // Its launch and the asks it owes a reply for are in there.
-      if (!childInbox.complete) return { _tag: "bounded_unknown" };
+      if (childInbox === undefined || !childInbox.complete) return { _tag: "bounded_unknown" };
       const working =
         swarmMember !== undefined ||
         (await classicChildIsWorking({
@@ -1858,7 +1863,7 @@ export const listActiveDetachedAntigravityChildren = Effect.fn(
           rootSessionId,
           childId,
           childInbox: childInbox.messages,
-          rootInbox,
+          rootInbox: rootInbox.messages,
           transcriptWrittenAtMs,
           toolRunning,
           nowMs,
