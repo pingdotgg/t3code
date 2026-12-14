@@ -51,10 +51,10 @@ function releaseRecordingUri(uri: string) {
   if (!inMemoryRecordings.delete(uri)) URL.revokeObjectURL(uri);
 }
 
-function createCaptureAudioContext(): AudioContext {
-  // Prefer a native 16 kHz AudioContext so Chromium/WebKit resamples in C++ instead of our JS FIR.
+function createCaptureAudioContext(preferredSampleRate?: number): AudioContext {
+  if (preferredSampleRate === undefined) return new AudioContext();
   try {
-    return new AudioContext({ sampleRate: 16_000 });
+    return new AudioContext({ sampleRate: preferredSampleRate });
   } catch {
     return new AudioContext();
   }
@@ -138,32 +138,57 @@ export function createBrowserPcmCapture(
         captureSignal.throwIfAborted();
       }
       stream = captured;
-      try {
-        const context = createCaptureAudioContext();
+      const attachCaptureGraph = async (preferredSampleRate?: number) => {
+        const context = createCaptureAudioContext(preferredSampleRate);
         audioContext = context;
-        await context.audioWorklet.addModule(workletUrl);
-        captureSignal.throwIfAborted();
-        const node = new AudioWorkletNode(context, "t3-pcm-capture", { channelCount: 1 });
-        worklet = node;
-        node.port.onmessage = ({
-          data,
-        }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped">) => {
-          if (captureSignal.aborted) return;
-          if (data === "stopped") {
-            stopped?.resolve();
-            return;
-          }
-          if (typeof data === "number") {
-            input.onLevel(data);
-            return;
-          }
-          if (feed) feed(data);
-          else chunks.push(data);
-        };
-        node.onprocessorerror = () => {
-          stopped?.reject(new Error(m(msg("Microphone processing failed."))));
-          input.onError(m(msg("Microphone processing failed.")), "microphone-failed");
-        };
+        try {
+          // Attach the MediaStream source first: Firefox rejects a 16 kHz AudioContext here when
+          // the microphone runs at 44.1/48 kHz, so we can immediately retry at the default rate.
+          const source = context.createMediaStreamSource(captured);
+          await context.audioWorklet.addModule(workletUrl);
+          captureSignal.throwIfAborted();
+          const node = new AudioWorkletNode(context, "t3-pcm-capture", { channelCount: 1 });
+          worklet = node;
+          node.port.onmessage = ({
+            data,
+          }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped">) => {
+            if (captureSignal.aborted) return;
+            if (data === "stopped") {
+              stopped?.resolve();
+              return;
+            }
+            if (typeof data === "number") {
+              input.onLevel(data);
+              return;
+            }
+            if (feed) feed(data);
+            else chunks.push(data);
+          };
+          node.onprocessorerror = () => {
+            stopped?.reject(new Error(m(msg("Microphone processing failed."))));
+            input.onError(m(msg("Microphone processing failed.")), "microphone-failed");
+          };
+          source.connect(node);
+          // The processor emits silence, keeping the graph active without microphone playback.
+          node.connect(context.destination);
+          await context.resume();
+          captureSignal.throwIfAborted();
+        } catch (error) {
+          worklet?.disconnect();
+          worklet?.port.close();
+          worklet = undefined;
+          void context.close();
+          if (audioContext === context) audioContext = undefined;
+          throw error;
+        }
+      };
+      try {
+        try {
+          await attachCaptureGraph(16_000);
+        } catch (error) {
+          if (captureSignal.aborted) throw error;
+          await attachCaptureGraph();
+        }
         for (const track of captured.getTracks())
           track.addEventListener(
             "ended",
@@ -172,11 +197,6 @@ export function createBrowserPcmCapture(
               once: true,
             },
           );
-        context.createMediaStreamSource(captured).connect(node);
-        // The processor emits silence, keeping the graph active without microphone playback.
-        node.connect(context.destination);
-        await context.resume();
-        captureSignal.throwIfAborted();
       } catch (error) {
         cleanupCapture();
         throw error;

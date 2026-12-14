@@ -1288,7 +1288,6 @@ function TranscriptionTest(props: {
     projectName: props.projectName,
     ownerKey: JSON.stringify([props.environmentId, props.projectId]),
     cleanup: false,
-    readsActivity: false,
     readDraft: () => ({
       text: draftRef.current,
       selection: { start: draftRef.current.length, end: draftRef.current.length },

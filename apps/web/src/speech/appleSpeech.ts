@@ -2,9 +2,12 @@ import { useSyncExternalStore } from "react";
 
 const emptyLocales: readonly string[] = [];
 let locales = emptyLocales;
-let settled = false;
 let probe: Promise<void> | undefined;
 const listeners = new Set<() => void>();
+
+// Apple Speech only exists on macOS; skip probing and focus listeners on Windows/Linux.
+const isMacHost = () =>
+  typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent);
 
 export function readAppleSpeechLocales() {
   return locales;
@@ -25,15 +28,13 @@ export function resolveAppleSpeechLocale(
 }
 
 function probeLocales() {
-  if (settled || locales.length > 0 || probe || !window.desktopBridge?.appleSpeech) return;
+  if (!isMacHost() || locales.length > 0 || probe || !window.desktopBridge?.appleSpeech) return;
   probe = window.desktopBridge.appleSpeech
     .supportedLocales()
     .then((value) => {
-      // Once the desktop host answers (including `[]` on unsupported OSes), stop probing on focus.
-      settled = true;
-      window.removeEventListener("focus", probeLocales);
       if (value.length === 0) return;
       locales = value;
+      window.removeEventListener("focus", probeLocales);
       listeners.forEach((notify) => notify());
     })
     .catch(() => {})
@@ -43,7 +44,8 @@ function probeLocales() {
 }
 
 function subscribe(listener: () => void) {
-  if (listeners.size === 0 && !settled) window.addEventListener("focus", probeLocales);
+  if (listeners.size === 0 && locales.length === 0 && isMacHost())
+    window.addEventListener("focus", probeLocales);
   listeners.add(listener);
   probeLocales();
   return () => {

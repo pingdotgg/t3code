@@ -197,7 +197,13 @@ export const layer = Layer.effect(
               ["transcribe", locale, file],
               Duration.seconds(Math.max(MIN_TRANSCRIBE_TIMEOUT_SECONDS, seconds)),
             );
-            if (!result.ok) preparedLocales.delete(locale);
+            if (!result.ok) {
+              for (const [key, cached] of preparedLocales) {
+                if (key === locale || (cached.ok && cached.value === locale)) {
+                  preparedLocales.delete(key);
+                }
+              }
+            }
             return result;
           }),
         ).pipe(Effect.orElseSucceed(() => failed));
