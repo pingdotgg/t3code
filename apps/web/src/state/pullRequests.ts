@@ -746,6 +746,18 @@ function restoreSharedPullRequestDetail(
 
 const emptyPullRequestSummaryAtom = Atom.make(null);
 
+export function useHasSavedPullRequestSummary(
+  environmentId: EnvironmentId | null,
+  reference: PullRequestRef,
+): boolean {
+  return useAtomValue(
+    environmentId === null || reference.host === undefined
+      ? emptyPullRequestSummaryAtom
+      : savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, reference)),
+    (summary) => summary !== null,
+  );
+}
+
 const sharedPullRequestSummaries = Atom.family((key: string) => {
   const [environmentId, reference, restoreDetail] = JSON.parse(key) as [
     EnvironmentId,
