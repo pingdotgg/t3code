@@ -526,10 +526,15 @@ const listSafariProfiles = Effect.fnUntraced(function* (
 const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
   definition: BrowserImportSourceDefinition,
   context: BrowserImportPathContext,
+  includeCookieCounts: boolean,
 ): Effect.fn.Return<ReadonlyArray<BrowserImportSourceProfile>, never, FileSystem.FileSystem> {
   const fileSystem = yield* FileSystem.FileSystem;
   const root = definition.userDataDirectory(context);
   if (root === undefined) return [];
+  const finalizeProfiles = (profiles: ReadonlyArray<BrowserImportSourceProfile>) =>
+    includeCookieCounts
+      ? withCookieCounts(definition, context, profiles)
+      : Effect.succeed(profiles);
 
   if (definition.engine === "safari") {
     return yield* listSafariProfiles(context, root);
@@ -550,7 +555,7 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
       );
       const withDatabase = found.filter((profile) => profile !== undefined);
       if (withDatabase.length > 0) {
-        return yield* withCookieCounts(definition, context, withDatabase);
+        return yield* finalizeProfiles(withDatabase);
       }
     }
 
@@ -565,11 +570,7 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
         Effect.map((database) => (database === undefined ? undefined : { directory, name: entry })),
       );
     });
-    return yield* withCookieCounts(
-      definition,
-      context,
-      found.filter((profile) => profile !== undefined),
-    );
+    return yield* finalizeProfiles(found.filter((profile) => profile !== undefined));
   }
 
   const declared = yield* fileSystem.readFileString(context.path.join(root, "Local State")).pipe(
@@ -582,7 +583,7 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     ),
     Effect.orElseSucceed(() => [] as ReadonlyArray<BrowserImportSourceProfile>),
   );
-  if (declared.length > 0) return yield* withCookieCounts(definition, context, declared);
+  if (declared.length > 0) return yield* finalizeProfiles(declared);
 
   const entries = yield* fileSystem
     .readDirectory(root)
@@ -594,23 +595,30 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
       ),
     ),
   );
-  return yield* withCookieCounts(
-    definition,
-    context,
-    found.filter((profile) => profile !== undefined),
-  );
+  return yield* finalizeProfiles(found.filter((profile) => profile !== undefined));
 });
+
+export interface ListSourceProfilesOptions {
+  readonly includeCookieCounts?: boolean;
+  readonly includeContainers?: boolean;
+}
 
 /** Keep alternate-root profile paths absolute so cookie reads and locks use the correct installation. */
 export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProfiles")(function* (
   definition: BrowserImportSourceDefinition,
   context: BrowserImportPathContext,
+  options?: ListSourceProfilesOptions,
 ): Effect.fn.Return<ReadonlyArray<BrowserImportSourceProfile>, never, FileSystem.FileSystem> {
+  const includeCookieCounts = options?.includeCookieCounts ?? true;
+  const includeContainers = options?.includeContainers ?? true;
+  const finish = (profiles: ReadonlyArray<BrowserImportSourceProfile>) =>
+    includeContainers
+      ? withFirefoxContainers(definition, context, profiles)
+      : Effect.succeed(profiles);
+
   if (definition.engine !== "firefox" || context.platform !== "linux") {
-    return yield* withFirefoxContainers(
-      definition,
-      context,
-      yield* listSourceProfilesInDirectory(definition, context),
+    return yield* finish(
+      yield* listSourceProfilesInDirectory(definition, context, includeCookieCounts),
     );
   }
 
@@ -622,6 +630,7 @@ export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProf
     const found = yield* listSourceProfilesInDirectory(
       { ...definition, userDataDirectory: () => directory },
       context,
+      includeCookieCounts,
     );
     for (const profile of found) {
       const absolute = context.path.resolve(directory, profile.directory);
@@ -630,7 +639,7 @@ export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProf
       }
     }
   }
-  return yield* withFirefoxContainers(definition, context, [...profiles.values()]);
+  return yield* finish([...profiles.values()]);
 });
 
 const databaseFileExists = Effect.fnUntraced(function* (path: string) {
@@ -789,7 +798,10 @@ export const isSourceRunning = Effect.fn("BrowserImportSources.isSourceRunning")
     );
   }
 
-  const profiles = yield* listSourceProfiles(definition, context);
+  const profiles = yield* listSourceProfiles(definition, context, {
+    includeCookieCounts: false,
+    includeContainers: false,
+  });
   const localAddresses: ReadonlySet<string> = yield* (yield* HostProcess.Addresses).pipe(
     Effect.timeoutOption("2 seconds"),
     Effect.map(Option.getOrElse(() => new Set(["127.0.0.1", "::1"]))),
@@ -808,7 +820,10 @@ export const isSourceInstalled = Effect.fn("BrowserImportSources.isSourceInstall
   definition: BrowserImportSourceDefinition,
   context: BrowserImportPathContext,
 ): Effect.fn.Return<boolean, never, FileSystem.FileSystem> {
-  const profiles = yield* listSourceProfiles(definition, context);
+  const profiles = yield* listSourceProfiles(definition, context, {
+    includeCookieCounts: false,
+    includeContainers: false,
+  });
   const found = yield* Effect.forEach(profiles, (profile) =>
     resolveCookieDatabase(definition, context, profile.directory).pipe(
       Effect.map((database) => database !== undefined),

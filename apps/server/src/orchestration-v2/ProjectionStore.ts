@@ -10828,23 +10828,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     };
 
     // Mirrors threadShellFromProjection: a provider-native subagent's live runless root turn.
-    const runlessWorkShellColumn = (column: "status" | "started_at") => {
-      const value = sql.literal(`n.${column}`);
-      return sql`CASE
-        WHEN json_extract(t.payload_json, '$.creationSource') = 'provider'
-          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-        THEN (
-          SELECT ${value}
-          FROM orchestration_v2_projection_nodes n
-            INDEXED BY orchestration_v2_projection_nodes_live_idx
-          WHERE n.thread_id = t.thread_id
-            AND n.status IN ('pending', 'starting', 'running', 'waiting')
-            AND n.kind = 'root_turn' AND n.run_id IS NULL
-          ORDER BY n.started_at DESC, n.node_id DESC
-          LIMIT 1
-        )
-      END`;
-    };
+    const runlessWorkNodeId = sql`CASE
+      WHEN json_extract(t.payload_json, '$.creationSource') = 'provider'
+        AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+      THEN (
+        SELECT n.node_id
+        FROM orchestration_v2_projection_nodes n
+          INDEXED BY orchestration_v2_projection_nodes_live_idx
+        WHERE n.thread_id = t.thread_id
+          AND n.status IN ('pending', 'starting', 'running', 'waiting')
+          AND n.kind = 'root_turn' AND n.run_id IS NULL
+        ORDER BY n.started_at DESC, n.node_id DESC
+        LIMIT 1
+      )
+    END`;
 
     const inheritsShellHistory = sql`json_extract(t.payload_json, '$.forkedFrom.type') IS 'run'
       AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1`;
@@ -10873,44 +10870,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
               presented.completed_at AS latest_run_completed_at,
-              EXISTS (
+              CASE WHEN presented.run_id IS NOT NULL THEN EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
                   INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
                 WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = presented.run_id
                   AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
-              ) AS latest_run_stop_requested,
-              ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
+              ) ELSE 0 END AS latest_run_stop_requested,
+              CASE WHEN presented.run_id IS NOT NULL THEN ${isBackgroundWakeShellRun("presented")} ELSE 0 END AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
-              (
-                SELECT r.status
-                -- Read active runs by status. Walking the ordinal index to skip this sort
-                -- reads every run of a thread with none active.
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND NOT ${isSilentShellRun("r")}
-                ORDER BY r.ordinal DESC, r.run_id DESC
-                LIMIT 1
-              ) AS activity_run_status,
-              (
-                -- Mirrors orchestrationV2RunWorkStartedAt.
-                SELECT COALESCE(
-                  json_extract(r.payload_json, '$.workStartedAt'),
-                  json_extract(r.payload_json, '$.startedAt'),
-                  r.requested_at
-                )
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND NOT ${isSilentShellRun("r")}
-                ORDER BY r.ordinal DESC, r.run_id DESC
-                LIMIT 1
+              activity.status AS activity_run_status,
+              -- Mirrors orchestrationV2RunWorkStartedAt.
+              COALESCE(
+                json_extract(activity.payload_json, '$.workStartedAt'),
+                json_extract(activity.payload_json, '$.startedAt'),
+                activity.requested_at
               ) AS activity_run_started_at,
-              ${runlessWorkShellColumn("status")} AS runless_work_status,
-              ${runlessWorkShellColumn("started_at")} AS runless_work_started_at,
+              runless_work.status AS runless_work_status,
+              runless_work.started_at AS runless_work_started_at,
               (
                 SELECT json_extract(session.payload_json, '$.lastError')
                 -- Keep bindings outermost: one provider instance can hold every session.
@@ -10922,29 +10899,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY session.updated_at DESC, session.provider_session_id DESC
                 LIMIT 1
               ) AS last_error,
-              (
+              CASE WHEN presented.status = 'failed' THEN (
                 SELECT item.payload_json
                 FROM orchestration_v2_projection_turn_items item
-                WHERE presented.status = 'failed'
-                  AND item.thread_id = t.thread_id
+                WHERE item.thread_id = t.thread_id
                   AND item.run_id = presented.run_id
                   AND item.type = 'error' AND item.status = 'failed'
                   AND item.node_id IS json_extract(presented.payload_json, '$.rootNodeId')
                 ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
                 LIMIT 1
-              ) AS terminal_failure_payload_json,
+              ) END AS terminal_failure_payload_json,
               blocked.run_id AS blocking_run_id,
               blocked.requested_at AS blocking_run_requested_at,
               json_extract(blocked.payload_json, '$.startedAt') AS blocking_run_started_at,
               blocked.completed_at AS blocking_run_completed_at,
-              EXISTS (
+              CASE WHEN blocked.run_id IS NOT NULL THEN EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
                   INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
                 WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = blocked.run_id
                   AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
-              ) AS blocking_run_stop_requested,
-              ${isBackgroundWakeShellRun("blocked")} AS blocking_run_background_wake,
-              (
+              ) ELSE 0 END AS blocking_run_stop_requested,
+              CASE WHEN blocked.run_id IS NOT NULL THEN ${isBackgroundWakeShellRun("blocked")} ELSE 0 END AS blocking_run_background_wake,
+              CASE WHEN blocked.run_id IS NOT NULL THEN (
                 SELECT item.payload_json
                 FROM orchestration_v2_projection_turn_items item
                 WHERE item.thread_id = t.thread_id
@@ -10953,7 +10929,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND item.node_id IS json_extract(blocked.payload_json, '$.rootNodeId')
                 ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
                 LIMIT 1
-              ) AS blocking_failure_payload_json,
+              ) END AS blocking_failure_payload_json,
               (
                 SELECT request.payload_json
                 FROM orchestration_v2_projection_runtime_requests request
@@ -11025,16 +11001,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t
-            LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
+            LEFT JOIN orchestration_v2_projection_runs activity ON activity.run_id = (
               SELECT r.run_id
+              -- Read active runs by status. Walking the ordinal index to skip this sort
+              -- reads every run of a thread with none active.
               FROM orchestration_v2_projection_runs r
                 INDEXED BY orchestration_v2_projection_runs_thread_status_idx
               WHERE r.thread_id = t.thread_id
-                AND r.status IN ('preparing', 'starting', 'running')
+                AND r.status IN ('preparing', 'starting', 'running', 'waiting')
                 AND NOT ${isSilentShellRun("r")}
               ORDER BY r.ordinal DESC, r.run_id DESC
               LIMIT 1
             )
+            LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = CASE
+              WHEN activity.status IN ('preparing', 'starting', 'running') THEN activity.run_id
+              WHEN activity.status = 'waiting' THEN (
+                SELECT r.run_id
+                FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                WHERE r.thread_id = t.thread_id
+                  AND r.status IN ('preparing', 'starting', 'running')
+                  AND NOT ${isSilentShellRun("r")}
+                ORDER BY r.ordinal DESC, r.run_id DESC
+                LIMIT 1
+              )
+            END
+            LEFT JOIN orchestration_v2_projection_nodes runless_work
+              ON runless_work.node_id = ${runlessWorkNodeId}
             LEFT JOIN orchestration_v2_projection_runs presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
             LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = (

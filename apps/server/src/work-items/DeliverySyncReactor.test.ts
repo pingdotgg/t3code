@@ -1006,6 +1006,71 @@ it.effect(
   },
 );
 
+it.effect(
+  "throttles awaiting_release background polling to 5 minutes and wakes immediately on edit or manual refresh",
+  () => {
+    const test = setup("meituan", 2);
+    return Effect.gen(function* () {
+      const gets = yield* Queue.unbounded<WorkItemId>();
+      const issueReads = yield* Queue.unbounded<number>();
+      const mcmReads = yield* Queue.unbounded<number>();
+      const sql = yield* SqlClient.SqlClient;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+
+      yield* TestClock.adjust("0 seconds");
+      const item = test.item();
+      const json = yield* encodeItemJson(item);
+      yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+      // PRs are merged, MCM plan is reported, but release is not published yet.
+      yield* sync.drain();
+      expect(test.closed()).toBe(0);
+
+      const baselineReads = test.reads();
+      const baselineMcmReads = test.mcmReads();
+      test.onGet((id) => Queue.offer(gets, id));
+      test.onRead(() => Queue.offer(issueReads, test.reads()));
+      test.onMcmRead(() => Queue.offer(mcmReads, test.mcmReads()));
+
+      for (let minute = 1; minute <= 4; minute++) {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(gets)).toBe(item.id);
+      }
+      expect(test.reads()).toBe(baselineReads);
+      expect(test.mcmReads()).toBe(baselineMcmReads);
+
+      // After 5 minutes the throttle expires and polls ONES + MCM once.
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      yield* Queue.take(issueReads);
+      yield* Queue.take(mcmReads);
+      expect(test.reads()).toBe(baselineReads + 1);
+      expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+
+      // Next minute stays inside the fresh 5-minute window.
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      expect(test.reads()).toBe(baselineReads + 1);
+      expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+
+      // An item edit (e.g. reporting a new MCM plan) increments version and wakes immediately.
+      const readsBeforeEdit = test.reads();
+      const mcmReadsBeforeEdit = test.mcmReads();
+      yield* test.edit();
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      yield* Queue.take(issueReads);
+      yield* Queue.take(mcmReads);
+      expect(test.reads()).toBe(readsBeforeEdit + 1);
+      expect(test.mcmReads()).toBe(mcmReadsBeforeEdit + 1);
+
+      // Manual refresh bypasses the fresh 5-minute window immediately.
+      yield* sync.refresh(item.id);
+      expect(test.reads()).toBe(readsBeforeEdit + 2);
+      expect(test.mcmReads()).toBe(mcmReadsBeforeEdit + 2);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
 it.effect("matches required PR URLs across query string differences in both directions", () => {
   const test = setup("github", 2, false, "meituanIntegrationEnabled", {
     prs: [meituanPrUrl(22), `${meituanPrUrl(23)}?codeArea=mcode`],

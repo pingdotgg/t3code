@@ -548,7 +548,7 @@ it.effect("keeps read-only work inside a write transaction on the writer", () =>
   ),
 );
 
-it.effect("gives each reader connection a larger page cache", () =>
+it.effect("gives each reader connection in-memory temp B-trees and a larger page cache", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {
       const spans: Array<Tracer.Span> = [];
@@ -557,15 +557,19 @@ it.effect("gives each reader connection a larger page cache", () =>
           spans.push(span);
           return statement;
         });
-      const rows = yield* sql<{ readonly cache_size: number }>`PRAGMA cache_size`.pipe(
+      const [cacheRows, tempStoreRows] = yield* Effect.all([
+        sql<{ readonly cache_size: number }>`PRAGMA cache_size`,
+        sql<{ readonly temp_store: number }>`PRAGMA temp_store`,
+      ]).pipe(
         SqliteClient.readOnly,
         Effect.provideService(Statement.CurrentTransformer, observe),
         Effect.provideService(Statement.SpanPropagationEnabled, true),
       );
-      assert.deepEqual(rows, [{ cache_size: -8192 }]);
+      assert.deepEqual(cacheRows, [{ cache_size: -16384 }]);
+      assert.deepEqual(tempStoreRows, [{ temp_store: 2 }]);
       assert.deepEqual(
         spans.map((span) => span.attributes.get("db.connection")),
-        ["reader"],
+        ["reader", "reader"],
       );
     }),
   ),

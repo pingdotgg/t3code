@@ -60,6 +60,8 @@ interface ManagedMapping {
   timer: ReturnType<typeof setTimeout> | null;
   /** `mtime+size` of the database and WAL after the last complete sync; null after a failure. */
   fileFingerprint: string | null;
+  /** Tracks a fingerprint that had skipped cookies so permanently rejected cookies retry at most once per file change. */
+  skippedFingerprint: string | null;
   /** Cookie identity to full-property fingerprint for cookies already written. */
   cookies: Map<string, string>;
   readonly semaphore: Semaphore.Semaphore;
@@ -204,9 +206,10 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
       return undefined;
     // The mapping arrives over IPC and from saved settings; only a listed profile may be watched,
     // so a relative `../` or absolute path cannot point at an arbitrary database.
-    const profiles = yield* listSourceProfiles(definition, pathContext).pipe(
-      Effect.provide(platformContext),
-    );
+    const profiles = yield* listSourceProfiles(definition, pathContext, {
+      includeCookieCounts: false,
+      includeContainers: false,
+    }).pipe(Effect.provide(platformContext));
     const profile = profiles.find(
       (candidate) => candidate.directory === mapping.sourceProfileDirectory,
     );
@@ -312,8 +315,22 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
           userContextId: entry.mapping.sourceContainerId,
         }).pipe(Effect.scoped, Effect.provide(platformContext));
         const result = yield* writeCookies(entry, cookies);
-        // Store the fingerprint only after a complete sync so a partial write is retried.
-        entry.fileFingerprint = result.failed || result.skipped > 0 ? null : fingerprint;
+        // Retry a partial write once on the same file fingerprint, then settle until the database changes
+        // so permanently rejected cookies do not re-copy SQLite on every navigation or fs event.
+        if (result.failed) {
+          entry.fileFingerprint = null;
+          entry.skippedFingerprint = null;
+        } else if (result.skipped > 0) {
+          if (entry.skippedFingerprint === fingerprint) {
+            entry.fileFingerprint = fingerprint;
+          } else {
+            entry.fileFingerprint = null;
+            entry.skippedFingerprint = fingerprint;
+          }
+        } else {
+          entry.fileFingerprint = fingerprint;
+          entry.skippedFingerprint = null;
+        }
         return {
           imported: result.imported,
           skipped: result.skipped,
@@ -504,6 +521,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
             fileWatchers: new Map(),
             timer: null,
             fileFingerprint: previous?.fileFingerprint ?? null,
+            skippedFingerprint: previous?.skippedFingerprint ?? null,
             cookies: previous === undefined ? new Map() : new Map(previous.cookies),
             semaphore,
             cancelled: false,

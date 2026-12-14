@@ -277,9 +277,10 @@ export const make = Effect.gen(function* BrowserImportMake() {
     }
 
     // IPC profile paths must match the source's listing to prevent traversal outside browser user-data.
-    const sourceProfiles = yield* listSourceProfiles(definition, pathContext).pipe(
-      Effect.provide(platformServices),
-    );
+    const sourceProfiles = yield* listSourceProfiles(definition, pathContext, {
+      includeCookieCounts: false,
+      includeContainers: false,
+    }).pipe(Effect.provide(platformServices));
     const requestedProfile = sourceProfiles.find(
       (profile) => profile.directory === input.input.sourceProfileDirectory,
     );

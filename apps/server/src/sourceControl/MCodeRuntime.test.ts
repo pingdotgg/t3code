@@ -231,3 +231,101 @@ it.effect("short-circuits /websso/report telemetry fetches when running ones2", 
     ),
   ),
 );
+
+it.effect(
+  "skips OIDC refresh for fresh tokens or --version and retries after a failed refresh",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const bin = path.join(cwd, "bin");
+      yield* fs.makeDirectory(bin);
+      const entry = path.join(bin, "code-cli");
+      yield* fs.writeFileString(entry, '#!/usr/bin/env node\nconsole.log("ok");\n');
+      yield* fs.chmod(entry, 0o755);
+
+      const storage = path.join(bin, "sso/storage.js");
+      const sdk = path.join(bin, "node_modules/@mtfe/sso-web-oidc-cli/index.js");
+      const refreshLog = path.join(cwd, "refreshes.log");
+      const tokenFile = path.join(cwd, "token.json");
+      const failFlagFile = path.join(cwd, "fail-refresh.txt");
+      yield* fs.makeDirectory(path.dirname(storage), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(sdk), { recursive: true });
+
+      const freshJwt = `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ exp: 4_000_000_000 })).toString("base64url")}.sig`;
+      const expiredJwt = `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ exp: 1_000_000_000 })).toString("base64url")}.sig`;
+      yield* fs.writeFileString(
+        tokenFile,
+        JSON.stringify({ access_token: freshJwt, refresh_token: "test-refresh" }),
+      );
+      yield* fs.writeFileString(
+        storage,
+        `const fs = require("node:fs");
+        exports.TokenStorage = class {
+          loadFromMcode() { return JSON.parse(fs.readFileSync(${JSON.stringify(tokenFile)}, "utf8")); }
+          save(token) { fs.writeFileSync(${JSON.stringify(tokenFile)}, JSON.stringify(token)); }
+        };`,
+      );
+      yield* fs.writeFileString(
+        sdk,
+        `const fs = require("node:fs");
+        exports.SSOAccessEnvType = { product: "product" };
+        exports.SSOCliClient = class {
+          constructor(options) { this.tokenStorage = options.tokenStorage; }
+          async refresh() {
+            fs.appendFileSync(${JSON.stringify(refreshLog)}, "refresh\\n");
+            if (fs.existsSync(${JSON.stringify(failFlagFile)})) throw new Error("network down");
+            await this.tokenStorage.set({ access_token: "opaque-access-token" });
+          }
+        };`,
+      );
+
+      const resolveMCodeCommand = yield* makeResolveMCodeCommand;
+      const process = yield* VcsProcess.VcsProcess;
+      const run = (args: ReadonlyArray<string>) =>
+        resolveMCodeCommand({
+          operation: "test.mcode",
+          command: "code-cli",
+          args,
+          cwd,
+          env: { PATH: bin, MCODE_SKIP_MOA: "1" },
+        }).pipe(
+          Effect.provideService(HostProcess.IsExecutable, false),
+          Effect.flatMap((resolved) => process.run(resolved)),
+        );
+
+      // Fresh JWT skips sdk.refresh().
+      yield* run(["pr", "list"]);
+      expect(yield* fs.exists(refreshLog)).toBe(false);
+
+      // --version bypasses oidcRefreshBootstrap even when the stored token is expired.
+      yield* fs.writeFileString(
+        tokenFile,
+        JSON.stringify({ access_token: expiredJwt, refresh_token: "test-refresh" }),
+      );
+      yield* run(["--version"]);
+      expect(yield* fs.exists(refreshLog)).toBe(false);
+
+      // A failed refresh must not lock out subsequent invocations from retrying.
+      yield* fs.writeFileString(failFlagFile, "1");
+      yield* run(["pr", "list"]);
+      expect((yield* fs.readFileString(refreshLog)).trim().split("\n")).toHaveLength(1);
+
+      yield* fs.remove(failFlagFile);
+      yield* run(["pr", "list"]);
+      expect((yield* fs.readFileString(refreshLog)).trim().split("\n")).toHaveLength(2);
+
+      // Successful refresh stamps modified_at on the opaque token, so the next call skips refresh.
+      yield* run(["pr", "list"]);
+      expect((yield* fs.readFileString(refreshLog)).trim().split("\n")).toHaveLength(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        VcsProcess.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);

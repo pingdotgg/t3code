@@ -224,8 +224,11 @@ try {
   if (workerData.requireWal && mode !== "wal") {
     throw Object.assign(new Error("database uses journal_mode " + mode + ", not wal"), { code: ${JSON.stringify(NOT_WAL)} });
   }
-  // Readers never write, so extra pages only raise the hit rate on a multi-gigabyte database.
-  if (workerData.readOnly) next.exec("PRAGMA cache_size = -8192;");
+  // Readers never write; keep temp B-trees off disk and raise the page cache hit rate on large databases.
+  if (workerData.readOnly) {
+    next.exec("PRAGMA temp_store = MEMORY;");
+    next.exec("PRAGMA cache_size = -16384;");
+  }
   db = next;
   parentPort.postMessage({ type: "ready" });
 } catch (error) {
