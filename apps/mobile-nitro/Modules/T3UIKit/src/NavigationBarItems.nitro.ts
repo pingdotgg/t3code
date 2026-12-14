@@ -77,6 +77,8 @@ export declare class NavigationBarItems extends View {
   statusTitle: string | undefined;
   /** Shows a spinner beside `statusTitle` instead of the offline symbol. */
   statusProgress: boolean;
+  /** The SF Symbol beside `statusTitle` when there is no spinner; "" is the offline symbol. */
+  statusSymbol: string;
   /** The status label's color as a CSS string; "" uses UIKit's secondary label color. */
   statusColor: string;
   /** The status symbol's and spinner's color as a CSS string; "" uses `statusColor`. */

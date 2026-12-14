@@ -2,14 +2,15 @@
 
 One benchmark per surface, a CI gate on wire size, and a startup profiler:
 
-| Checks                 | Run                               | Source                                                                       |
-| :--------------------- | :-------------------------------- | :--------------------------------------------------------------------------- |
-| Server process         | `vp run report:server`            | [`scripts/metrics/server`](../../scripts/metrics/server)                     |
-| Web client             | `vp run report:client`            | [`scripts/metrics/web`](../../scripts/metrics/web)                           |
-| Mobile client          | `vp run mobile:metrics`           | [`scripts/metrics/mobile`](../../scripts/metrics/mobile)                     |
-| Wire transfer (RX+TX)  | `vp run report:wire`              | [`scripts/metrics/wire`](../../scripts/metrics/wire)                         |
-| Thread payload budgets | CI (`thread-transfer-report.yml`) | [`apps/server/integration`](../../apps/server/integration) `TransferBudget*` |
-| Cold start             | `vp run profile:startup`          | [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs)           |
+| Checks                 | Run                               | Source                                                                                     |
+| :--------------------- | :-------------------------------- | :----------------------------------------------------------------------------------------- |
+| Server process         | `vp run report:server`            | [`scripts/metrics/server`](../../scripts/metrics/server)                                   |
+| Web client             | `vp run report:client`            | [`scripts/metrics/web`](../../scripts/metrics/web)                                         |
+| Mobile client          | `vp run mobile:metrics`           | [`scripts/metrics/mobile`](../../scripts/metrics/mobile)                                   |
+| Wire transfer (RX+TX)  | `vp run report:wire`              | [`scripts/metrics/wire`](../../scripts/metrics/wire)                                       |
+| Thread payload budgets | CI (`thread-transfer-report.yml`) | [`apps/server/benchmarks`](../../apps/server/benchmarks) `TransferBudget*`                 |
+| Web startup chunks     | CI (`ci.yml` Build job)           | [`apps/web/scripts/verify-eager-chunks.ts`](../../apps/web/scripts/verify-eager-chunks.ts) |
+| Cold start             | `vp run profile:startup`          | [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs)                         |
 
 Each benchmark takes `run`, `ab <checkoutA> <checkoutB>` and `compare`, and `--help` says what
 each case measures. Isolated runs on a loaded machine say nothing: compare refs with `ab` on one
@@ -23,12 +24,12 @@ seed. A benchmark imports shared code from `core`, never from another benchmark.
 ## Wire and payload budgets
 
 Payload budgets are enforced in
-[`transferBudgetV2.integration.test.ts`](../../apps/server/integration/transferBudgetV2.integration.test.ts)
+[`transferBudgetV2.integration.test.ts`](../../apps/server/benchmarks/transferBudgetV2.integration.test.ts)
 (whose opt-in objects are typed `Required` against contracts so new client opt-ins must be tested)
 and reported on PRs by `TransferBudgetReport.integration.ts`. Broad bidirectional (RX + TX) wire
 transfer across real HTTP, SSE, and WebSocket handlers (in both `remote` compressed and
 `uncompressed` modes) is enforced in
-[`wireTransferBenchmark.integration.test.ts`](../../apps/server/integration/wireTransferBenchmark.integration.test.ts),
+[`wireTransferBenchmark.integration.test.ts`](../../apps/server/benchmarks/wireTransferBenchmark.integration.test.ts),
 and client-side subscription, prefetch, Ack, and refetch efficiency is enforced in
 [`wireEfficiency.test.ts`](../../packages/client-runtime/src/state/wireEfficiency.test.ts). Run
 `vp run report:wire run --out <path>` and `vp run report:wire compare <before> <after>` locally
@@ -170,6 +171,22 @@ thread's rows, composer keys, and JS and UI frames.
   React's dev debug stacks.
 - `settled` is the last commit before a second of quiet. Any streaming thread keeps Home
   committing, so only `switch-working` streams, and it stops its thread when done.
+
+## Nitro launch
+
+`apps/mobile-nitro` runs JavaScript on the main thread, and React's scheduler there is a native
+timer. During a cold start UIKit is using that thread, so each scheduler turn (a passive effect
+after the first commit, a `setState` from a promise) waits 40 to 75 ms before it runs.
+
+- Anything the first screen shows goes into the first commit: read it with
+  `useSyncExternalStore` or an atom and hand it to native in a layout effect. The list applies a
+  snapshot in a microtask, so rows submitted in a layout effect draw in the frame that mounts it.
+- Mount the atoms that screen reads from [`index.tsx`](../../apps/mobile-nitro/src/index.tsx)
+  before the app module loads. An atom first mounted by the render starts loading then, and the
+  screen is built twice.
+- Rows are on screen at the first `com.apple.coreanimation` `Commit` signpost after UIKit's first
+  `CollectionView` `CellForItem` signpost. The app's `home-rows-loaded` mark is the next animation
+  frame, which a stalled commit after that one delays by 200 ms or more.
 
 ## Persistence and background work invariants
 

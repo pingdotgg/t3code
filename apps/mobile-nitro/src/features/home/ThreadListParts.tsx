@@ -3,17 +3,23 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ProjectFolderDot,
+  type ThreadListV2GroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
+import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
+import { renameThreadGroup, ungroupThreadGroup } from "./threadGroupActions.ts";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -23,6 +29,7 @@ const SHELF_LABELS = {
 
 // apps/mobile's sidebar pane: an 8 pt list gutter plus 0.75 rem (10.5 pt) of row padding.
 const SIDEBAR_EDGE_INSET = 18.5;
+export const SHELF_MIN_HEIGHT = 32;
 
 /** apps/mobile's ThreadListV2ShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
@@ -43,12 +50,19 @@ export function ShelfHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: 32,
+        minHeight: SHELF_MIN_HEIGHT,
         paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
         paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
       }}
     >
-      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} layout={{ flex: 1 }}>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={color}
+        numberOfLines={1}
+        iosRenderer="core-text"
+        layout={{ flex: 1 }}
+      >
         {m(SHELF_LABELS[props.kind])}
       </Text>
       <Text fontSize={13} color={color}>
@@ -62,9 +76,155 @@ export function ShelfHeader(props: {
 const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   attention: (theme) => theme.warningForeground,
   failed: (theme) => theme.danger,
-  unread: (theme) => theme.done,
+  unread: (theme) => theme.online,
   working: (theme) => theme.working,
 };
+
+const GROUP_MENU_ACTION_IDS = { rename: "group:rename", ungroup: "group:ungroup" } as const;
+const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
+const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
+const GROUP_TITLE_LAYOUT = { flex: 1 } as const;
+const GROUP_DOT_LAYOUT = { width: 6, height: 6 } as const;
+const GROUP_WAKE_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 };
+const GROUP_PR_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 2 };
+const GROUP_COUNT_LAYOUT = { minWidth: 12 } as const;
+const GROUP_OVERFLOW_LAYOUT = {
+  width: GROUP_HEADER_MIN_HEIGHT,
+  height: GROUP_HEADER_MIN_HEIGHT,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const GROUP_PRESSABLE_LAYOUT = {
+  minHeight: GROUP_HEADER_MIN_HEIGHT,
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 8,
+  paddingRight: 4,
+};
+
+/** apps/mobile's ThreadListV2GroupHeader: toggles a group's rows, and long press or ⋯ edits it. */
+export function ThreadGroupHeader(props: {
+  readonly heading: ThreadListV2GroupHeading;
+  readonly sharedWakeLabelText: string | undefined;
+  /** Every machine under the heading lets this connection change its threads. */
+  readonly canEdit: boolean;
+  readonly onToggle: () => void;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { heading } = props;
+  const sidebarPane = props.sidebarPane === true;
+  const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
+  const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const inactiveNameColor = flattenThemeColor(themeColorWithAlpha(titleColor, 0.25), mutedColor);
+  const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
+  const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
+  const renameTitle = m(msg("Rename group"));
+  const ungroupTitle = m(msg("Ungroup threads"));
+  const contextMenuItems: ReadonlyArray<MenuEntry> = [
+    {
+      id: GROUP_MENU_ACTION_IDS.rename,
+      title: renameTitle,
+      systemImage: "pencil",
+      disabled: !props.canEdit,
+    },
+    {
+      id: GROUP_MENU_ACTION_IDS.ungroup,
+      title: ungroupTitle,
+      systemImage: "list.bullet.indent",
+      disabled: !props.canEdit,
+      destructive: true,
+    },
+  ];
+  const overflowMenuItems: ReadonlyArray<MenuItem> = contextMenuItems.map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    group: "",
+    on: false,
+    ...(entry.systemImage === undefined ? {} : { systemImage: entry.systemImage }),
+    ...(entry.disabled === undefined ? {} : { disabled: entry.disabled }),
+    ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
+  }));
+  const handleMenuAction = (id: string) => {
+    if (id === GROUP_MENU_ACTION_IDS.rename) void renameThreadGroup(heading.group);
+    if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
+  };
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: 4,
+        paddingLeft: 20,
+        paddingRight: sidebarPane ? 12 : 4,
+      }}
+    >
+      <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
+        <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>
+          {/* As wide as a row's project icon, so the name starts where row titles do. */}
+          <View layout={GROUP_CHEVRON_LAYOUT}>
+            <Icon
+              name={heading.collapsed ? "chevron.right" : "chevron.down"}
+              size={12}
+              color={mutedColor}
+            />
+          </View>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={heading.active ? titleColor : inactiveNameColor}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={GROUP_TITLE_LAYOUT}
+          >
+            {heading.group.name}
+          </Text>
+          {heading.dot !== null ? (
+            <View
+              layout={GROUP_DOT_LAYOUT}
+              style={{ background: FOLDER_DOT_COLOR[heading.dot](theme), cornerRadius: 3 }}
+            />
+          ) : null}
+          {props.sharedWakeLabelText !== undefined ? (
+            <View layout={GROUP_WAKE_LAYOUT}>
+              <Icon name="clock" size={11} color={theme.working} />
+              <Text fontSize={12} color={theme.working} numberOfLines={1} iosRenderer="core-text">
+                {props.sharedWakeLabelText}
+              </Text>
+            </View>
+          ) : null}
+          {heading.pullRequestCount > 0 ? (
+            <View layout={GROUP_PR_LAYOUT}>
+              <Icon name="pull-request" size={11} color={mutedColor} />
+              <Text fontSize={12} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
+                {pullRequestLabel}
+              </Text>
+            </View>
+          ) : null}
+          <Text
+            fontSize={12}
+            color={mutedColor}
+            textAlign="center"
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={GROUP_COUNT_LAYOUT}
+          >
+            {countLabel}
+          </Text>
+        </Pressable>
+      </ContextMenu>
+      <View layout={GROUP_OVERFLOW_LAYOUT}>
+        <Icon name="ellipsis" size={14} color={mutedColor} />
+        <MenuOverlay
+          items={overflowMenuItems}
+          onSelect={handleMenuAction}
+          accessibilityTitle={m(msg`Group actions for ${{ name: heading.group.name }}`)}
+        />
+      </View>
+    </View>
+  );
+}
 
 export function ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
@@ -115,6 +275,7 @@ export function ProjectFolderHeader(props: {
           fontWeight="medium"
           color={titleColor}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {props.scope.title}

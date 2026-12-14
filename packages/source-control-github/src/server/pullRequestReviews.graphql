@@ -276,3 +276,147 @@ query ReviewDismissals($owner: String!, $name: String!, $number: Int!, $after: S
     }
   }
 }
+
+fragment ConversationComment on PullRequestReviewComment {
+  id
+  author {
+    login
+  }
+  body
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+}
+
+# Agents and watches need remarks and their links. Without a reactors connection per
+# comment we can read 100 threads and the top-level conversation in the same request.
+query PullRequestConversation(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $withComments: Boolean!
+  $commentsAfter: String
+  $withReviews: Boolean!
+  $reviewsAfter: String
+  $withThreads: Boolean!
+  $threadsAfter: String
+  $withDismissals: Boolean!
+  $dismissalsAfter: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      comments(first: 100, after: $commentsAfter) @include(if: $withComments) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          author {
+            login
+          }
+          body
+          createdAt
+          lastEditedAt
+          url
+          isMinimized
+        }
+      }
+      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          author {
+            login
+          }
+          body
+          state
+          submittedAt
+          lastEditedAt
+          url
+          isMinimized
+        }
+      }
+      reviewThreads(first: 100, after: $threadsAfter) @include(if: $withThreads) {
+        ...ConversationThreads
+      }
+      reviewDismissals: timelineItems(
+        itemTypes: [REVIEW_DISMISSED_EVENT]
+        first: 100
+        after: $dismissalsAfter
+      ) @include(if: $withDismissals) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          ... on ReviewDismissedEvent {
+            dismissalMessage
+            review {
+              id
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment ConversationThreads on PullRequestReviewThreadConnection {
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+  nodes {
+    id
+    isResolved
+    isOutdated
+    path
+    line
+    diffSide
+    comments(first: 10) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        ...ConversationComment
+      }
+    }
+  }
+}
+
+query ConversationThreadComments(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $threadId: ID!
+  $after: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+    }
+  }
+  node(id: $threadId) {
+    ... on PullRequestReviewThread {
+      pullRequest {
+        id
+      }
+      comments(first: 100, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          ...ConversationComment
+        }
+      }
+    }
+  }
+}
