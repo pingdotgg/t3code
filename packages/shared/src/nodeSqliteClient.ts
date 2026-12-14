@@ -231,16 +231,12 @@ try {
 }
 const statements = new Map();
 const prepare = (sql, cached) => {
-  if (!cached) return db.prepare(sql);
-  let statement = statements.get(sql);
-  if (statement === undefined) {
-    statement = db.prepare(sql);
-    if (statements.size >= workerData.prepareCacheSize) statements.delete(statements.keys().next().value);
-  } else {
-    statements.delete(sql);
-  }
-  statements.set(sql, statement);
-  return statement;
+  if (!cached) return { statement: db.prepare(sql) };
+  const entry = statements.get(sql) ?? { statement: db.prepare(sql) };
+  statements.delete(sql);
+  if (statements.size >= workerData.prepareCacheSize) statements.delete(statements.keys().next().value);
+  statements.set(sql, entry);
+  return entry;
 };
 parentPort.on("message", (request) => {
   if (request.type === "close") {
@@ -272,9 +268,11 @@ parentPort.on("message", (request) => {
     for (const query of batch ?? [request]) {
       sql = query.sql;
       operation = "prepare";
-      const statement = prepare(sql, query.cached);
+      const entry = prepare(sql, query.cached);
+      const { statement } = entry;
       operation = "execute";
-      if (statement.columns().length === 0 && !${incrementalVacuum}.test(sql)) {
+      entry.hasRows ??= statement.columns().length > 0 || ${incrementalVacuum}.test(sql);
+      if (!entry.hasRows) {
         // A discarded result is read as BigInt: see the same line in the in-process client.
         statement.setReadBigInts(!raw || safeIntegers);
         const result = statement.run(...query.params);
