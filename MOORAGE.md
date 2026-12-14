@@ -14,6 +14,10 @@ git merge upstream/main
 # resolve conflicts, run the checks for what conflicted, then push the branch and open a pull request
 ```
 
+Always merge all of upstream's `main`, never single commits: a cherry-picked change comes back as a
+conflict later. `main` is public and others build on it, so it is never rebased. Merge the pull
+request with a merge commit, never squashed, or Git forgets what has already arrived.
+
 Never use GitHub's "Sync fork" button or `gh repo sync` once `main` has the fork's own commits: they
 refuse to sync or overwrite `main` with upstream's.
 
@@ -60,6 +64,22 @@ fork's file.
 
 Internal names stay upstream's: package scopes (`@t3tools/*`), the server's `t3` command (the
 service runs `t3 serve`), `T3CODE_*` environment variables and ids.
+
+## GitHub Actions
+
+The repository is public, so GitHub's standard Linux, Windows and Mac machines cost nothing. T3
+Code's workflows need paid runners and their secrets, so each one is disabled on this repository.
+Only ours run, all named `moorage-*.yml`:
+
+- `moorage-checks.yml`: the checks for a pull request's changed files.
+- `moorage-nightly-tests.yml`: the full test suites, every night on `main`, by hand, or on a pull
+  request given the label `full tests`. Give every merge from upstream that label.
+
+A workflow that arrives with an upstream merge starts out enabled. After each merge, list them with
+`gh workflow list` and turn off any that is not ours with `gh workflow disable <name>`.
+
+Never use a runner label outside GitHub's standard ones: larger runners are billed for public
+repositories too.
 
 ## The installation on this machine
 
