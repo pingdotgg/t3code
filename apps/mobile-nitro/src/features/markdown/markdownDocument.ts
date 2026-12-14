@@ -7,6 +7,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  isWindowsDrivePathHref,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -201,15 +202,23 @@ const fileLinksByColor = new Map<string, (markdown: string) => string>();
  * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */
-export function markdownLinksJson(markdown: string, fileColor: string): string {
-  let compute = fileLinksByColor.get(fileColor);
+export function markdownLinksJson(
+  markdown: string,
+  fileColor: string,
+  windowsDrivePaths?: boolean,
+): string {
+  const key = `${fileColor}:${windowsDrivePaths === true}`;
+  let compute = fileLinksByColor.get(key);
   if (compute === undefined) {
     compute = cached((text) => {
       const entries: MarkdownLinkEntry[] = [];
       for (const url of markdownLinkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
+        const drivePath = isWindowsDrivePathHref(href);
+        // Only a host that says it opens drive paths: on Android an entry alone links code.
+        if (drivePath && windowsDrivePaths !== true) continue;
         const target =
-          SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href)
+          SCHEME.test(href) && !drivePath && !/^(?:file|sandbox):/i.test(href)
             ? null
             : parseMarkdownFileLink(href);
         if (target === null) continue;
@@ -222,7 +231,7 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
       }
       return entries.length === 0 ? "" : JSON.stringify(entries);
     });
-    fileLinksByColor.set(fileColor, compute);
+    fileLinksByColor.set(key, compute);
   }
   return compute(markdown);
 }

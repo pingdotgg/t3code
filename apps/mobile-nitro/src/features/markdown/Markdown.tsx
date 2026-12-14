@@ -99,12 +99,14 @@ export function prewarmMarkdown(
         markdownWithHtmlImages(part.text),
         windowsDrivePaths,
       );
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      const linksJson = markdownLinksJson(prepared, fileColor, windowsDrivePaths);
+      prewarmHost.prewarm(prepared, styleJson, linksJson, width);
     }
     return;
   }
   const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  const linksJson = markdownLinksJson(prepared, fileColor, windowsDrivePaths);
+  prewarmHost.prewarm(prepared, styleJson, linksJson, width);
 }
 
 export type { MarkdownImage };
@@ -222,7 +224,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   );
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
-    markdownLinksJson(preparedText, fileLinkColor(theme)),
+    markdownLinksJson(preparedText, fileLinkColor(theme), props.windowsDrivePaths),
   );
   const { onLinkPress, onLinkMenuAction, onImagePress, onTaskListItemPress, onBlockSlotsLayout } =
     props;

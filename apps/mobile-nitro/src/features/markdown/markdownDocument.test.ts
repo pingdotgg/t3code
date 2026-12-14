@@ -266,6 +266,16 @@ describe("markdownLinksJson", () => {
     ]);
   });
 
+  it.each([
+    { windowsDrivePaths: true, urls: ["C:/a/b.ts", "C:\\a\\c.md", "/home/a/d.md"] },
+    { windowsDrivePaths: false, urls: ["/home/a/d.md"] },
+    { windowsDrivePaths: undefined, urls: ["/home/a/d.md"] },
+  ])("pills drive paths when windowsDrivePaths is $windowsDrivePaths", (host) => {
+    const markdown = "See [b](C:/a/b.ts), `C:\\a\\c.md` and `/home/a/d.md`.";
+    const entries = JSON.parse(markdownLinksJson(markdown, "#0096af", host.windowsDrivePaths));
+    expect(entries.map((entry: { url: string }) => entry.url)).toEqual(host.urls);
+  });
+
   it("leaves split drive paths as code on a host that cannot open them", () => {
     const markdown = "Open `C:\\Program\nFiles\\app\\a.exe` now";
     expect(markdownWithMultilineFileLinks(markdown, false)).toBe(markdown);
