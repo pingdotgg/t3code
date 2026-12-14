@@ -1294,7 +1294,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         branches,
         (branch) => manager.branchPullRequest({ cwd, branch }),
         { concurrency: "unbounded" },
-      ).pipe(Effect.forkChild);
+      ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
       expect((yield* Queue.takeN(started, branches.length)).toSorted()).toEqual(branches);
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(sweep);
@@ -1388,13 +1388,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       // Let discovery finish its last Git read and join the pending status lookup.
       const lookup = yield* manager
         .branchPullRequest({ cwd, branch }, { confirmTerminal: false })
-        .pipe(Effect.forkChild);
+        .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
       yield* Deferred.await(defaultBranchRead);
       const held = yield* Effect.forEach(
         blockers,
         (other) => manager.branchPullRequest({ cwd, branch: other }),
         { concurrency: "unbounded" },
-      ).pipe(Effect.forkChild);
+      ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
       expect((yield* Queue.takeN(started, blockers.length)).toSorted()).toEqual(blockers);
       yield* Deferred.succeed(releaseStatus, undefined);
       expect((yield* Fiber.join(status))?.pr?.number).toBe(219);

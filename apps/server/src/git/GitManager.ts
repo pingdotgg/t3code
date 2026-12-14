@@ -99,7 +99,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -2597,9 +2596,17 @@ export const make = Effect.gen(function* () {
     return Arr.sort(merged, pullRequestUpdatedAtDescOrder)[0] ?? null;
   });
 
-  // Keep the limit on local reads and unbatched hosts. Holding it while a batch fills
-  // would split a sweep into requests for just four heads each.
+  // Cleanup holds a permit for the whole lookup. Background sweeps take one per local
+  // read or unbatched request so a GitHub batch can collect more than four heads.
   const branchPrLookups = yield* Semaphore.make(4);
+  const withCleanupPermit = <A, E, R>(lookup: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(GitVcsDriver.BackgroundGitWork, (background) =>
+      background ? lookup : branchPrLookups.withPermit(lookup),
+    );
+  const withBackgroundPermit = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(GitVcsDriver.BackgroundGitWork, (background) =>
+      background ? branchPrLookups.withPermit(read) : read,
+    );
   const findLatestPrForHeadContext = Effect.fn("findLatestPrForHeadContext")(function* (
     cwd: string,
     headContext: BranchHeadContext,
@@ -2617,7 +2624,6 @@ export const make = Effect.gen(function* () {
         : undefined,
     );
     let pageWasFull = false;
-    const branchLookup = yield* VcsProcess.BranchLookup;
     for (const headSelector of probe.headSelectors) {
       const read = provider.listChangeRequests({
         cwd,
@@ -2625,9 +2631,7 @@ export const make = Effect.gen(function* () {
         state: "all",
         limit: probe.limit,
       });
-      const pullRequests = yield* branchLookup && !probe.batches
-        ? branchPrLookups.withPermit(read)
-        : read;
+      const pullRequests = yield* probe.batches ? read : withBackgroundPermit(read);
       pageWasFull ||= pullRequests.length >= probe.limit;
 
       for (const pr of pullRequests.map(toPullRequestInfo)) {
@@ -2652,7 +2656,7 @@ export const make = Effect.gen(function* () {
           ? `${headContext.headRepositoryOwnerLogin}:${headContext.headBranch}`
           : undefined,
       );
-      const openPr = yield* branchLookup ? branchPrLookups.withPermit(read) : read;
+      const openPr = yield* withBackgroundPermit(read);
       if (openPr) return openPr;
     }
     return parsed[0] ?? null;
@@ -3760,7 +3764,7 @@ export const make = Effect.gen(function* () {
     }
     prLookupGitStateByKey.set(entryKey, { readAtMs, value });
     return value;
-  }, branchPrLookups.withPermit);
+  }, withBackgroundPermit);
   const settledPrLookupByBranchKey = new Map<
     string,
     { readonly url: string; readonly fingerprint: string; readonly confirmedAtMs: number }
@@ -4024,9 +4028,7 @@ export const make = Effect.gen(function* () {
     const latest =
       cached.latest ??
       (options.includeHeadRepository === true
-        ? yield* branchPrLookups.withPermit(
-            findMergedPrInHeadRepository(cacheCwd, cached.headContext),
-          )
+        ? yield* withBackgroundPermit(findMergedPrInHeadRepository(cacheCwd, cached.headContext))
         : null);
     if (latest === null) return null;
     if (
@@ -4087,9 +4089,6 @@ export const make = Effect.gen(function* () {
 
   const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 
-  const branchLookupContext = Context.make(GitVcsDriver.BackgroundGitWork, true).pipe(
-    Context.add(VcsProcess.BranchLookup, true),
-  );
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
     "branchPullRequest",
   )(function* ({ cwd, branch }, options) {
@@ -4143,7 +4142,7 @@ export const make = Effect.gen(function* () {
       });
     }
     return confirmed;
-  }, Effect.provideContext(branchLookupContext));
+  }, withCleanupPermit);
 
   const checkedOutPullRequest: GitManager["Service"]["checkedOutPullRequest"] = Effect.fn(
     "checkedOutPullRequest",
