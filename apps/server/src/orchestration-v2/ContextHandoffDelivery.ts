@@ -88,6 +88,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const selected = selectHistory({
       messages,
       coverage: fullCoverage,
+      deferErrorCopies: pending.every(
+        (handoff) =>
+          handoff.strategy === "full_thread_summary" ||
+          handoff.strategy === "delta_since_target_last_seen",
+      ),
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,

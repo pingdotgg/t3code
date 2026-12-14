@@ -466,6 +466,31 @@ describe("handoff budget", () => {
 });
 
 describe("handoff delivery", () => {
+  it.effect("keeps an earlier instruction ahead of repeated provider failures", () =>
+    Effect.gen(function* () {
+      const candidates = [
+        message("start", "user", "Prepare the export."),
+        message("format", "user", "Use CSV only."),
+        ...Array.from({ length: 5 }, (_, i) => ({
+          ...message(`error-${i}`, "assistant", "Connection failed. ".repeat(40)),
+          kind: "error" as const,
+          status: "failed" as const,
+        })),
+        message("retry", "user", "Try again."),
+      ];
+      const result = yield* deliverContextHandoffs({
+        handoffs: [{ ...handoff, history: { ...handoff.history!, messages: candidates } }],
+        providerThread,
+        budget: 3_200,
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      assert.include(result.context, "Use CSV only.");
+      assert.include(result.context, "item=error-4");
+      assert.include(result.context, "omitted 4 items");
+    }),
+  );
+
   it.effect.each([{ native: true, label: "injected" }])(
     "records omitted recovery coverage separately from $label text",
     ({ native }) =>

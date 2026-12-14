@@ -259,6 +259,7 @@ const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "propos
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly coverage: string;
+  readonly deferErrorCopies?: boolean;
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
@@ -315,10 +316,28 @@ export function selectHistory(input: {
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
+  // Only a failure that fit can stand in for earlier copies from the same provider thread.
+  const selectedErrors = new Set<string>();
+  const repeatedErrors: Array<number> = [];
   for (let index = messages.length - 1; index >= 0; index--) {
-    if (isTurn(messages[index]!)) tryAdd(index);
+    const message = messages[index]!;
+    if (!isTurn(message) || message.text.length > remaining) continue;
+    if (!input.deferErrorCopies || message.kind !== "error" || message.providerThreadId === null) {
+      tryAdd(index);
+      continue;
+    }
+    const key = JSON.stringify([message.threadId, message.providerThreadId, message.text]);
+    if (selectedErrors.has(key)) {
+      repeatedErrors.push(index);
+      continue;
+    }
+    tryAdd(index);
+    if (selected.has(index)) selectedErrors.add(key);
   }
-  for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (!isTurn(messages[index]!)) tryAdd(index);
+  }
+  for (const index of repeatedErrors) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
     .map((message) => message.itemId);
