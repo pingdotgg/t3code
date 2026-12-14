@@ -1892,8 +1892,9 @@ export function VoiceSettingsPanel() {
             {isElectron && isMacPlatform(navigator.platform) && (
               <SettingsRow
                 {...setting("global-dictation")}
+                devicePreference
                 title={gt`Dictate in other Mac apps`}
-                description={gt`With T3 open, hold Right Option to dictate into a supported text field in another app. Release to finish. Requires macOS Accessibility and Input Monitoring permissions.`}
+                description={gt`With T3 open, hold Right Option to dictate into a supported text field in another app. Release to finish. Allow Accessibility first. Only enable Input Monitoring if T3 still asks for it.`}
                 control={
                   <Switch
                     aria-label={gt`Dictate in other Mac apps`}

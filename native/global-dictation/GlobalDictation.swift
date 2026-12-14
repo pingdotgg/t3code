@@ -18,6 +18,48 @@ private struct Target {
     let pid: pid_t
     let element: AXUIElement
 
+    func stillFocused() -> Bool {
+        guard let current = Target.current() else { return false }
+        return current.pid == pid && CFEqual(current.element, element)
+    }
+
+    func insert(_ text: String, onUnchanged: @escaping () -> Void) -> Bool {
+        guard !text.isEmpty, stillFocused() else { return false }
+        let before = attribute(element, kAXValueAttribute) as? String
+        let selection = attribute(element, kAXSelectedTextAttribute) as? String
+        guard send(text) else { return false }
+        if let before, selection != text {
+            // Electron may acknowledge an edit before updating the accessibility tree.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) {
+                if self.stillFocused(), let after = attribute(self.element, kAXValueAttribute) as? String, after == before {
+                    onUnchanged()
+                }
+            }
+        }
+        return true
+    }
+
+    private func send(_ text: String) -> Bool {
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.anthropic.claudefordesktop" else {
+            return stillFocused() && AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+        }
+
+        // Send text directly to Claude's editor. Never replay an AX write that may have succeeded.
+        let source = CGEventSource(stateID: .privateState)
+        for character in text {
+            let units = Array(String(character).utf16)
+            guard units.count <= 20, stillFocused(),
+                  let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return false }
+            for event in [down, up] {
+                event.flags = []
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                event.postToPid(pid)
+            }
+        }
+        return true
+    }
+
     static func current() -> Target? {
         guard !IsSecureEventInputEnabled(),
               let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
@@ -43,6 +85,7 @@ private final class Helper {
     var session: (id: String, target: Target)?
     var recording = false
     var held = false
+    var lastStartedID: String?
 
     func changed(_ event: NSEvent) {
         guard event.keyCode == UInt16(kVK_RightOption) else { return }
@@ -52,6 +95,7 @@ private final class Helper {
         if down {
             guard session == nil, let target = Target.current() else { return }
             let id = UUID().uuidString
+            lastStartedID = id
             recording = true
             session = (id, target)
             emit(["type": "start", "id": id])
@@ -69,13 +113,13 @@ private final class Helper {
             self.session = nil
         } else if message["type"] == "insert", !recording, let text = message["text"] {
             self.session = nil
-            guard let current = Target.current(), current.pid == session.target.pid,
-                  CFEqual(current.element, session.target.element) else {
-                emit(["type": "error", "message": "The original editable field is no longer available."])
-                return
+            let id = session.id
+            let sent = session.target.insert(text) { [weak self] in
+                guard self?.lastStartedID == id else { return }
+                emit(["type": "error", "message": "The focused field did not change after dictation."])
             }
-            if AXUIElementSetAttributeValue(current.element, kAXSelectedTextAttribute as CFString, text as CFString) != .success {
-                emit(["type": "error", "message": "The focused app could not insert the transcript using Accessibility."])
+            if !sent {
+                emit(["type": "error", "message": "Could not finish inserting the transcript into the original field."])
             }
         }
     }

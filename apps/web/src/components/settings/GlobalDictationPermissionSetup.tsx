@@ -67,7 +67,7 @@ export function GlobalDictationPermissionSetup() {
             <T>Open Accessibility settings</T>
           </Button>
         )}
-        {!permissions.inputMonitoring && (
+        {permissions.accessibility && !permissions.inputMonitoring && (
           <Button size="sm" variant="outline" onClick={() => openPane("inputMonitoring")}>
             <T>Open Input Monitoring settings</T>
           </Button>
