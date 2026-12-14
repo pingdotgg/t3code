@@ -53,6 +53,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -2594,12 +2595,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* TestClock.adjust("3 seconds");
         yield* Queue.take(agy.offered);
         assert.lengthOf(agy.offers, 1);
-        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        assert.isTrue(Option.isSome(yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void)));
         yield* agy.offers[0]!.onRunEndedWithoutStarting!();
         yield* TestClock.adjust("3 seconds");
         yield* Queue.take(agy.offered);
         assert.lengthOf(agy.offers, 2);
-        yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void);
+        assert.isTrue(Option.isSome(yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void)));
         const wake = yield* agy.thread.startTurn("wake", agy.continuation);
         const revived = yield* agy.harness.awaitEventOf(
           "subagent.updated",
@@ -2634,7 +2635,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* profile.writeMembers("worker-1", "working");
         yield* TestClock.adjust("3 seconds");
         yield* Queue.take(agy.offered);
-        yield* agy.offers[2]!.dispatchIfCurrent!(Effect.void);
+        assert.isTrue(Option.isSome(yield* agy.offers[2]!.dispatchIfCurrent!(Effect.void)));
         yield* profile.writeTranscript("worker-1", [
           ...second,
           tStep(3, "PLANNER_RESPONSE", "Third."),

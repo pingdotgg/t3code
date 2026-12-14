@@ -2422,7 +2422,7 @@ interface ActiveAcpSubagent {
   childSessionId: string | null;
   /** One swarm launch can share a task across multiple worker sessions. */
   workerIds?: ReadonlyArray<string>;
-  wakeObserved: boolean;
+  wakeTranscript: "pending" | "retry" | undefined;
   assistantText: string;
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
@@ -5672,7 +5672,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             providerTurnId: context.providerTurnId,
             parentProviderThreadId: context.input.providerThread.id,
             childSessionId: null,
-            wakeObserved: false,
+            wakeTranscript: undefined,
             assistantText: "",
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
@@ -6436,7 +6436,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         /** Applies one read of outliving subagents to the open turn: idle, park, unpark, or wake. */
-        const applyOutlivingSubagentsReport = Effect.fnUntraced(function* (
+        const applyOutlivingSubagentsReport = Effect.fn("applyOutlivingSubagentsReport")(function* (
           context: ActiveAcpTurn,
           candidates: OutlivingSubagentCandidates,
           reported: OutlivingSubagentsReport,
@@ -6462,9 +6462,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (workers !== undefined) subagent.workerIds = workers;
             // A worker can finish and park again before the queued wake starts. No running
             // transcript follower will pick up its reply in that case.
-            if (subagent.wakeObserved && (parked.has(taskId) || ended.has(taskId))) {
-              subagent.wakeObserved = false;
-              yield* drainSubagentTranscript(subagent, true);
+            if (
+              subagent.wakeTranscript === "pending" &&
+              (parked.has(taskId) || ended.has(taskId))
+            ) {
+              const changed = yield* drainSubagentTranscript(subagent, true);
+              subagent.wakeTranscript = changed ? undefined : "retry";
             }
             if (canIdleOutlivingSubagent(context, taskId, subagent, allowIdle)) {
               if (atWork.has(taskId)) continue;
@@ -6497,7 +6500,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               continue;
             }
             if (subagent.task.status === "idle" && atWork.has(taskId)) {
-              subagent.wakeObserved = false;
+              subagent.wakeTranscript = undefined;
               yield* stopSubagentTranscriptFollower(subagent);
               if (!(yield* isTurnActive)) return;
               if (
@@ -6589,10 +6592,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     { subagent, status: subagent.task.status, epoch: subagent.lifecycleEpoch },
                   ]),
                 );
+                const childSessionIds = knownChildSessions(candidates);
                 const reported = yield* readSubagents({
                   sessionId,
                   nativeTaskIds: [...candidates.keys()],
-                  childSessionIds: knownChildSessions(candidates),
+                  childSessionIds,
                   parkedChildrenOnly: true,
                 });
                 if (reported.atWork.length === 0 && reported.ended.length === 0) continue;
@@ -6612,7 +6616,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           idleOutlivingSubagents.get(sessionId)?.get(taskId) === subagent &&
                           subagent.task.status === status &&
                           subagent.task.parked === true &&
-                          subagent.lifecycleEpoch === epoch,
+                          subagent.lifecycleEpoch === epoch &&
+                          (subagent.workerIds === undefined ||
+                            subagent.workerIds === childSessionIds.get(taskId)),
                       ),
                     );
                     if (turn !== null) {
@@ -6626,7 +6632,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       if (reported.ended.includes(taskId)) {
                         yield* setSubagentParked(subagent, false, true);
                       } else if (reported.atWork.includes(taskId)) {
-                        subagent.wakeObserved = true;
+                        subagent.wakeTranscript = "pending";
                         sawWake = true;
                       }
                     }
@@ -11334,6 +11340,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           if (settledStatus === "completed") {
+            // A quick worker's transcript can lag its roster. Retry once before the turn
+            // subscriber leaves, without extending the turn or polling an idle transcript.
+            for (const subagent of idleOutlivingSubagents.get(context.nativeThreadId)?.values() ??
+              []) {
+              if (subagent.wakeTranscript !== "retry") continue;
+              subagent.wakeTranscript = undefined;
+              yield* drainSubagentTranscript(subagent, true);
+            }
             yield* terminalizeOpenForegroundTools(context);
           } else if (settledStatus === "interrupted" || settledStatus === "cancelled") {
             // Nothing owns a cancelled turn's open tools afterwards, not even the agent's exit.
@@ -12677,7 +12691,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   flavor.outlivingSubagentsAtWork === undefined
                     ? []
                     : yield* flavor.outlivingSubagentsAtWork({ sessionId: requestedSessionId });
-                if (detachedSubagents.length === 0) {
+                if (detachedSubagents.every((child) => child.parked === true)) {
                   yield* runtime.cancel.pipe(
                     Effect.catchCause((cause) =>
                       Effect.logWarning("orchestration-v2.acp-resume-auto-cancel-failed", {
