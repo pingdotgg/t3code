@@ -1567,7 +1567,7 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       yield* seedParent(a);
 
       const result = yield* a.call("delegate_task", {
-        task: "Review the diff.",
+        task: "Review the diff.\nCheck auth edges.",
         role: "review",
         target: { environmentId: box.environmentId },
         clientRequestId: "review-on-box",
@@ -1576,11 +1576,11 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       const { taskId } = result.structuredContent as { taskId: NodeId };
       // The role reaches the thread there, as it does a child here.
       expect(yield* Ref.get(thread.message)).toBe(
-        "Act as the review sub-agent for this task.\n\nReview the diff.",
+        "Act as the review sub-agent for this task.\n\nReview the diff.\nCheck auth edges.",
       );
-      // Untitled, it is named after its task there and titled by that server.
+      // Untitled, it is named after its task on one line there and titled by that server.
       expect(yield* Ref.get(thread.launchTitle)).toEqual({
-        title: "Review the diff.",
+        title: "Review the diff. Check auth edges.",
         generateTitle: true,
       });
 

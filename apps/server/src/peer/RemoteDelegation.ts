@@ -363,7 +363,11 @@ const make = Effect.gen(function* () {
       const task = taskPrompt(input);
       const title =
         input.title ??
-        subagentThreadTitle({ parentTitle: parent.thread.title, prompt: input.task, ordinal: 1 });
+        subagentThreadTitle({
+          parentTitle: parent.thread.title,
+          prompt: input.task.replace(/\s+/g, " "),
+          ordinal: 1,
+        });
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
