@@ -13,6 +13,7 @@ import {
 
 export {
   createKeybindingShortcutMatcher,
+  ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
   EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
@@ -22,7 +23,6 @@ export {
   resolveEventKeys,
   shiftedBracketKey,
   shortcutKeyFromEvent,
-  shortcutLayoutKey,
   type ShortcutEventLike,
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,

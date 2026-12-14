@@ -132,12 +132,13 @@ export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftK
   return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
 }
 
-// French AZERTY types "." on Shift+Comma. Keep the two Ctrl+Shift effort keys
-// distinct when recording and matching, including when one has been unassigned.
-export function shortcutLayoutKey(event: ShortcutEventLike): string {
-  const ctrlShift = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
-  if (ctrlShift && event.code === "Comma" && event.key === ".") return ",";
-  return normalizeEventKey(event.key);
+// French AZERTY types "." on Shift+Comma. Dvorak puts comma and period on
+// letter keys, where falling back to Ctrl+Shift+E would open the effort picker.
+export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
+  if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return undefined;
+  if (event.code === "Comma" && event.key === ".") return ",";
+  if (!event.code?.startsWith("Key")) return undefined;
+  return event.key === "<" ? "," : event.key === ">" ? "." : undefined;
 }
 
 export function resolveEventKeys(
@@ -145,7 +146,9 @@ export function resolveEventKeys(
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
   allowDottedIFallback = false,
 ): Set<string> {
-  const layoutKey = shortcutLayoutKey(event);
+  const punctuation = ctrlShiftPunctuationKey(event);
+  if (punctuation) return new Set([punctuation]);
+  const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
   const bracketKey = shiftedBracketKey(event);
