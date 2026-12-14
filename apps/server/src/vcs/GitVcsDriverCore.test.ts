@@ -8173,7 +8173,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("keeps a detached worktree until a branch holds its commit", () =>
+    it.effect("keeps a detached commit even after switching back to a branch", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -8183,7 +8183,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const error = yield* driver.removeWorktree({ cwd, path }).pipe(Effect.flip);
         assert.include(error.detail, "Create a branch");
-        yield* git(path, ["branch", "saved"]);
+        const commit = yield* git(path, ["rev-parse", "HEAD"]);
+        yield* git(path, ["switch", "-c", "back", "HEAD^"]);
+        const reflog = yield* driver.removeWorktree({ cwd, path }).pipe(Effect.flip);
+        assert.include(reflog.detail, commit);
+        assert.equal(yield* git(path, ["rev-parse", "HEAD@{1}"]), commit);
+        yield* git(path, ["branch", "saved", commit]);
         yield* driver.removeWorktree({ cwd, path });
         assert.isFalse(NodeFS.existsSync(path));
       }),

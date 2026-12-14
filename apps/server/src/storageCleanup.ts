@@ -73,6 +73,9 @@ import {
   hiddenTrackedChange,
   isLinkedWorktree,
   removeLinkedWorktree,
+  REVIEW_STATUS_CONFIG,
+  verifyWorktreeStatus,
+  worktreeHistoryBlocker,
   WORKTREE_OPERATIONS,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
@@ -923,11 +926,14 @@ const make = Effect.gen(function* () {
     nestedCheckouts: ReadonlySet<string> = new Set(),
     /** Reuse the streamed index listing when submodule inspection follows. */
     gitlinks?: Gitlink[],
+    /** Only the final check before removal needs a fresh file comparison and the HEAD reflog. */
+    adminDir?: string,
   ) {
-    const status = yield* git.execute({
+    const command = {
       operation: "StorageCleanup.localChanges",
       cwd,
       args: [
+        ...REVIEW_STATUS_CONFIG,
         "status",
         "--porcelain=v1",
         "-z",
@@ -938,8 +944,12 @@ const make = Effect.gen(function* () {
       ],
       maxOutputBytes: 64 * 1024,
       appendTruncationMarker: true,
-    });
+    };
+    const status = yield* adminDir === undefined
+      ? git.execute(command)
+      : verifyWorktreeStatus(adminDir, git.execute, command);
     if (status.stdoutTruncated) return "local changes exceed the inspection limit";
+    if (status.stderr || status.stderrTruncated) return "could not check all local changes";
     const records = status.stdout.split("\0").filter(Boolean);
     let count = 0;
     for (let i = 0; i < records.length; i++) {
@@ -949,6 +959,10 @@ const make = Effect.gen(function* () {
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
+    if (adminDir !== undefined) {
+      const history = yield* worktreeHistoryBlocker(cwd, git.execute, "head-verified");
+      if (history !== null) return history;
+    }
     const hidden = yield* hiddenTrackedChange(
       cwd,
       git.execute,
@@ -1377,7 +1391,13 @@ const make = Effect.gen(function* () {
           ((yield* branchChanged(checkoutPath, undefined, mergedHead))
             ? "repository or branch changed"
             : null) ??
-          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks)) ??
+          (yield* localChangesReason(
+            checkoutPath,
+            rules,
+            nestedCheckouts,
+            gitlinks,
+            yield* worktreeAdminDir(checkoutPath),
+          )) ??
           (yield* unshippedReason);
         if (reason !== null) return { keep: reason, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
@@ -2114,11 +2134,13 @@ const make = Effect.gen(function* () {
             )
               return keep("commit changed since check");
             const gitlinks: Gitlink[] = [];
+            const adminDir = yield* worktreeAdminDir(worktreePath);
             const finalChanges = yield* localChangesReason(
               worktreePath,
               settings,
               undefined,
               gitlinks,
+              adminDir,
             );
             if (finalChanges !== null) return keep(finalChanges);
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
@@ -2129,7 +2151,6 @@ const make = Effect.gen(function* () {
               if (changes !== null) return keep(changes);
             }
             const repository = yield* worktreeRepository(worktreePath);
-            const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,

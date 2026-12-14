@@ -57,6 +57,7 @@ import {
   manualRemovalBlocker,
   REVIEW_STATUS_CONFIG,
   reviewEnvironment,
+  verifyWorktreeStatus,
 } from "../vcs/worktreeRemoval.ts";
 import {
   removeEmptyDirectory,
@@ -1060,7 +1061,7 @@ const make = Effect.gen(function* () {
           if (!adminDir) return yield* keep(cwd, "Could not verify this checkout.");
           const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (command) =>
             gitDriver.execute({ ...command, env: reviewEnvironment(adminDir, cwd) });
-          const status = yield* execute({
+          const status = yield* verifyWorktreeStatus(adminDir, gitDriver.execute, {
             operation: "TaskFolders.checkTaskFolder",
             cwd,
             args: [

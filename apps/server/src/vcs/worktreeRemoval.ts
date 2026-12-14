@@ -13,6 +13,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { WORKSPACE_GIT_HARDENED_CONFIG_ARGS } from "./VcsProcess.ts";
 import { EDITOR_IGNORE_RULE, editorSaveContents } from "./worktreeEntries.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
@@ -258,10 +259,12 @@ export const WORKTREE_OPERATIONS = [
 ];
 
 export const REVIEW_STATUS_CONFIG = [
+  ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+  // A replacement can preserve the old file's length and modification time.
   "-c",
-  "core.fsmonitor=false",
+  "core.trustctime=true",
   "-c",
-  "core.untrackedCache=false",
+  "core.checkStat=default",
 ];
 
 export const reviewEnvironment = (adminDir: string, cwd: string) => ({
@@ -269,6 +272,65 @@ export const reviewEnvironment = (adminDir: string, cwd: string) => ({
   GIT_WORK_TREE: cwd,
   GIT_OPTIONAL_LOCKS: "0",
 });
+
+// A same-size edit can keep the indexed mtime and share the same second of ctime.
+// Backdating a private copy makes Git's racy-clean check compare the file contents
+// before we delete the moved files or let a project script remove a checkout.
+export const verifyWorktreeStatus = Effect.fn("WorktreeRemoval.verifyWorktreeStatus")(function* (
+  adminDir: string,
+  execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
+  command: GitVcsDriver.ExecuteGitInput,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-worktree-review-" });
+  const index = path.join(directory, "index");
+  yield* fs.copyFile(path.join(adminDir, "index"), index);
+  yield* fs.utimes(index, 1, 1);
+  return yield* execute({
+    ...command,
+    env: { ...reviewEnvironment(adminDir, command.cwd), GIT_INDEX_FILE: index },
+  });
+}, Effect.scoped);
+
+// Switching back to a branch can leave a detached commit only in this worktree's
+// HEAD reflog. Other worktrees' reflogs survive removal and must not block it.
+export const worktreeHistoryBlocker = Effect.fn("WorktreeRemoval.worktreeHistoryBlocker")(
+  function* (
+    cwd: string,
+    execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
+    mode: "check-head" | "head-verified",
+  ) {
+    const history = yield* execute({
+      operation: "WorktreeRemoval.headHistory",
+      cwd,
+      args: ["reflog", "show", "--format=%H", "--no-show-signature", "HEAD"],
+    });
+    const incomplete = "Could not check which commits this worktree holds.";
+    if (history.stdoutTruncated || history.stderrTruncated || history.stderr) return incomplete;
+    // Automatic cleanup has its own reachability check for squash-merged pull requests.
+    if (mode === "head-verified" && !history.stdout) return null;
+    const unique = yield* execute({
+      operation: "WorktreeRemoval.unreferencedCommit",
+      cwd,
+      args: [
+        "rev-list",
+        "-1",
+        "--stdin",
+        ...(mode === "head-verified" ? ["--not", "HEAD"] : ["HEAD", "--not"]),
+        "--branches",
+        "--remotes",
+        "--tags",
+      ],
+      stdin: history.stdout,
+    });
+    if (unique.stdoutTruncated || unique.stderrTruncated || unique.stderr) return incomplete;
+    const commit = unique.stdout.trim();
+    if (commit)
+      return `Commit ${commit} is not on a branch or tag. Create a branch at this commit before removing the worktree.`;
+    return null;
+  },
+);
 
 // Git status misses paused operations and files placed inside an uninitialized submodule.
 export const manualRemovalBlocker = Effect.fn("WorktreeRemoval.manualRemovalBlocker")(function* (
@@ -315,22 +377,8 @@ export const manualRemovalBlocker = Effect.fn("WorktreeRemoval.manualRemovalBloc
         return paused;
     }
   }
-  // A clean detached checkout can hold the last reference to a local commit.
-  const head = yield* execute({
-    operation: "WorktreeRemoval.head",
-    cwd: adminDir,
-    args: ["symbolic-ref", "--quiet", "HEAD"],
-    allowNonZeroExit: true,
-  });
-  if (head.exitCode === 1) {
-    const unique = yield* execute({
-      operation: "WorktreeRemoval.detachedHead",
-      cwd: adminDir,
-      args: ["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--tags"],
-    });
-    if (unique.stdout.trim() !== "")
-      return "A detached commit is not on a branch or tag. Create a branch here before removing the worktree.";
-  } else if (head.exitCode !== 0) return "Could not check which commit this worktree holds.";
+  const history = yield* worktreeHistoryBlocker(adminDir, execute, "check-head");
+  if (history !== null) return history;
   for (const { repository, file } of gitlinks) {
     if (file.includes("\uFFFD")) return "Could not inspect the submodule path.";
     const target = path.resolve(repository, file);
@@ -404,27 +452,28 @@ const cleanSubmodules = Effect.fn("WorktreeRemoval.cleanSubmodules")(
       // After the move, Git's core.worktree still points to the original checkout.
       const run: typeof execute = (command) =>
         execute({ ...command, env: reviewEnvironment(directory, checkout) });
-      const read = (args: ReadonlyArray<string>) =>
-        run({
-          operation: "WorktreeRemoval.submodule",
-          cwd: checkout,
-          args,
-          maxOutputBytes: STATUS_CHECK_MAX_BYTES,
-        });
-      const status = yield* read([
-        ...REVIEW_STATUS_CONFIG,
-        "status",
-        "--porcelain",
-        "--ignored",
-        "--untracked-files=all",
-        "--ignore-submodules=none",
-      ]);
+      const command = {
+        operation: "WorktreeRemoval.submodule",
+        cwd: checkout,
+        maxOutputBytes: STATUS_CHECK_MAX_BYTES,
+      };
+      const status = yield* verifyWorktreeStatus(directory, execute, {
+        ...command,
+        args: [
+          ...REVIEW_STATUS_CONFIG,
+          "status",
+          "--porcelain",
+          "--ignored",
+          "--untracked-files=all",
+          "--ignore-submodules=none",
+        ],
+      });
       if (status.stdout || status.stderr || status.stdoutTruncated || status.stderrTruncated)
         return false;
       const links: Gitlink[] = [];
       if ((yield* hiddenTrackedChange(checkout, run, links)) !== null) return false;
       if ((yield* manualRemovalBlocker(directory, links, run)) !== null) return false;
-      const local = yield* read(SUBMODULE_HISTORY);
+      const local = yield* run({ ...command, args: SUBMODULE_HISTORY });
       if (local.stdout || local.stderr || local.stdoutTruncated || local.stderrTruncated)
         return false;
     }
@@ -716,7 +765,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
       if (blocker !== null) return yield* refuse(blocker);
     }
-    const status = yield* input.execute({
+    const command = {
       operation: input.operation,
       cwd,
       args: [
@@ -737,7 +786,12 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       appendTruncationMarker: true,
       timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
       env: boundEnv,
-    });
+    };
+    const status = yield* cwd === worktreePath
+      ? input.execute(command)
+      : verifyWorktreeStatus(adminDir, input.execute, command).pipe(
+          Effect.catchTags({ PlatformError: (cause) => Effect.fail(refuse(incomplete, cause)) }),
+        );
     if (input.review && (status.stderr !== "" || status.stderrTruncated))
       return yield* refuse(incomplete);
     if (input.review?.confirmed !== undefined && status.stdout === "")
