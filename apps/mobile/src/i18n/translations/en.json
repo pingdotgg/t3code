@@ -14192,16 +14192,6 @@
   "e5c030bda7493a5c": "Class of",
   "3418dbdf4137ad44": "No machines available for Wrapped.",
   "c07dc824e9f93bc0": "No saved prompts in 2026.",
-  "00206b6e8a67534b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "prompt",
-        "other": "prompts"
-      }
-    ]
-  ],
   "7de5e681d2cb7dc4": [
     [
       "count",
@@ -14213,26 +14203,6 @@
     ]
   ],
   "b01c1b824d3c5901": [["percent"], " of all prompts"],
-  "25330f0b308c5a0c": [
-    [
-      "active",
-      "plural",
-      {
-        "one": "active day",
-        "other": "active days"
-      }
-    ]
-  ],
-  "3ad231aa19fdfad6": [
-    [
-      "mobile",
-      "plural",
-      {
-        "one": "mobile prompt",
-        "other": "mobile prompts"
-      }
-    ]
-  ],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -14240,16 +14210,6 @@
       {
         "one": "Busiest day",
         "other": "Busiest days"
-      }
-    ]
-  ],
-  "4862c02d6cfb091c": [
-    [
-      "peak",
-      "plural",
-      {
-        "one": "prompt each",
-        "other": "prompts each"
       }
     ]
   ],
@@ -14304,5 +14264,45 @@
   ],
   "2a8bec6347934a1a": "Pre-alpha.",
   "8dcd5584e397cd16": "Alpha.",
-  "0fe76928984ddf63": "Beta."
+  "0fe76928984ddf63": "Beta.",
+  "769128e154e485ba": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " prompts"]
+      }
+    ]
+  ],
+  "dcba0fcaa5f901dd": [
+    [
+      "active",
+      "plural",
+      {
+        "one": [["value"], " active day"],
+        "other": [["value"], " active days"]
+      }
+    ]
+  ],
+  "6440b46846310cd4": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": [["value"], " mobile prompt"],
+        "other": [["value"], " mobile prompts"]
+      }
+    ]
+  ],
+  "8d1dcfffc4fdbaf5": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": [["value"], " prompt each"],
+        "other": [["value"], " prompts each"]
+      }
+    ]
+  ]
 }

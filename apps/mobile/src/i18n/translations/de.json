@@ -14462,16 +14462,6 @@
   "e5c030bda7493a5c": "Jahrgang",
   "3418dbdf4137ad44": "Keine Geräte für Wrapped verfügbar.",
   "c07dc824e9f93bc0": "Keine gespeicherten Prompts für 2026.",
-  "00206b6e8a67534b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Prompt",
-        "other": "Prompts"
-      }
-    ]
-  ],
   "7de5e681d2cb7dc4": [
     [
       "count",
@@ -14483,26 +14473,6 @@
     ]
   ],
   "b01c1b824d3c5901": [["percent"], " aller Prompts"],
-  "25330f0b308c5a0c": [
-    [
-      "active",
-      "plural",
-      {
-        "one": "aktiver Tag",
-        "other": "aktive Tage"
-      }
-    ]
-  ],
-  "3ad231aa19fdfad6": [
-    [
-      "mobile",
-      "plural",
-      {
-        "one": "mobiler Prompt",
-        "other": "mobile Prompts"
-      }
-    ]
-  ],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -14510,16 +14480,6 @@
       {
         "one": "Rekordtag",
         "other": "Rekordtage"
-      }
-    ]
-  ],
-  "4862c02d6cfb091c": [
-    [
-      "peak",
-      "plural",
-      {
-        "one": "Prompt je Tag",
-        "other": "Prompts je Tag"
       }
     ]
   ],
@@ -14574,5 +14534,45 @@
   ],
   "2a8bec6347934a1a": "Pre-Alpha.",
   "8dcd5584e397cd16": "Alpha.",
-  "0fe76928984ddf63": "Beta."
+  "0fe76928984ddf63": "Beta.",
+  "769128e154e485ba": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["value"], " Prompt"],
+        "other": [["value"], " Prompts"]
+      }
+    ]
+  ],
+  "dcba0fcaa5f901dd": [
+    [
+      "active",
+      "plural",
+      {
+        "one": [["value"], " aktiver Tag"],
+        "other": [["value"], " aktive Tage"]
+      }
+    ]
+  ],
+  "6440b46846310cd4": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": [["value"], " mobiler Prompt"],
+        "other": [["value"], " mobile Prompts"]
+      }
+    ]
+  ],
+  "8d1dcfffc4fdbaf5": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": [["value"], " Prompt je Tag"],
+        "other": [["value"], " Prompts je Tag"]
+      }
+    ]
+  ]
 }

@@ -14425,16 +14425,6 @@
   "e5c030bda7493a5c": "Generación",
   "3418dbdf4137ad44": "No hay equipos disponibles para Wrapped.",
   "c07dc824e9f93bc0": "No hay prompts guardados en 2026.",
-  "00206b6e8a67534b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "prompt",
-        "other": "prompts"
-      }
-    ]
-  ],
   "7de5e681d2cb7dc4": [
     [
       "count",
@@ -14446,26 +14436,6 @@
     ]
   ],
   "b01c1b824d3c5901": [["percent"], " de los prompts"],
-  "25330f0b308c5a0c": [
-    [
-      "active",
-      "plural",
-      {
-        "one": "día activo",
-        "other": "días activos"
-      }
-    ]
-  ],
-  "3ad231aa19fdfad6": [
-    [
-      "mobile",
-      "plural",
-      {
-        "one": "prompt móvil",
-        "other": "prompts móviles"
-      }
-    ]
-  ],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -14473,16 +14443,6 @@
       {
         "one": "Día récord",
         "other": "Días récord"
-      }
-    ]
-  ],
-  "4862c02d6cfb091c": [
-    [
-      "peak",
-      "plural",
-      {
-        "one": "prompt por día",
-        "other": "prompts por día"
       }
     ]
   ],
@@ -14537,5 +14497,45 @@
   ],
   "2a8bec6347934a1a": "Prealfa.",
   "8dcd5584e397cd16": "Alfa.",
-  "0fe76928984ddf63": "Beta."
+  "0fe76928984ddf63": "Beta.",
+  "769128e154e485ba": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " prompts"]
+      }
+    ]
+  ],
+  "dcba0fcaa5f901dd": [
+    [
+      "active",
+      "plural",
+      {
+        "one": [["value"], " día activo"],
+        "other": [["value"], " días activos"]
+      }
+    ]
+  ],
+  "6440b46846310cd4": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": [["value"], " prompt móvil"],
+        "other": [["value"], " prompts móviles"]
+      }
+    ]
+  ],
+  "8d1dcfffc4fdbaf5": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": [["value"], " prompt por día"],
+        "other": [["value"], " prompts por día"]
+      }
+    ]
+  ]
 }

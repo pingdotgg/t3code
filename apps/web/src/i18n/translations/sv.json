@@ -23507,16 +23507,6 @@
   "8a1f9bbe21d7c3c8": "Föregående",
   "3a715cdd915d06c5": "Spela igen",
   "5eb8c8980296dbfb": "Nästa",
-  "00206b6e8a67534b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "prompt",
-        "other": "promptar"
-      }
-    ]
-  ],
   "7de5e681d2cb7dc4": [
     [
       "count",
@@ -23528,26 +23518,6 @@
     ]
   ],
   "b01c1b824d3c5901": [["percent"], " av alla promptar"],
-  "25330f0b308c5a0c": [
-    [
-      "active",
-      "plural",
-      {
-        "one": "aktiv dag",
-        "other": "aktiva dagar"
-      }
-    ]
-  ],
-  "3ad231aa19fdfad6": [
-    [
-      "mobile",
-      "plural",
-      {
-        "one": "mobilprompt",
-        "other": "mobilpromptar"
-      }
-    ]
-  ],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -23555,16 +23525,6 @@
       {
         "one": "Toppdag",
         "other": "Toppdagar"
-      }
-    ]
-  ],
-  "4862c02d6cfb091c": [
-    [
-      "peak",
-      "plural",
-      {
-        "one": "prompt var",
-        "other": "promptar var"
       }
     ]
   ],
@@ -23619,5 +23579,45 @@
   ],
   "2a8bec6347934a1a": "Pre-alfa.",
   "8dcd5584e397cd16": "Alfa.",
-  "0fe76928984ddf63": "Beta."
+  "0fe76928984ddf63": "Beta.",
+  "769128e154e485ba": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " promptar"]
+      }
+    ]
+  ],
+  "dcba0fcaa5f901dd": [
+    [
+      "active",
+      "plural",
+      {
+        "one": [["value"], " aktiv dag"],
+        "other": [["value"], " aktiva dagar"]
+      }
+    ]
+  ],
+  "6440b46846310cd4": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": [["value"], " mobilprompt"],
+        "other": [["value"], " mobilpromptar"]
+      }
+    ]
+  ],
+  "8d1dcfffc4fdbaf5": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": [["value"], " prompt var"],
+        "other": [["value"], " promptar var"]
+      }
+    ]
+  ]
 }

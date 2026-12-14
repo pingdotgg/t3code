@@ -102,8 +102,19 @@ function modelName(id: string) {
   const label = formatModelSlugName(id).replace(/^(GPT-[\d.]+)-Astra$/, "$1 Astra");
   return label.length > 24 ? label.slice(0, 23) + "…" : label;
 }
-function promptLabel(count: number, m: M) {
-  return m(msg`${plural({ count }, { one: part`prompt`, other: part`prompts` })}`);
+// Keep the large numeral treatment only when the translation leads with the count.
+function countLines(text: string, value: string) {
+  return text.startsWith(value)
+    ? { headline: value, label: text.slice(value.length).trimStart() }
+    : { headline: text, label: "" };
+}
+
+function countSize(
+  { headline, label }: ReturnType<typeof countLines>,
+  size: number,
+  budget: number,
+) {
+  return label ? Math.min(size, budget / headline.length) : fit(size, headline, budget / 2);
 }
 
 export function wrappedSlides(
@@ -231,19 +242,28 @@ export function wrappedSlides(
   }).format(mobile / total);
   const pct = m(msg`${{ percent }} of all prompts`);
   const datesText = m(msg("First saved thread")) + " · " + firstDay;
-  const prompts = promptLabel(total, m);
-  const activeLabel = m(
-    msg`${plural({ active }, { one: part`active day`, other: part`active days` })}`,
+  const promptCaption = (count: number) =>
+    m(
+      msg`${plural({ count }, { one: part`${{ value: num(count) }} prompt`, other: part`${{ value: num(count) }} prompts` })}`,
+    );
+  const prompts = countLines(promptCaption(total), num(total));
+  const activeText = m(
+    msg`${plural({ active }, { one: part`${{ value: num(active) }} active day`, other: part`${{ value: num(active) }} active days` })}`,
   );
-  const mobileLabel = m(
-    msg`${plural({ mobile }, { one: part`mobile prompt`, other: part`mobile prompts` })}`,
+  const activeDays = countLines(activeText, num(active));
+  const mobileText = m(
+    msg`${plural({ mobile }, { one: part`${{ value: num(mobile) }} mobile prompt`, other: part`${{ value: num(mobile) }} mobile prompts` })}`,
   );
+  const mobilePrompts = countLines(mobileText, num(mobile));
   const busiest = m(
     msg`${plural({ days: peaks.length }, { one: part`Busiest day`, other: part`Busiest days` })}`,
   );
-  const each = multi
-    ? m(msg`${plural({ peak }, { one: part`prompt each`, other: part`prompts each` })}`)
-    : promptLabel(peak, m);
+  const peakCaption = multi
+    ? m(
+        msg`${plural({ peak }, { one: part`${{ value: num(peak) }} prompt each`, other: part`${{ value: num(peak) }} prompts each` })}`,
+      )
+    : promptCaption(peak);
+  const peakPrompts = countLines(peakCaption, num(peak));
   const maxCount = Math.max(...list.map(([, count]) => count));
   const classOf = m(msg("Class of"));
   const page = (id: string, bg: string, fg: string, body: string) =>
@@ -289,8 +309,8 @@ export function wrappedSlides(
         star(0, 0, 177, [ink, pink, primary, mint][i % 4] ?? ink, 9),
       ),
     ) +
-      t(37, 384, Math.min(269, 1350 / num(total).length), num(total)) +
-      t(50, 531, fit(124, prompts, 655), prompts) +
+      t(37, 384, countSize(prompts, 269, 1350), prompts.headline) +
+      t(50, 531, fit(124, prompts.label, 655), prompts.label) +
       t(60, 602, 41, threadText),
   );
   const w = 1000 / days.length;
@@ -298,7 +318,7 @@ export function wrappedSlides(
     "Calendar",
     skyBlue,
     ink,
-    t(48, 306, Math.min(141, 1610 / (activeLabel.length + 4)), num(active) + " " + activeLabel) +
+    t(48, 306, fit(141, activeText, 1000), activeText) +
       t(58, 409, fit(48, streakText, 990), streakText) +
       days
         .map((v, i) => {
@@ -340,8 +360,8 @@ export function wrappedSlides(
             : stamp(1, 435))
         : stamp(0, 374)) +
       t(60, 184, fit(45, busiest, 450), busiest) +
-      t(40, 421, fit(270, num(peak), 440), num(peak), skyBlue) +
-      t(53, 528, fit(68, each, 455), each),
+      t(40, 421, fit(270, peakPrompts.headline, 440), peakPrompts.headline, skyBlue) +
+      t(53, 528, fit(68, peakPrompts.label, 455), peakPrompts.label),
   );
   if (pair)
     page(
@@ -383,8 +403,8 @@ export function wrappedSlides(
             group("translate(59 108) scale(.79)", cursor(ink)),
         ),
       ) +
-        t(42, 356, Math.min(254, 950 / num(mobile).length), num(mobile)) +
-        t(60, 449, fit(58, mobileLabel, 510), mobileLabel) +
+        t(42, 356, countSize(mobilePrompts, 254, 950), mobilePrompts.headline) +
+        t(60, 449, fit(58, mobilePrompts.label, 510), mobilePrompts.label) +
         line(60, 550, pct),
     );
   if (pair?.mix != null)
@@ -421,8 +441,13 @@ export function wrappedSlides(
     ink,
     trail(744, 122, 1.12, [primary, ink, gold, ink, pink]) +
       t(50, 187, fit(91, title, 688), title) +
-      t(45, 356, Math.min(187, 795 / num(total).length), num(total)) +
-      t(62 + Math.min(445, 98 * num(total).length), 351, fit(54, prompts, 210), prompts) +
+      t(45, 356, countSize(prompts, 187, 795), prompts.headline) +
+      t(
+        62 + Math.min(445, 98 * prompts.headline.length),
+        351,
+        fit(54, prompts.label, 210),
+        prompts.label,
+      ) +
       stats
         .map(
           (s, i) =>
@@ -470,8 +495,8 @@ export function wrappedSlides(
         break;
       case "Prompts":
         p.portrait =
-          t(15, 208, fit(139, num(total), 358), num(total)) +
-          t(20, 285, fit(75, prompts, 350), prompts) +
+          t(15, 208, fit(139, prompts.headline, 358), prompts.headline) +
+          t(20, 285, fit(75, prompts.label, 350), prompts.label) +
           info(343, threadText) +
           draw(17, (i) =>
             group(
@@ -482,8 +507,8 @@ export function wrappedSlides(
         break;
       case "Calendar":
         p.portrait =
-          t(13, 283, Math.min(218, 561 / String(active).length), String(active)) +
-          t(20, 359, fit(62, activeLabel, 350), activeLabel) +
+          t(13, 283, countSize(activeDays, 218, 561), activeDays.headline) +
+          t(20, 359, fit(62, activeDays.label, 350), activeDays.label) +
           info(408, streakText) +
           days
             .map((n, i) => {
@@ -504,8 +529,8 @@ export function wrappedSlides(
       case "Busiest day":
         p.portrait =
           mid(118, 32, busiest, paper) +
-          mid(258, 172, num(peak), skyBlue) +
-          mid(323, 43, each, paper) +
+          mid(258, 172, peakPrompts.headline, skyBlue) +
+          mid(323, 43, peakPrompts.label, paper) +
           star(195, 538, 173, gold, 24) +
           mid(multi ? 496 : 552, 47, dateLabel(best).toUpperCase(), ink) +
           (multi
@@ -543,8 +568,8 @@ export function wrappedSlides(
         break;
       case "Mobile":
         p.portrait =
-          t(16, 211, Math.min(159, 567 / num(mobile).length), num(mobile)) +
-          t(22, 278, fit(46, mobileLabel, 350), mobileLabel) +
+          t(16, 211, countSize(mobilePrompts, 159, 567), mobilePrompts.headline) +
+          t(22, 278, fit(46, mobilePrompts.label, 350), mobilePrompts.label) +
           info(328, pct) +
           art(
             -341,
@@ -594,8 +619,8 @@ export function wrappedSlides(
             .split(" ")
             .map((s, i) => t(19, 163 + i * 65, fit(69, s, 218), s))
             .join("") +
-          t(15, 382, fit(122, num(total), 350), num(total)) +
-          t(23, 445, 41, prompts) +
+          t(15, 382, fit(122, prompts.headline, 350), prompts.headline) +
+          t(23, 445, 41, prompts.label) +
           stats
             .map(
               (s, j) =>
@@ -616,6 +641,7 @@ export function wrappedSlides(
   return result.map((p, i) => ({
     id: p.id,
     description: Array.from(p.body.matchAll(/<text [^>]*>(.*?)<\/text>/g), (match) => match[1])
+      .filter(Boolean)
       .join(" · ")
       .replaceAll("&lt;", "<")
       .replaceAll("&gt;", ">")

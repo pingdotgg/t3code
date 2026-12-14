@@ -25371,18 +25371,6 @@
   "8a1f9bbe21d7c3c8": "Wstecz",
   "3a715cdd915d06c5": "Powtórz",
   "5eb8c8980296dbfb": "Dalej",
-  "00206b6e8a67534b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "prompt",
-        "other": "prompty",
-        "few": "prompty",
-        "many": "promptów"
-      }
-    ]
-  ],
   "7de5e681d2cb7dc4": [
     [
       "count",
@@ -25396,30 +25384,6 @@
     ]
   ],
   "b01c1b824d3c5901": [["percent"], " wszystkich promptów"],
-  "25330f0b308c5a0c": [
-    [
-      "active",
-      "plural",
-      {
-        "one": "aktywny dzień",
-        "other": "aktywne dni",
-        "few": "aktywne dni",
-        "many": "aktywnych dni"
-      }
-    ]
-  ],
-  "3ad231aa19fdfad6": [
-    [
-      "mobile",
-      "plural",
-      {
-        "one": "prompt mobilny",
-        "other": "prompty mobilne",
-        "few": "prompty mobilne",
-        "many": "promptów mobilnych"
-      }
-    ]
-  ],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -25429,18 +25393,6 @@
         "other": "Rekordowe dni",
         "few": "Rekordowe dni",
         "many": "Rekordowe dni"
-      }
-    ]
-  ],
-  "4862c02d6cfb091c": [
-    [
-      "peak",
-      "plural",
-      {
-        "one": "prompt dziennie",
-        "other": "promptów dziennie",
-        "few": "prompty dziennie",
-        "many": "promptów dziennie"
       }
     ]
   ],
@@ -25503,5 +25455,53 @@
   ],
   "2a8bec6347934a1a": "Prealfa.",
   "8dcd5584e397cd16": "Alfa.",
-  "0fe76928984ddf63": "Beta."
+  "0fe76928984ddf63": "Beta.",
+  "769128e154e485ba": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["value"], " prompt"],
+        "other": [["value"], " prompty"],
+        "few": [["value"], " prompty"],
+        "many": [["value"], " promptów"]
+      }
+    ]
+  ],
+  "dcba0fcaa5f901dd": [
+    [
+      "active",
+      "plural",
+      {
+        "one": [["value"], " aktywny dzień"],
+        "other": [["value"], " aktywne dni"],
+        "few": [["value"], " aktywne dni"],
+        "many": [["value"], " aktywnych dni"]
+      }
+    ]
+  ],
+  "6440b46846310cd4": [
+    [
+      "mobile",
+      "plural",
+      {
+        "one": [["value"], " prompt mobilny"],
+        "other": [["value"], " prompty mobilne"],
+        "few": [["value"], " prompty mobilne"],
+        "many": [["value"], " promptów mobilnych"]
+      }
+    ]
+  ],
+  "8d1dcfffc4fdbaf5": [
+    [
+      "peak",
+      "plural",
+      {
+        "one": [["value"], " prompt dziennie"],
+        "other": [["value"], " promptów dziennie"],
+        "few": [["value"], " prompty dziennie"],
+        "many": [["value"], " promptów dziennie"]
+      }
+    ]
+  ]
 }

@@ -13533,15 +13533,6 @@
   "e5c030bda7493a5c": "시작 시기",
   "3418dbdf4137ad44": "Wrapped에 사용할 수 있는 기기가 없습니다.",
   "c07dc824e9f93bc0": "2026년에 저장된 프롬프트가 없습니다.",
-  "00206b6e8a67534b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "프롬프트"
-      }
-    ]
-  ],
   "7de5e681d2cb7dc4": [
     [
       "count",
@@ -13552,39 +13543,12 @@
     ]
   ],
   "b01c1b824d3c5901": ["전체 프롬프트 중 ", ["percent"]],
-  "25330f0b308c5a0c": [
-    [
-      "active",
-      "plural",
-      {
-        "other": "일 활동"
-      }
-    ]
-  ],
-  "3ad231aa19fdfad6": [
-    [
-      "mobile",
-      "plural",
-      {
-        "other": "모바일 입력"
-      }
-    ]
-  ],
   "7212e2c477cdd40f": [
     [
       "days",
       "plural",
       {
         "other": "최다 활동일"
-      }
-    ]
-  ],
-  "4862c02d6cfb091c": [
-    [
-      "peak",
-      "plural",
-      {
-        "other": "개씩"
       }
     ]
   ],
@@ -13635,5 +13599,41 @@
   ],
   "2a8bec6347934a1a": "프리알파.",
   "8dcd5584e397cd16": "알파.",
-  "0fe76928984ddf63": "베타."
+  "0fe76928984ddf63": "베타.",
+  "769128e154e485ba": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["value"], "프롬프트"]
+      }
+    ]
+  ],
+  "dcba0fcaa5f901dd": [
+    [
+      "active",
+      "plural",
+      {
+        "other": [["value"], "일 활동"]
+      }
+    ]
+  ],
+  "6440b46846310cd4": [
+    [
+      "mobile",
+      "plural",
+      {
+        "other": [["value"], "모바일 입력"]
+      }
+    ]
+  ],
+  "8d1dcfffc4fdbaf5": [
+    [
+      "peak",
+      "plural",
+      {
+        "other": [["value"], "개씩"]
+      }
+    ]
+  ]
 }

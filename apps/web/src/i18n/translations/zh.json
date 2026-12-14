@@ -22039,15 +22039,6 @@
   "8a1f9bbe21d7c3c8": "上一个",
   "3a715cdd915d06c5": "重播",
   "5eb8c8980296dbfb": "下一个",
-  "00206b6e8a67534b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "条提示词"
-      }
-    ]
-  ],
   "7de5e681d2cb7dc4": [
     [
       "count",
@@ -22058,39 +22049,12 @@
     ]
   ],
   "b01c1b824d3c5901": ["占全部提示词 ", ["percent"]],
-  "25330f0b308c5a0c": [
-    [
-      "active",
-      "plural",
-      {
-        "other": "天活跃"
-      }
-    ]
-  ],
-  "3ad231aa19fdfad6": [
-    [
-      "mobile",
-      "plural",
-      {
-        "other": "条移动端提示词"
-      }
-    ]
-  ],
   "7212e2c477cdd40f": [
     [
       "days",
       "plural",
       {
         "other": "最忙的日子"
-      }
-    ]
-  ],
-  "4862c02d6cfb091c": [
-    [
-      "peak",
-      "plural",
-      {
-        "other": "条每天"
       }
     ]
   ],
@@ -22141,5 +22105,41 @@
   ],
   "2a8bec6347934a1a": "内测前。",
   "8dcd5584e397cd16": "内测版。",
-  "0fe76928984ddf63": "测试版。"
+  "0fe76928984ddf63": "测试版。",
+  "769128e154e485ba": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["value"], "条提示词"]
+      }
+    ]
+  ],
+  "dcba0fcaa5f901dd": [
+    [
+      "active",
+      "plural",
+      {
+        "other": [["value"], "天活跃"]
+      }
+    ]
+  ],
+  "6440b46846310cd4": [
+    [
+      "mobile",
+      "plural",
+      {
+        "other": [["value"], "条移动端提示词"]
+      }
+    ]
+  ],
+  "8d1dcfffc4fdbaf5": [
+    [
+      "peak",
+      "plural",
+      {
+        "other": [["value"], "条提示词/天"]
+      }
+    ]
+  ]
 }
