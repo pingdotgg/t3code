@@ -289,6 +289,8 @@ const Preferences = Schema.Struct({
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
   threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
+  /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
+  threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
@@ -316,6 +318,8 @@ const Preferences = Schema.Struct({
   streamingHapticsEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
   resizeImageAttachments: Schema.Boolean,
+  /** Open a thread at its last user message instead of its end. */
+  openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
 });
@@ -354,6 +358,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hiddenNavigationTabs: [],
   threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
+  threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
@@ -371,6 +376,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
+  openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
 };
 
@@ -513,6 +519,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
     threadSwipes: fieldOr(ThreadSwipePreferences, record.threadSwipes, DEFAULT_THREAD_SWIPES),
     threadRowLayout: decodeThreadRowLayout(record.threadRowLayout),
+    threadRowLayoutSetAt: fieldOr(
+      Schema.String,
+      record.threadRowLayoutSetAt,
+      DEFAULT_PREFERENCES.threadRowLayoutSetAt,
+    ),
     connectionTracesEnabled: fieldOr(
       Schema.Boolean,
       record.connectionTracesEnabled,
@@ -587,6 +598,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.resizeImageAttachments,
       DEFAULT_PREFERENCES.resizeImageAttachments,
+    ),
+    openThreadsAtLastUserMessage: fieldOr(
+      Schema.Boolean,
+      record.openThreadsAtLastUserMessage,
+      DEFAULT_PREFERENCES.openThreadsAtLastUserMessage,
     ),
     usageLimitsShowUsed: fieldOr(
       Schema.Boolean,

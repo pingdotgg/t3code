@@ -3,8 +3,8 @@ export {
   kiroContextUsageFromSession,
   kiroContextUsageFromSessionUpdate,
   kiroModelContextWindow,
-  makeKiroAdapterV2,
-  type KiroAdapterV2Options,
+  makeKiroAdapter,
+  type KiroAdapterOptions,
 } from "./server/adapter.ts";
 export {
   kiroApprovalOptions,
