@@ -377,10 +377,18 @@ function parseRemoteNames(stdout: string): ReadonlyArray<string> {
     .filter((name) => name.length > 0);
 }
 
-// Git uses the first configured fetch URL after the last empty value, which clears the list.
-function configuredFetchUrl(urls: readonly string[]): string | null {
-  return urls[urls.lastIndexOf("") + 1]?.split("\n", 1)[0]?.trim() || null;
+// Git fetches from the first configured URL; from Git 2.46 an empty value clears the ones before it.
+function configuredFetchUrl(urls: readonly string[], emptyResets: boolean): string | null {
+  const start = emptyResets ? urls.lastIndexOf("") + 1 : 0;
+  return urls[start]?.split("\n", 1)[0]?.trim() || null;
 }
+
+const gitResetsRemoteUrls = (versionOutput: string): boolean => {
+  const match = /^git version (\d+)\.(\d+)/.exec(versionOutput);
+  if (match === null) return false;
+  const major = Number(match[1]);
+  return major > 2 || (major === 2 && Number(match[2]) >= 46);
+};
 
 interface OpenPrInfo {
   number: number;
@@ -914,6 +922,21 @@ export const make = Effect.gen(function* () {
       ? yield* sourceControlProviders.get(parsed.definition.kind)
       : provider;
   });
+  let emptyRemoteUrlResets: boolean | undefined;
+  const fetchUrlFrom = Effect.fn("GitManager.fetchUrlFrom")(function* (
+    cwd: string,
+    urls: readonly string[],
+  ) {
+    if (!urls.includes("")) return configuredFetchUrl(urls, false);
+    if (emptyRemoteUrlResets === undefined) {
+      const version = yield* gitCore
+        .execute({ operation: "GitManager.gitVersion", cwd, args: ["version"] })
+        .pipe(Effect.option);
+      if (Option.isNone(version)) return configuredFetchUrl(urls, false);
+      emptyRemoteUrlResets = gitResetsRemoteUrls(version.value.stdout);
+    }
+    return configuredFetchUrl(urls, emptyRemoteUrlResets);
+  });
   const readRemoteUrl = (cwd: string, remoteName: string) =>
     gitCore
       .execute({
@@ -923,10 +946,10 @@ export const make = Effect.gen(function* () {
         allowNonZeroExit: true,
       })
       .pipe(
-        Effect.map((result) =>
+        Effect.flatMap((result) =>
           result.stdoutTruncated
-            ? null
-            : configuredFetchUrl(result.stdout.split("\0").slice(0, -1)),
+            ? Effect.succeed(null)
+            : fetchUrlFrom(cwd, result.stdout.split("\0").slice(0, -1)),
         ),
       );
   const changeRequestTermsFor = Effect.fn("GitManager.changeRequestTermsFor")(function* (
@@ -2146,7 +2169,7 @@ export const make = Effect.gen(function* () {
         for (const name of new Set([remote || "origin", "origin"])) {
           const urlKey = `remote.${name}.url`;
           const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
-          reads.remoteUrls.set(name, { readAtMs, value: configuredFetchUrl(urls) });
+          reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
         }
       });
       return Effect.andThen(preload, resolveHostingProvider(cwd, branch)).pipe(

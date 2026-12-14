@@ -1547,17 +1547,20 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "git@github.example.com:team/repository.git",
         originDir,
       );
-      // A local reset clears Bob's URL. Git fetches from Alice, not from the later mirror.
-      const forkUrl = "git@github.example.com:alice/repository.git";
+      // Git 2.46+ treats the empty value as a reset and fetches from Alice; older Git fetches from Bob.
       yield* runGit(repoDir, [
         "config",
         "remote.fork.url",
         "git@github.example.com:bob/repository.git",
       ]);
-      for (const url of ["", forkUrl, "git@github.example.com:mirror/repository.git"]) {
+      for (const url of [
+        "",
+        "git@github.example.com:alice/repository.git",
+        "git@github.example.com:mirror/repository.git",
+      ]) {
         yield* runGit(repoDir, ["config", "--add", "remote.fork.url", url]);
       }
-      yield* runGit(repoDir, ["config", `url.${forkDir}.insteadOf`, forkUrl]);
+      const fetchUrl = (yield* runGit(repoDir, ["remote", "get-url", "fork"])).stdout.trim();
       const output: FakeChangeRequest[] = [
         {
           number: 2,
@@ -1591,10 +1594,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           },
         },
       });
+      const expected = { number: fetchUrl.includes(":alice/") ? 1 : 2 };
       expect(yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature" })).toMatchObject({
-        number: 1,
+        ...expected,
         repositoryKey: "github.example.com/team/repository",
       });
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature" },
+          { freshGitState: true },
+        ),
+      ).toMatchObject(expected);
     }),
   );
 
