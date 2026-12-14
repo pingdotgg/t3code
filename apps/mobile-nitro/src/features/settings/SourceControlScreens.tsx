@@ -276,13 +276,20 @@ function ActionLine(props: {
 export function SourceControlSections(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  /** Several environments are selected, so headings name the one these sections edit. */
+  readonly named: boolean;
 }) {
+  const titleSuffix = props.named ? ` · ${props.target.label}` : "";
   // One page block, so it spaces its own sections like SettingsPage does.
   return (
     <View layout={{ gap: 28 }}>
-      <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
+      <EnvironmentProviders
+        target={props.target}
+        canWrite={props.canWrite}
+        titleSuffix={titleSuffix}
+      />
       {props.target.serverConfig.environment.capabilities.issues === true ? (
-        <EnvironmentTrackers target={props.target} />
+        <EnvironmentTrackers target={props.target} titleSuffix={titleSuffix} />
       ) : null}
     </View>
   );
@@ -291,6 +298,7 @@ export function SourceControlSections(props: {
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  readonly titleSuffix: string;
 }) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
@@ -303,7 +311,10 @@ function EnvironmentProviders(props: {
   const disabled = !props.canWrite || !canUpdate;
   if (items.length === 0) {
     return discovery.error ? (
-      <GroupedSection title={m(msg("Source control providers"))} footer={discovery.error}>
+      <GroupedSection
+        title={`${m(msg("Source control providers"))}${props.titleSuffix}`}
+        footer={discovery.error}
+      >
         <ActionLine
           icon="arrow.clockwise"
           title={m(msg("Scan again"))}
@@ -328,7 +339,7 @@ function EnvironmentProviders(props: {
   };
   return (
     <>
-      <GroupedSection title={m(msg("Source control providers"))}>
+      <GroupedSection title={`${m(msg("Source control providers"))}${props.titleSuffix}`}>
         {items.map((item) => {
           const definition = sourceControlClients.find(item.kind);
           return (
@@ -359,7 +370,10 @@ function EnvironmentProviders(props: {
   );
 }
 
-function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
+function EnvironmentTrackers(props: {
+  readonly target: SettingsTarget;
+  readonly titleSuffix: string;
+}) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const { environmentId } = props.target;
@@ -370,13 +384,16 @@ function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
   ]);
   if (trackers.length === 0) {
     return query.error ? (
-      <GroupedSection title={m(msg("Issue trackers"))} footer={query.error}>
+      <GroupedSection
+        title={`${m(msg("Issue trackers"))}${props.titleSuffix}`}
+        footer={query.error}
+      >
         <ActionLine icon="arrow.clockwise" title={m(msg("Try again"))} onPress={query.refresh} />
       </GroupedSection>
     ) : null;
   }
   return (
-    <GroupedSection title={m(msg("Issue trackers"))}>
+    <GroupedSection title={`${m(msg("Issue trackers"))}${props.titleSuffix}`}>
       {trackers.map((tracker) => (
         <IntegrationRow
           key={`${tracker.tracker}-${tracker.accountId ?? ""}`}

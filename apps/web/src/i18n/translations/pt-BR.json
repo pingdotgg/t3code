@@ -20011,6 +20011,16 @@
     "."
   ],
   "5b477f9fe68cfe61": ["Salvo para ", ["hosts"], "."],
+  "386b078b44bca100": [
+    "Nenhum token salvo em ",
+    ["environment"],
+    "; o servidor dele usa ",
+    ["envVar"],
+    " ou o login do ",
+    ["cliName"],
+    "."
+  ],
+  "6c12942d0279a08f": ["Salvo em ", ["environment"], " para ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "Um token salvo aqui é usado antes de",
     " ",

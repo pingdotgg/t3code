@@ -20054,6 +20054,16 @@
     "-Anmeldung."
   ],
   "5b477f9fe68cfe61": ["Gespeichert für ", ["hosts"], "."],
+  "386b078b44bca100": [
+    "Kein Token auf ",
+    ["environment"],
+    " gespeichert; dessen Server verwendet ",
+    ["envVar"],
+    " oder die ",
+    ["cliName"],
+    "-Anmeldung."
+  ],
+  "6c12942d0279a08f": ["Auf ", ["environment"], " gespeichert für ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "Ein hier gespeichertes Token wird vor",
     " ",

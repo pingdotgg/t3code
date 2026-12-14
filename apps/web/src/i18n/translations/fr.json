@@ -20081,6 +20081,16 @@
     "."
   ],
   "5b477f9fe68cfe61": ["Enregistré pour ", ["hosts"], "."],
+  "386b078b44bca100": [
+    "Aucun jeton enregistré sur ",
+    ["environment"],
+    " ; son serveur utilise ",
+    ["envVar"],
+    " ou l’identifiant ",
+    ["cliName"],
+    "."
+  ],
+  "6c12942d0279a08f": ["Enregistré sur ", ["environment"], " pour ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "Un jeton enregistré ici est utilisé avant",
     " ",

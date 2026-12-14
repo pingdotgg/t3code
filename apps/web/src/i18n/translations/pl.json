@@ -21475,6 +21475,16 @@
     "."
   ],
   "5b477f9fe68cfe61": ["Zapisane dla ", ["hosts"], "."],
+  "386b078b44bca100": [
+    "Brak zapisanego tokenu na ",
+    ["environment"],
+    "; jego serwer używa ",
+    ["envVar"],
+    " lub loginu ",
+    ["cliName"],
+    "."
+  ],
+  "6c12942d0279a08f": ["Zapisane na ", ["environment"], " dla ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "Token zapisany tutaj jest używany przed",
     " ",

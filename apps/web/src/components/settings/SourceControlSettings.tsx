@@ -535,6 +535,7 @@ export function SourceControlSettingsPanel() {
               environmentId={environmentId}
               definition={definition}
               credentials={credentials}
+              environmentLabel={aggregate ? environment?.label : undefined}
               onSaved={handleScan}
             />
             {item.status === "available" ? (
