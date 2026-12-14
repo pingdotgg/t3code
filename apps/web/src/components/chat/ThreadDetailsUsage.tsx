@@ -51,7 +51,12 @@ import {
   resolveThreadHttpQuotas,
 } from "./ThreadDetailsUsage.logic";
 
-const CollapsedLimitGroups = Schema.Array(Schema.String);
+const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
+const isLegacyCollapsed = Schema.is(LegacyCollapsedLimitGroups);
+const CollapsedLimitGroups = Schema.Union([
+  LegacyCollapsedLimitGroups,
+  Schema.Record(Schema.String, Schema.Boolean),
+]);
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: msg("Ahead of pace"),
@@ -116,19 +121,29 @@ export function ThreadDetailsUsage({
       key,
       reading: limitReading(window, now, showUsed),
     }));
-    // Claude also reports model-specific windows as weekly.
-    const weekly = limits.find(
+    // Only native Claude windows use seven_day to distinguish the general allowance.
+    const { driver, accountLabel } = group[0];
+    const weeklyLimits = limits.filter(
       ({ reading }) =>
         reading.window.kind === "weekly" &&
-        (group[0].driver !== "claudeAgent" || reading.window.id === "seven_day"),
+        (accountLabel !== undefined ||
+          driver !== "claudeAgent" ||
+          reading.window.id === "seven_day"),
     );
-    return { key, group, limits, weekly };
+    return { key, group, limits, weeklyLimits };
   });
-  const [collapsed, setCollapsed] = useLocalStorage(
+  const [saved, setCollapsed] = useLocalStorage(
     `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
-    groups.flatMap(({ key, weekly }) => (weekly ? [key] : [])),
+    {},
     CollapsedLimitGroups,
   );
+  // The old array implicitly marked every other visible group as open.
+  const collapsed = isLegacyCollapsed(saved)
+    ? Object.fromEntries([
+        ...groups.map(({ key }) => [key, false] as const),
+        ...saved.map((key) => [key, true] as const),
+      ])
+    : saved;
   if (!resolved && quotas.length === 0) return null;
 
   return (
@@ -161,24 +176,21 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
-        {groups.map(({ key, group, limits, weekly }) => {
+        {groups.map(({ key, group, limits, weeklyLimits }) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
+          const [weekly] = weeklyLimits;
           const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
+          const overflow = (weekly ? weeklyLimits : limits).length - summary.length;
           return (
             <Collapsible
               key={key}
-              open={!collapsed.includes(key)}
-              onOpenChange={(open) =>
-                setCollapsed((groups) => {
-                  const others = groups.filter((id) => id !== key);
-                  return open ? others : [...others, key];
-                })
-              }
+              open={!(collapsed[key] ?? Boolean(weekly))}
+              onOpenChange={(open) => setCollapsed({ ...collapsed, [key]: !open })}
               className="col-span-3 min-w-0"
             >
               <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
@@ -215,17 +227,20 @@ export function ThreadDetailsUsage({
                   ) : null}
                 </span>
                 <span className="ms-auto flex shrink-0 items-center gap-2">
-                  <span className="flex items-center gap-3 text-xs tabular-nums group-aria-expanded/limits:hidden">
+                  <span
+                    className={cn(
+                      "flex items-center text-xs tabular-nums group-aria-expanded/limits:hidden",
+                      weekly ? "gap-1.5" : "gap-3",
+                    )}
+                  >
                     {summary.map(({ key, reading: { window, displayed, tone } }) => (
                       <span key={key} className={limitValueColor(tone)}>
                         {!weekly && <span className="sr-only">{window.label} </span>}
                         {displayed}%
                       </span>
                     ))}
-                    {!weekly && summary.length < limits.length ? (
-                      <span className="text-muted-foreground">
-                        +{limits.length - summary.length}
-                      </span>
+                    {overflow > 0 ? (
+                      <span className="text-muted-foreground">+{overflow}</span>
                     ) : null}
                   </span>
                   <span className="sr-only group-aria-expanded/limits:hidden">
