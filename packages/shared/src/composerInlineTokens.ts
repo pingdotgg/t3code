@@ -211,10 +211,14 @@ export function composerMathRanges(
     ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
     ...collectComposerContextReferences(text),
   ];
-  let masked = text;
-  for (const { start, end } of links) {
-    masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
+  let masked = "";
+  let maskedThrough = 0;
+  for (const { start, end } of links.sort((a, b) => a.start - b.start)) {
+    if (end <= maskedThrough) continue;
+    masked += text.slice(maskedThrough, start) + "x".repeat(end - Math.max(start, maskedThrough));
+    maskedThrough = end;
   }
+  masked += text.slice(maskedThrough);
   // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
   // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
   masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
