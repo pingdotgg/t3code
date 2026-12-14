@@ -19,6 +19,7 @@ import {
   type ProviderInstanceConfig,
   ProviderInstanceId,
   SecretProviderId,
+  USAGE_CONTRACT_VERSION,
   UsageDay,
   type UsageSource,
   type UsageSummary,
@@ -3032,6 +3033,195 @@ describe("UsageService", () => {
         assert.isTrue(
           strict.buckets.some((bucket) => bucket.provider === "pi"),
           "Pi usage must remain present when sharing a directory with Claude",
+        );
+      }),
+  );
+
+  it.effect(
+    "counts archived Codex rollouts once across active, archived, copied, and moved sessions",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+        const { home, settings } = yield* setup;
+        const codexHome = NodePath.join(home, "codex");
+        const sessions = NodePath.join(codexHome, "sessions");
+        const archived = NodePath.join(codexHome, "archived_sessions");
+        const copied = NodePath.join(sessions, "copied.jsonl");
+        const subagent = NodePath.join(sessions, "subagent.jsonl");
+        const usageLine = (outputTokens: number, timestamp = "2026-08-01T10:00:00Z") =>
+          encodeUnknownJsonString({
+            type: "event_msg",
+            timestamp,
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
+            },
+          }) + "\n";
+        const rollout = (sessionId: string, outputTokens: number) =>
+          [
+            { type: "session_meta", payload: { id: sessionId } },
+            { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") +
+          "\n" +
+          usageLine(outputTokens);
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.mkdir(archived, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(sessions, "live.jsonl"), rollout("live", 10));
+          await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+          await NodeFSP.writeFile(copied, rollout("copy", 40));
+          await NodeFSP.copyFile(copied, NodePath.join(archived, "copied.jsonl"));
+          await NodeFSP.writeFile(subagent, rollout("subagent", 15));
+        });
+        const realSessions = yield* Effect.promise(() => NodeFSP.realpath(sessions));
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(first), 85);
+          const codexSources = first.sources.filter(
+            (source) => source.fingerprint.provider === "codex",
+          );
+          assert.strictEqual(codexSources.length, 1);
+          assert.strictEqual(codexSources[0]?.status, "ok");
+          assert.strictEqual(codexSources[0]?.distinctSessions, 4);
+          assert.strictEqual(codexSources[0]?.fingerprint.resolvedHomePath, realSessions);
+          yield* service.awaitPersisted;
+
+          // Delegated subagents often write a final turn and move to archived_sessions before the next scan.
+          yield* Effect.promise(async () => {
+            await NodeFSP.appendFile(subagent, usageLine(25, "2026-08-01T10:05:00Z"));
+            await NodeFSP.rename(subagent, NodePath.join(archived, "subagent.jsonl"));
+            await NodeFSP.unlink(copied);
+          });
+
+          const moved = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(moved), 110);
+          assert.strictEqual(
+            moved.sources.find((source) => source.fingerprint.provider === "codex")
+              ?.distinctSessions,
+            4,
+          );
+          yield* service.awaitPersisted;
+
+          const restarted = yield* UsageService.make;
+          const afterRestart = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(afterRestart), 110);
+          assert.strictEqual(
+            afterRestart.sources.find((source) => source.fingerprint.provider === "codex")
+              ?.distinctSessions,
+            4,
+          );
+          yield* restarted.awaitPersisted;
+
+          // Removing archived_sessions still retains cached archived rollouts within the retention window.
+          yield* Effect.promise(() => NodeFSP.rm(archived, { recursive: true }));
+          const retained = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(retained), 110);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-codex-archived", home, settings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "marks Codex partial when archived_sessions is unreadable or sessions is missing and merges cleanly",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+        const { home, settings } = yield* setup;
+        const codexHome = NodePath.join(home, "codex");
+        const sessions = NodePath.join(codexHome, "sessions");
+        const archived = NodePath.join(codexHome, "archived_sessions");
+        const rollout = (sessionId: string, outputTokens: number) =>
+          [
+            { type: "session_meta", payload: { id: sessionId } },
+            { type: "turn_context", payload: { model: "gpt-6-astra" } },
+            {
+              type: "event_msg",
+              timestamp: "2026-08-01T10:00:00Z",
+              payload: {
+                type: "token_count",
+                info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
+              },
+            },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n";
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.mkdir(archived, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(sessions, "live.jsonl"), rollout("live", 10));
+          await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const complete = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(complete), 30);
+          assert.strictEqual(
+            complete.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+            "ok",
+          );
+          yield* service.awaitPersisted;
+
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(archived, { recursive: true });
+            await NodeFSP.writeFile(archived, "not a directory");
+          });
+          yield* TestClock.adjust(Duration.seconds(1));
+          const unreadable = yield* service.readSummary(WINDOW);
+          const unreadableCodex = unreadable.sources.find(
+            (source) => source.fingerprint.provider === "codex",
+          );
+          assert.strictEqual(unreadableCodex?.status, "partial");
+          assert.strictEqual(totalOutputTokens(unreadable), 30);
+          assert.isAbove(Date.parse(unreadable.readAt), Date.parse(complete.readAt));
+
+          const merged = mergeUsage(
+            [
+              {
+                environmentId: EnvironmentId.make("partial"),
+                label: "newer partial scan",
+                summary: unreadable,
+              },
+              {
+                environmentId: EnvironmentId.make("complete"),
+                label: "older complete scan",
+                summary: complete,
+              },
+            ],
+            USAGE_CONTRACT_VERSION,
+          );
+          assert.strictEqual(merged.outputTokens, 30);
+          assert.strictEqual(merged.sessions, 2);
+          assert.deepStrictEqual(merged.contributingEnvironments, [EnvironmentId.make("complete")]);
+          assert.deepStrictEqual(merged.contractMismatches, []);
+
+          // An archive-only scan without the active sessions directory reports partial, not ok.
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(archived, { force: true });
+            await NodeFSP.mkdir(archived, { recursive: true });
+            await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+            await NodeFSP.rm(sessions, { recursive: true });
+          });
+          const archiveOnly = yield* Effect.gen(function* () {
+            return yield* (yield* UsageService.make).readSummary(WINDOW);
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(layerService({ prefix: "usage-codex-archive-only", home, settings })),
+          );
+          assert.strictEqual(totalOutputTokens(archiveOnly), 20);
+          assert.strictEqual(
+            archiveOnly.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+            "partial",
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-codex-partial", home, settings })),
         );
       }),
   );
