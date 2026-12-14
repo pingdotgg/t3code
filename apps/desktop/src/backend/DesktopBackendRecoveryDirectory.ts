@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Main and the standalone recovery worker share these ownership checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Main and the standalone recovery worker share these ownership checks.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";

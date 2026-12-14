@@ -82,6 +82,16 @@ it.each([
     chip: false,
     prompt: `\`\`\`\n${formatInlineContextReference(image)} `,
   },
+  {
+    name: "the caret after a plain-text closing fence",
+    content: ["```ts", "x", "```"].map((text) => ({
+      type: "paragraph",
+      content: [{ type: "text", text }],
+    })),
+    select: (editor: Editor) => editor.commands.setTextSelection(14),
+    chip: true,
+    prompt: `\`\`\`ts\nx\n\`\`\`\n${formatInlineContextReference(image)} `,
+  },
 ])("replaces $name with the pasted image", ({ content, select, chip, prompt }) => {
   const editor = createEditor({ type: "doc", content });
   try {

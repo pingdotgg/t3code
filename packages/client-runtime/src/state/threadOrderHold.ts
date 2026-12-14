@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- the hold re-reads the list's sections at the wall clock, like the list.
+// oxlint-disable effecttsgo/global-date -- the hold re-reads the list's sections at the wall clock, like the list.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
