@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/expo/modules/network/NetworkModule.kt b/android/src/main/java/expo/modules/network/NetworkModule.kt
-index 5e513271533a6c99bcfe8fff245e84c80ac55621..f7353c3d2eb01798b083359e1554556303bf0f0e 100644
+index 5e513271533a6c99bcfe8fff245e84c80ac55621..bae5d86a9295996d7cf73d7324302bbab4c8b21b 100644
 --- a/android/src/main/java/expo/modules/network/NetworkModule.kt
 +++ b/android/src/main/java/expo/modules/network/NetworkModule.kt
 @@ -89,6 +89,11 @@ class NetworkModule : Module() {
@@ -14,6 +14,78 @@ index 5e513271533a6c99bcfe8fff245e84c80ac55621..f7353c3d2eb01798b083359e15545563
      override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: NetworkCapabilities) {
        asyncEmitNetworkState(DELAY_MS)
      }
+@@ -99,30 +104,17 @@ class NetworkModule : Module() {
+ 
+     Events(NETWORK_STATE_EVENT_NAME)
+ 
+-    OnCreate {
+-      try {
+-        connectivityManager.registerDefaultNetworkCallback(networkCallback)
+-        isNetworkCallbackRegistered = true
+-      } catch (e: SecurityException) {
+-        Log.w(TAG, "expo-network cannot observe internet reachability: missing ACCESS_NETWORK_STATE permission", e)
+-      } catch (e: RuntimeException) {
+-        Log.e(TAG, "expo-network cannot observe internet reachability, too many callbacks registered!", e)
+-      }
++    // Only listeners need the callback; getNetworkStateAsync reads ConnectivityManager directly.
++    OnStartObserving(NETWORK_STATE_EVENT_NAME) {
++      registerNetworkCallback()
++    }
++
++    OnStopObserving(NETWORK_STATE_EVENT_NAME) {
++      unregisterNetworkCallback()
+     }
+ 
+     OnDestroy {
+-      mainHandler.removeCallbacks(emitRunnable)
+-      if (isNetworkCallbackRegistered) {
+-        try {
+-          connectivityManager.unregisterNetworkCallback(networkCallback)
+-        } catch (e: SecurityException) {
+-          Log.w(TAG, "expo-network could not unregister network callback: missing ACCESS_NETWORK_STATE permission", e)
+-        } catch (e: Exception) {
+-          Log.w(TAG, "expo-network could not unregister network callback during teardown", e)
+-        } finally {
+-          isNetworkCallbackRegistered = false
+-        }
+-      }
++      unregisterNetworkCallback()
+     }
+ 
+     AsyncFunction("getNetworkStateAsync") {
+@@ -138,6 +130,32 @@ class NetworkModule : Module() {
+     }
+   }
+ 
++  private fun registerNetworkCallback() {
++    if (isNetworkCallbackRegistered) return
++    try {
++      connectivityManager.registerDefaultNetworkCallback(networkCallback)
++      isNetworkCallbackRegistered = true
++    } catch (e: SecurityException) {
++      Log.w(TAG, "expo-network cannot observe internet reachability: missing ACCESS_NETWORK_STATE permission", e)
++    } catch (e: RuntimeException) {
++      Log.e(TAG, "expo-network cannot observe internet reachability, too many callbacks registered!", e)
++    }
++  }
++
++  private fun unregisterNetworkCallback() {
++    mainHandler.removeCallbacks(emitRunnable)
++    if (!isNetworkCallbackRegistered) return
++    try {
++      connectivityManager.unregisterNetworkCallback(networkCallback)
++    } catch (e: SecurityException) {
++      Log.w(TAG, "expo-network could not unregister network callback: missing ACCESS_NETWORK_STATE permission", e)
++    } catch (e: Exception) {
++      Log.w(TAG, "expo-network could not unregister network callback during teardown", e)
++    } finally {
++      isNetworkCallbackRegistered = false
++    }
++  }
++
+   enum class NetworkStateType(val value: String) {
+     NONE("NONE"),
+     UNKNOWN("UNKNOWN"),
 diff --git a/ios/NetworkModule.swift b/ios/NetworkModule.swift
 index ce150f792f0a717696b24d3930d8ea55b1dc12a6..ec1d2cdd11861f8862ba58c20fd7f1c75845efdb 100644
 --- a/ios/NetworkModule.swift

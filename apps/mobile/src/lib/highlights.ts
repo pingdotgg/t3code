@@ -8,6 +8,7 @@ import { NitroModules } from "react-native-nitro-modules";
 
 import { highlightLanguageId } from "./highlightLanguage";
 import { HIGHLIGHTS_THEME_STYLES } from "./highlights.generated";
+import { loadHighlightsNative } from "./loadHighlightsNative";
 
 export type HighlightScheme = "light" | "dark";
 
@@ -26,9 +27,17 @@ const MAX_HIGHLIGHTED_LINE_LENGTH = 1_000;
 
 // @pierre/highlights compiled to native code (modules/t3-highlights). Missing
 // from binaries built before it shipped, where code renders as plain text.
-const nativeHighlights = NitroModules.hasHybridObject("T3Highlights")
-  ? NitroModules.createHybridObject<T3Highlights>("T3Highlights")
-  : undefined;
+let nativeHighlights: T3Highlights | null | undefined;
+
+function getNativeHighlights(): T3Highlights | null {
+  if (nativeHighlights === undefined) {
+    loadHighlightsNative();
+    nativeHighlights = NitroModules.hasHybridObject("T3Highlights")
+      ? NitroModules.createHybridObject<T3Highlights>("T3Highlights")
+      : null;
+  }
+  return nativeHighlights;
+}
 
 export interface TokenizedCode {
   /** Retained UTF-16 source, compact native records, and line indexes. */
@@ -43,7 +52,7 @@ export interface TokenizedCode {
 /** Keep native records compact; expand only lines a client will display. */
 export function tokenizeCode(code: string, language: string): TokenizedCode {
   const id = highlightLanguageId(language);
-  const buffer = id === 0 ? null : (nativeHighlights?.tokenize(code, id) ?? null);
+  const buffer = id === 0 ? null : (getNativeHighlights()?.tokenize(code, id) ?? null);
   const records = buffer ? new Uint32Array(buffer) : null;
   const offsets = [0];
   if (records) {

@@ -1,8 +1,59 @@
 diff --git a/android/src/main/java/expo/modules/audio/AudioModule.kt b/android/src/main/java/expo/modules/audio/AudioModule.kt
-index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16125c679c870e2eae48f8db953dedd3fc842c3d 100644
+index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..cc10082c0259a08346eed99b6d63102879a4c23e 100644
 --- a/android/src/main/java/expo/modules/audio/AudioModule.kt
 +++ b/android/src/main/java/expo/modules/audio/AudioModule.kt
-@@ -677,7 +677,7 @@ class AudioModule : Module() {
+@@ -44,13 +44,14 @@ import okhttp3.OkHttpClient
+ import java.io.File
+ import java.util.UUID
+ import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.atomic.AtomicBoolean
+ 
+ @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+ class AudioModule : Module() {
+   private lateinit var audioManager: AudioManager
+   private val context: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+-  private val httpClient = OkHttpClient()
++  private val httpClient by lazy { OkHttpClient() }
+ 
+   private val players = ConcurrentHashMap<String, AudioPlayer>()
+   private val recorders = ConcurrentHashMap<String, AudioRecorder>()
+@@ -72,6 +73,7 @@ class AudioModule : Module() {
+       yieldAll(playlists.values)
+     }
+ 
++  private val ringerModeReceiverRegistered = AtomicBoolean(false)
+   private val ringerModeReceiver = RingerModeReceiver {
+     if (playsInSilentMode) {
+       return@RingerModeReceiver
+@@ -392,7 +394,6 @@ class AudioModule : Module() {
+ 
+     OnCreate {
+       audioManager = appContext.reactContext?.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+-      context.registerReceiver(ringerModeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))
+     }
+ 
+     AsyncFunction("setAudioModeAsync") { mode: AudioMode ->
+@@ -521,7 +522,9 @@ class AudioModule : Module() {
+     }
+ 
+     OnDestroy {
+-      context.unregisterReceiver(ringerModeReceiver)
++      if (ringerModeReceiverRegistered.getAndSet(false)) {
++        context.unregisterReceiver(ringerModeReceiver)
++      }
+       GlobalScope.launch(Dispatchers.Main) {
+         audioSessionActivityKeepers.clear()
+         releaseAudioFocus()
+@@ -568,6 +571,7 @@ class AudioModule : Module() {
+             }
+           }
+           player.onPlayRequest = { playWithAudioFocus(player) }
++          registerRingerModeReceiver()
+           players[player.id] = player
+           player
+         }
+@@ -677,7 +681,7 @@ class AudioModule : Module() {
          }
        }
  
@@ -11,7 +62,7 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16125c679c870e2eae48f8db953dedd3
          runOnMain {
            player.isPaused = false
            player.ref.pause()
-@@ -824,10 +824,14 @@ class AudioModule : Module() {
+@@ -824,10 +828,14 @@ class AudioModule : Module() {
          return@Function recorder.getAvailableInputs(audioManager)
        }
  
@@ -27,6 +78,28 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16125c679c870e2eae48f8db953dedd3
        Function("startRecordingAtTime") { recorder: AudioRecorder, seconds: Double ->
          checkRecordingPermission()
          if (recorder.isPrepared) {
+@@ -926,6 +934,7 @@ class AudioModule : Module() {
+             }
+           }
+           playlist.onPlayRequest = { playWithAudioFocus(playlist) }
++          registerRingerModeReceiver()
+           playlists[playlist.id] = playlist
+           playlist
+         }
+@@ -1143,6 +1152,13 @@ class AudioModule : Module() {
+     return buildMediaSourceFactory(factory, mediaItem)
+   }
+ 
++  // Only players and playlists react to silent mode, so the receiver waits for the first one.
++  private fun registerRingerModeReceiver() {
++    if (ringerModeReceiverRegistered.compareAndSet(false, true)) {
++      context.registerReceiver(ringerModeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))
++    }
++  }
++
+   private fun httpDataSourceFactory(headers: Map<String, String>?): DataSource.Factory {
+     return OkHttpDataSource.Factory(httpClient).apply {
+       headers?.let { headers ->
 diff --git a/android/src/main/java/expo/modules/audio/AudioRecorder.kt b/android/src/main/java/expo/modules/audio/AudioRecorder.kt
 index 2ff4a474fdea3efa652436a8a3960c3669ad298b..1ced279991294d3d81cb20fa339ca73e5d6d6c01 100644
 --- a/android/src/main/java/expo/modules/audio/AudioRecorder.kt
