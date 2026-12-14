@@ -487,7 +487,7 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
-          commandPath: `npm-global:${normalizeCommandPath(tempDir)}`,
+          commandPath: normalizeCommandPath(NodeFS.realpathSync(link)),
         });
         // A server that runs the package's own script names the same installation.
         const direct = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
@@ -528,7 +528,9 @@ it.layer(
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
         expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
-        expect(capabilities.commandPath).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
+        expect(capabilities.commandPath).toBe(
+          normalizeCommandPath(NodeFS.realpathSync(NodePath.join(tempDir, "bin", "package-tool"))),
+        );
       }),
   );
 
@@ -1036,7 +1038,8 @@ it.layer(
           args: ["update"],
           lockKey: "nativePackageTool-native",
         },
-        commandPath: normalizeCommandPath(nativePath),
+        // The version folder an update re-points the link to is masked.
+        commandPath: `${normalizeCommandPath(NodeFS.realpathSync(tempDir))}/versions/*/native-package-tool`,
       });
       // A server launching through an alias of the link names the same installation.
       const viaAlias = yield* resolveProviderMaintenanceCapabilitiesEffect(

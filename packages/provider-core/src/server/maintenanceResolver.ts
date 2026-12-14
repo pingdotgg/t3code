@@ -1464,43 +1464,20 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
 });
 
 /**
- * Names an installation alike across T3 servers and the versions it updates through. Past PATH
- * wrappers, an npm global is its prefix and a Homebrew keg its formula or cask, since their real
- * paths carry the version. Otherwise it is the last link to the command, in its folder's real
- * path: an update re-points that link to a new version folder (native Claude).
+ * Names an installation alike across T3 servers and the versions it updates through: the real
+ * file past links and PATH wrappers, with version folders masked, since an update re-points a
+ * link to a new one (`claude/versions/X`, Homebrew's `Cellar/<formula>/X`, Codex `releases/X`).
  */
 const installationName = Effect.fn("installationName")(function* (
-  packageName: string | null,
   configuredContext: ProviderMaintenanceResolutionContext,
 ) {
   const context = yield* followVitePlusSystemFirstShim(
     yield* followOmarchyAccountDispatcher(configuredContext),
   );
-  const npmPrefix = packageName
-    ? npmGlobalPrefixFromCommandPath(context.realCommandPath, packageName)
-    : null;
-  if (npmPrefix) return `npm-global:${normalizeCommandPath(npmPrefix)}`;
-  const homebrew = homebrewOwnershipFromCommandPath(context.realCommandPath);
-  if (homebrew) {
-    return `homebrew:${normalizeCommandPath(homebrew.prefix)}:${homebrew.kind}:${homebrew.name}`;
-  }
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const linkTarget = (link: string) =>
-    fileSystem.readLink(link).pipe(
-      Effect.map((target) => path.resolve(path.dirname(link), target)),
-      Effect.orElseSucceed(() => null),
-    );
-  // Aliases of a link resolve to the last link in the chain, the one an update re-points.
-  let command = context.resolvedCommandPath;
-  for (let hops = 0; hops < 32; hops++) {
-    const target = yield* linkTarget(command);
-    if (target === null || (yield* linkTarget(target)) === null) break;
-    command = target;
-  }
-  const folder = path.dirname(command);
-  const realFolder = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
-  return normalizeCommandPath(path.join(realFolder, path.basename(command)));
+  return normalizeCommandPath(context.realCommandPath)
+    .split("/")
+    .map((segment) => (/\d+\.\d+/.test(segment) ? "*" : segment))
+    .join("/");
 });
 
 export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
@@ -1543,8 +1520,7 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     const capabilities = yield* resolver.resolve(context);
     return {
       ...capabilities,
-      commandPath:
-        capabilities.commandPath ?? (yield* installationName(capabilities.packageName, context)),
+      commandPath: capabilities.commandPath ?? (yield* installationName(context)),
     };
   },
   (effect, _resolver, options) =>
