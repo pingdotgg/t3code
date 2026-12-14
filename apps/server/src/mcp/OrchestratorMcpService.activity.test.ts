@@ -1606,6 +1606,7 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(PipelineService.PipelineService)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: (threadId) => Effect.succeed(projection(threadId)),
           getProjectThreadRecords: (input) => Effect.succeed(projection(input.threadId)),

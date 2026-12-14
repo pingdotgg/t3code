@@ -5,7 +5,6 @@ import { useMemo } from "react";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
-import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -30,27 +29,17 @@ export function PipelineStepModelPickerRouteScreen() {
   const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
   const step = editor?.draft.steps.find((entry) => entry.key === editor.modelStepId) ?? null;
   const selectedModel = step?.modelSelection ?? null;
+  // Pipelines have no plan mode, so OpenCode's plan agent is not offered.
   const models = useMemo(
-    () => buildModelOptions(config, selectedModel, undefined, null),
+    () =>
+      buildModelOptions(config, selectedModel, undefined, null).map((option) =>
+        option.capabilities
+          ? { ...option, capabilities: withoutPlanAgentOption(option.capabilities) }
+          : option,
+      ),
     [config, selectedModel],
   );
   const providerGroups = useMemo(() => groupByProvider(models), [models]);
-  const selectedOption = models.find(
-    (option) =>
-      option.selection.instanceId === selectedModel?.instanceId &&
-      option.selection.model === selectedModel.model,
-  );
-  const optionDescriptors = useMemo(
-    () =>
-      resolveProviderOptionDescriptors({
-        // Pipelines have no plan mode, so OpenCode's plan agent is not offered.
-        capabilities: selectedOption?.capabilities
-          ? withoutPlanAgentOption(selectedOption.capabilities)
-          : undefined,
-        selections: selectedModel?.options,
-      }),
-    [selectedOption, selectedModel?.options],
-  );
 
   if (!editor || !step) return <MissingPipelineDraft />;
 
@@ -81,7 +70,6 @@ export function PipelineStepModelPickerRouteScreen() {
       onSelectModel={(option) =>
         updateStep((entry) => ({ ...entry, modelSelection: option.selection }))
       }
-      optionDescriptors={optionDescriptors}
       onUpdateOptionSelections={(options) =>
         updateStep((entry) =>
           entry.modelSelection

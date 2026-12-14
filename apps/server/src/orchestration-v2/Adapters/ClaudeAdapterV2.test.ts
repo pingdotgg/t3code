@@ -7045,51 +7045,27 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
 
   it.effect("lets the agent release a finished background task still owed a wake", () =>
     Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const now = yield* DateTime.now;
-      const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
-      if (awaitBackgroundTasks === undefined) {
-        throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
-      }
-      const publishedTaskIds = () =>
-        (
-          providerThreadRosterEvents(harness.events).at(-1)?.providerThread
-            .pendingBackgroundTasks ?? []
-        ).map((task) => task.taskId);
+      const h = yield* makeClaudeHarness();
+      const awaitTasks = h.runtime.awaitBackgroundTasks!;
+      const publishedTaskIds = () => h.publishedRoster().map((task) => task.taskId);
 
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-claude-release-owed-wake"),
-          text: "Run the build in the background.",
-          attachments: [],
-        }),
-      );
-      yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
-      yield* Queue.offer(harness.sdkMessages, turnOneResult);
-      yield* harness.awaitTerminal(1);
-      yield* harness.offerAndWait(wakeNotification);
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(wakeNotification);
       assert.include(publishedTaskIds(), WAKE_TASK_ID);
 
-      const released = yield* awaitBackgroundTasks({
-        providerThread: harness.providerThread,
+      const released = yield* awaitTasks({
+        providerThread: h.providerThread,
         taskIds: [WAKE_TASK_ID],
         awaited: false,
       });
       assert.deepStrictEqual(released.matched, [WAKE_TASK_ID]);
-      yield* harness.until(() => !publishedTaskIds().includes(WAKE_TASK_ID));
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
+      yield* h.harness.awaitMatchingEvent(
+        () => !publishedTaskIds().includes(WAKE_TASK_ID),
+        "released task unpublished",
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

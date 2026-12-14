@@ -455,7 +455,7 @@ describe("pipelineStepPosition", () => {
 });
 
 describe("createPipelineEscalationWatcher", () => {
-  const call = (status: string, output: unknown = undefined, id = "item-1") => ({
+  const call = (status: string, output?: unknown, id = "item-1") => ({
     type: "dynamic_tool",
     id,
     status,

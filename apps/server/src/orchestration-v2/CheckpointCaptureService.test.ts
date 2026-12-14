@@ -1517,7 +1517,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                 Layer.provide(
                   Layer.mergeAll(
                     IdAllocator.layer,
-                    NodeCrypto.layer,
                     layerNoTrackedFolders,
                     Layer.mock(CheckpointStore.CheckpointStore)({
                       isGitRepository: () => Effect.succeed(true),

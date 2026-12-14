@@ -873,15 +873,15 @@ export function draftWorkspaceStrategy(
   bootstrap:
     | Pick<NonNullable<StartThreadBootstrap["createThread"]>, "branch" | "worktreePath">
     | undefined,
-  prepareWorktree: StartThreadBootstrap["prepareWorktree"] | undefined,
+  // A pipeline run's worktree always names its base.
+  prepareWorktree:
+    | (NonNullable<StartThreadBootstrap["prepareWorktree"]> & { readonly baseBranch: string })
+    | undefined,
 ): OrchestrationV2ThreadLaunchWorkspaceStrategy {
   if (prepareWorktree !== undefined) {
     return {
       type: "worktree",
-      ...(prepareWorktree.baseBranch === undefined ? {} : { baseRef: prepareWorktree.baseBranch }),
-      ...(prepareWorktree.plainProjectBaseBranch === undefined
-        ? {}
-        : { plainProjectBaseRef: prepareWorktree.plainProjectBaseBranch }),
+      baseRef: prepareWorktree.baseBranch,
       ...(prepareWorktree.branch === undefined ? {} : { branch: prepareWorktree.branch }),
       ...(prepareWorktree.startFromOrigin === undefined
         ? {}
@@ -931,7 +931,36 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       (existingThread !== undefined && input.modelSelection !== undefined
         ? { ...existingThread, modelSelection: input.modelSelection }
         : (yield* getProjection(input.threadId, { fields: [] })).thread);
-    const workspaceStrategy = draftWorkspaceStrategy(bootstrap, prepareWorktree);
+    const workspaceStrategy =
+      prepareWorktree !== undefined
+        ? {
+            type: "worktree" as const,
+            ...(prepareWorktree.baseBranch === undefined
+              ? {}
+              : { baseRef: prepareWorktree.baseBranch }),
+            ...(prepareWorktree.plainProjectBaseBranch === undefined
+              ? {}
+              : { plainProjectBaseRef: prepareWorktree.plainProjectBaseBranch }),
+            ...(prepareWorktree.branch === undefined ? {} : { branch: prepareWorktree.branch }),
+            ...(prepareWorktree.startFromOrigin === undefined
+              ? {}
+              : { startFromOrigin: prepareWorktree.startFromOrigin }),
+            ...(prepareWorktree.repositories === undefined
+              ? {}
+              : { repositories: prepareWorktree.repositories }),
+          }
+        : bootstrap?.worktreePath
+          ? {
+              type: "existing_worktree" as const,
+              worktreePath: bootstrap.worktreePath,
+              ...(bootstrap.branch === null ? {} : { branch: bootstrap.branch }),
+            }
+          : {
+              type: "root" as const,
+              ...(bootstrap?.branch === null || bootstrap?.branch === undefined
+                ? {}
+                : { branch: bootstrap.branch }),
+            };
     const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
       commandId,
       creationSource: input.creationSource ?? "web",

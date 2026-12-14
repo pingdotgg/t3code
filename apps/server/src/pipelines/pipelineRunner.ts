@@ -468,19 +468,16 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
       /** A reused thread already has finished runs; only the run this message started counts. */
       runId?: RunId,
     ): Effect.fn.Return<SettledStep, ThreadManagementService.ThreadManagementError> {
-      const waited = yield* Effect.gen(function* () {
-        while (true) {
-          const result = yield* threads.waitForThread({
-            projectId,
-            threadId,
-            ...(runId === undefined ? {} : { runId }),
-            timeoutMs: WAIT_TIMEOUT_MS,
-            untilDelegatedWorkSettled: true,
-            throughUsageLimitResume: true,
-          });
-          if (!result.timedOut) return result;
-        }
-      });
+      const waitInput = {
+        projectId,
+        threadId,
+        ...(runId === undefined ? {} : { runId }),
+        timeoutMs: WAIT_TIMEOUT_MS,
+        untilDelegatedWorkSettled: true,
+        throughUsageLimitResume: true,
+      };
+      let waited = yield* threads.waitForThread(waitInput);
+      while (waited.timedOut) waited = yield* threads.waitForThread(waitInput);
       const run = waited.resultRun ?? waited.run;
       if (run === null) return { _tag: "failed", message: "The step's thread has no run." };
       // `resultRun` leaves out monitor runs, but a pull request watch's wake is the step's own work.
@@ -2184,6 +2181,7 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
                 cause: Cause.pretty(cause),
               }),
         ),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- recovery watches for the server's lifetime; forked parked, so only shutdown ends it
         Effect.retry({
           schedule: Schedule.exponential("1 second").pipe(
             Schedule.modifyDelay(({ duration }) =>

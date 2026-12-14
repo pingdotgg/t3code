@@ -493,10 +493,9 @@ const makeHarness = Effect.gen(function* () {
       cleanupAttachments: (ids) => Queue.offer(cleanedAttachments, ids),
     }),
     IdAllocator.layer,
-    NodeCrypto.layer,
     NodeServices.layer,
     ServerSettings.layerTest(),
-  );
+  ).pipe(Layer.provideMerge(NodeCrypto.layer));
 
   return {
     layer,
