@@ -3764,8 +3764,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ).pipe(Effect.orElseSucceed(() => 0));
     }
 
-    const hasPrimaryRemote = yield* hasAnyRemote(cwd);
-    const defaultBranch = hasPrimaryRemote ? yield* resolvePrimaryDefaultBranchName(cwd) : null;
+    const repositoryPaths = yield* resolveRepositoryPaths(cwd).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const hasPrimaryRemote =
+      repositoryPaths === null
+        ? yield* listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
+        : yield* Cache.get(primaryRemoteExistsCache, repositoryPaths.gitCommonDir);
+    const defaultBranch = hasPrimaryRemote
+      ? repositoryPaths === null
+        ? yield* resolvePrimaryDefaultBranchName(cwd)
+        : yield* Cache.get(defaultBranchCache, repositoryPaths.gitCommonDir)
+      : null;
     const isDefaultBranch =
       branch !== null &&
       (branch === defaultBranch ||

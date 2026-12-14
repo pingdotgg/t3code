@@ -10368,3 +10368,43 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
     }),
   );
 });
+
+it.effect("reuses defaultBranchCache in statusDetailsRemote across repeated reads", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawnedArgs: Array<ReadonlyArray<string>> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          spawnedArgs.push(command.args.map(String));
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provide(layerServerConfig),
+      );
+      const remoteDir = yield* makeTmpDir();
+      yield* git(remoteDir, ["init", "--bare", "--initial-branch=main"]);
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const initialBranch = (yield* git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+      yield* git(cwd, ["remote", "add", "origin", remoteDir]);
+      yield* git(cwd, ["push", "-u", "origin", `${initialBranch}:main`]);
+      yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+
+      const defaultBranchSpawns = () =>
+        spawnedArgs.filter((args) => args.includes("refs/remotes/origin/HEAD")).length;
+
+      spawnedArgs.length = 0;
+      yield* driver.statusDetailsLocal(cwd);
+      assert.strictEqual(defaultBranchSpawns(), 1);
+
+      spawnedArgs.length = 0;
+      const remote = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.strictEqual(remote.hasPrimaryRemote, true);
+      assert.strictEqual(remote.defaultBranch, "main");
+      assert.strictEqual(defaultBranchSpawns(), 0);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
