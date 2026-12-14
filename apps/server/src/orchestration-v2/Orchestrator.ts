@@ -8960,8 +8960,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Deliver background results to a running goal under the thread lock so it
     // can act on them before it ends. Never interrupt or restart a turn for one.
     const noticeKind = command.notification?.source.kind;
+    // A quiet PR release waits for its own run: a failed steer leaves no follow-up to carry it,
+    // and starting a run is what retires its sibling releases.
     const goalNotice =
       command.creationSource === "server" &&
+      !command.messageId.startsWith(quietReleaseMessagePrefix) &&
       (noticeKind === "command" ||
         (command.notification?.source.kind === "monitor" &&
           command.notification.source.pullRequest !== undefined));
@@ -9117,8 +9120,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
-      // Sibling quiet releases stay pending: a steer can still fail after this commits, and a
-      // spare wake is cheaper than a goal that never hears about a pull request.
       yield* dispatchSteerIntoRun({
         command,
         events,
