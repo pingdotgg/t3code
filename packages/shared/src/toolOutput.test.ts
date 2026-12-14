@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
   mcpToolResultOutput,
@@ -117,6 +118,14 @@ describe("toolOutputIndicatesFailure", () => {
     ]) {
       expect(toolOutputIndicatesFailure(text)).toBe(false);
     }
+  });
+});
+
+describe("commandIndicatesFailure", () => {
+  it("reads a failure at the end of long output without an exit code", () => {
+    const log = "compiling module\n".repeat(4_000);
+    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 1>` })).toBe(true);
+    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 0>` })).toBe(false);
   });
 });
 

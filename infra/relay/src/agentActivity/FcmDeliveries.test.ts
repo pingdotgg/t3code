@@ -120,6 +120,8 @@ function harness() {
     Layer.succeed(LiveActivities.LiveActivities, {
       register: () => Effect.void,
       listTargets: () => Effect.sync(() => [current.target]),
+      listDeliveryTargetsForEnvironment: () =>
+        Effect.die("unused listDeliveryTargetsForEnvironment"),
       listIdleArmedTargets: () => Effect.succeed([]),
       markDelivery: (input) =>
         Effect.sync(() => {
@@ -128,11 +130,12 @@ function harness() {
         }),
 
       invalidateDeliveryToken: () => Effect.void,
+      clearExpiredAggregates: Effect.void,
     }),
     Layer.succeed(AgentActivityRows.AgentActivityRows, {
       upsert: () => Effect.void,
       remove: () => Effect.void,
-      pruneTerminal: () => Effect.void,
+      prune: Effect.void,
       listForUser: () =>
         Effect.sync(() =>
           current.linked
@@ -174,6 +177,7 @@ function harness() {
       updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
       setHoldWebhooksWhileOffline: () => Effect.void,
       revokeForUser: () => Effect.succeed(false),
+      pruneRevoked: Effect.succeed(0),
       getForUser: (input) =>
         Effect.sync(() =>
           current.linked && !current.revokedEnvironments.includes(input.environmentId)
@@ -285,6 +289,24 @@ describe("Android delivery routing", () => {
       expect(h.marked[0]?.aggregate?.activities).toHaveLength(2);
     }).pipe(Effect.provide(h.layer));
   });
+
+  it.effect(
+    "a running job still alerts for a queued approval after the old card was cleared",
+    () => {
+      const h = harness();
+      h.current.target.last_live_activity_delivery_at = "1969-12-31T22:00:00.000Z";
+      const approval = { ...secondState, phase: "waiting_for_approval" as const };
+      h.current.otherStates = [approval];
+      return Effect.gen(function* () {
+        const delivery = yield* FcmDeliveries.FcmDeliveries;
+        yield* delivery.process(h.job);
+        yield* delivery.process({ ...h.job, state: approval });
+        expect(
+          h.sent.filter((message) => message.alert).map((message) => message.data.alert_path),
+        ).toEqual([approval.deepLink]);
+      }).pipe(Effect.provide(h.layer));
+    },
+  );
 
   it.effect.each(["mutedEnvironments"] as const)(
     "excludes %s when forming cross-environment groups",
