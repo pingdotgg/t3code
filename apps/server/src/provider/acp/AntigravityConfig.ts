@@ -114,26 +114,18 @@ const isConfigurationDirectoryClean = Effect.fn("AntigravityTextGeneration.isDir
       if (info.type !== "File" || info.size > 64_000n) {
         return false;
       }
-      // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
-      const empty = yield* fs.readFileString(configurationPath).pipe(
-        Effect.flatMap((text) =>
-          text.trim().length === 0
-            ? Effect.succeed(true)
-            : decodeConfiguration(text).pipe(
-                Effect.flatMap((configuration) =>
-                  decodeConfigurationObject(
-                    // agy reads only `mcpServers`. Keys beside `hooks` still count as hook groups.
-                    name === "mcp_config.json" || Object.keys(configuration).length === 1
-                      ? (configuration[name === "hooks.json" ? "hooks" : "mcpServers"] ??
-                          configuration)
-                      : configuration,
-                  ),
-                ),
-                Effect.map((configuration) => Object.keys(configuration).length === 0),
-              ),
-        ),
-        Effect.orElseSucceed(() => false),
-      );
+      const empty = yield* Effect.gen(function* () {
+        const text = yield* fs.readFileString(configurationPath);
+        if (text.trim().length === 0) return true;
+        const configuration = yield* decodeConfiguration(text);
+        const key = name === "hooks.json" ? "hooks" : "mcpServers";
+        // Keys beside `hooks` also count as hook groups.
+        const entries =
+          key === "hooks" && Object.keys(configuration).length !== 1
+            ? configuration
+            : (configuration[key] ?? configuration);
+        return Object.keys(yield* decodeConfigurationObject(entries)).length === 0;
+      }).pipe(Effect.orElseSucceed(() => false));
       if (!empty) return false;
     }
     return true;
