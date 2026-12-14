@@ -148,6 +148,23 @@ describe("CLIProxyAPI hub failures", () => {
       expect(redirectModes).toEqual(["error"]);
     }),
   );
+
+  it.effect("reads accounts from a hub that has retired /v0/management", () =>
+    Effect.gen(function* () {
+      // CLIProxyAPI retires /v0/management on 2027-01-01; /v8 has served it since v8.0.0.
+      const fetch: typeof globalThis.fetch = async (url) =>
+        new URL(String(url)).pathname === "/v8/management/credentials"
+          ? Response.json({ files: [] })
+          : new Response(null, { status: 404 });
+      const api = yield* makeCliproxyApi.pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+        Effect.provide(NodeCrypto.layer),
+      );
+      const result = yield* Effect.result(api.readAccounts(config));
+      expect(result._tag).toBe("Success");
+    }),
+  );
 });
 
 describe("CLIProxyAPI built-in management API", () => {
