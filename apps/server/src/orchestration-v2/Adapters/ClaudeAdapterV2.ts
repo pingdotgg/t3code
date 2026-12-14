@@ -6760,6 +6760,8 @@ export interface ClaudeAdapterV2Options {
     ) => Effect.Effect<void>;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
+  /** What installs the CLI a query spawns, so the gate waits only for another server's install of it. */
+  readonly maintenance?: ProviderInstallationGate.ProviderLaunch["maintenance"];
   readonly resolveSettings?: typeof resolveClaudeSettings;
 }
 
@@ -15690,7 +15692,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? openQueryRuntime
               : adapterOptions.installationGate.execute(
                   adapterOptions.instanceId,
-                  { driver: CLAUDE_PROVIDER },
+                  { driver: CLAUDE_PROVIDER, maintenance: adapterOptions.maintenance },
                   openQueryRuntime,
                 )
           ).pipe(
@@ -18012,7 +18014,12 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterV2Options,
-      "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
+      | "scopedLimitNames"
+      | "onUsageLimits"
+      | "onSessionInit"
+      | "modelCatalog"
+      | "routeModelCatalog"
+      | "maintenance"
     > = {},
   ) {
     const { instanceId, environment, enabled, config } = input;
