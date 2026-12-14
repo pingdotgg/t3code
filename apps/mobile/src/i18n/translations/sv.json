@@ -6145,6 +6145,26 @@
       }
     ]
   ],
+  "dcf072b434919c36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade miljöns identitet ", ["count"], " gång"],
+        "other": ["Kontrollerade miljöns identitet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "57f4253f8b18e766": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera miljöns identitet ", ["count"], " gång"],
+        "other": ["Försökte kontrollera miljöns identitet ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "a6d75673728ca8b7": [
     [
       "count",
@@ -9702,6 +9722,20 @@
       }
     ]
   ],
+  "2dc8a5c87ee3d916": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste miljöns identitet",
+        "declined": "Avböjde att läsa miljöns identitet",
+        "failed": "Kunde inte läsa miljöns identitet",
+        "inProgress": "Läser miljöns identitet",
+        "other": "Läser miljöns identitet",
+        "stopped": "Slutade läsa miljöns identitet"
+      }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -10247,6 +10281,7 @@
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",
   "71eba0368e8e3de1": "Läs miljöinställningar",
+  "7fa3ec6d5ac4c102": "Läs miljöns identitet",
   "4feb18d51be76d7b": "Lista länkade miljöer",
   "5c45e4a749201072": "Be om att länka en miljö",
   "a8522353343a1b62": "Glöm en länkad miljö",

@@ -51,6 +51,7 @@ export type T3McpToolSummaryAction =
   | "project-delete"
   | "project-clone"
   | "environment-read"
+  | "environment-identity-read"
   | "environment-links"
   | "environment-link"
   | "environment-unlink"
@@ -417,8 +418,8 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
   t3_environment_read: tool(
-    ["Read", "Reading", "Read", "environment preferences"],
-    "environment-read",
+    ["Read", "Reading", "Read", "environment identity"],
+    "environment-identity-read",
   ),
   t3_thread_handoff: tool(
     ["Ask", "Asking", "Asked", "to move this thread to another environment"],
@@ -436,7 +437,16 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Forget", "Forgetting", "Forgot", "a linked environment"],
     "environment-unlink",
   ),
+  t3_settings_read: tool(
+    ["Read", "Reading", "Read", "environment preferences"],
+    "environment-read",
+  ),
+  // Renamed t3_settings_update; older servers and saved threads still show it.
   t3_environment_preferences_update: tool(
+    ["Update", "Updating", "Updated", "environment preferences"],
+    "environment-update",
+  ),
+  t3_settings_update: tool(
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),

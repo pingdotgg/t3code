@@ -1,4 +1,5 @@
 import * as Predicate from "effect/Predicate";
+import type * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import { Tool } from "effect/ai";
 
@@ -104,25 +105,32 @@ const preferObjectMapOverItemArray = (branches: ReadonlyArray<Json>): JsonObject
 const compact = (
   schema: Json,
   optional: boolean,
-  keepsNull: ReadonlySet<string> = new Set(),
+  keepsNull?: ReadonlySet<string>,
+  toolInput = true,
 ): Json => {
-  if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
+  if (Array.isArray(schema))
+    return schema.map((item) => compact(item, false, undefined, toolInput));
   if (!Predicate.isObject(schema)) return schema;
   const required = new Set(Array.isArray(schema.required) ? schema.required : []);
   let result: JsonObject = {};
   for (const [key, value] of Object.entries(schema)) {
     if (key === "additionalProperties" && value === true) continue;
     if (SAFE_INTEGER_BOUNDS[key] === value) continue;
-    if (isNonStringEnum(key, value)) continue;
+    if (toolInput && isNonStringEnum(key, value)) continue;
     result[key] =
       key === "properties" && Predicate.isObject(value)
         ? Object.fromEntries(
             Object.entries(value).map(([name, property]) => [
               name,
-              compact(property, !required.has(name) && !keepsNull.has(name)),
+              compact(
+                property,
+                toolInput && !required.has(name) && !keepsNull?.has(name),
+                undefined,
+                toolInput,
+              ),
             ]),
           )
-        : compact(value, false);
+        : compact(value, false, undefined, toolInput);
   }
   if (Array.isArray(result.anyOf)) {
     const branches = result.anyOf
@@ -136,7 +144,9 @@ const compact = (
     const only =
       branches.length === 1
         ? branches[0]
-        : (mergeTaggedObjects(branches) ?? preferObjectMapOverItemArray(branches));
+        : toolInput
+          ? (mergeTaggedObjects(branches) ?? preferObjectMapOverItemArray(branches))
+          : undefined;
     result = Predicate.isObject(only) ? { ...only, ...rest } : { ...rest, anyOf: branches };
   }
   return result;
@@ -160,3 +170,8 @@ export const advertisedJsonSchema = (tool: Tool.Any) => {
     typeof Tool.getJsonSchema
   >;
 };
+
+export const advertisedSchemaOf = (schema: Schema.Constraint) =>
+  compact(Tool.getJsonSchemaFromSchema(schema), false, undefined, false) as ReturnType<
+    typeof Tool.getJsonSchema
+  >;
