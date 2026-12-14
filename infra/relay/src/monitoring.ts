@@ -452,7 +452,9 @@ export const RelayMonitoring = Effect.fn("RelayMonitoring")(function* (traces: A
     warn: yield* notifierConfig("RELAY_WARNING_NOTIFIER_ID"),
   };
 
-  for (const monitor of relayMonitors) {
+  // Cue: the relay database is Supabase, so the PlanetScale CPU readings never arrive.
+  const planetscaleOnly = new Set(["RelayDatabaseCpuMonitor", "RelayDatabaseHealthMissingMonitor"]);
+  for (const monitor of relayMonitors.filter(({ id }) => !planetscaleOnly.has(id))) {
     yield* Axiom.Monitor(monitor.id, {
       name: stage === "prod" ? monitor.name : `[${stage}] ${monitor.name}`,
       description: `${monitor.description} Runbook: ${RUNBOOK_URL}`,
