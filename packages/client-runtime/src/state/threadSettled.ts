@@ -124,7 +124,10 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
 // V2 runtime.updatedAt includes metadata writes, not just failures.
 // Legacy sessions only expose the runtime timestamp.
 function failureEdgeAt(shell: ThreadSnoozeShell): string | null | undefined {
-  const runtime = shell.runtime ?? shell.session ?? null;
+  if (shell.runtime) {
+    return shell.latestRun?.status === "failed" ? (shell.latestRun.completedAt ?? null) : undefined;
+  }
+  const runtime = shell.session;
   if (runtime?.status !== "error" && runtime?.status !== "failed") return undefined;
   const latestRun = shell.latestRun ?? shell.latestTurn ?? null;
   if (latestRun?.status === "failed") {

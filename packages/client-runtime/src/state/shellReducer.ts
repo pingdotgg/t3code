@@ -1,4 +1,5 @@
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { needsGroupOrigin, retainGroupOrigin } from "@t3tools/shared/threadSort";
 import type {
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ShellStreamItem,
@@ -188,7 +189,15 @@ export function applyShellStreamThreadPatch(
     next ??= { ...existing };
     next[key] = value;
   }
-  return next === undefined ? existing : (next as OrchestrationV2ThreadShell);
+  if (next === undefined) return existing;
+  const patched = next as OrchestrationV2ThreadShell;
+  if (
+    patch.groupOrigin === undefined &&
+    patched.groupOrigin &&
+    (existing.group?.id !== patched.group?.id || !needsGroupOrigin(patched, patched.groupOrigin))
+  )
+    delete next.groupOrigin;
+  return patched;
 }
 
 function applyActiveThreadPatch(
@@ -249,7 +258,8 @@ export function applyShellStreamEvent(
       const existingIndex =
         event.location === "active" ? findIndexById(snapshot.threads, event.thread.id) : -1;
       const existing = existingIndex === -1 ? undefined : snapshot.threads[existingIndex];
-      if (existing !== undefined && sameData(existing, event.thread)) {
+      const next = retainGroupOrigin(existing, event.thread);
+      if (existing !== undefined && sameData(existing, next)) {
         return { ...snapshot, snapshotSequence: event.sequence };
       }
       return {
@@ -257,8 +267,8 @@ export function applyShellStreamEvent(
         threads:
           event.location === "active"
             ? existingIndex === -1
-              ? [...snapshot.threads, event.thread]
-              : replaceShellArrayAt(snapshot.threads, existingIndex, event.thread)
+              ? [...snapshot.threads, next]
+              : replaceShellArrayAt(snapshot.threads, existingIndex, next)
             : removeById(snapshot.threads, event.thread.id),
         // The archive has its own bounded query/subscription. Older servers may
         // still send archive-located deltas here; remove them from the normal
@@ -370,8 +380,9 @@ export function applyShellStreamEventsWithStatus(
         const id = event.thread.id;
         if (event.location === "active") {
           const previous = threads.get(id);
-          if (previous !== undefined && sameData(previous, event.thread)) break;
-          threads.set(event.thread);
+          const next = retainGroupOrigin(previous, event.thread);
+          if (previous !== undefined && sameData(previous, next)) break;
+          threads.set(next);
         } else {
           threads.remove(id);
         }

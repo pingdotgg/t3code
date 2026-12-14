@@ -99,6 +99,8 @@
     "./keybindings": "./src/keybindings.ts",
     "./keyboardLayout": "./src/keyboardLayout.ts",
     "./keybindingMatching": "./src/keybindingMatching.ts",
+    "./threadChildRequests": "./src/threadChildRequests.ts",
+    "./threadSort": "./src/threadSort.ts",
     "./threadTranscript": "./src/threadTranscript.ts",
     "./paletteSearch": "./src/paletteSearch.ts",
     "./threadPullRequests": "./src/threadPullRequests.ts",

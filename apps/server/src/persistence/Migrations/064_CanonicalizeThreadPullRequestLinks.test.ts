@@ -191,6 +191,7 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
       `;
       assert.equal(v1?.payload_json, v1Payload);
 
+      yield* runMigrations();
       assert.isTrue((yield* rebuild).valid);
       for (const [host, repository, id] of [
         ["github.com", "acme/web", "github"],

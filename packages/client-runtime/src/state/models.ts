@@ -1,3 +1,4 @@
+import type { PendingSubagentRequest } from "@t3tools/shared/threadChildRequests";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -17,6 +18,7 @@ import type {
   OrchestrationV2RunStatus,
   OrchestrationV2ProviderFailureClass,
   OrchestrationV2ThreadProjection,
+  SettledGroupMember,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -264,6 +266,10 @@ export interface EnvironmentThreadShell {
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
   readonly activeOrderAt?: string | null;
+  readonly settledGroupMembers?: readonly (SettledGroupMember & {
+    readonly environmentId: EnvironmentId;
+  })[];
+  readonly groupOrigin?: OrchestrationV2ThreadShell["groupOrigin"];
   readonly group?: OrchestrationV2ThreadShell["group"];
   readonly pullRequests: ReadonlyArray<
     import("@t3tools/contracts/threadPullRequest").ThreadPullRequestLink
@@ -345,7 +351,7 @@ export function scopeProject(
   return { ...project, environmentId };
 }
 
-export type PendingSubagentRequest = "approval" | "user_input";
+export type { PendingSubagentRequest } from "@t3tools/shared/threadChildRequests";
 
 export function presentThreadShell(
   environmentId: EnvironmentId,
@@ -453,6 +459,7 @@ export function presentThreadShell(
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,
+    ...(thread.groupOrigin && { groupOrigin: thread.groupOrigin }),
     ...(thread.activeOrderAt === undefined
       ? {}
       : { activeOrderAt: nullableIso(thread.activeOrderAt) }),

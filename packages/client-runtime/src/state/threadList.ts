@@ -8,7 +8,6 @@ import {
 } from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
-import { threadKey as threadEntityKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { OlderSettledScope } from "./olderSettledThreads.ts";
 import {
@@ -25,7 +24,7 @@ import {
 } from "./threadSearch.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
-import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
+import { filterMovedCopies, isShownUnderParent } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
@@ -43,6 +42,7 @@ export type VisibleThreadListThread = Pick<
   "archivedAt" | "environmentId" | "id" | "lineage"
 > & {
   readonly projectId: string;
+  readonly settledGroupMembers?: EnvironmentThreadShell["settledGroupMembers"];
   readonly handoff?: EnvironmentThreadShell["handoff"];
 };
 
@@ -141,14 +141,14 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
   );
-  // Only a continuation the list shows hides its source; otherwise both would vanish.
-  const movedCopies = movedThreadCopyKeys(listed);
-  if (movedCopies.size === 0) return listed;
-  return listed.filter(
-    (thread) =>
-      !movedCopies.has(
-        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
+  return filterMovedCopies(
+    listed,
+    environmentId === null && scopedProjectKeys === null
+      ? undefined
+      : (row) =>
+          (environmentId === null || environmentId === row.environmentId) &&
+          (scopedProjectKeys === null ||
+            scopedProjectKeys.has(`${row.environmentId}:${row.projectId}`)),
   );
 }
 
