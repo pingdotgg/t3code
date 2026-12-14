@@ -324,15 +324,19 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       });
 
     yield* pass;
-    // Failures wait 30 s, 60 s, 120 s, ... before the next try; healthy roots keep every pass.
+    // Failures wait 30 s, 60 s, 120 s, ... before the next try. An up-to-date root waits
+    // 1, 3, 7, ... intervals (at most 5 minutes) after each pass that pulled nothing.
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
-    assert.deepStrictEqual(yield* passAfter(30), ["/fast"]);
-    assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
+    assert.deepStrictEqual(yield* passAfter(30), []);
+    assert.deepStrictEqual(yield* passAfter(30), ["/slow"]);
     assert.deepStrictEqual(yield* passAfter(60), ["/fast"]);
     slowFails = false;
-    assert.deepStrictEqual(yield* passAfter(60), ["/fast", "/slow"]);
+    assert.deepStrictEqual(yield* passAfter(60), ["/slow"]);
     assert.strictEqual(pacing.roots.get("/slow")?.consecutiveFailures, 0);
-    assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
+    assert.deepStrictEqual(yield* passAfter(30), ["/slow"]);
+    assert.deepStrictEqual(yield* passAfter(90), ["/slow"]);
+    assert.deepStrictEqual(yield* passAfter(300), ["/fast", "/slow"]);
+    assert.deepStrictEqual(yield* passAfter(300), ["/fast", "/slow"]);
 
     // A scan that succeeds but takes 20 s waits 4x its duration (80 s) before the next one.
     const projectsBig = [{ id: ProjectId.make("/big"), workspaceRoot: "/big" }] as never;
@@ -353,8 +357,95 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
     assert.strictEqual(yield* bigPassAfter(30), 0);
     assert.strictEqual(yield* bigPassAfter(30), 0);
     assert.strictEqual(yield* bigPassAfter(30), 1);
-    // Once the scan is fast again, it runs on every pass.
-    assert.strictEqual(yield* bigPassAfter(30), 1);
+  }),
+);
+
+it.effect("automatic pull keeps checking a checkout on every pass while it pulls", () =>
+  Effect.gen(function* () {
+    const attempts: string[] = [];
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      statusDetailsRemote: (cwd: string) =>
+        Effect.sync(() => {
+          attempts.push(cwd);
+          return {
+            isRepo: true,
+            branch: "main",
+            isDefaultBranch: true,
+            hasUpstream: true,
+            aheadCount: 0,
+            behindCount: cwd === "/behind" ? 1 : 0,
+          } as never;
+        }),
+    });
+    const workflow = Layer.mock(GitWorkflowService.GitWorkflowService)({
+      autoPullDefaultBranch: () => Effect.succeed({ status: "pulled", refName: "main" } as never),
+    });
+    const pacing: ServerRuntimeStartup.AutoPullPacing = {
+      interval: Duration.seconds(30),
+      roots: new Map(),
+    };
+    const pass = Effect.gen(function* () {
+      attempts.length = 0;
+      yield* ServerRuntimeStartup.autoPullProjects(
+        ["/behind", "/current"].map(
+          (workspaceRoot) => ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never,
+        ),
+        { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+        pacing,
+      ).pipe(Effect.provide([git, workflow]));
+      yield* TestClock.adjust(Duration.seconds(30));
+      return [...attempts].sort();
+    });
+    assert.deepStrictEqual(yield* pass, ["/behind", "/current"]);
+    assert.deepStrictEqual(yield* pass, ["/behind", "/current"]);
+    assert.deepStrictEqual(yield* pass, ["/behind"]);
+    assert.deepStrictEqual(yield* pass, ["/behind"]);
+  }),
+);
+
+it.effect("automatic pull checks at most two checkouts at a time", () =>
+  Effect.gen(function* () {
+    let active = 0;
+    let peak = 0;
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      statusDetailsRemote: () =>
+        Effect.gen(function* () {
+          peak = Math.max(peak, ++active);
+          yield* Effect.sleep("1 second");
+          active--;
+          return { isRepo: false } as never;
+        }),
+    });
+    const workflow = Layer.mock(GitWorkflowService.GitWorkflowService)({});
+    const pass = yield* ServerRuntimeStartup.autoPullProjects(
+      ["/a", "/b", "/c", "/d"].map(
+        (workspaceRoot) => ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never,
+      ),
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+    ).pipe(Effect.provide([git, workflow]), Effect.forkChild);
+    yield* TestClock.adjust("2 seconds");
+    yield* Fiber.join(pass);
+    assert.strictEqual(peak, 2);
+  }),
+);
+
+it.effect("automatic pull runs its Git commands in the background lane", () =>
+  Effect.gen(function* () {
+    const lanes: boolean[] = [];
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      statusDetailsRemote: () =>
+        Effect.gen(function* () {
+          lanes.push(yield* GitVcsDriver.BackgroundGitWork);
+          return { isRepo: false } as never;
+        }),
+    });
+    const workflow = Layer.mock(GitWorkflowService.GitWorkflowService)({});
+    yield* ServerRuntimeStartup.autoPullProjects(
+      [{ id: ProjectId.make("/repo"), workspaceRoot: "/repo" }] as never,
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+    ).pipe(Effect.provide([git, workflow]));
+    // Periodic maintenance must not take the interactive Git permits from status and checkpoints.
+    assert.deepStrictEqual(lanes, [true]);
   }),
 );
 
@@ -379,7 +470,9 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         }),
       // The working-tree scan is the expensive part, so only a behind checkout may pay for it.
       statusDetailsLocal: (cwd: string) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          // The pull holds the checkout lease, so it must not wait for a background permit.
+          assert.isFalse(yield* GitVcsDriver.BackgroundGitWork);
           workingTreeReads.push(cwd);
           return {
             ...facts(cwd),

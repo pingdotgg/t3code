@@ -40,6 +40,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import type { PlatformError } from "effect/PlatformError";
+import * as Duration from "effect/Duration";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -114,6 +115,7 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
   }
 }
 
+const FIRST_AUTOMATIC_SWEEP_DELAY = Duration.minutes(5);
 const DAY_MS = 86_400_000;
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
 // Give settle scripts time to open terminals that protect the worktree.
@@ -2690,7 +2692,11 @@ const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker(
     (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
       (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
-        Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
+        Effect.andThen(
+          completion === undefined
+            ? sweep("automatic").pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true))
+            : sweep("manual"),
+        ),
         Effect.exit,
         Effect.flatMap((exit) =>
           completion === undefined
@@ -2717,10 +2723,12 @@ const make = Effect.gen(function* () {
     const changes = yield* settingsService.subscribeChanges;
     const events = engine.streamDomainEvents;
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
+    // The first automatic sweep waits out the boot, when reconnecting clients need Git most.
     yield* forkParked(
       requestSweep.pipe(
         Effect.andThen(worker.drain),
         Effect.repeat(Schedule.spaced("1 hour")),
+        Effect.delay(FIRST_AUTOMATIC_SWEEP_DELAY),
         Effect.asVoid,
       ),
     );

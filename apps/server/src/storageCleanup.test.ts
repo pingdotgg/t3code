@@ -360,6 +360,7 @@ const cleanupFixture = (
     let fullStatusCalls = 0;
     let statusCommands = 0;
     let gitInspections = 0;
+    const gitLanes: Array<"background" | "foreground"> = [];
     const worktreeListCalls: Array<string> = [];
     let snapshotReads = 0;
     let terminals: TerminalSummary[] = [];
@@ -375,6 +376,7 @@ const cleanupFixture = (
         execute: (input) =>
           Effect.gen(function* () {
             gitInspections++;
+            gitLanes.push((yield* GitVcsDriver.BackgroundGitWork) ? "background" : "foreground");
             if (input.args[0] === "status") statusCommands++;
             // Inject the edit after cleanup's inspections, just before removal checks status.
             if (editBeforeRemoval && input.args.includes("--porcelain"))
@@ -644,6 +646,7 @@ const cleanupFixture = (
           ];
         }),
       gitInspections: () => gitInspections,
+      gitLanes: () => new Set(gitLanes.splice(0)),
       worktreeListCalls: () => [...worktreeListCalls],
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
@@ -2275,6 +2278,7 @@ describe("deleted thread worktrees", () => {
           ),
         ),
       );
+      yield* TestClock.adjust("5 minutes");
       yield* fixture.service.reports.pipe(
         Stream.filter((report) => report !== null),
         Stream.take(1),
@@ -2296,6 +2300,35 @@ describe("deleted thread worktrees", () => {
       const reads = yield* stopSessionAfterStartupSweep(fixture, ThreadId.make("thread-1"));
       expect(reads, "a live thread's stopped session re-read every thread").toBe(0);
     }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect(
+    "runs the first automatic sweep five minutes after activation, in the background Git lane",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        yield* fixture.activate(Stream.empty);
+        // The first automatic sweep waits five minutes after activation.
+        yield* TestClock.adjust("299 seconds");
+        expect(fixture.gitLanes()).toEqual(new Set());
+        expect(yield* fixture.service.latestReport).toBeNull();
+        yield* TestClock.adjust("1 second");
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(fixture.gitLanes()).toEqual(new Set(["background"]));
+        // The startup sweep removed the fixture's worktree; give the manual sweep another one.
+        const second = `${fixture.config.worktreesDir}/second`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "second", second]);
+        fixture.setThreads([shell({ branch: "second", worktreePath: second })]);
+        fixture.gitLanes();
+        yield* fixture.service.runNow;
+        expect(fixture.gitLanes()).toEqual(new Set(["foreground"]));
+      }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
   it.effect("removes a deleted No project thread's scratch folder", () =>
@@ -2572,6 +2605,7 @@ describe("storage cleanup reports and local file policies", () => {
           }),
         ]);
         yield* fixture.activate(Stream.empty);
+        yield* TestClock.adjust("5 minutes");
         const [report] = yield* fixture.service.reports.pipe(
           Stream.filter((report) => report !== null),
           Stream.take(1),

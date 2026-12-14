@@ -199,10 +199,23 @@ interface AutoBootstrapWelcomeTargets {
 // duration, so a huge checkout cannot keep Git busy around the clock.
 const AUTO_PULL_DURATION_PACING_FACTOR = 4;
 const AUTO_PULL_MAX_PACING_DELAY = Duration.minutes(15);
+// Like VcsStatusBroadcaster's idle polls: each pass that pulls nothing doubles the wait, up to this.
+const AUTO_PULL_IDLE_MAX_DELAY = Duration.minutes(5);
+// The startup check waits out the reconnect burst, when clients need Git most.
+const AUTO_PULL_STARTUP_DELAY = Duration.minutes(1);
+// Each root's status fetch bypasses the Git permit lanes, so this caps background fetches too.
+const AUTO_PULL_CONCURRENCY = 2;
 
 export interface AutoPullPacing {
   readonly interval: Duration.Duration;
-  readonly roots: Map<string, { readonly consecutiveFailures: number; readonly retryAtMs: number }>;
+  readonly roots: Map<
+    string,
+    {
+      readonly consecutiveFailures: number;
+      readonly idlePasses: number;
+      readonly retryAtMs: number;
+    }
+  >;
 }
 
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
@@ -229,7 +242,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     (cwd) =>
       Effect.gen(function* () {
         const startedAtMs = yield* Clock.currentTimeMillis;
-        const failure = yield* Effect.gen(function* () {
+        const outcome = yield* Effect.gen(function* () {
           // Startup checks once, so it waits for the fetch rather than reading the old references.
           // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
           const remote = yield* git
@@ -244,17 +257,19 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           if (remote.aheadCount > 0) return yield* skip("local-commits");
           if (remote.behindCount <= 0) return;
 
-          const result = yield* workflow.autoPullDefaultBranch(cwd, remote.branch);
+          // It holds the checkout lease, so it must not queue behind background permits.
+          const result = yield* workflow
+            .autoPullDefaultBranch(cwd, remote.branch)
+            .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, false));
           if (typeof result === "string") return yield* skip(result);
           yield* Effect.logDebug("Automatic project pull completed", {
             cwd,
             status: result.status,
             refName: result.refName,
           });
-        }).pipe(
-          Effect.as(undefined),
-          Effect.catch((cause) => Effect.succeed({ cause })),
-        );
+          return "pulled" as const;
+        }).pipe(Effect.catch((cause) => Effect.succeed({ cause })));
+        const failure = typeof outcome === "object" ? outcome : undefined;
         if (!pacing) {
           if (failure)
             yield* Effect.logWarning("Automatic project pull failed", { cwd, ...failure });
@@ -264,6 +279,8 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         const consecutiveFailures = failure
           ? (pacing.roots.get(cwd)?.consecutiveFailures ?? 0) + 1
           : 0;
+        const idlePasses =
+          outcome === undefined ? Math.min((pacing.roots.get(cwd)?.idlePasses ?? 0) + 1, 30) : 0;
         const nextDelayMs = Math.max(
           Math.min(
             (finishedAtMs - startedAtMs) * AUTO_PULL_DURATION_PACING_FACTOR,
@@ -272,8 +289,16 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           failure
             ? Duration.toMillis(remoteRefreshFailureDelay(consecutiveFailures, pacing.interval))
             : 0,
+          Math.min(
+            Duration.toMillis(pacing.interval) * (2 ** idlePasses - 1),
+            Duration.toMillis(AUTO_PULL_IDLE_MAX_DELAY),
+          ),
         );
-        pacing.roots.set(cwd, { consecutiveFailures, retryAtMs: finishedAtMs + nextDelayMs });
+        pacing.roots.set(cwd, {
+          consecutiveFailures,
+          idlePasses,
+          retryAtMs: finishedAtMs + nextDelayMs,
+        });
         if (failure) {
           yield* Effect.logWarning("Automatic project pull failed", {
             cwd,
@@ -283,8 +308,8 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           });
         }
       }),
-    { concurrency: 4, discard: true },
-  );
+    { concurrency: AUTO_PULL_CONCURRENCY, discard: true },
+  ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true));
 });
 
 const resolveWelcomeBase = Effect.gen(function* () {
@@ -646,6 +671,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       }
     }).pipe(Effect.forever);
     yield* runStartupPhase("projects.auto-pull", autoPullEnabledProjects).pipe(
+      Effect.delay(AUTO_PULL_STARTUP_DELAY),
       Effect.andThen(autoPullOnFetchInterval),
       forkParked,
     );
