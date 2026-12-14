@@ -36,7 +36,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
-} from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
+} from "../../../../testkit/PullRequestFixtures.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";

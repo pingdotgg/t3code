@@ -150,6 +150,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("subagent.updated"),
     driver: ProviderDriverKind,
     subagent: OrchestrationV2Subagent,
+    /** Persist a change seen after the run settled, when no run subscriber receives it. */
+    sessionScoped: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("message.updated"),
@@ -200,7 +202,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     /** Replace any retained live tail before appending (e.g., cursor-zero shell recovery). */
     replace: Schema.optional(Schema.Boolean),
   }),
-  /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
+  /** Unpersisted predicted next prompt for the run; empty `text` withdraws it. */
   Schema.Struct({
     type: Schema.Literal("prompt_suggestion.updated"),
     driver: ProviderDriverKind,
