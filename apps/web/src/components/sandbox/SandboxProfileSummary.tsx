@@ -1,4 +1,7 @@
-import { sandboxProfileSummary } from "@t3tools/client-runtime/state/sandbox-marks";
+import {
+  partitionVisibleSandboxPlugins,
+  sandboxProfileSummary,
+} from "@t3tools/client-runtime/state/sandbox-marks";
 import type { EnvironmentId, SandboxProfileInfo } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -16,6 +19,7 @@ import { sandboxEnvironment } from "../../state/sandbox";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { composerFloatingLayerProps } from "../chat/composerEventScope";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -101,15 +105,15 @@ export function SandboxProfileSummary(props: {
         label={tooltip}
         render={<span aria-label={name} className="relative inline-flex shrink-0 hover:z-10" />}
       >
-        <SandboxMark
-          mark={mark}
-          className={stacked ? "size-4.5 drop-shadow-xs drop-shadow-popover" : "size-3.5"}
-        />
+        <SandboxMark mark={mark} className={stacked ? "size-4" : "size-3.5"} />
       </SharedTooltipTrigger>
     );
   };
-  const visible = tools.slice(0, narrow ? 9 : 13);
-  const overflow = tools.slice(visible.length);
+  const { visibleAgents, visibleTools, overflow } = partitionVisibleSandboxPlugins(
+    agents,
+    tools,
+    narrow ? 4 : 5,
+  );
   const simpleTools = tools.filter(({ detail }) => !detail);
   const overrides = Number(waitSetup) + Number(skipStart);
   if (!repos.size && !profile.plugins.length && !cpu && !memory && !details.isPending) return null;
@@ -150,29 +154,31 @@ export function SandboxProfileSummary(props: {
         <Popover onOpenChange={setPluginsOpen}>
           <PopoverTrigger
             aria-label={gt`Plugins`}
-            render={<Button size="xs-multiline" variant="ghost" className="-mx-2 -my-1" />}
+            render={<Button size="xs" variant="ghost" className="-mx-2 -my-1" />}
           >
             <span className="flex w-full min-w-0 items-center gap-2 text-2xs font-normal">
-              {agents.length ? (
-                <span className="flex shrink-0 -space-x-px">
-                  {agents.map((plugin) => pluginIcon(plugin, true))}
+              {visibleAgents.length ? (
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {visibleAgents.map((plugin) => pluginIcon(plugin, true))}
                 </span>
               ) : null}
-              {agents.length && tools.length ? (
-                <span className="h-4 w-px shrink-0 bg-muted-foreground/50" />
+              {visibleAgents.length && visibleTools.length ? (
+                <span className="h-3.5 w-px shrink-0 bg-border" />
               ) : null}
-              <span className="inline-flex min-w-0 flex-wrap items-center -space-x-px">
-                {visible.map((plugin) => pluginIcon(plugin, true))}
-                {overflow.length ? (
-                  <SharedTooltipTrigger
-                    disabled={pluginsOpen}
-                    label={overflow.map(({ name }) => name).join(" · ")}
-                    render={<span className="pl-1.5 text-muted-foreground" />}
-                  >
-                    +{overflow.length}
-                  </SharedTooltipTrigger>
-                ) : null}
-              </span>
+              {visibleTools.length ? (
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {visibleTools.map((plugin) => pluginIcon(plugin, true))}
+                </span>
+              ) : null}
+              {overflow.length ? (
+                <SharedTooltipTrigger
+                  disabled={pluginsOpen}
+                  label={overflow.map(({ name }) => name).join(" · ")}
+                  render={<Badge size="sm" variant="secondary" />}
+                >
+                  +{overflow.length}
+                </SharedTooltipTrigger>
+              ) : null}
               <span
                 className={
                   overrides

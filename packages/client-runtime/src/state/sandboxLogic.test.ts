@@ -35,6 +35,7 @@ import {
   shouldRefreshSandboxStatusOnDisconnect,
   summarizeSandboxUsage,
 } from "./sandboxLogic.ts";
+import { mergeSandboxMarks, partitionVisibleSandboxPlugins } from "./sandboxMarks.ts";
 
 const relayEnv = EnvironmentId.make("env-relay");
 const pairedEnv = EnvironmentId.make("env-paired");
@@ -708,5 +709,49 @@ describe("collectSandboxProviders", () => {
       { name: "nitro", description: "Nitro VMs" },
       { name: "docker_local", description: "docker_local" },
     ]);
+  });
+});
+
+describe("sandbox marks", () => {
+  it("keeps the bundled S3 Code mark when a control plane serves the AWS S3 logo for s3", () => {
+    const merged = mergeSandboxMarks(
+      new Map([
+        [
+          "s3",
+          {
+            name: "S3",
+            asset: "logos/aws-s3.svg",
+            src: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+            fields: ["s3.auto_pair"],
+          },
+        ],
+      ]),
+    );
+
+    const s3 = merged.get("s3");
+    expect(s3?.name).toBe("S3 Code");
+    expect(s3?.asset).toBe("marks/s3.png");
+    expect(s3?.src).toMatch(/^data:image\/png;base64,/);
+    expect(s3?.fields).toEqual(["s3.auto_pair"]);
+  });
+
+  it("caps visible agent and tool plugins together and collects the rest in overflow", () => {
+    expect(
+      partitionVisibleSandboxPlugins(
+        ["codex", "claude", "opencode", "antigravity"],
+        ["s3", "t3", "docker", "git", "github"],
+        5,
+      ),
+    ).toEqual({
+      visibleAgents: ["codex", "claude", "opencode"],
+      visibleTools: ["s3", "t3"],
+      overflow: ["antigravity", "docker", "git", "github"],
+    });
+
+    expect(partitionVisibleSandboxPlugins(["codex"], ["s3", "docker"], 5)).toEqual({
+      visibleAgents: ["codex"],
+      visibleTools: ["s3", "docker"],
+      overflow: [],
+    });
   });
 });

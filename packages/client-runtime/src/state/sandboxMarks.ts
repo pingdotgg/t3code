@@ -38,13 +38,31 @@ function resolveMarks(catalog: typeof Catalog.Type) {
 
 const fallback = resolveMarks(bundled);
 const decodeCatalog = HttpClientResponse.schemaBodyJson(Catalog);
+
+export function mergeSandboxMarks(
+  remote: ReadonlyMap<string, SandboxMarkInfo>,
+  base: ReadonlyMap<string, SandboxMarkInfo> = fallback,
+): Map<string, SandboxMarkInfo> {
+  const merged = new Map([...base, ...remote]);
+  // sbxctl's marks catalog maps the `s3` plugin to the AWS S3 logo; keep our S3 Code mark.
+  const remoteS3 = remote.get("s3");
+  const baseS3 = base.get("s3");
+  if (remoteS3 && baseS3 && remoteS3.asset.includes("aws-s3")) {
+    merged.set("s3", {
+      ...baseS3,
+      ...(remoteS3.fields ? { fields: remoteS3.fields } : {}),
+    });
+  }
+  return merged;
+}
+
 export const sandboxMarksAtom = Atom.family((url: string) =>
   Atom.make(
     url
       ? HttpClient.get(`${url}/v1/marks.json`).pipe(
           Effect.flatMap(HttpClientResponse.filterStatusOk),
           Effect.flatMap(decodeCatalog),
-          Effect.map((catalog) => new Map([...fallback, ...resolveMarks(catalog)])),
+          Effect.map((catalog) => mergeSandboxMarks(resolveMarks(catalog))),
           Effect.provideService(FetchHttpClient.RequestInit, {
             credentials: "omit",
             referrerPolicy: "no-referrer",
@@ -60,6 +78,39 @@ export const sandboxMarksAtom = Atom.family((url: string) =>
     Atom.setIdleTTL(10 * 60_000),
   ),
 );
+
+export function partitionVisibleSandboxPlugins<T>(
+  agents: readonly T[],
+  tools: readonly T[],
+  maxVisible: number,
+): {
+  readonly visibleAgents: readonly T[];
+  readonly visibleTools: readonly T[];
+  readonly overflow: readonly T[];
+} {
+  const limit = Math.max(0, maxVisible);
+  if (limit === 0) {
+    return { visibleAgents: [], visibleTools: [], overflow: [...agents, ...tools] };
+  }
+  if (agents.length + tools.length <= limit) {
+    return { visibleAgents: agents, visibleTools: tools, overflow: [] };
+  }
+  const agentBudget = tools.length
+    ? Math.min(agents.length, Math.max(1, Math.ceil(limit / 2)))
+    : Math.min(agents.length, limit);
+  const toolBudget = Math.min(tools.length, Math.max(0, limit - agentBudget));
+  const extraAgentBudget = Math.min(
+    agents.length - agentBudget,
+    Math.max(0, limit - agentBudget - toolBudget),
+  );
+  const visibleAgents = agents.slice(0, agentBudget + extraAgentBudget);
+  const visibleTools = tools.slice(0, toolBudget);
+  return {
+    visibleAgents,
+    visibleTools,
+    overflow: [...agents.slice(visibleAgents.length), ...tools.slice(visibleTools.length)],
+  };
+}
 
 export function sandboxProfileSummary(
   profile: SandboxProfileInfo,

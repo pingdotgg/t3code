@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import { resolveEffectiveProfile } from "@t3tools/client-runtime/state/sandbox-logic";
 import {
+  partitionVisibleSandboxPlugins,
   sandboxMarksAtom,
   sandboxProfileSummary,
   type SandboxMarkInfo,
@@ -59,13 +60,11 @@ function Mark({ mark }: { readonly mark: SandboxMarkInfo | undefined }) {
 
 type Summary = ReturnType<typeof sandboxProfileSummary>;
 
-function MarkStack({ plugins }: { readonly plugins: Summary["tools"] }) {
+function MarkStack({ plugins }: { readonly plugins: ReadonlyArray<Summary["tools"][number]> }) {
   return (
-    <View className="shrink flex-row flex-wrap items-center gap-y-1">
-      {plugins.map(({ id, mark }, index) => (
-        <View key={id} style={{ marginLeft: index ? -2 : 0 }}>
-          <Mark mark={mark} />
-        </View>
+    <View className="shrink-0 flex-row items-center gap-1.5">
+      {plugins.map(({ id, mark }) => (
+        <Mark key={id} mark={mark} />
       ))}
     </View>
   );
@@ -161,7 +160,11 @@ export function SandboxLaunchForm(props: {
       ...(canSkip && skipStart ? { skipStart: true } : {}),
     });
   };
-  const overflow = Math.max(0, tools.length - 7);
+  const { visibleAgents, visibleTools, overflow } = partitionVisibleSandboxPlugins(
+    agents,
+    tools,
+    4,
+  );
   return (
     <View className="gap-5">
       <ListSection>
@@ -227,15 +230,17 @@ export function SandboxLaunchForm(props: {
             onPress={() => setExpanded(!expanded)}
             className="min-h-14 flex-row items-center gap-2 border-t border-border-subtle px-4 py-3 active:opacity-70"
           >
-            {agents.length ? <MarkStack plugins={agents} /> : null}
-            {agents.length && tools.length ? (
-              <View className="h-5 w-px bg-foreground-muted" />
+            {visibleAgents.length ? <MarkStack plugins={visibleAgents} /> : null}
+            {visibleAgents.length && visibleTools.length ? (
+              <View className="h-4 w-px bg-border-subtle" />
             ) : null}
-            <MarkStack plugins={tools.slice(0, 7)} />
-            {overflow ? (
-              <Text textRole="footnote" className="text-foreground-muted">
-                +{overflow}
-              </Text>
+            {visibleTools.length ? <MarkStack plugins={visibleTools} /> : null}
+            {overflow.length ? (
+              <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                <Text textRole="caption" className="font-t3-medium text-foreground-muted">
+                  +{overflow.length}
+                </Text>
+              </View>
             ) : null}
             <View className="ml-auto flex-row items-center gap-1">
               {waitSetup || skipStart ? (
