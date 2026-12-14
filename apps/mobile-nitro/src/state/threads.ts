@@ -271,6 +271,8 @@ export type ComposerSettings = {
   readonly runtimeMode?: RuntimeMode;
 };
 
+export const dispatchStartedAtAtom = Atom.family((_key: string) => Atom.make<string | null>(null));
+
 const composerSettingsFamily = Atom.family((_key: string) =>
   Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
 );
@@ -413,9 +415,16 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
+  const dispatch = dispatchMode === "auto" ? dispatchStartedAtAtom(scopedThreadKey(input)) : null;
+  const startedAt = new Date().toISOString();
+  if (dispatch) appAtomRegistry.set(dispatch, startedAt);
   return (
     compaction === null
-      ? send()
+      ? send().finally(() => {
+          if (dispatch && appAtomRegistry.get(dispatch) === startedAt) {
+            appAtomRegistry.set(dispatch, null);
+          }
+        })
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {

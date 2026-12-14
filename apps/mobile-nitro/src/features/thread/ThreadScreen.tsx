@@ -35,8 +35,10 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
+import { hidesToolActivity } from "@t3tools/client-runtime/work-log/presentation";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
+  appendDispatchTimer,
   buildThreadFeed,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
@@ -99,6 +101,7 @@ import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/t
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
+  dispatchStartedAtAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
@@ -1193,6 +1196,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
     }, [projection, providers]);
 
+  const dispatchStartedAt = useAtomValue(dispatchStartedAtAtom(scopedThreadKey(threadRef)));
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
@@ -1270,7 +1274,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       resolve: m,
       locale,
     });
-    const presented = deriveThreadFeedPresentation(
+    const timeline = deriveThreadFeedPresentation(
       feed,
       latestRun,
       expandedRuns,
@@ -1289,6 +1293,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       m,
       locale,
     );
+    const presented =
+      dispatchStartedAt && activeWorkStartedAt === null && hidesToolActivity(toolCallVisibility)
+        ? appendDispatchTimer(timeline, dispatchStartedAt)
+        : timeline;
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -1480,6 +1488,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }
   }, [
     activeWorkStartedAt,
+    dispatchStartedAt,
     embedWidth,
     environmentId,
     expandedGroups,

@@ -1816,7 +1816,7 @@ function deriveThreadFeedRunFolds(
     if (entry.type !== "activity-group" || covered.has(entry.id)) continue;
     const first = entry.activities[0]!.projectedItem;
     const owner = entry.runId === activeRunId ? first.workAnchorId : undefined;
-    if (owner && owner !== first.sourceItemId) {
+    if (owner && earlierWork.has(owner)) {
       earlierWork.get(owner)?.add(entry.id);
       continue;
     }
@@ -1827,7 +1827,7 @@ function deriveThreadFeedRunFolds(
     const hiddenEntryIds = new Set([entry.id]);
     if (owner) earlierWork.set(owner, hiddenEntryIds);
     foldsByAnchorId.set(entry.id, {
-      runId: RunId.make(`deferred-work:${entry.id}`),
+      runId: RunId.make(`deferred-work:${owner ?? first.sourceItemId}`),
       createdAt: entry.createdAt,
       historyEndOrdinal: feedEntryHistoryEndOrdinal(entry),
       hiddenEntryIds,
@@ -2191,6 +2191,20 @@ function mobileAgentRows(
   return { counts: { active, total: agents.length }, visible, toggle, last };
 }
 
+export function appendDispatchTimer(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  startedAt: string | null,
+): ReadonlyArray<ThreadFeedEntry> {
+  if (feed.at(-1)?.type === "working-timer") return feed;
+  const timer = feed.find((entry) => entry.type === "working-timer");
+  if (timer) return [...feed.filter((entry) => entry !== timer), timer];
+  if (startedAt === null) return feed;
+  return [
+    ...feed,
+    { type: "working-timer", id: "working-timer", createdAt: startedAt, runId: null },
+  ];
+}
+
 export function deriveThreadFeedPresentation(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
@@ -2351,8 +2365,12 @@ export function deriveThreadFeedPresentation(
     ? sourceFeed.filter(
         (entry) =>
           entry.type === "activity-group" &&
-          entry.activities.some((activity) =>
-            showDeferredConversation(activity.projectedItem.item, toolCallVisibility),
+          entry.activities.some(
+            ({ projectedItem }) =>
+              showDeferredConversation(projectedItem.item, toolCallVisibility) ||
+              (toolCallVisibility === "thinkingOnly" &&
+                projectedItem.item.type === "reasoning" &&
+                projectedItem.workAnchorId !== undefined),
           ),
       )
     : sourceFeed;

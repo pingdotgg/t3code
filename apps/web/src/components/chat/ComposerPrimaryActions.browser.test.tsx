@@ -137,6 +137,18 @@ it("allows retry after ten seconds and protects a late stop", async () => {
   expect(props.onResume).not.toHaveBeenCalled();
 });
 
+it("lets a failed background stop retry as soon as the request clears", async () => {
+  const props = { ...setup(), isRunning: false, hasSendableContent: true };
+  await using screen = await render(<ComposerPrimaryActions {...props} stopTarget="background" />);
+  await screen.getByRole("button", { name: "Stop generation" }).click();
+  await screen.rerender(<ComposerPrimaryActions {...props} stopTarget="stoppingBackground" />);
+  expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
+  await screen.rerender(<ComposerPrimaryActions {...props} stopTarget="background" />);
+  await screen.getByRole("button", { name: "Stop generation" }).click();
+  expect(props.onInterrupt).toHaveBeenCalledTimes(2);
+  expect(props.onSubmitMessage).not.toHaveBeenCalled();
+});
+
 it("keeps a pending stop when the run id clears and resets it for a different run", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} runId="first" />);
@@ -180,6 +192,10 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   await screen.rerender(collapsed({ stopTarget: "background", hasSendableContent: true }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
+  await screen.rerender(collapsed({ stopTarget: "stoppingBackground", hasSendableContent: true }));
+  expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
+  await screen.rerender(collapsed({ stopTarget: "background", hasSendableContent: true }));
+  expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
   await screen.rerender(collapsed());
   using _timers = fakeTimers();
   await act(() =>

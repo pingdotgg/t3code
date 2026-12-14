@@ -4,6 +4,7 @@ import {
   type ThreadGuestShare,
 } from "@t3tools/contracts";
 import {
+  appendDispatchTimer,
   LIVE_ACTIVITY_ROW_ID,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -203,12 +204,25 @@ export function createPendingTurnAppender() {
   let activity: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
   return (
     feed: ReadonlyArray<PendingThreadFeedEntry>,
-    options: { readonly hideActivity: boolean },
+    options: { readonly hideActivity: boolean; readonly dispatchingMessageId: string | null },
     resolve: MessageResolver = mSource,
   ): ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry> => {
     const last = feed.at(-1);
+    if (options.hideActivity) {
+      if (!last?.pendingMessage) return feed;
+      const sending = feed.findLast(
+        (entry) =>
+          entry.type === "message" &&
+          entry.pendingMessage !== undefined &&
+          (entry.id === options.dispatchingMessageId || entry.acknowledged) &&
+          entry.pendingMessage.creation === undefined &&
+          (entry.pendingMessage.dispatchMode ?? "auto") === "auto" &&
+          !entry.pendingMessage.compactBeforeSend &&
+          !isCompactionCommandMessage(entry.message),
+      );
+      return appendDispatchTimer(feed, sending?.createdAt ?? null);
+    }
     if (
-      options.hideActivity ||
       last?.type !== "message" ||
       last.message.role !== "user" ||
       last.pendingMessage === undefined ||

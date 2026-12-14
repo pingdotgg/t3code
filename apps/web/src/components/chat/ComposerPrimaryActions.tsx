@@ -39,7 +39,7 @@ interface PendingActionState {
   isComplete: boolean;
 }
 
-export type ComposerStopTarget = "run" | "background" | null;
+export type ComposerStopTarget = "run" | "background" | "stoppingBackground" | null;
 
 interface ComposerPrimaryActionsProps {
   /** Footer controls (dictation) that always sit right before the primary button. */
@@ -114,14 +114,17 @@ type StopPhase = "pending" | "timedOut" | "landed" | null;
 
 function useStopPhase(input: {
   runId: string | null;
-  canInterrupt: boolean;
+  stopTarget: ComposerStopTarget;
   canOperateThread: boolean;
 }) {
-  const { runId, canInterrupt, canOperateThread } = input;
+  const { runId, stopTarget, canOperateThread } = input;
+  const canInterrupt = stopTarget !== null;
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
   const [stopRunId, setStopRunId] = useState(runId);
   if (runId !== null && stopRunId !== runId) {
     setStopRunId(runId);
+    setStopPhase(null);
+  } else if (stopTarget === "background" && stopPhase !== null) {
     setStopPhase(null);
   } else if (canOperateThread) {
     // Losing permission also clears canInterrupt; it does not acknowledge the stop.
@@ -140,7 +143,7 @@ function useStopPhase(input: {
       return () => clearTimeout(timeout);
     }
   }, [stopPhase]);
-  return [stopPhase, setStopPhase] as const;
+  return [stopTarget === "stoppingBackground" ? "pending" : stopPhase, setStopPhase] as const;
 }
 
 function StopGenerationButton({
@@ -216,13 +219,13 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
 }) {
   const canInterrupt = stopTarget !== null;
-  const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const [stopPhase, setStopPhase] = useStopPhase({ runId, stopTarget, canOperateThread });
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
-    (hasSendableContent && stopTarget !== "background") ||
+    (hasSendableContent && stopTarget !== "background" && stopTarget !== "stoppingBackground") ||
     isEditingQueuedMessage
   ) {
     return (
@@ -286,7 +289,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
   const canInterrupt = stopTarget !== null;
-  const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const [stopPhase, setStopPhase] = useStopPhase({ runId, stopTarget, canOperateThread });
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;

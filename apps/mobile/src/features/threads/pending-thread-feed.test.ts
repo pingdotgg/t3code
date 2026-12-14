@@ -3,6 +3,7 @@ import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3too
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendPendingThreadMessages,
+  createPendingTurnAppender,
   createThreadFeedGrouping,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
@@ -94,6 +95,32 @@ describe("pending timeline messages", () => {
     );
     expect(entries.map((entry) => entry.id)).toEqual(["thinking", "first", "second"]);
     expect(entries[1]?.pendingMessage?.text).toBe("first");
+  });
+
+  it("shows one trailing timer only while an idle send is being delivered", () => {
+    const append = createPendingTurnAppender();
+    const sending = pending("sending");
+    const held = { ...pending("held"), dispatchMode: "queue" as const };
+    const rows = appendPendingThreadMessages([], [], [sending, held]);
+    const idle = { hideActivity: true, dispatchingMessageId: null };
+    expect(append(rows, idle)).toBe(rows);
+    expect(append(rows, { ...idle, dispatchingMessageId: held.messageId })).toBe(rows);
+    const options = { ...idle, dispatchingMessageId: sending.messageId };
+    expect(append(rows, options).map((entry) => entry.type)).toEqual([
+      "message",
+      "message",
+      "working-timer",
+    ]);
+    const live = appendPendingThreadMessages(
+      [{ id: "working-timer", type: "working-timer", runId: null, createdAt: sending.createdAt }],
+      [],
+      [sending, held],
+    );
+    expect(append(live, options).map((entry) => entry.type)).toEqual([
+      "message",
+      "message",
+      "working-timer",
+    ]);
   });
 
   it("reuses the message id and suppresses the pending copy when delivery appears", () => {

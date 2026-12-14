@@ -1743,6 +1743,19 @@ describe("v2 run and attempt history", () => {
       "steer-user-entry",
       "active-assistant-entry",
     ]);
+    const thinking = { ...common, isWorking: true, toolCallVisibility: "thinkingOnly" as const };
+    expect(
+      deriveMessagesTimelineRows(thinking).find((row) => row.kind === "attempt-fold"),
+    ).toMatchObject({
+      attemptId: supersededAttemptId,
+      deferredWorkItemIds: ["old-work-anchor"],
+    });
+    const opened = deriveMessagesTimelineRows({
+      ...thinking,
+      expandedAttemptIds: new Set([supersededAttemptId]),
+    });
+    expect(opened.some((row) => row.id === "superseded-work-entry")).toBe(false);
+    expect(opened.some((row) => row.id === "superseded-assistant-entry")).toBe(true);
     expect(collapsedRows.find((row) => row.kind === "attempt-fold")).toMatchObject({
       attemptId: supersededAttemptId,
       runId,

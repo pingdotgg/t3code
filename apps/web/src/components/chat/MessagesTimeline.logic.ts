@@ -1,3 +1,4 @@
+import type { ThreadHistoryRow } from "@t3tools/client-runtime/state/thread-history-merge";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -1948,8 +1949,25 @@ export function deriveMessagesTimelineRows(
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
   const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
+  const foldEntries = hideActivity
+    ? timelineEntries.filter((entry) => {
+        if (entry.kind !== "work") return false;
+        const row: ThreadHistoryRow | undefined = entry.entry.projectedItem;
+        return (
+          showDeferredConversation(row?.item, input.toolCallVisibility) ||
+          (input.toolCallVisibility === "thinkingOnly" &&
+            row?.item.type === "reasoning" &&
+            row.workAnchorId !== undefined)
+        );
+      })
+    : timelineEntries;
   const supersededFoldsByAnchorEntryId = deriveSupersededAttemptFolds(
-    hideActivity ? [] : timelineEntries,
+    hideActivity
+      ? foldEntries.filter(
+          (entry) =>
+            input.toolCallVisibility === "thinkingOnly" && entry.attempt?.runId === unsettledRunId,
+        )
+      : timelineEntries,
     failedRunIds,
     liveSubagentEntryIds,
     retainedAssistantReplyIds,
@@ -1968,13 +1986,6 @@ export function deriveMessagesTimelineRows(
     input.latestRun ?? null,
     activeVisualResponseRunIds,
   );
-  const foldEntries = hideActivity
-    ? timelineEntries.filter(
-        (entry) =>
-          entry.kind === "work" &&
-          showDeferredConversation(entry.entry.projectedItem?.item, input.toolCallVisibility),
-      )
-    : timelineEntries;
   const turnGroups =
     foldEntries.length === 0
       ? null
@@ -2370,10 +2381,6 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
-    if (timelineEntry.kind === "work" && isHiddenDeferredTurnAnchor(timelineEntry.entry)) {
-      continue;
-    }
-
     const supersededFold = supersededFoldsByAnchorEntryId.get(timelineEntry.id);
     if (supersededFold) {
       const expanded = input.expandedAttemptIds?.has(supersededFold.attemptId) ?? false;
@@ -2389,12 +2396,15 @@ export function deriveMessagesTimelineRows(
             ),
         runId: supersededFold.runId,
         attemptId: supersededFold.attemptId,
-        label: resolve(msg("Superseded attempt")),
+        label: hideActivity ? resolve(msg("Earlier messages")) : resolve(msg("Superseded attempt")),
         expanded,
       });
     }
 
-    if (collapsedSupersededEntryIds.has(timelineEntry.id)) {
+    if (
+      collapsedSupersededEntryIds.has(timelineEntry.id) ||
+      (timelineEntry.kind === "work" && isHiddenDeferredTurnAnchor(timelineEntry.entry))
+    ) {
       continue;
     }
 
