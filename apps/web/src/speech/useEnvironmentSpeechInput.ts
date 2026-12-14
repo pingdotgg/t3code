@@ -94,6 +94,8 @@ type DraftInput = {
 export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
+  /** Adds a voice note to the stored draft; it shows once the draft is on screen again. */
+  readonly attachStoredAudio?: (wav: Uint8Array<ArrayBuffer>) => void;
   readonly open: () => void;
 };
 
@@ -408,13 +410,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             const samples = new Float32Array(await response.arrayBuffer());
             signal.throwIfAborted();
             const current = latestRef.current.input;
-            if (!live() || current.disabled || !current.attachAudio) {
+            const onScreen = live();
+            const attach = onScreen ? current.attachAudio : persistent?.attachStoredAudio;
+            if (!attach || (onScreen && current.disabled)) {
               throw new VoiceTranscriptionError({
                 code: "unavailable",
                 message: m(msg("This draft is no longer available.")),
               });
             }
-            await current.attachAudio(encodeSpeechWav(samples));
+            await attach(encodeSpeechWav(samples));
           }
         : null,
       label: latestRef.current.input.label ?? null,

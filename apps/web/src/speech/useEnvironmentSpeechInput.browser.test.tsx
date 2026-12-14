@@ -57,6 +57,7 @@ const mocks = vi.hoisted(() => ({
   projectWords: {} as Record<string, SpeechCustomWords>,
   transcripts: [] as Array<string | Error>,
   committed: vi.fn(),
+  storedAudio: vi.fn(),
   draft: "",
   appleSpeech: false,
   storedDraft: "" as string | null,
@@ -258,6 +259,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.projectWords = {};
   mocks.transcripts = [];
   mocks.committed.mockClear();
+  mocks.storedAudio.mockClear();
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
@@ -292,6 +294,7 @@ function Probe(props: {
           commitStoredText: (text) => {
             mocks.storedDraft = text;
           },
+          attachStoredAudio: mocks.storedAudio,
           open: () => {},
         }
       : undefined,
@@ -793,6 +796,24 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("stores a raw recording stopped while its thread draft is off screen", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe ownerKey="thread-draft" persistent acceptsAudio />);
+    await act(() => mocks.voice.start());
+    const recording = mocks.voice.bindRecording();
+    await screen.rerender(<Probe ownerKey="question:request-1:q1" persistent />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => recording.stop());
+    await vi.waitFor(() => expect(mocks.storedAudio).toHaveBeenCalledOnce());
+    expect(mocks.committed).not.toHaveBeenCalled();
   } finally {
     localStorage.removeItem(key);
   }
