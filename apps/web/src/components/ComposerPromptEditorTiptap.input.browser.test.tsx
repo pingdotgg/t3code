@@ -10,7 +10,7 @@ import {
   clearAllComposerDraftHistory,
   forgetComposerDraftEditorState,
   getOrCreateComposerDraftPayloads,
-} from "./chat/composerDraftHistory";
+} from "./chat/composerDraftHistoryCache";
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
@@ -813,7 +813,8 @@ describe("composer context undo lifetime", () => {
     using _timers = fakeTimers();
     const savedEditor = composer.editor();
     await composer.show("a", "draft-a");
-    vi.runAllTimers();
+    // Only the remount's scheduled destruction: background work can keep rescheduling timers.
+    vi.runOnlyPendingTimers();
     expect(savedEditor.isDestroyed).toBe(true);
     await composer.show("b", "draft-b");
     await composer.redo();
@@ -881,5 +882,56 @@ it.each([true])(
     });
     await userEvent.keyboard("X");
     await vi.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
+  },
+);
+
+// regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
+it.each([
+  ["- a\n- b\n- c", "- a\n- b\n- c"],
+  [
+    "First example line.\nSecond example line.\nThird example line.\nFourth example line.",
+    "- First example line.\n- Second example line.\n- Third example line.\n- Fourth example line.",
+  ],
+])("pastes %j into an empty list item as separate items", async (pasted, items) => {
+  await using screen = await mountEditor("- test\n- test\n- \n- test");
+  const { editor } = screen;
+  let emptyItemAt = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (emptyItemAt === -1 && node.type.name === "paragraph" && node.content.size === 0) {
+      emptyItemAt = pos + 1;
+    }
+  });
+  expect(emptyItemAt).toBeGreaterThan(0);
+  await act(async () => {
+    editor.commands.setTextSelection(emptyItemAt);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(`- test\n- test\n${items}\n- test`);
+});
+
+it.each([
+  ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
+  ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
+])(
+  "pastes one line at the start of a list item as text",
+  async (initial, target, pasted, result) => {
+    await using screen = await mountEditor(initial);
+    const { editor } = screen;
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at === -1 && node.type.name === "paragraph" && node.textContent === target) at = pos + 1;
+    });
+    expect(at).toBeGreaterThan(0);
+    await act(async () => {
+      editor.commands.setTextSelection(at);
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(result);
   },
 );

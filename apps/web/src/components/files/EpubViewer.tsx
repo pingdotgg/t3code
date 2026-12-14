@@ -258,8 +258,18 @@ export default function EpubViewer(props: {
               </SelectTrigger>
               <SelectPopup>
                 {options.map((option, i) => (
-                  <SelectItem key={`${option.index}:${option.anchor ?? ""}`} value={i}>
-                    {option.title}
+                  <SelectItem
+                    key={`${option.index}:${option.anchor ?? ""}`}
+                    value={i}
+                    label={option.title}
+                  >
+                    <span
+                      dir={
+                        hasRightToLeftLetter(option.title) ? textDirection(option.title) : undefined
+                      }
+                    >
+                      {option.title}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectPopup>

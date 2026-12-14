@@ -110,7 +110,7 @@ export function addThreadToNewGroup(input: Thread) {
     onConfirm: (value) => {
       const name = threadGroupName(value);
       if (name === null) return;
-      // Typing an existing name joins that group. Two groups with one name are hard to tell apart.
+      // Match only offered groups so typing a name cannot silently reopen a settled group.
       const group = listedThreadGroups(liveThreads()).find(
         (listed) => listed.name.toLowerCase() === name.toLowerCase(),
       ) ?? { id: uuidv4(), name };
