@@ -382,6 +382,18 @@ export function isPickableProjectMember(member: Pick<EnvironmentProject, "archiv
   return member.archivedAt == null;
 }
 
+/**
+ * A group's open checkouts for a picker to list, when one environment holds several of them: an
+ * environment switch alone cannot reach those. Null when one checkout per environment.
+ */
+export function projectGroupWorkspaceChoices<
+  TProject extends Pick<EnvironmentProject, "archivedAt" | "environmentId">,
+>(members: ReadonlyArray<TProject>): TProject[] | null {
+  const open = members.filter(isPickableProjectMember);
+  const environments = new Set(open.map((project) => project.environmentId));
+  return environments.size < open.length ? open : null;
+}
+
 function projectFreshnessTime(project: EnvironmentProject): number {
   const updatedAtTime = Date.parse(project.updatedAt);
   if (Number.isFinite(updatedAtTime)) {

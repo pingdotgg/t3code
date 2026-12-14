@@ -4,6 +4,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { NavigationRow } from "../../components/ui/NavigationRow";
+import { NestedNavigationRow } from "../../components/ui/NestedNavigationRow";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { AppBar } from "../../components/ui/AppBar";
 import {
@@ -17,6 +18,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
+  projectGroupWorkspaceChoices,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
@@ -49,7 +51,6 @@ import { useNewTaskFlow } from "./new-task-flow-provider";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
-  projectScopeWorkspaceChoices,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -561,7 +562,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   selectedEnvironmentId,
                   connectedEnvironmentIds,
                 );
-                const workspaceChoices = projectScopeWorkspaceChoices(scope);
+                const workspaceChoices = projectGroupWorkspaceChoices(scope.projects);
                 const expanded = workspaceChoices !== null && expandedScopeKeys.has(scope.key);
                 const onScopePress = () =>
                   workspaceChoices !== null
@@ -576,37 +577,14 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     )}`
                   : selectionTarget.workspaceRoot;
                 const memberRows = expanded
-                  ? workspaceChoices.map((project) =>
-                      Platform.OS === "android" ? (
-                        <NavigationRow
-                          className="bg-grouped-card pl-14"
-                          key={scopedProjectKey(project.environmentId, project.id)}
-                          title={project.title}
-                          subtitle={project.workspaceRoot}
-                          subtitleNumberOfLines={1}
-                          subtitleEllipsizeMode="middle"
-                          disabled={reservedDestinationProject !== null}
-                          onPress={() => chooseProject(project)}
-                          leading={
-                            <ProjectFavicon
-                              environmentId={project.environmentId}
-                              faviconPath={project.faviconPath}
-                              projectIcon={project.projectIcon}
-                              size={20}
-                              projectTitle={project.title}
-                              workspaceRoot={project.workspaceRoot}
-                            />
-                          }
-                        />
-                      ) : (
-                        <Pressable
-                          key={scopedProjectKey(project.environmentId, project.id)}
-                          accessibilityRole="button"
-                          accessibilityLabel={`${project.title}, ${project.workspaceRoot}`}
-                          disabled={reservedDestinationProject !== null}
-                          onPress={() => chooseProject(project)}
-                          className="flex-row items-center gap-3 border-t border-border-subtle bg-grouped-card py-3 pr-4 pl-10"
-                        >
+                  ? workspaceChoices.map((project) => (
+                      <NestedNavigationRow
+                        key={scopedProjectKey(project.environmentId, project.id)}
+                        title={project.title}
+                        subtitle={project.workspaceRoot}
+                        disabled={reservedDestinationProject !== null}
+                        onPress={() => chooseProject(project)}
+                        leading={
                           <ProjectFavicon
                             environmentId={project.environmentId}
                             faviconPath={project.faviconPath}
@@ -615,27 +593,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                             projectTitle={project.title}
                             workspaceRoot={project.workspaceRoot}
                           />
-                          <View className="min-w-0 flex-1">
-                            <Text className="text-sm font-t3-bold text-foreground">
-                              {project.title}
-                            </Text>
-                            <Text
-                              className="text-xs text-foreground-muted"
-                              ellipsizeMode="middle"
-                              numberOfLines={1}
-                            >
-                              {project.workspaceRoot}
-                            </Text>
-                          </View>
-                          <SymbolView
-                            name="chevron.right"
-                            size={14}
-                            tintColorClassName="accent-chevron"
-                            type="monochrome"
-                          />
-                        </Pressable>
-                      ),
-                    )
+                        }
+                      />
+                    ))
                   : null;
                 if (Platform.OS === "android") {
                   return (

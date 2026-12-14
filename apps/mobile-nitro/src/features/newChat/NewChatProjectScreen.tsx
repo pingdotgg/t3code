@@ -9,6 +9,7 @@ import {
   isPickableProjectMember,
   isRepositoryRootProject,
   pickableProjectGroups,
+  projectGroupWorkspaceChoices,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
@@ -80,6 +81,9 @@ function PickerRow(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly disabled?: boolean;
+  /** Listed under an expanded group row. */
+  readonly nested?: boolean;
+  readonly expanded?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -89,7 +93,7 @@ function PickerRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 13,
-        paddingLeft: 16,
+        paddingLeft: props.nested === true ? 40 : 16,
         paddingRight: 16,
         paddingTop: 14,
         paddingBottom: 14,
@@ -119,7 +123,11 @@ function PickerRow(props: {
           {middleEllipsis(props.subtitle)}
         </Text>
       </View>
-      <Icon name="chevron.right" size={12} color={theme.chevron} />
+      <Icon
+        name={props.expanded === true ? "chevron.down" : "chevron.right"}
+        size={12}
+        color={theme.chevron}
+      />
     </View>
   );
   return props.disabled === true ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
@@ -135,6 +143,13 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const [query, setQuery] = useState("");
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleScope = (key: string) =>
+    setExpandedKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   const openingScratch = useRef(false);
   // A scratch folder still being created must not land after another choice or after leaving.
   const scratchRequest = useRef(0);
@@ -295,9 +310,11 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
           </View>
         ) : (
           <GroupedSection key="projects">
-            {visible.map((scope) => {
+            {visible.flatMap((scope) => {
               const project = selectionTarget(scope, environmentId, connected);
-              return (
+              const choices = projectGroupWorkspaceChoices(scope.projects);
+              const expanded = choices !== null && expandedKeys.has(scope.key);
+              return [
                 <PickerRow
                   key={scope.key}
                   leading={
@@ -321,9 +338,31 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                         )
                       : project.workspaceRoot
                   }
-                  onPress={() => choose(project)}
-                />
-              );
+                  expanded={expanded}
+                  onPress={() => (choices === null ? choose(project) : toggleScope(scope.key))}
+                />,
+                ...(expanded
+                  ? choices.map((member) => (
+                      <PickerRow
+                        key={`${scope.key}:${member.environmentId}:${member.id}`}
+                        nested
+                        leading={
+                          <ProjectFavicon
+                            environmentId={member.environmentId}
+                            projectTitle={member.title}
+                            workspaceRoot={member.workspaceRoot}
+                            faviconPath={member.faviconPath}
+                            projectIcon={member.projectIcon}
+                            size={18}
+                          />
+                        }
+                        title={member.title}
+                        subtitle={member.workspaceRoot}
+                        onPress={() => choose(member)}
+                      />
+                    ))
+                  : []),
+              ];
             })}
           </GroupedSection>
         )}

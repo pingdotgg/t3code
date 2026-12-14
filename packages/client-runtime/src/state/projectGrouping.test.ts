@@ -7,6 +7,7 @@ import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
+  projectGroupWorkspaceChoices,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
   type ProjectGroupingSettings,
@@ -353,5 +354,30 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+});
+
+describe("projectGroupWorkspaceChoices", () => {
+  const at = "2026-07-02T00:00:00.000Z";
+  const server = EnvironmentId.make("server");
+
+  it("lists every open checkout when one environment has several", () => {
+    const main = makeProject("acme-main", "/work/acme-main");
+    const feature = makeProject("acme-feature", "/work/acme-feature");
+    const archived = makeProject("acme-old", "/work/acme-old", { archivedAt: at });
+    const remote = makeProject("acme", "/srv/acme", { environmentId: server });
+    expect(projectGroupWorkspaceChoices([main, feature, archived, remote])).toEqual([
+      main,
+      feature,
+      remote,
+    ]);
+  });
+
+  it("leaves one checkout per environment to the environment picker", () => {
+    const main = makeProject("acme-main", "/work/acme-main");
+    const archived = makeProject("acme-old", "/work/acme-old", { archivedAt: at });
+    const remote = makeProject("acme", "/srv/acme", { environmentId: server });
+    expect(projectGroupWorkspaceChoices([main, archived])).toBeNull();
+    expect(projectGroupWorkspaceChoices([main, remote])).toBeNull();
   });
 });
