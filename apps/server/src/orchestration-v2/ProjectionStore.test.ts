@@ -5928,6 +5928,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ),
             cohortNodesPlan.join("\n"),
           );
+          // Fold metadata reads work rows from the index, never their payloads.
+          const runMetaQuery = turnFoldStatements.find(([text]) =>
+            text.includes("is_workspace_preparation"),
+          );
+          assert.isDefined(runMetaQuery);
+          const runMetaPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${runMetaQuery![0]}`)
+            .all(...(runMetaQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          assert.include(
+            runMetaPlan[0] ?? "",
+            "SEARCH item USING COVERING INDEX orchestration_v2_projection_turn_items_window_idx",
+            runMetaPlan.join("\n"),
+          );
         }
         const stepsFor = ([text, values]: (typeof turnFoldStatements)[number]) => {
           const statement = copy.prepare(text);

@@ -4354,6 +4354,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           .map((row) => row.run_id);
         needsWorkFold = completedRunIds.length !== candidateRuns.length;
         if (completedRunIds.length > 0) {
+          const completedRunIdList = encodeIdList(completedRunIds);
           const [latestStartedRunId, anchorCutoffRows, runMetaRows] = yield* Effect.all([
             readLatestStartedRunId(threadId),
             window.anchorItemId === undefined
@@ -4399,26 +4400,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
                   item.ordinal, item.inline_work_output AS persistent_output,
                   attempt.attempt_id, attempt.status AS attempt_status,
-                  CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
-                  CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.text') END AS assistant_raw_text,
-                  CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.phase') END AS assistant_phase,
-                  CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.delivery') END AS assistant_delivery,
-                  CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
-                  ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
-                  ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
-                  CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
-                  CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
-                  CASE WHEN item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation
-                FROM json_each(${encodeIdList(completedRunIds)}) AS wanted
-                CROSS JOIN orchestration_v2_projection_turn_items AS item
-                  ON item.run_id = wanted.value AND +item.thread_id = ${threadId}
-                LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
+                  CASE WHEN item.type = 'user_message' THEN json_extract(body.payload_json, '$.inputIntent') END AS input_intent,
+                  CASE WHEN item.type = 'assistant_message' THEN json_extract(body.payload_json, '$.text') END AS assistant_raw_text,
+                  CASE WHEN item.type = 'assistant_message' THEN json_extract(body.payload_json, '$.phase') END AS assistant_phase,
+                  CASE WHEN item.type = 'assistant_message' THEN json_extract(body.payload_json, '$.delivery') END AS assistant_delivery,
+                  CASE WHEN item.type = 'assistant_message' THEN json_extract(body.payload_json, '$.streaming') END AS assistant_streaming,
+                  ${assistantHasAttachmentsSql(sql`body`)} AS assistant_has_attachments,
+                  ${isWorkflowSubagentSql(sql`body`)} AS is_workflow_subagent,
+                  -- Both match expressions in the window index, so work rows are read from it.
+                  CASE WHEN item.type = 'dynamic_tool' AND json_valid(item.payload_json)
+                    THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
+                  CASE WHEN item.type = 'user_input_request' AND json_type(body.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
+                  CASE WHEN item.type = 'command_execution' AND json_valid(item.payload_json)
+                    AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation
+                -- Walk the candidate runs on the window index; only conversation rows read
+                -- their payloads. A cold open otherwise reads every command's output.
+                FROM orchestration_v2_projection_turn_items AS item
+                  INDEXED BY orchestration_v2_projection_turn_items_window_idx
+                LEFT JOIN orchestration_v2_projection_turn_items AS body ON body.rowid = item.rowid
+                  AND item.type IN ('user_message', 'assistant_message', 'subagent', 'user_input_request')
+                LEFT JOIN orchestration_v2_projection_nodes AS node
+                  INDEXED BY orchestration_v2_projection_nodes_root_idx
+                  ON node.node_id = item.node_id
                 LEFT JOIN orchestration_v2_projection_run_attempts AS attempt ON attempt.attempt_id = (
                   SELECT attempt_id FROM orchestration_v2_projection_run_attempts
                   WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
                   ORDER BY attempt_ordinal DESC LIMIT 1
                 )
-                WHERE NOT (
+                WHERE item.thread_id = ${threadId} AND item.turn_item_id IS NOT NULL
+                  AND item.ordinal >= (
+                    SELECT MIN(first.ordinal) FROM orchestration_v2_projection_turn_items AS first
+                    WHERE first.run_id IN (SELECT value FROM json_each(${completedRunIdList}))
+                  )
+                  AND item.run_id IN (SELECT value FROM json_each(${completedRunIdList}))
+                  AND NOT (
                   item.type = 'run_interrupt_result'
                   AND attempt.status = 'superseded'
                   AND NOT EXISTS (
