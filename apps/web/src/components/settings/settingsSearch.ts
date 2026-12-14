@@ -1097,10 +1097,10 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "thread-title-fallback",
-    title: msg("Thread title fallback"),
+    title: msg("Thread title mode"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("sticky inherit by provider model usage limit quota")],
+    searchTerms: [msg("primary fallback provider model usage limit quota")],
   },
   {
     id: "prompt-suggestions",

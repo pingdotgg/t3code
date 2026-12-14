@@ -515,7 +515,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "pending",
   "exhausted",
   "usage limit response",
-  "project switches to Sticky during the request",
+  "project disables fallback during the request",
   "timeout, fallback rate limited",
   "not installed",
   "disabled",
@@ -539,7 +539,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const refused = primaryState === "usage limit response";
-    const switchToSticky = primaryState === "project switches to Sticky during the request";
+    const disableFallback = primaryState === "project disables fallback during the request";
     const threadModelSelection = {
       instanceId: fallback,
       model: selection.model,
@@ -613,8 +613,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generateThreadTitle: (input) =>
             Effect.gen(function* () {
               calls.push(input.modelSelection);
-              if ((refused || switchToSticky) && instanceId === primary) {
-                if (switchToSticky) {
+              if ((refused || disableFallback) && instanceId === primary) {
+                if (disableFallback) {
                   yield* settings
                     .updateSettings({
                       projectSettingsOverrides: {
@@ -689,7 +689,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     };
     const title = (fallbackModelSelection?: ModelSelection) =>
       service.generateThreadTitle({ ...input, linkedContext: "", fallbackModelSelection });
-    if (switchToSticky) {
+    if (disableFallback) {
       const error = yield* Effect.flip(title(threadModelSelection));
       expect(error.detail).toBe("Usage limit reached.");
       expect(calls).toEqual([selection]);

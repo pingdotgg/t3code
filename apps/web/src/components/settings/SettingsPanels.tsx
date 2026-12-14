@@ -703,7 +703,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
     ...(settings.threadTitleFallbackMode !== DEFAULT_UNIFIED_SETTINGS.threadTitleFallbackMode
-      ? [gt`Thread title fallback`]
+      ? [gt`Thread title mode`]
       : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
@@ -2097,7 +2097,7 @@ function ThreadTitleFallbackRow() {
       serverScoped
       settingKeys={["threadTitleFallbackMode"]}
       {...setting}
-      description={gt`Sticky uses only the model above. Inherit by provider tries the thread's model if the first model fails or hits a limit.`}
+      description={gt`Primary uses only the model above. Fallback tries the thread's model if the first model fails or hits a usage limit.`}
       resetAction={
         mixed || threadTitleFallbackMode !== defaultMode ? (
           <SettingResetButton

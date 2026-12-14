@@ -22,13 +22,13 @@ import {
 } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
-export const THREAD_TITLE_FALLBACK_LABELS: Record<ThreadTitleFallbackMode, string> = {
-  sticky: msg("Sticky"),
-  inheritByProvider: msg("Inherit by provider"),
+export const THREAD_TITLE_FALLBACK_LABELS: Record<ThreadTitleFallbackMode, string | Msg> = {
+  sticky: msg({ context: "thread title mode" })`Primary`,
+  inheritByProvider: msg({ context: "thread title mode" })`Fallback`,
 };
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
