@@ -47,15 +47,15 @@ export function adjacentGroupMembers<T extends Grouped>(
 
 // A pinned member keeps the whole group in Pinned. Snoozed and settled members are not passed in:
 // those decisions stay per thread.
-export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
+export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[], working: T[]) {
   const pinnedGroups = new Set<string>();
   for (const thread of pinned) if (thread.group) pinnedGroups.add(thread.group.id);
   if (pinnedGroups.size === 0) return;
-  const stay: T[] = [];
-  for (const thread of active.splice(0)) {
-    (thread.group && pinnedGroups.has(thread.group.id) ? pinned : stay).push(thread);
+  for (const shelf of [active, working]) {
+    for (const thread of shelf.splice(0)) {
+      (thread.group && pinnedGroups.has(thread.group.id) ? pinned : shelf).push(thread);
+    }
   }
-  active.push(...stay);
 }
 
 type GroupMember = Pick<
@@ -239,9 +239,10 @@ type Listed = Grouped & {
  * whose members have all settled is left out; reopen it to add threads again.
  */
 export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+  // A member that joined from an older client may lack the icon.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
     .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
-    .map((members) => members[0]!.group!)
+    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -254,7 +255,9 @@ export function createListedThreadGroupsCache() {
   let previousKey = "";
   return (threads: readonly Listed[]) => {
     const groups = listedThreadGroups(threads);
-    const key = groups.map((group) => `${group.id}\u0000${group.name}`).join("\n");
+    const key = groups
+      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .join("\n");
     if (key !== previousKey) {
       previous = groups;
       previousKey = key;
