@@ -274,10 +274,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     projectWords,
     session,
     destinationSession,
+    rawAudio,
   };
   const latestRef = useRef(latest);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
+    // Discard pending transcription setup on a mode switch, but let an active download finish.
+    if (rawAudio && !latestRef.current.rawAudio && !setup.downloading) startRequestRef.current += 1;
     latestRef.current = latest;
     latestSetupRef.current = setup;
   });
@@ -663,9 +666,19 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (!press || !grantId || !destinationSession || !prepared || status?.prepared !== prepared)
       return;
     grantedPressRef.current = null;
-    if (press.owner === input.ownerKey && !input.disabled) void start().finally(press.settle);
+    if (press.owner === input.ownerKey && !input.disabled && !rawAudio)
+      void start().finally(press.settle);
     else press.settle();
-  }, [grantId, destinationSession, prepared, status, input.ownerKey, input.disabled, start]);
+  }, [
+    grantId,
+    destinationSession,
+    prepared,
+    status,
+    input.ownerKey,
+    input.disabled,
+    rawAudio,
+    start,
+  ]);
 
   const destinationReady =
     grantId === null
@@ -743,7 +756,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       const bound = () => {
         dropGrantedPress(owner);
         const current = latestRef.current.session;
-        return current?.ownerKey === owner ? current : null;
+        const target = current?.getSnapshot().target;
+        return target?.ownerKey === owner && Boolean(target.attachRecording) === rawAudio
+          ? current
+          : null;
       };
       return {
         stop: () => bound()?.stop() ?? Promise.resolve(),

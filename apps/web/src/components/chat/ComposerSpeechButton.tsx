@@ -105,7 +105,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const m = useMessages();
   const { phase } = props.state;
   if (phase === "error" && !props.floatingStatus) return null;
-  const download = props.download ?? null;
+  const download = props.rawAudio ? null : (props.download ?? null);
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
