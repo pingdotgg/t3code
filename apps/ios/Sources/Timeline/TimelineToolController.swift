@@ -139,7 +139,7 @@ final class TimelineToolController: OutputReaderController {
 
     private func fileActions(in selection: NSRange? = nil) -> [UIMenuElement] {
         guard let chat = fileChat else { return [] }
-        return chat.diagnosticActions(in: text.diagnosticLines(in: selection), from: self) { [weak self, weak chat] in
+        return chat.diagnosticActions(in: text.diagnosticLines(in: selection), from: self, folderHint: .unknown) { [weak self, weak chat] in
             guard let chat else { return false }
             return self?.fileChat === chat
         }
@@ -149,7 +149,7 @@ final class TimelineToolController: OutputReaderController {
         guard url.scheme == "t3-diagnostic", let host = url.host, let index = Int(host),
               diagnostics.indices.contains(index), let chat = fileChat,
               commandDirectory?.utf8.elementsEqual(chat.cwd.utf8) == true else { return nil }
-        return chat.diagnosticActions(for: [diagnostics[index]], from: self) { [weak self, weak chat] in
+        return chat.diagnosticActions(for: [diagnostics[index]], from: self, folderHint: .unknown) { [weak self, weak chat] in
             guard let chat else { return false }
             return self?.fileChat === chat
         }.first

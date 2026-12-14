@@ -85,6 +85,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var draftIdentity = UUID()
     private var draft = ComposerDraft()
     private var current: ChatSelection?
+    private var runningModel: ComposerModelKey?
     private var lastDefault: DraftModel?
     private var catalog: ProviderCatalog?
     private var catalogReady = false
@@ -176,6 +177,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         draftIdentity = UUID()
         loadViewIfNeeded()
         current = nil
+        runningModel = nil
         catalog = nil
         catalogReady = false
         lockedProviderID = nil
@@ -717,7 +719,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     func update(catalog: ProviderCatalog?, selection: ChatSelection?, isRunning: Bool, canSend: Bool,
                 catalogReady: Bool = true, lockedProviderID: String? = nil, supportsSteer: Bool? = nil,
-                redirectingApproval: Bool = false) {
+                redirectingApproval: Bool = false, runningModel: ComposerModelKey? = nil) {
         let selection = selection.flatMap { choice in
             threadID == nil && catalog?.matchesConfiguredModel(choice) == false ? nil : choice
         }
@@ -725,10 +727,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let problem = catalogReady ? nil : (parent as? ChatController)?.workspace?.catalogProblem
         guard self.catalog != catalog || self.catalogReady != catalogReady || catalogProblem != problem || current != selection ||
                 running != isRunning || enabled != canSend || self.supportsSteer != steer || self.lockedProviderID != lockedProviderID ||
-                self.redirectingApproval != redirectingApproval else {
+                self.redirectingApproval != redirectingApproval || self.runningModel != runningModel else {
             if isViewLoaded { updateSend() }
             return
         }
+        self.runningModel = runningModel
         self.redirectingApproval = redirectingApproval
         self.supportsSteer = steer
         if !catalogReady || self.catalog?.synchronizedSocketID != catalog?.synchronizedSocketID {
@@ -1534,6 +1537,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var modelOptionsTitle: String?
     private var showsPromptEffort: Bool?
 
+    // This phone's unsent choice can differ from the model another client started.
+    private var otherRunningModel: String? {
+        guard running, let runningModel, let choice = rawSelection,
+              runningModel != ComposerModelKey(choice.instanceId, choice.model),
+              let active = catalog?.providers.first(where: { $0.id == runningModel.provider }),
+              let model = active.models.first(where: { $0.id == runningModel.model }) else { return nil }
+        return active.id == choice.instanceId ? model.name : "\(active.name) · \(model.name)"
+    }
+
     private func updateModelOptions(_ list: ModelPickerController) {
         let menu = modelOptionsTitle.map { _ in
             UIMenu(children: [UIDeferredMenuElement.uncached { [weak self, draftIdentity] done in
@@ -1544,7 +1556,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 done(modelItems())
             }])
         }
-        list.setOptions(modelOptionsTitle, destination: destination, menu: menu)
+        let running = otherRunningModel.map { String(localized: "Running · \($0)") }
+        let heading = [destination, running].compactMap { $0 }.joined(separator: "\n")
+        list.setOptions(modelOptionsTitle, destination: heading.isEmpty ? nil : heading, menu: menu)
     }
 
     private func refreshPromptEffort() {
@@ -1575,16 +1589,24 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let detail = display.checking ? (display.name == nil ? nil : checking) : (needsChoice ? nil : effort)
         let account = provider?.name ?? (modelHint ?? pendingHint)?.providerName
         models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
-        models.configuration = modelLabel(name)
-        models.largeContentTitle = name
+        let active = otherRunningModel
+        let title = active == nil ? name : String(localized: "Next · \(name)")
+        models.configuration = modelLabel(title)
+        models.largeContentTitle = title
         models.titleLabel?.adjustsFontSizeToFitWidth = true
         models.titleLabel?.minimumScaleFactor = 0.82
         models.accessibilityLabel = needsChoice || display.name == nil ? name : String(localized: "Model, \(name)")
-        models.accessibilityValue = [account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
+        if active != nil { models.accessibilityLabel = String(localized: "Next model, \(name)") }
+        models.accessibilityValue = [active.map { String(localized: "Running · \($0)") },
+                                     account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         stop.accessibilityValue = destination
-        editor.placeholder.text = running ? String(localized: "Follow up…") : plan ? String(localized: "What should we plan?") : String(localized: "Ask anything")
+        if let active { editor.placeholder.text = String(localized: "\(active) is working…") }
+        else {
+            editor.placeholder.text = running ? String(localized: "Follow up…") :
+                plan ? String(localized: "What should we plan?") : String(localized: "Ask anything")
+        }
         editor.accessibilityLabel = destination.map { String(localized: "Message \($0)…") } ?? String(localized: "Message")
         let editing = draft.edit != nil
         let options = [plan && !editing ? String(localized: "Plan") : nil, detail, editing ? nil : accessLabel(access)]
@@ -1595,19 +1617,23 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         add.menu = UIMenu(title: destination ?? "", children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.addItems() ?? [])
         }])
-        let followUp = self.followUp
-        let offersChoice = followUp != nil && supportsSteer && !offline
+        updateSend()
+    }
+
+    private func updateDeliveryMenu(_ followUp: ComposerFollowUp?) {
+        let offersChoice = followUp != nil && canSteerMessage && !offline
         editor.alternateTitle = offersChoice ? followUp?.alternate.title : nil
         send.accessibilityValue = destination
+        guard offersChoice != (send.menu != nil) else { return }
         send.accessibilityHint = offersChoice ? String(localized: "Touch and hold for other delivery options.") : nil
         send.menu = offersChoice ? UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
-            guard let self, let choice = self.followUp, self.supportsSteer, !self.offline else { done([]); return }
+            guard let self, let choice = self.followUp, self.canSteerMessage, !self.offline else { done([]); return }
             let run = (self.parent as? ChatController)?.thread?.activeRunId
             done(ComposerFollowUp.allCases.map { action in
                 UIAction(title: action.title, image: UIImage(systemName: action.symbol),
                          state: action == choice ? .on : .off) { [weak self, identity = self.draftIdentity] _ in
                     guard let self, draftIdentity == identity else { return }
-                    guard self.followUp != nil, supportsSteer, !offline,
+                    guard self.followUp != nil, canSteerMessage, !offline,
                           (parent as? ChatController)?.thread?.activeRunId == run else {
                         error(String(localized: "The turn changed. Check your follow-up before sending."))
                         return
@@ -1616,7 +1642,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 }
             })
         }]) : nil
-        updateSend()
     }
 
     private func modelLabel(_ name: String) -> UIButton.Configuration {
@@ -1714,7 +1739,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             })
         }
         if let provider { sections.append(permissionMenu(for: provider)) }
-        if supportsSteer {
+        if catalog?.supportsTargetedSteer == true {
             let actions = ComposerFollowUp.allCases.map { action in
                 UIAction(title: action.title, state: preferences.followUp == action ? .on : .off) { _ in
                     ChatInputPreferences.current.followUp = action
@@ -1785,8 +1810,16 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
     }
 
+    private var canSteerMessage: Bool {
+        supportsSteer && draft.freshContext != true &&
+            (!draft.attachments.isEmpty || SlashInput.commandName(in: draft.text) == nil)
+    }
+
     private var followUp: ComposerFollowUp? {
-        preferences.action(running: running && draft.edit == nil, supportsSteer: supportsSteer,
+        guard running, draft.edit == nil else { return nil }
+        if let command = SlashInput.commandName(in: draft.text)?.lowercased(),
+           ["model", "side", "btw", "clear", "usage-limits"].contains(command) { return nil }
+        return preferences.action(running: running, supportsSteer: canSteerMessage,
                            redirectingApproval: redirectingApproval)
     }
 
@@ -1826,6 +1859,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let readyForMessage = threadID == nil ? canLaunch : selection != nil && (parent as? ChatController)?.workspaceMissing != true
         let online = enabled && draft.queue.isEmpty && (editing || readyForMessage)
         let ready = !draftUnavailable && !busy && hasContent && problem == nil && (offline ? canQueue : online)
+        let followUp = self.followUp
+        updateDeliveryMenu(followUp)
         editor.submitTitle = offline ? String(localized: "Send when connected")
             : editing ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
         send.accessibilityLabel = editor.submitTitle
@@ -1912,6 +1947,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             return
         }
         if draft.edit != nil { saveEdit(); return }
+        // Local commands can change the draft. Keep the delivery choice the user tapped.
+        let action = preferences.action(running: running, supportsSteer: canSteerMessage,
+                                        redirectingApproval: redirectingApproval, override: intent)
         guard let target, let prepared = prepareText(), let selection else { return }
         let side = prepared.side
         var text = prepared.text
@@ -1924,8 +1962,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         do { sideCheckout = side ? try (parent as? ChatController)?.queueCheckout() : nil }
         catch { self.error(error.localizedDescription); return }
         let delivery: MessageDelivery
-        switch preferences.action(running: running && !side, supportsSteer: supportsSteer,
-                                  redirectingApproval: redirectingApproval, override: intent) {
+        switch side ? nil : action {
         case .steer:
             guard let id = (parent as? ChatController)?.thread?.activeRunId else {
                 error(String(localized: "The turn changed. Check your follow-up before sending."))

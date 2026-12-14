@@ -530,21 +530,20 @@ final class ThreadProjection {
             return providerChanged || !previous || wasCompacting || rollback != detail.supportsRollback
         }
         let turns = session?["capabilities"]["turns"] ?? .null
-        let starting = run["status"] == "preparing" || run["status"] == "starting"
         let supported = turns["supportsActiveSteering"].bool == true ||
             (turns["supportsInterrupt"].bool == true && turns["supportsSteeringByInterruptRestart"].bool == true)
         let message = messages[run["userMessageId"].string ?? ""]
         let text = (message?["text"].string ?? "").drop(while: \.isWhitespace)
         let command = text.prefix { !$0.isWhitespace }
         let compact = command.lowercased() == "/compact"
-        detail.activeCompactionCommand = compact && text[command.endIndex...].allSatisfy(\.isWhitespace) &&
-            message?["role"] == "user" &&
-            message?["attachments"].array?.isEmpty != false
-        let blocked = detail.activeCompactionCommand ||
+        let standalone = text[command.endIndex...].allSatisfy(\.isWhitespace) &&
+            message?["role"] == "user" && message?["attachments"].array?.isEmpty != false
+        detail.activeCompactionCommand = compact && standalone
+        let blocked = detail.activeCompactionCommand || (standalone && command.lowercased() == "/logout") ||
             (compactingRuns.contains(id) && (turns["activeSteeringDuringCompaction"] != true || compact))
-        // During startup the host can park a steer. Once running, target only the current provider turn.
-        let available = starting ? (turns == .null || supported) : (supported && runHistory.isRunning(run))
-        detail.supportsSteer = available && !blocked && !interruptRequests.values.contains { $0.run == id }
+        // A parked message can start a new turn if the intended provider turn never starts.
+        detail.supportsSteer = supported && !blocked && runHistory.isRunning(run) &&
+            !interruptRequests.values.contains { $0.run == id }
         return providerChanged || previous != detail.supportsSteer || wasCompacting != detail.activeCompactionCommand ||
             rollback != detail.supportsRollback
     }

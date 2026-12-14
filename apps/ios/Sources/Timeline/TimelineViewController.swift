@@ -328,9 +328,14 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     // Grow from the bottom to keep the top line still. A floating button
     // can hide a link or the sender of the message under the reader's finger.
-    private func updateLatest() {
-        guard !followsEnd, !rows.isEmpty, findSession == nil, restoring == nil,
-              bottom - list.contentOffset.y > 4 else {
+    private func updateLatest(jump: Bool = false) {
+        // Changing the viewport in the middle of a pan also moves its stopping point.
+        guard jump || (!list.isDragging && !list.isDecelerating) else { return }
+        let remaining = bottom - list.contentOffset.y
+        // Keep a held reply reachable after it finishes. In idle history,
+        // a few points of movement shouldn't cost a whole row on the cover.
+        let threshold = liveReply || latest != nil ? 4 : min(100, viewport.height / 3)
+        guard !followsEnd, !rows.isEmpty, findSession == nil, restoring == nil, remaining > threshold else {
             guard let latest else { return }
             latest.removeFromSuperview()
             self.latest = nil
@@ -338,7 +343,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             view.layoutIfNeeded()
             return
         }
-        guard latest == nil, !list.isDragging, !list.isDecelerating else { return }
+        guard latest == nil else { return }
         var config = UIButton.Configuration.plain()
         config.title = String(localized: "Jump to latest message")
         config.baseForegroundColor = .appAccent
@@ -917,7 +922,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         jumping = animated && !UIAccessibility.isReduceMotionEnabled && bottom - list.contentOffset.y > 1
         if latest != nil {
             // Resolve the taller page first. The old scroll height would overshoot the last line.
-            updateLatest()
+            updateLatest(jump: true)
             if bottom - list.contentOffset.y <= 1 { jumping = false }
         }
         if jumping && bottom - list.contentOffset.y > viewport.height * 2 {

@@ -350,6 +350,8 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
         default: break
         }
         cell.contentConfiguration = content
+        cell.accessibilityLabel = row.title
+        cell.accessibilityValue = row.detail
         return cell
     }
 

@@ -1029,8 +1029,9 @@ final class ChatController: UIViewController {
         if moved || subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
             updateHeading()
         }
-        if checkoutChanged || subscriptionChanged || wasWritable != canCompose || runningChanged || old?.stopRequest != next.stopRequest ||
-            old?.workspaceFailure != next.workspaceFailure ||
+        if checkoutChanged || subscriptionChanged || wasWritable != canCompose || runningChanged || turnChanged ||
+            old?.stopRequest != next.stopRequest || old?.workspaceFailure != next.workspaceFailure ||
+            old?.runningModel != next.runningModel ||
             old?.supportsSteer != next.supportsSteer || old?.lockedProviderID != next.lockedProviderID || old?.isCached != next.isCached ||
             old?.thread.modelSelection != next.thread.modelSelection || old?.thread.runtimeMode != next.thread.runtimeMode ||
             old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt {
@@ -1359,7 +1360,7 @@ final class ChatController: UIViewController {
                         lockedProviderID: detail?.lockedProviderID,
                         supportsSteer: thread?.activeRunId != nil && detail?.supportsSteer == true &&
                             workspace?.catalog?.supportsTargetedSteer == true,
-                        redirectingApproval: prompts.redirectingApproval)
+                        redirectingApproval: prompts.redirectingApproval, runningModel: detail?.runningModel)
         updateWorkspaceTitle()
     }
 

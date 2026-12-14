@@ -328,10 +328,13 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             contentView.addSubview(label)
             steerLabel = label
         }
-        let pending = item.status == "pending"
-        let title = pending ? String(localized: "Steer · waiting to be read") : String(localized: "Steer")
+        let title = switch item.status {
+        case "pending": String(localized: "Steer · waiting to be read")
+        case "cancelled": String(localized: "Steer · delivery not confirmed")
+        default: String(localized: "Steer")
+        }
         label.accessibilityLabel = switch item.status {
-        case "cached": title
+        case "cached", "cancelled": title
         case "pending": String(localized: "Steer waiting for the agent to read it after the running command finishes")
         default: steer == .promoted ? String(localized: "Originally queued, then promoted to steer the active turn")
                                     : String(localized: "Steered the active turn")

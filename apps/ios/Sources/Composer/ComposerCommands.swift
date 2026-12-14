@@ -70,6 +70,17 @@ struct ComposerCommands: Sendable {
 }
 
 struct SlashInput {
+    // Match the host's command token. A path like /tmp/log is ordinary text.
+    static func commandName(in text: String) -> Substring? {
+        let message = text.drop(while: \.isWhitespace)
+        guard message.first == "/" else { return nil }
+        let name = message.dropFirst().prefix { !$0.isWhitespace }
+        guard !name.isEmpty, name.allSatisfy({
+            $0.isASCII && ($0.isLetter || $0.isNumber || "_:-".contains($0))
+        }) else { return nil }
+        return name
+    }
+
     let name: String
     let arguments: String
     let length: Int

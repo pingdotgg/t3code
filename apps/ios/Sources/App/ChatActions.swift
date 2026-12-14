@@ -224,7 +224,10 @@ extension ChatController {
                   !path.contains(where: \.isNewline) else { continue }
             let label = path + (target.line.map { ":\($0)" } ?? "")
             guard seen.insert(Data(label.utf8)).inserted else { continue }
-            actions.append(UIAction(title: visibleApprovalText(label), image: UIImage(named: "t3-file")) { [weak self] _ in
+            let name = (path as NSString).lastPathComponent + (target.line.map { ":\($0)" } ?? "")
+            let folder = (path as NSString).deletingLastPathComponent
+            actions.append(UIAction(title: visibleApprovalText(name),
+                                    subtitle: folder.isEmpty ? nil : visibleApprovalText(folder), image: UIImage(named: "t3-file")) { [weak self] _ in
                 guard let self, self.threadID == threadID, workspace?.chat === self,
                       cwd.utf8.elementsEqual(directory.utf8), thread?.branch == branch,
                       workspace?.availableActions(for: self).contains(.files) == true else { return }
@@ -296,14 +299,14 @@ extension ChatController {
     }
 
     func diagnosticActions(in text: String, from page: UIViewController,
-                           folderHint: TerminalLocation.FolderHint = .checkout, isCurrent: @escaping () -> Bool) -> [UIMenuElement] {
+                           folderHint: TerminalLocation.FolderHint, isCurrent: @escaping () -> Bool) -> [UIMenuElement] {
         let locations = TerminalLocation.visible(in: text, cwd: cwd)
         let actions = diagnosticActions(for: locations, from: page, folderHint: folderHint, isCurrent: isCurrent)
         return actions.isEmpty ? [] : [UIMenu(title: checkoutLabel, options: .displayInline, children: actions)]
     }
 
     func diagnosticActions(for locations: [TerminalLocation], from page: UIViewController,
-                           folderHint: TerminalLocation.FolderHint = .checkout,
+                           folderHint: TerminalLocation.FolderHint,
                            isCurrent: @escaping () -> Bool) -> [UIAction] {
         guard !locations.isEmpty, let workspace, let socket = workspace.socketID, let thread, CheckoutPath.root(cwd) != nil,
               workspace.availableActions(for: self).contains(.files) else { return [] }
@@ -340,7 +343,8 @@ extension ChatController {
             let target: String
             switch folderHint {
             case .nested(let directory): target = visibleApprovalText(root + "/" + directory + "/" + location.path)
-            case .checkout, .unknown: target = visibleApprovalText(root + "/" + location.path)
+            case .checkout: target = visibleApprovalText(root + "/" + location.path)
+            case .unknown: target = String(localized: "Search in \(visibleApprovalText(root))")
             }
             return UIAction(title: String(localized: "Open \(label)"), subtitle: target,
                             image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak page] _ in
@@ -382,7 +386,7 @@ extension ChatController {
                         }
                         hint = String(localized: "Shell folder · \(visibleApprovalText(directory))")
                     case .unknown:
-                        hint = String(localized: "Check the folder. The shell may be outside this checkout.")
+                        hint = String(localized: "Check the folder. The command may have run outside this checkout.")
                     }
                     // Keep the first differing folder visible even when paths share a long prefix.
                     var shared = ""
@@ -980,8 +984,12 @@ extension ThreadDetail {
 
     func canPromote(_ run: JSON) -> Bool {
         // Skipping /compact starts a separate turn. Steering would bypass checks made at that start.
-        activeCompactionCommand || (supportsSteer && run["expectedCheckout"] == .null &&
-            run["freshContext"] != true && run["outputSchema"] == .null)
+        if activeCompactionCommand { return true }
+        guard supportsSteer, run["expectedCheckout"] == .null,
+              run["freshContext"] != true, run["outputSchema"] == .null else { return false }
+        guard let item = queuedItems.first(where: { $0["runId"] == run["id"] }),
+              item["attachments"].array?.isEmpty != false, let text = item["text"].string else { return true }
+        return SlashInput.commandName(in: text) == nil
     }
 
     var canStartQueuedRun: Bool {

@@ -282,7 +282,7 @@ final class DataTests: XCTestCase {
         XCTAssertFalse(live.detail.hasMoreHistory)
     }
 
-    func testSteeringCanWaitForStartupThenFollowsOnlyTheActiveProviderTurn() throws {
+    func testSteeringWaitsForTheCurrentProviderTurn() throws {
         var input = snapshot()
         input["projection"]["providerSessions"] = [["id": "s", "capabilities": ["turns": ["supportsActiveSteering": true]]]]
         let state = try ThreadProjection(snapshot: input)
@@ -291,7 +291,7 @@ final class DataTests: XCTestCase {
         for (index, status) in ["preparing", "starting", "running"].enumerated() {
             run["status"] = .string(status)
             try state.apply(update(11 + index, "run.updated", run))
-            XCTAssertEqual(state.detail.supportsSteer, status != "running")
+            XCTAssertFalse(state.detail.supportsSteer)
         }
         try state.apply(update(14, "provider-turn.updated", ["id": "old", "status": "running", "runAttemptId": "other"]))
         XCTAssertFalse(state.detail.supportsSteer)

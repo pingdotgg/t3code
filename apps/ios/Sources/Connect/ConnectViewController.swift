@@ -488,6 +488,8 @@ final class ConnectViewController: UITableViewController {
             cell.accessoryView = machineControl(environment, content: &content)
         }
         cell.contentConfiguration = content
+        cell.accessibilityLabel = content.text
+        cell.accessibilityValue = content.secondaryText
         return cell
     }
 

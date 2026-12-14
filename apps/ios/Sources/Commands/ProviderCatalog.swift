@@ -277,7 +277,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsQueueCheckout = capabilities["queueCheckoutPreconditions"].bool == true
         supportsDirectCheckout = capabilities["directCheckoutPreconditions"].bool == true
         supportsGuardedSteer = capabilities["queuedSteerCheckout"].bool == true
-        supportsTargetedSteer = capabilities["targetedSteer"] == true
+        supportsTargetedSteer = capabilities["targetedSteer"].bool == true
         supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true &&
             capabilities["threadWorkspaceMovePreconditions"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true

@@ -58,6 +58,15 @@ struct ComposerModelKey: Hashable, Codable {
     }
 }
 
+extension ThreadDetail {
+    var runningModel: ComposerModelKey? {
+        guard let id = thread.activeRunId, let run = rewindRuns[id],
+              let model = run["modelSelection"]["model"].string,
+              let provider = run["modelSelection"]["instanceId"].string ?? run["providerInstanceId"].string else { return nil }
+        return ComposerModelKey(provider, model)
+    }
+}
+
 final class ModelPickerController: UITableViewController {
     struct Display: Equatable {
         var key: ComposerModelKey?
