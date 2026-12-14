@@ -1356,8 +1356,8 @@ const make = Effect.gen(function* () {
       // A started run has its own Stop command. An empty launch can only be
       // cancelled through the tracker until the receipt commits.
       if (runId !== null) yield* startAgent;
-      // A failed commit must not turn a successful script into a failed setup.
-      // Keep ownership while retrying the write. Only the commit itself masks cancellation.
+      // Keep ownership after a successful script. Retry only the receipt update
+      // or the same release command, with cancellation enabled between attempts.
       const completeSetup = Effect.gen(function* () {
         if (runId !== null) {
           yield* threads.dispatch({
@@ -1379,6 +1379,7 @@ const make = Effect.gen(function* () {
         completeSetup,
         (error) =>
           error._tag === "CommandReceiptStoreWriteError" ||
+          Orchestrator.isPreparedRunReleaseReadError(error) ||
           (error._tag === "OrchestratorDispatchError" && isEventSinkWriteError(error.cause)),
       ).pipe(Effect.mapError(mapError(input, "release-run", threadId)));
       yield* setupTracker.stageStatus(threadId, "agent", "done");

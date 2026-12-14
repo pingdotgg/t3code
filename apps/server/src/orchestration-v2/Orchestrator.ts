@@ -137,8 +137,10 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
+import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
@@ -157,7 +159,11 @@ import {
   resolveMessageDispatch,
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
-import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
+import {
+  CommandReceiptStoreReadError,
+  CommandReceiptStoreV2,
+  type CommandReceiptV2,
+} from "./CommandReceiptStore.ts";
 import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
@@ -215,6 +221,7 @@ import {
   emptyProjection,
   isSnoozed,
   threadShellFromProjection,
+  ProjectionStoreReadError,
   ProjectionStoreV2,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
@@ -408,6 +415,18 @@ export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<
 }
 
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+
+const isReleaseReadWrapper = Schema.is(
+  Schema.Union([CommandReceiptStoreReadError, PersistenceSqlError, ProjectionStoreReadError]),
+);
+
+// Reads also wrap decode errors. Only a failed SQL request should hold up release for retry.
+export function isPreparedRunReleaseReadError(error: unknown) {
+  if (!isOrchestratorDispatchError(error) && !isOrchestratorProjectionError(error)) return false;
+  let cause = error.cause;
+  while (isReleaseReadWrapper(cause)) cause = cause.cause;
+  return SqlError.isSqlError(cause);
+}
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
 function runtimePolicyCeilingCause(error: unknown) {
@@ -18860,9 +18879,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // A recorded rejection would block retries after setup finishes, modes change
-          // or the user answers an open question.
+          // A recorded rejection would block retries after setup finishes, storage recovers,
+          // modes change or the user answers an open question.
           if (
+            (command.type === "prepared-run.release" && isPreparedRunReleaseReadError(cause)) ||
             (cause._tag === "OrchestratorCommandRejectedError" &&
               isLaunchDraftChangedError(cause.cause)) ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
