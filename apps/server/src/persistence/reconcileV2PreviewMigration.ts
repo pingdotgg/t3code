@@ -5,8 +5,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import AutoSettleDisabledAt from "./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts";
 import DropUnusedNodeAndTurnItemIndexes from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
+import EffectClaimIndex from "./Migrations/137_EffectClaimIndex.ts";
 
 type MigrationRow = { readonly id: number; readonly name: string };
+
+// Drafts of the remote launch table ran it at 136 or 137, ids main later gave these.
+const draftLaunchIds = new Map([
+  [136, { name: "DropUnusedNodeAndTurnItemIndexes", migration: DropUnusedNodeAndTurnItemIndexes }],
+  [137, { name: "EffectClaimIndex", migration: EffectClaimIndex }],
+]);
 
 // Only known preview histories can move. Unexpected later migrations still block startup.
 function v2PreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" | undefined {
@@ -16,7 +23,9 @@ function v2PreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" |
   );
   if (!legacy) {
     const last = later.at(-1);
-    return last?.id === 136 && last.name === "PeerDelegationLaunches" ? 136 : undefined;
+    return last?.name === "PeerDelegationLaunches" && draftLaunchIds.has(last.id)
+      ? last.id
+      : undefined;
   }
   const valid = later.every(
     (row) =>
@@ -36,10 +45,11 @@ export function reconciledV2PreviewHistory(
   const previewId = v2PreviewId(history);
   if (previewId === undefined) return history;
   if (previewId === "invalid") return null;
-  if (previewId === 136) {
-    return throughId < 136
+  const draft = draftLaunchIds.get(previewId);
+  if (draft !== undefined) {
+    return throughId < previewId
       ? history
-      : [...history.slice(0, -1), { id: 136, name: "DropUnusedNodeAndTurnItemIndexes" }];
+      : [...history.slice(0, -1), { id: previewId, name: draft.name }];
   }
   return [
     ...history.filter((row) => row.id < 53),
@@ -74,13 +84,14 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
         });
       }
       const executed: Array<readonly [number, string]> = [];
-      if (previewId === 136) {
-        // The draft installed the launch table at 136. Apply main's 136 atomically with
-        // the history correction. The idempotent 137 keeps the existing launch rows.
-        yield* DropUnusedNodeAndTurnItemIndexes;
-        yield* sql`UPDATE effect_sql_migrations SET name = 'DropUnusedNodeAndTurnItemIndexes'
-          WHERE migration_id = 136 AND name = 'PeerDelegationLaunches'`;
-        executed.push([136, "DropUnusedNodeAndTurnItemIndexes"]);
+      const draft = draftLaunchIds.get(previewId);
+      if (draft !== undefined) {
+        // Apply main's migration for the draft's id atomically with the history correction.
+        // The idempotent 138 then keeps the existing launch rows.
+        yield* draft.migration;
+        yield* sql`UPDATE effect_sql_migrations SET name = ${draft.name}
+          WHERE migration_id = ${previewId} AND name = 'PeerDelegationLaunches'`;
+        executed.push([previewId, draft.name]);
         return executed;
       }
       if (previewId === 53) {

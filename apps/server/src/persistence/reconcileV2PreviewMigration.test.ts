@@ -8,7 +8,7 @@ import { migrationManifest, runMigrations } from "./Migrations.ts";
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import RemoveRedundantProjectionIndexes from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
 import OrchestrationV2 from "./Migrations/055_OrchestrationV2.ts";
-import PeerDelegationLaunches from "./Migrations/137_PeerDelegationLaunches.ts";
+import PeerDelegationLaunches from "./Migrations/138_PeerDelegationLaunches.ts";
 
 const seedPreview = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -27,30 +27,38 @@ const seedPreview = Effect.gen(function* () {
 });
 
 describe("V2 preview upgrade", () => {
-  it.effect("keeps pending launches when main took the draft's migration id", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 135 });
-      yield* Migrator.make({})({
-        loader: Migrator.fromRecord({ "136_PeerDelegationLaunches": PeerDelegationLaunches }),
-      });
-      yield* sql`
-        INSERT INTO peer_delegation_launches
-          (task_id, parent_thread_id, environment_id, client_request_id, payload_json, created_at)
-        VALUES ('task', 'parent', 'peer', 'key', '{"pending":true}', '2026-12-12')
-      `;
-      const pending = yield* sql`SELECT * FROM peer_delegation_launches`;
-      assert.deepStrictEqual(
-        yield* runMigrations(),
-        migrationManifest.filter(([id]) => id >= 136),
-      );
-      assert.deepStrictEqual(yield* runMigrations(), []);
-      assert.deepStrictEqual(yield* sql`SELECT * FROM peer_delegation_launches`, pending);
-      assert.deepStrictEqual(
-        yield* sql`SELECT name FROM sqlite_master WHERE name = 'orchestration_v2_projection_nodes_parent_idx'`,
-        [],
-      );
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  it.effect.each([136, 137])(
+    "keeps pending launches when main took the draft's migration id %i",
+    (draftId) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: draftId - 1 });
+        yield* Migrator.make({})({
+          loader: Migrator.fromRecord({
+            [`${draftId}_PeerDelegationLaunches`]: PeerDelegationLaunches,
+          }),
+        });
+        yield* sql`
+          INSERT INTO peer_delegation_launches
+            (task_id, parent_thread_id, environment_id, client_request_id, payload_json, created_at)
+          VALUES ('task', 'parent', 'peer', 'key', '{"pending":true}', '2026-12-12')
+        `;
+        const pending = yield* sql`SELECT * FROM peer_delegation_launches`;
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(([id]) => id >= draftId),
+        );
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* sql`SELECT * FROM peer_delegation_launches`, pending);
+        assert.deepStrictEqual(
+          yield* sql`SELECT name FROM sqlite_master WHERE name = 'orchestration_v2_projection_nodes_parent_idx'`,
+          [],
+        );
+        const [claimIndex] = yield* sql<{ readonly sql: string }>`
+          SELECT sql FROM sqlite_master WHERE name = 'orchestration_v2_effect_outbox_claim_idx'
+        `;
+        assert.include(claimIndex?.sql, "status, available_at, created_at, effect_id");
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("upgrades a published preview without replaying V2 or losing import progress", () =>
