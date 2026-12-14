@@ -19,9 +19,9 @@ Then load it:
 
 ## Pair it with an environment
 
-Pair it in any of these ways:
+In the desktop app, **Settings → Browser** lists the browsers on this computer, and **Set up** pairs each one. Otherwise, pair it in any of these ways:
 
-- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. **Pair a browser** in **Settings → Browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, the popup asks first.
+- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. Where that list is not shown, **Pair a browser** in **Settings → Browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, the popup asks first.
 - Click the T3 Code icon in the browser's toolbar, open T3 Code in that browser, and choose **Pair with the T3 Code tab that is open**.
 - Choose **Copy pairing link** in **Settings → Browser**, click the T3 Code icon in the browser's toolbar, and paste the link into the popup. A link works once.
 

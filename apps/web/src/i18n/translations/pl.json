@@ -25284,8 +25284,13 @@
   "06500ef658d1b949": "Nie udało się sparować tej przeglądarki",
   "f7ce5738131ce92c": "Parowanie tej przeglądarki z T3 Code",
   "e3069ead7cbc24bc": "Rozszerzenie T3 Code w tej przeglądarce kończy parowanie.",
-  "cf209c1852b16fe3": "Nic się nie dzieje? Zainstaluj rozszerzenie T3 Code w tej przeglądarce, a potem otwórz link ponownie z Ustawienia → Przeglądarka.",
   "ee83d95b130dd382": "Nie udało się otworzyć linku parowania",
   "4bdaa847094eb112": "Sparuj przeglądarkę",
-  "55ea513f5665ac78": "Otwiera jednorazowy link w domyślnej przeglądarce. Rozszerzenie T3 Code w niej paruje się samo."
+  "55ea513f5665ac78": "Otwiera jednorazowy link w domyślnej przeglądarce. Rozszerzenie T3 Code w niej paruje się samo.",
+  "101701866d439788": "Nic się nie dzieje? Zainstaluj rozszerzenie T3 Code w tej przeglądarce, a ta strona ją sparuje bez ponownego otwierania linku.",
+  "7f767faec6ae9d3c": "Otwarto w domyślnej przeglądarce",
+  "eb701f69b01e07d5": ["T3 Code nie mógł bezpośrednio otworzyć przeglądarki ", ["browser"], "."],
+  "6dc979e14f151b83": "Nieskonfigurowana",
+  "4a17f506df9dc0ea": "Skonfiguruj",
+  "5241471bf2ccd7a9": "Przeglądarki na tym komputerze"
 }

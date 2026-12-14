@@ -73,6 +73,14 @@ async function waitForPairingBridge(): Promise<boolean> {
 /** The page T3 Code opens to pair a browser, whose hash carries the link and then the outcome. */
 const PAIR_BROWSER_PATH = "/pair-browser";
 
+const isPairBrowserPage = (href: string) => {
+  try {
+    return new URL(href).pathname === PAIR_BROWSER_PATH;
+  } catch {
+    return false;
+  }
+};
+
 const refuse = (message: string) => new PopupRequestError({ message });
 
 const layerPopup = PopupRpcs.toLayer(
@@ -257,24 +265,43 @@ const layerPopup = PopupRpcs.toLayer(
     });
 
     const pageChecks = yield* FiberMap.make<number>();
+    const checkPage = (tab: BrowserTab & { readonly id: number }, href: string) => {
+      let url: URL;
+      try {
+        url = new URL(href);
+      } catch {
+        return Effect.void;
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") return Effect.void;
+      return FiberMap.run(
+        pageChecks,
+        tab.id,
+        autoPair(tab, url).pipe(
+          Effect.catchCause((cause) => Effect.logDebug("automatic pairing skipped", { cause })),
+        ),
+      );
+    };
+    // A pairing page opened before the extension was installed, or before the browser restarted,
+    // is still waiting. Only its URL is read: the worker starts often, and pages are not probed.
+    yield* call("tabs.query", () => api.tabs.query({})).pipe(
+      Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []),
+      Effect.flatMap((tabs) =>
+        Effect.forEach(
+          tabs,
+          (tab) =>
+            tab.id !== undefined && tab.url !== undefined && isPairBrowserPage(tab.url)
+              ? checkPage({ ...tab, id: tab.id }, tab.url)
+              : Effect.void,
+          { discard: true },
+        ),
+      ),
+    );
     yield* listen(api.tabs.onUpdated).pipe(
-      Stream.runForEach(([tabId, change, tab]) => {
-        if (change.status !== "complete" || tab.url === undefined) return Effect.void;
-        let url: URL;
-        try {
-          url = new URL(tab.url);
-        } catch {
-          return Effect.void;
-        }
-        if (url.protocol !== "http:" && url.protocol !== "https:") return Effect.void;
-        return FiberMap.run(
-          pageChecks,
-          tabId,
-          autoPair({ ...tab, id: tabId }, url).pipe(
-            Effect.catchCause((cause) => Effect.logDebug("automatic pairing skipped", { cause })),
-          ),
-        );
-      }),
+      Stream.runForEach(([tabId, change, tab]) =>
+        change.status !== "complete" || tab.url === undefined
+          ? Effect.void
+          : checkPage({ ...tab, id: tabId }, tab.url),
+      ),
       Effect.forkScoped,
     );
 

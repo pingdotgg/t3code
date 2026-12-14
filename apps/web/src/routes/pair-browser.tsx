@@ -79,8 +79,8 @@ function PendingHint() {
   return (
     <p className="mt-4 text-sm text-muted-foreground">
       <T>
-        Nothing happening? Install the T3 Code extension in this browser, then open the link again
-        from Settings → Browser.
+        Nothing happening? Install the T3 Code extension in this browser and this page pairs it,
+        without reopening the link.
       </T>
     </p>
   );

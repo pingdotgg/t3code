@@ -23717,8 +23717,13 @@
   "06500ef658d1b949": "Impossible d'appairer ce navigateur",
   "f7ce5738131ce92c": "Appairage de ce navigateur avec T3 Code",
   "e3069ead7cbc24bc": "L'extension T3 Code de ce navigateur termine l'appairage.",
-  "cf209c1852b16fe3": "Rien ne se passe ? Installez l'extension T3 Code dans ce navigateur, puis rouvrez le lien depuis Paramètres → Navigateur.",
   "ee83d95b130dd382": "Impossible d'ouvrir le lien d'appairage",
   "4bdaa847094eb112": "Appairer un navigateur",
-  "55ea513f5665ac78": "Ouvre un lien à usage unique dans votre navigateur par défaut. L'extension T3 Code de ce navigateur s'appaire d'elle-même."
+  "55ea513f5665ac78": "Ouvre un lien à usage unique dans votre navigateur par défaut. L'extension T3 Code de ce navigateur s'appaire d'elle-même.",
+  "101701866d439788": "Rien ne se passe ? Installez l'extension T3 Code dans ce navigateur et cette page l'appairera, sans rouvrir le lien.",
+  "7f767faec6ae9d3c": "Ouvert dans votre navigateur par défaut",
+  "eb701f69b01e07d5": ["T3 Code n'a pas pu ouvrir ", ["browser"], " directement."],
+  "6dc979e14f151b83": "Non configuré",
+  "4a17f506df9dc0ea": "Configurer",
+  "5241471bf2ccd7a9": "Navigateurs sur cet ordinateur"
 }

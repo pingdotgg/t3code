@@ -23446,8 +23446,13 @@
   "06500ef658d1b949": "Det gick inte att parkoppla den här webbläsaren",
   "f7ce5738131ce92c": "Parkopplar den här webbläsaren med T3 Code",
   "e3069ead7cbc24bc": "T3 Code-tillägget i den här webbläsaren slutför parkopplingen.",
-  "cf209c1852b16fe3": "Händer inget? Installera T3 Code-tillägget i den här webbläsaren och öppna sedan länken igen från Inställningar → Webbläsare.",
   "ee83d95b130dd382": "Det gick inte att öppna parkopplingslänken",
   "4bdaa847094eb112": "Parkoppla en webbläsare",
-  "55ea513f5665ac78": "Öppnar en engångslänk i din standardwebbläsare. T3 Code-tillägget där parkopplar sig självt."
+  "55ea513f5665ac78": "Öppnar en engångslänk i din standardwebbläsare. T3 Code-tillägget där parkopplar sig självt.",
+  "101701866d439788": "Händer inget? Installera T3 Code-tillägget i den här webbläsaren så parkopplar den här sidan den, utan att du öppnar länken igen.",
+  "7f767faec6ae9d3c": "Öppnades i din standardwebbläsare",
+  "eb701f69b01e07d5": ["T3 Code kunde inte öppna ", ["browser"], " direkt."],
+  "6dc979e14f151b83": "Inte konfigurerad",
+  "4a17f506df9dc0ea": "Konfigurera",
+  "5241471bf2ccd7a9": "Webbläsare på den här datorn"
 }

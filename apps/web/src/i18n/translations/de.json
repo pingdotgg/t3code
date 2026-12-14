@@ -23672,8 +23672,13 @@
   "06500ef658d1b949": "Dieser Browser konnte nicht gekoppelt werden",
   "f7ce5738131ce92c": "Dieser Browser wird mit T3 Code gekoppelt",
   "e3069ead7cbc24bc": "Die T3 Code-Erweiterung in diesem Browser schließt die Kopplung ab.",
-  "cf209c1852b16fe3": "Passiert nichts? Installiere die T3 Code-Erweiterung in diesem Browser und öffne den Link dann erneut über Einstellungen → Browser.",
   "ee83d95b130dd382": "Kopplungslink konnte nicht geöffnet werden",
   "4bdaa847094eb112": "Browser koppeln",
-  "55ea513f5665ac78": "Öffnet einen einmaligen Link in deinem Standardbrowser. Die T3 Code-Erweiterung dort koppelt sich selbst."
+  "55ea513f5665ac78": "Öffnet einen einmaligen Link in deinem Standardbrowser. Die T3 Code-Erweiterung dort koppelt sich selbst.",
+  "101701866d439788": "Passiert nichts? Installiere die T3 Code-Erweiterung in diesem Browser, und diese Seite koppelt ihn, ohne dass du den Link erneut öffnen musst.",
+  "7f767faec6ae9d3c": "In deinem Standardbrowser geöffnet",
+  "eb701f69b01e07d5": ["T3 Code konnte ", ["browser"], " nicht direkt öffnen."],
+  "6dc979e14f151b83": "Nicht eingerichtet",
+  "4a17f506df9dc0ea": "Einrichten",
+  "5241471bf2ccd7a9": "Browser auf diesem Computer"
 }

@@ -4,6 +4,8 @@ import {
   AuthAccessWriteScope,
   AuthPreviewOperateScope,
   AuthSessionId,
+  type BrowserImportSource,
+  type BrowserImportSourceId,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type ExternalBrowserHostSummary,
@@ -13,9 +15,10 @@ import {
 } from "@t3tools/contracts";
 import { msg, part, plural, T, useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
+import { isElectron } from "~/env";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
 import { authEnvironment } from "~/state/auth";
@@ -52,6 +55,28 @@ const INSTALL_TARGETS: ReadonlyArray<{
   { target: "firefox", name: "Firefox" },
   { target: "safari", name: "Safari" },
 ];
+
+// Which build of the extension each browser this computer may have loads.
+const SOURCE_TARGETS: Readonly<Record<BrowserImportSourceId, ExternalBrowserTarget>> = {
+  chrome: "chromium",
+  chromium: "chromium",
+  edge: "chromium",
+  brave: "chromium",
+  vivaldi: "chromium",
+  opera: "chromium",
+  arc: "chromium",
+  helium: "chromium",
+  firefox: "firefox",
+  zen: "firefox",
+  safari: "safari",
+};
+
+/** Whether a paired browser is this installed one: "Chrome" is "Google Chrome", "Brave" is "Brave Browser". */
+function isSameBrowser(installedName: string, pairedBrowserName: string): boolean {
+  const installed = installedName.toLowerCase();
+  const paired = pairedBrowserName.toLowerCase();
+  return installed.includes(paired) || paired.includes(installed);
+}
 
 type InstallOutcome =
   | { readonly status: "remote" | "installing" }
@@ -115,24 +140,32 @@ function ExternalBrowserInstallMenu({ environmentId }: { readonly environmentId:
   const local = useIsClientHostEnvironment(environmentId);
   const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const canInstall = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
-  const install = useAtomCommand(previewEnvironment.externalBrowserInstall, {
-    reportFailure: false,
-  });
+  const install = useInstallExtension(environmentId);
   return (
     <ExternalBrowserInstallMenuView
       local={local}
       httpBaseUrl={httpBaseUrl}
       canInstall={canInstall}
-      onInstall={async (target) => {
-        const result = await install({ environmentId, input: { target } });
-        if (result._tag === "Success") {
-          return { status: "installed", directory: result.value.directory };
-        }
-        const error = squashAtomCommandFailure(result);
-        return { status: "failed", message: error instanceof Error ? error.message : null };
-      }}
+      onInstall={install}
     />
   );
+}
+
+/** Unpacks the extension on the environment's machine. */
+function useInstallExtension(
+  environmentId: EnvironmentId,
+): (target: ExternalBrowserTarget) => Promise<InstallOutcome> {
+  const install = useAtomCommand(previewEnvironment.externalBrowserInstall, {
+    reportFailure: false,
+  });
+  return async (target) => {
+    const result = await install({ environmentId, input: { target } });
+    if (result._tag === "Success") {
+      return { status: "installed", directory: result.value.directory };
+    }
+    const error = squashAtomCommandFailure(result);
+    return { status: "failed", message: error instanceof Error ? error.message : null };
+  };
 }
 
 export function ExternalBrowserInstallMenuView({
@@ -359,6 +392,167 @@ function PairBrowserButton({ environmentId }: { readonly environmentId: Environm
   );
 }
 
+/** The browsers installed on this computer, read from the desktop app. */
+function useInstalledBrowsers(): ReadonlyArray<BrowserImportSource> | null {
+  const [sources, setSources] = useState<ReadonlyArray<BrowserImportSource> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the desktop app which browsers this computer has
+  useEffect(() => {
+    const preview = window.desktopBridge?.preview;
+    if (!preview) return;
+    let current = true;
+    void preview.listBrowserImportSources().then(
+      (all) => {
+        if (!current) return;
+        setSources(
+          all.filter(
+            (source) =>
+              source.unavailable !== "notInstalled" && source.unavailable !== "unsupportedPlatform",
+          ),
+        );
+      },
+      () => {
+        if (current) setSources([]);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  return sources;
+}
+
+function LocalBrowserRow({
+  environmentId,
+  source,
+  connected,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly source: BrowserImportSource;
+  readonly connected: boolean;
+}) {
+  const gt = useGT();
+  const canPair = useCanPairExternalBrowser(environmentId);
+  const canInstall = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  const install = useInstallExtension(environmentId);
+  const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
+  const [busy, setBusy] = useState(false);
+  const [installOutcome, setInstallOutcome] = useState<InstallOutcome | null>(null);
+  const target = SOURCE_TARGETS[source.id];
+
+  const setUp = async () => {
+    setBusy(true);
+    const link = await createExternalBrowserPairingLink(
+      environmentId,
+      resolveBrowserExtensionPairingUrl,
+    );
+    if (link === null) {
+      setBusy(false);
+      toastManager.add({ type: "error", title: gt`Could not create a pairing link` });
+      return;
+    }
+    const opened =
+      (await window.desktopBridge?.preview.openUrlInBrowser(source.id, link).catch(() => false)) ??
+      false;
+    if (!opened) {
+      await openInSystemBrowser(link).then(
+        () =>
+          toastManager.add({
+            type: "info",
+            title: gt`Opened in your default browser`,
+            description: gt`T3 Code could not open ${{ browser: source.name }} directly.`,
+          }),
+        (error: unknown) =>
+          toastManager.add({
+            type: "error",
+            title: gt`Could not open the pairing link`,
+            ...(error instanceof Error ? { description: error.message } : {}),
+          }),
+      );
+    }
+    setBusy(false);
+  };
+
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
+      <div className="min-w-0 space-y-0.5">
+        <div className="flex items-center gap-1.5">
+          <ConnectionStatusDot dotClassName={connected ? "bg-success" : "bg-muted-foreground/40"} />
+          <span className="truncate text-sm font-medium text-foreground">{source.name}</span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {connected
+            ? gt({ context: "state of a connected browser" })`Connected`
+            : gt({ context: "state of a browser the extension is not paired in" })`Not set up`}
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        {connected ? null : (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={!canInstall || installOutcome?.status === "installing"}
+            onClick={async () => {
+              setInstallOutcome({ status: "installing" });
+              setInstallOutcome(await install(target));
+            }}
+          >
+            <T>Install extension</T>
+          </Button>
+        )}
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!canPair || busy}
+          onClick={() => void setUp()}
+        >
+          {gt({ context: "verb, pairs a browser with T3 Code" })`Set up`}
+        </Button>
+      </div>
+      {installOutcome === null || installOutcome.status === "installing" ? null : (
+        <div className="min-w-0 basis-full space-y-2 text-xs text-muted-foreground">
+          {installOutcome.status === "installed" ? (
+            <InstallSteps target={target} directory={installOutcome.directory} />
+          ) : installOutcome.status === "failed" ? (
+            <p className="text-destructive-foreground">
+              {installOutcome.message ?? gt`The extension could not be installed.`}
+            </p>
+          ) : null}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Each browser this computer has, with a one-click way to pair it. */
+function LocalBrowserList({
+  environmentId,
+  hosts,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly hosts: ReadonlyArray<ExternalBrowserHostSummary>;
+}) {
+  const sources = useInstalledBrowsers();
+  if (sources === null || sources.length === 0) return null;
+  const localHosts = hosts.filter((host) => host.loopbackShared);
+  return (
+    <div className="pt-3">
+      <p className="text-xs font-medium text-muted-foreground">
+        <T>Browsers on this computer</T>
+      </p>
+      <ul className="divide-y divide-border/60">
+        {sources.map((source) => (
+          <LocalBrowserRow
+            key={source.id}
+            environmentId={environmentId}
+            source={source}
+            connected={localHosts.some((host) => isSameBrowser(source.name, host.browserName))}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function ConnectedBrowserRow({
   environmentId,
   host,
@@ -431,6 +625,9 @@ function ExternalBrowserEnvironment({
 }) {
   const setting = useSearchableSetting()("external-browser-connect");
   const hosts = useExternalBrowserSnapshot(environmentId)?.hosts ?? [];
+  // Pairing opens the link in a browser here, which only the desktop app can pick.
+  const local = useIsClientHostEnvironment(environmentId);
+  const listsLocalBrowsers = isElectron && local;
   return (
     <SettingsRow
       {...(anchored ? { id: setting.id } : {})}
@@ -442,9 +639,10 @@ function ExternalBrowserEnvironment({
         </T>
       }
     >
+      {listsLocalBrowsers ? <LocalBrowserList environmentId={environmentId} hosts={hosts} /> : null}
       <div className="flex flex-wrap items-center gap-2 pt-3 pb-2">
         <ExternalBrowserInstallMenu environmentId={environmentId} />
-        <PairBrowserButton environmentId={environmentId} />
+        {listsLocalBrowsers ? null : <PairBrowserButton environmentId={environmentId} />}
         <PairingLinkButton environmentId={environmentId} />
       </div>
       {hosts.length === 0 ? (

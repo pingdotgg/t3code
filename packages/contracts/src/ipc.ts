@@ -1428,6 +1428,8 @@ export interface DesktopPreviewBridge {
     readonly sourceProfileDirectory: string;
     readonly targetProfileId: string;
   }) => Promise<BrowserImportResult>;
+  /** Opens an http(s) page in that installed browser; false when it cannot, for a fallback. */
+  openUrlInBrowser: (sourceId: BrowserImportSourceId, url: string) => Promise<boolean>;
   setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;
   setAnnotationSendEnabled: (tabId: string, enabled: boolean) => Promise<void>;
   annotationVoice: {

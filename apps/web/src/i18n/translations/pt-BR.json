@@ -23618,8 +23618,13 @@
   "06500ef658d1b949": "Não foi possível parear este navegador",
   "f7ce5738131ce92c": "Pareando este navegador com o T3 Code",
   "e3069ead7cbc24bc": "A extensão do T3 Code neste navegador está concluindo o pareamento.",
-  "cf209c1852b16fe3": "Nada acontecendo? Instale a extensão do T3 Code neste navegador e abra o link de novo em Configurações → Navegador.",
   "ee83d95b130dd382": "Não foi possível abrir o link de pareamento",
   "4bdaa847094eb112": "Parear um navegador",
-  "55ea513f5665ac78": "Abre um link de uso único no seu navegador padrão. A extensão do T3 Code nele faz o pareamento sozinha."
+  "55ea513f5665ac78": "Abre um link de uso único no seu navegador padrão. A extensão do T3 Code nele faz o pareamento sozinha.",
+  "101701866d439788": "Nada acontecendo? Instale a extensão do T3 Code neste navegador e esta página faz o pareamento, sem abrir o link de novo.",
+  "7f767faec6ae9d3c": "Aberto no seu navegador padrão",
+  "eb701f69b01e07d5": ["O T3 Code não conseguiu abrir o ", ["browser"], " diretamente."],
+  "6dc979e14f151b83": "Não configurado",
+  "4a17f506df9dc0ea": "Configurar",
+  "5241471bf2ccd7a9": "Navegadores neste computador"
 }

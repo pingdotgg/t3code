@@ -23609,8 +23609,13 @@
   "06500ef658d1b949": "No se pudo emparejar este navegador",
   "f7ce5738131ce92c": "Emparejando este navegador con T3 Code",
   "e3069ead7cbc24bc": "La extensión de T3 Code en este navegador está terminando el emparejamiento.",
-  "cf209c1852b16fe3": "¿No pasa nada? Instala la extensión de T3 Code en este navegador y vuelve a abrir el enlace desde Ajustes → Navegador.",
   "ee83d95b130dd382": "No se pudo abrir el enlace de emparejamiento",
   "4bdaa847094eb112": "Emparejar un navegador",
-  "55ea513f5665ac78": "Abre un enlace de un solo uso en tu navegador predeterminado. La extensión de T3 Code de ese navegador se empareja por sí sola."
+  "55ea513f5665ac78": "Abre un enlace de un solo uso en tu navegador predeterminado. La extensión de T3 Code de ese navegador se empareja por sí sola.",
+  "101701866d439788": "¿No pasa nada? Instala la extensión de T3 Code en este navegador y esta página lo emparejará, sin volver a abrir el enlace.",
+  "7f767faec6ae9d3c": "Abierto en tu navegador predeterminado",
+  "eb701f69b01e07d5": ["T3 Code no pudo abrir ", ["browser"], " directamente."],
+  "6dc979e14f151b83": "Sin configurar",
+  "4a17f506df9dc0ea": "Configurar",
+  "5241471bf2ccd7a9": "Navegadores en este ordenador"
 }

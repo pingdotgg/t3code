@@ -23305,8 +23305,13 @@
   "06500ef658d1b949": "Could not pair this browser",
   "f7ce5738131ce92c": "Pairing this browser with T3 Code",
   "e3069ead7cbc24bc": "The T3 Code extension in this browser is finishing the pairing.",
-  "cf209c1852b16fe3": "Nothing happening? Install the T3 Code extension in this browser, then open the link again from Settings → Browser.",
   "ee83d95b130dd382": "Could not open the pairing link",
   "4bdaa847094eb112": "Pair a browser",
-  "55ea513f5665ac78": "Opens a one-time link in your default browser. The T3 Code extension there pairs on its own."
+  "55ea513f5665ac78": "Opens a one-time link in your default browser. The T3 Code extension there pairs on its own.",
+  "101701866d439788": "Nothing happening? Install the T3 Code extension in this browser and this page pairs it, without reopening the link.",
+  "7f767faec6ae9d3c": "Opened in your default browser",
+  "eb701f69b01e07d5": ["T3 Code could not open ", ["browser"], " directly."],
+  "6dc979e14f151b83": "Not set up",
+  "4a17f506df9dc0ea": "Set up",
+  "5241471bf2ccd7a9": "Browsers on this computer"
 }
