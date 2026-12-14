@@ -2754,15 +2754,36 @@ describe("AntigravityAdapterV2 runtime restart", () => {
 
 describe("AntigravityAdapterV2 session system prompt", () => {
   it.effect(
-    "carries PR linking once per turn on 1.5.1, which does not advertise a system prompt append",
+    "carries PR linking and agy's T3 tool names on 1.5.1, which does not advertise a system prompt append",
     () =>
       Effect.gen(function* () {
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("env-antigravity-system-prompt"),
+          threadId: ThreadId.make("thread-antigravity-test"),
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-test"),
+          providerInstanceId: ProviderInstanceId.make("antigravity-test"),
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer antigravity-system-prompt-token",
+          browserToolsAvailable: true,
+        });
         const agy = yield* openAgyHarness({ agentVersion: "1.5.1" });
         yield* agy.thread.turn("open a PR");
-        const sent = encodeJson(agy.controller().prompts()[0]?.prompt);
+        const blocks = (agy.controller().prompts()[0]?.prompt ?? []).map((block) =>
+          block.type === "text" ? block.text : "",
+        );
+        const sent = encodeJson(blocks);
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
         assert.include(sent, "<pull_request_linking>");
-        assert.isUndefined(agy.controller().attachedInput().sessionMeta?.(agyInit("1.5.1")));
+        const attached = agy.controller().attachedInput();
+        assert.isUndefined(attached.sessionMeta?.(agyInit("1.5.1")));
+        // agy declares T3's MCP tools only under this prefix, so every carrier has to say so.
+        for (const text of [
+          blocks.find((block) => block.includes("<t3_code_instructions>")),
+          blocks.find((block) => block.includes("<pull_request_linking>")),
+          String("sessionSystemPromptAppend" in attached ? attached.sessionSystemPromptAppend : ""),
+        ]) {
+          assert.include(text, "mcp_t3-code_");
+        }
       }).pipe(Effect.provide(layerSession)),
   );
 });
