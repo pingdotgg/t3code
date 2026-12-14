@@ -69,10 +69,22 @@ export interface ShareImportTarget {
   readonly shareId: string;
 }
 
+export function incomingShareReceiptId(shareId: string, createdAt: string): string {
+  return `${shareId}:${createdAt}`;
+}
+
+export function hasImportedShareReceipt(
+  importedShareIds: ReadonlyArray<string> | undefined,
+  shareId: string,
+): boolean {
+  return importedShareIds?.some((id) => id === shareId || id.startsWith(`${shareId}:`)) === true;
+}
+
 export interface ShareImportDeps {
   readonly registry: AtomRegistry.AtomRegistry;
   /** The share as the inbox holds it now. */
   readonly getShare: (shareId: string) => IncomingShareDraft | null;
+  readonly waitForDraftsLoaded?: () => Promise<void>;
   readonly reserve: (shareId: string, destination: IncomingShareDestination) => Promise<void>;
   readonly release: (shareId: string, destination: IncomingShareDestination) => Promise<void>;
   readonly consume: (shareId: string) => Promise<void>;
@@ -219,13 +231,16 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
       if (selected.status === "pending") {
         throw new Error(m(msg("Server attachment support is still loading.")));
       }
+      await deps.waitForDraftsLoaded?.();
+      if (stopped()) return;
+      entry.backup ??= deps.readDraft(draftKey);
       entry.needsRestore = true;
       let skippedAttachmentCount: number;
       try {
         ({ skippedAttachmentCount } = await deps.mergeIntoDraft(draftKey, {
           text: share.text,
           attachments: selected.attachments,
-          sourceShareId: shareId,
+          sourceShareId: incomingShareReceiptId(shareId, share.createdAt),
         }));
       } finally {
         // The merge publishes before it persists, so read it back even when
@@ -276,7 +291,6 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
   }
 
   function begin(key: string, entry: Entry): void {
-    entry.backup ??= deps.readDraft(entry.target.draftKey);
     advance(entry, "start");
     const { flowKey } = entry.target;
     deps.registry.set(runningAtom, [...deps.registry.get(runningAtom), flowKey]);

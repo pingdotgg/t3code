@@ -98,7 +98,11 @@ import {
   noHandedShareIdAtom,
   useIncomingShare,
 } from "../sharing/IncomingShareProvider";
-import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
+import {
+  hasImportedShareReceipt,
+  idleShareFlagAtom,
+  idleShareImportPhaseAtom,
+} from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
@@ -318,7 +322,10 @@ export function NewTaskDraftScreen(props: {
     props.incomingShareId &&
     (routeImportedShare ||
       (flow.draftKey &&
-        getComposerDraftSnapshot(flow.draftKey).importedShareIds?.includes(props.incomingShareId))),
+        hasImportedShareReceipt(
+          getComposerDraftSnapshot(flow.draftKey).importedShareIds,
+          props.incomingShareId,
+        ))),
   );
   const isIncomingShareUnavailable = Boolean(
     props.incomingShareId &&

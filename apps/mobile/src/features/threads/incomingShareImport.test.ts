@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { IncomingShareDraft } from "../sharing/incoming-share-model";
-import { undoComposerDraftMergeState, type ComposerDraft } from "../../state/use-composer-drafts";
+import {
+  mergeComposerDraftContentState,
+  undoComposerDraftMergeState,
+  type ComposerDraft,
+} from "../../state/use-composer-drafts";
 import {
   makeIncomingShareImports,
   type ShareImportDeps,
@@ -167,7 +171,15 @@ describe("incoming share imports", () => {
   });
 
   it("cancel after a failed consume restores the draft, releases the reservation and leaves", async () => {
+    let hydrated = false;
     const { deps, calls, drafts, watch, imports } = setup({
+      readDraft: (draftKey) =>
+        hydrated
+          ? (drafts.get(draftKey) ?? { text: "", attachments: [] })
+          : { text: "", attachments: [] },
+      waitForDraftsLoaded: async () => {
+        hydrated = true;
+      },
       consume: vi.fn(async () => {
         throw new Error("disk full");
       }),
@@ -211,7 +223,16 @@ describe("incoming share imports", () => {
   });
 
   it("re-imports a fresh share with the same id on the same thread route after done", async () => {
-    const { deps, inbox, imports } = setup();
+    const state = new Map<string, ComposerDraft>();
+    const { deps, inbox, imports } = setup({
+      readDraft: (draftKey) => state.get(draftKey) ?? { text: "", attachments: [] },
+      mergeIntoDraft: vi.fn(async (draftKey, content) => {
+        const next = mergeComposerDraftContentState(Object.fromEntries(state), draftKey, content);
+        state.clear();
+        for (const [key, value] of Object.entries(next)) state.set(key, value);
+        return { skippedAttachmentCount: 0 };
+      }),
+    });
     const target = importTarget({
       flowKey: "thread:route-1:env-1:thread-1",
       draftKey: "env-1:thread-1",
@@ -221,11 +242,17 @@ describe("incoming share imports", () => {
     imports.start(target);
     await imports.settled(target);
     expect(deps.consume).toHaveBeenCalledTimes(1);
+    expect(state.get("env-1:thread-1")?.text).toBe("shared text");
 
+    state.set("env-1:thread-1", {
+      ...state.get("env-1:thread-1")!,
+      text: "edited note",
+    });
     inbox.set("share-1", { ...share(), createdAt: "2026-01-01T00:01:00.000Z" });
     imports.start(target);
     await imports.settled(target);
     expect(deps.consume).toHaveBeenCalledTimes(2);
+    expect(state.get("env-1:thread-1")?.text).toBe("edited note\n\nshared text");
   });
 
   it("clears inFlightAtom after consume so a queued second share on the same thread can start", async () => {

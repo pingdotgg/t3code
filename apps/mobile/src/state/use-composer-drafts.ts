@@ -2019,13 +2019,20 @@ export function undoComposerDraftMergeState(
       : insertedText.length > 0 && existing.text.endsWith(insertedText)
         ? existing.text.slice(0, existing.text.length - insertedText.length)
         : existing.text;
+  const snapshotShareIds = new Set(snapshot.importedShareIds ?? []);
+  const insertedShareIds = new Set(
+    (merged.importedShareIds ?? []).filter((id) => !snapshotShareIds.has(id)),
+  );
+  const { importedShareIds: existingShareIds, ...existingWithoutShareIds } = existing;
+  const importedShareIds = existingShareIds?.filter((id) => !insertedShareIds.has(id));
   const draft = {
-    ...existing,
+    ...existingWithoutShareIds,
     text,
     context: referencedComposerContext(text, existing.context),
     attachments: existing.attachments.filter(
       (attachment) => !insertedAttachmentIds.has(attachment.id),
     ),
+    ...(importedShareIds && importedShareIds.length > 0 ? { importedShareIds } : {}),
     modelSelection: undoSetting("modelSelection"),
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),

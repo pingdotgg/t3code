@@ -122,6 +122,21 @@ describe("incoming share presentation", () => {
     });
     expect(fallback.action).toEqual({ kind: "open-draft", shareId: "share-2" });
 
+    const onFallbackDraft = resolveIncomingSharePresentation(fallback.state, {
+      route: draftRoute,
+      pendingShare: { id: "share-2" },
+      targetThread: null,
+    });
+    expect(onFallbackDraft.action).toEqual({ kind: "hand-to-draft", shareId: "share-2" });
+
+    const backedOutOfFallbackDraft = resolveIncomingSharePresentation(onFallbackDraft.state, {
+      route: { key: "home-1", name: "Home" },
+      pendingShare: { id: "share-2" },
+      targetThread: null,
+    });
+    expect(backedOutOfFallbackDraft.action).toEqual({ kind: "none" });
+    expect(backedOutOfFallbackDraft.state.dismissedShareId).toBe("share-2");
+
     const reservedProjectDraft = resolveIncomingSharePresentation(
       EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
       {

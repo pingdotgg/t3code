@@ -60,6 +60,7 @@ import {
   mergeComposerDraftContent,
   scheduleUnusedComposerAttachmentCleanup,
   undoComposerDraftMerge,
+  waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import {
   EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
@@ -249,8 +250,11 @@ const snapshotListeners = new Set<() => void>();
 let presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
 const rejectedThreadShares = new Map<string, Set<string>>();
 const releasingThreadReservations = new Set<string>();
+const failedThreadReservationReleases = new Set<string>();
 let waitingThreadShare: {
   readonly key: string;
+  readonly shareId: string;
+  readonly thread: IncomingShareThreadTarget;
   readonly flowKey: string;
   readonly stop: () => void;
 } | null = null;
@@ -263,11 +267,37 @@ function stopWaitingForThreadShare(): void {
 function releaseStaleThreadReservation(
   shareId: string,
   destination: IncomingShareDestination,
+  manual = false,
 ): void {
+  if (!manual && failedThreadReservationReleases.has(shareId)) return;
   if (releasingThreadReservations.has(shareId)) return;
+  failedThreadReservationReleases.delete(shareId);
   releasingThreadReservations.add(shareId);
   void releaseShareReservation(shareId, destination)
-    .catch(() => undefined)
+    .catch((error) => {
+      console.warn("[incoming-share] could not release stale thread reservation", error);
+      failedThreadReservationReleases.add(shareId);
+      Dialog.alert(
+        m(msg("Could not import shared content")),
+        error instanceof Error
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : m(msg("The shared content could not be restored safely.")),
+        [
+          {
+            text: m(msg("Dismiss")),
+            style: "cancel",
+            onPress: () => {
+              failedThreadReservationReleases.delete(shareId);
+              presentation = { presentedShareId: null, dismissedShareId: shareId };
+            },
+          },
+          {
+            text: m(msg("Retry")),
+            onPress: () => releaseStaleThreadReservation(shareId, destination, true),
+          },
+        ],
+      );
+    })
     .finally(() => {
       releasingThreadReservations.delete(shareId);
     });
@@ -375,9 +405,21 @@ function resolveEligibleShareThreadTarget(
   }
   const candidate = liveThreadRouteRef(route) ?? lastOpenedWorkspaceThread();
   if (candidate === null) return null;
-  return inspectThreadForIncomingShare(candidate, pendingShare.id, false).status === "ineligible"
-    ? null
-    : candidate;
+  if (inspectThreadForIncomingShare(candidate, pendingShare.id, false).status === "ineligible") {
+    if (
+      waitingThreadShare !== null &&
+      waitingThreadShare.shareId === pendingShare.id &&
+      waitingThreadShare.thread.environmentId === candidate.environmentId &&
+      waitingThreadShare.thread.threadId === candidate.threadId
+    ) {
+      markRejectedThreadShare(pendingShare.id, candidate);
+      if (presentation.presentedShareId === pendingShare.id) {
+        presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
+      }
+    }
+    return null;
+  }
+  return candidate;
 }
 
 function watchThreadShareReadiness(
@@ -401,6 +443,8 @@ function watchThreadShareReadiness(
   ];
   waitingThreadShare = {
     key,
+    shareId: action.shareId,
+    thread: action.thread,
     flowKey: action.flowKey,
     stop: () => {
       for (const stop of stops) stop();
@@ -496,6 +540,9 @@ function publish(drafts: ReadonlyArray<IncomingShareDraft>) {
   for (const shareId of rejectedThreadShares.keys()) {
     if (!liveShareIds.has(shareId)) rejectedThreadShares.delete(shareId);
   }
+  for (const shareId of failedThreadReservationReleases) {
+    if (!liveShareIds.has(shareId)) failedThreadReservationReleases.delete(shareId);
+  }
   for (const listener of snapshotListeners) listener();
   presentPendingIncomingShare();
 }
@@ -556,6 +603,7 @@ export function presentPendingIncomingShare(): void {
   const activeFlowKey = liveThreadShareFlowKey(route);
   if (
     pendingShare?.destination?.threadId !== undefined &&
+    presentation.dismissedShareId !== pendingShare.id &&
     (activeFlowKey === undefined ||
       !appAtomRegistry.get(incomingShareImports.inFlightAtom(activeFlowKey))) &&
     inspectThreadForIncomingShare(
@@ -653,6 +701,7 @@ async function releaseShareReservation(
 export const incomingShareImports = makeIncomingShareImports({
   registry: appAtomRegistry,
   getShare: (shareId) => snapshot.drafts.find((draft) => draft.id === shareId) ?? null,
+  waitForDraftsLoaded: waitForComposerDraftsLoaded,
   reserve: reserveShare,
   release: releaseShareReservation,
   consume: consumeShare,
