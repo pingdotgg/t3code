@@ -52,8 +52,8 @@ export type Dictation = {
  * the floating edge pill).
  */
 export function useDictation(draft: {
-  readonly threadRef: ScopedThreadRef | null;
   readonly ownerKey: string;
+  readonly threadRef: ScopedThreadRef | null;
   readonly label: string;
   readonly read: () => VoiceDraftSnapshot;
   readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
@@ -92,7 +92,6 @@ export function useDictation(draft: {
       const startSnapshot = captured.read();
       void globalVoiceSession.start({
         ownerKey: captured.ownerKey,
-        label: captured.label,
         watchQuestions: () =>
           captured.threadRef === null
             ? null
@@ -101,6 +100,7 @@ export function useDictation(draft: {
                 captured.ownerKey,
                 environmentThreadDetails.pendingRequestsAtom(captured.threadRef),
               ),
+        label: captured.label,
         readDraft: () => ({
           ownerKey: captured.ownerKey,
           text:

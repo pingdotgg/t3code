@@ -363,8 +363,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ownerKey: owner,
       label: latestRef.current.input.label ?? null,
       persistent: persistent !== null,
-      watchQuestions: persistent?.watchQuestions,
       open: persistent?.open ?? null,
+      watchQuestions: persistent?.watchQuestions,
       readDraft: () => {
         if (live()) return latestRef.current.input.readDraft();
         const text = persistent?.readStoredText();

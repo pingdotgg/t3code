@@ -754,9 +754,9 @@ export function Composer(props: {
   );
 
   const dictation = useDictation({
-    threadRef: props.run ? props.threadRef : null,
     ownerKey: composerKey,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
+    threadRef: props.run ? props.threadRef : null,
     read: () => {
       // The recording can outlive this editor. A remounted composer writes to the same store.
       const text = readComposerDraft(composerKey).text;

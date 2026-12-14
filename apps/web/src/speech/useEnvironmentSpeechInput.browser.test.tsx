@@ -272,8 +272,8 @@ function Probe(props: {
   readonly cleanup?: boolean;
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
-  readonly persistent?: boolean;
   readonly watchQuestions?: (() => () => void) | undefined;
+  readonly persistent?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,

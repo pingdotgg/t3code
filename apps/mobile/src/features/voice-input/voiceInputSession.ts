@@ -214,13 +214,13 @@ export class VoiceInputSession {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = undefined;
     }
+    const previousPhase = this.snapshot.state.phase;
     if (voiceInputBlocksSubmission(state)) {
       this.unsubscribeQuestions ??= this.target?.watchQuestions?.() ?? null;
     } else {
       this.unsubscribeQuestions?.();
       this.unsubscribeQuestions = null;
     }
-    const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     if (state.phase !== previousPhase) {
       if (previousPhase === "recording") this.stopRecordingActivity();
