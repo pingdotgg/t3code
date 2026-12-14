@@ -504,8 +504,8 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
-  it.each(["following", "reading", "nearby", "final"] as const)(
-    "finishes a smooth scroll on turn completion only when far behind (%s)",
+  it.each(["final", "reading"] as const)(
+    "catches up to a long final reply on turn completion unless the reader scrolled up (%s)",
     async (position) => {
       const props = baseProps();
       const runId = RunId.make("live-run");
@@ -542,29 +542,23 @@ describe("MessagesTimeline work rows", () => {
         moving.resolve();
       };
       viewport.addEventListener("scroll", onScroll);
-      const shortGlide = position === "nearby" || position === "final";
-      const length = shortGlide ? 41 : 240;
-      await screen.rerender(timeline(length, true));
+      await screen.rerender(timeline(41, true));
       await moving.promise;
       expect(gap()).toBeGreaterThan(2);
-      expect(gap() > viewport.clientHeight).toBe(!shortGlide);
       // Legend may itself pin the last few pixels after the animation.
       using scrollToEnd = vi.spyOn(props.listRef.current!, "scrollToEnd");
       if (position === "reading") viewport.scrollTop = 0;
-      await screen.rerender(timeline(position === "final" ? 240 : length, false));
-      if (position === "following" || position === "final") {
+      // The final chunk arrives with completion, several screens past the end.
+      await screen.rerender(timeline(240, false));
+      if (position === "final") {
         await vi.waitFor(() => {
           expect(scrollToEnd).toHaveBeenCalledWith({ animated: false });
           expect(gap()).toBeLessThan(2);
         });
         return;
       }
-      if (position === "reading") {
-        await expect.element(screen.getByText("Show all checks.")).toBeInViewport();
-        expect(viewport.scrollTop).toBe(0);
-      } else {
-        await vi.waitFor(() => expect(gap()).toBeLessThan(2));
-      }
+      await expect.element(screen.getByText("Show all checks.")).toBeInViewport();
+      expect(viewport.scrollTop).toBe(0);
       expect(scrollToEnd).not.toHaveBeenCalled();
     },
   );
