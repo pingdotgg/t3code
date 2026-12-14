@@ -299,6 +299,18 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
   });
 
+  it("keeps an open side chat tab active when a subagent starts", () => {
+    const store = useRightPanelStore.getState();
+    store.openThread(refA, ThreadId.make("side-chat-1"));
+    const revision = store.getUserActionRevision(refA);
+
+    store.openProactive(refA, { kind: "subagents", key: "c1" }, revision);
+
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "thread:side-chat-1",
+    );
+  });
+
   it("opens subagents proactively once per key, preserves dismissal across reload, and allows proactive diff after settle", async () => {
     const store = useRightPanelStore.getState();
     const activePanel = () =>
