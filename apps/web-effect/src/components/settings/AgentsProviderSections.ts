@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -343,7 +344,9 @@ export const UsageSourcesSettings = Html.component({
             const label = source.label?.trim() || source.url;
             return h.div.key(id).children(
               Settings.Row(h, {
-                title: label,
+                title: h.span
+                  .attr("dir", label === source.url ? undefined : textDirection(label))
+                  .children(label),
                 description: h.span
                   .class("break-all")
                   .children(
