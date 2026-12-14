@@ -404,6 +404,10 @@ describe("DesktopUpdates", () => {
         yield* flushCallbacks;
         assert.isTrue(result.completed);
         assert.equal((yield* updates.getState).downloadedVersion, "1.2.5");
+        const checks = harness.checkCount();
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue((yield* updates.install).accepted);
+        assert.equal(harness.checkCount(), checks);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -427,10 +431,13 @@ describe("DesktopUpdates", () => {
         yield* updates.download;
         yield* flushCallbacks;
 
+        yield* TestClock.adjust("2 minutes");
         published = "1.2.4";
+        const checks = harness.checkCount();
         const result = yield* updates.installPrepared("1.2.5");
         assert.isTrue(result.accepted);
         assert.equal(harness.downloadCount(), 1);
+        assert.equal(harness.checkCount(), checks + 1);
         assert.equal(installedVersion, "1.2.5");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -569,6 +576,58 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect.each(["staged", "failed", "error event"] as const)(
+    "overlaps native preparation with backend stop and waits before committing or recovering (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const stopping = yield* Deferred.make<void>();
+        const stopped = yield* Deferred.make<void>();
+        const staged = yield* Deferred.make<void>();
+        const harness = makeHarness({
+          stopBackend: Deferred.succeed(stopping, undefined).pipe(
+            Effect.andThen(Deferred.await(stopped)),
+          ),
+          prepareInstall: Effect.gen(function* () {
+            yield* Deferred.await(stopping);
+            const cause = new Error("Squirrel rejected the archive");
+            if (outcome === "failed") harness.emit("error", cause);
+            yield* Deferred.succeed(staged, undefined);
+            if (outcome === "failed") {
+              return yield* new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+                channel: "latest",
+                isSilent: true,
+                isForceRunAfter: true,
+                cause,
+              });
+            }
+          }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            yield* nextPublishedState(() =>
+              harness.emit("update-downloaded", { version: "1.2.4" }),
+            );
+            const installing = yield* updates.install.pipe(Effect.forkChild);
+            yield* Deferred.await(staged);
+            if (outcome === "error event") harness.emit("error", new Error("Installer failed"));
+            assert.notInclude(harness.installSteps, "startBackend");
+            assert.equal(harness.quitAndInstalls(), 0);
+            yield* Deferred.succeed(stopped, undefined);
+            yield* Fiber.join(installing);
+            if (outcome !== "staged") {
+              assert.deepEqual(harness.installSteps, ["closeSshTunnels", "startBackend"]);
+              assert.equal((yield* updates.getState).errorContext, "install");
+              assert.isUndefined(harness.updateInProgressMarker());
+            } else {
+              assert.equal(harness.quitAndInstalls(), 1);
+            }
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
 
   it.effect("keeps windows and restarts backends when quitAndInstall fails", () => {
     const harness = makeHarness({

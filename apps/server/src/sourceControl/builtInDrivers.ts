@@ -4,7 +4,6 @@ import type {
   SourceControlDriverInstance,
 } from "@t3tools/source-control-core/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -63,14 +62,8 @@ export const DriverLoaders = Context.Reference<Readonly<Record<string, DriverImp
   { defaultValue: () => DRIVERS },
 );
 
-/** Drivers offered only while their feature flag is on. */
-const FLAGGED_DRIVERS: Readonly<Record<string, "tanstackSource">> = {
-  "tanstack-source": "tanstackSource",
-};
-
 /** @public */
 export const make = Effect.gen(function* () {
-  const flags = yield* FeatureFlags.FeatureFlags;
   const driverLoaders = yield* DriverLoaders;
   const serverScope = yield* Effect.scope;
   const loaded = new Map<SourceControlProviderKind, SourceControlDriverInstance>();
@@ -102,10 +95,7 @@ export const make = Effect.gen(function* () {
   const drivers = new Map(
     sourceControlDefinitions.definitions.flatMap(({ kind }) => {
       const load = driverLoaders[kind];
-      const flag = FLAGGED_DRIVERS[kind];
-      return load === undefined || (flag !== undefined && !flags[flag])
-        ? []
-        : [[kind, { kind, load }] as const];
+      return load === undefined ? [] : [[kind, { kind, load }] as const];
     }),
   );
   const kinds = [...drivers.keys()];

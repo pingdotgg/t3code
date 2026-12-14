@@ -31,8 +31,6 @@ function setup() {
   const failing = new Set<string>();
   const makeDriver = (name: string) =>
     Effect.gen(function* () {
-      const flags = yield* FeatureFlags.FeatureFlags;
-      assert.isFalse(flags.tanstackSource);
       if (failing.delete(name)) return yield* Effect.die(new Error(`${name} failed to load`));
       built.push(name);
       yield* Effect.addFinalizer(() =>
@@ -66,12 +64,9 @@ it.effect(
       );
       assert.deepStrictEqual(
         drivers.kinds,
-        sourceControlDefinitions.definitions
-          .map(({ kind }) => kind)
-          .filter((kind) => kind !== "tanstack-source"),
+        sourceControlDefinitions.definitions.map(({ kind }) => kind),
       );
       assert.deepStrictEqual(drivers.loaded(), []);
-      assert.strictEqual(yield* drivers.get(kind("tanstack-source")), null);
       assert.strictEqual(yield* drivers.get(kind("missing")), null);
       assert.deepStrictEqual(built, []);
       failing.add("gitlab");
