@@ -9,6 +9,7 @@ import {
   type WindowMaterial,
 } from "@t3tools/contracts/settings";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { isMacPlatform } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -89,13 +90,16 @@ export function WindowGlassSettings() {
   const material = useScopedSettings((settings) => settings.windowMaterial);
   const update = useUpdateScopedSettings();
   const reduced = useMediaQuery("(prefers-reduced-transparency: reduce)");
-  const labels: Record<WindowMaterial, string> = {
-    off: gt`Off`,
-    sidebar: gt`Frosted`,
-    menu: gt`Menu glass`,
-    hud: gt`Smoked`,
-    clear: gt`Clear (no blur)`,
-  };
+  // Vibrancy is macOS only. Elsewhere the window is see-through and the compositor owns the blur.
+  const labels: Partial<Record<WindowMaterial, string>> = isMacPlatform(navigator.platform)
+    ? {
+        off: gt`Off`,
+        sidebar: gt`Frosted`,
+        menu: gt`Menu glass`,
+        hud: gt`Smoked`,
+        clear: gt`Clear (no blur)`,
+      }
+    : { off: gt`Off`, clear: gt({ context: "setting value" })`On` };
   return (
     <SettingsSection
       id="window-glass"
@@ -144,7 +148,7 @@ export function WindowGlassSettings() {
               }}
             >
               <SelectTrigger size="sm" aria-label={setting.title}>
-                <SelectValue>{labels[material]}</SelectValue>
+                <SelectValue>{labels[material] ?? labels.clear}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 {Object.entries(labels).map(([key, label]) => (

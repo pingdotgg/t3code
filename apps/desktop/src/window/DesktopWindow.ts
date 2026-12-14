@@ -353,8 +353,14 @@ function concealPendingQuitWindow(
   window.setOpacity(0);
 }
 
+const supportsWindowGlass = (platform: NodeJS.Platform) =>
+  platform === "darwin" || platform === "linux";
+
 const windowVibrancy = (material: WindowMaterial) =>
   material === "off" || material === "clear" ? null : material;
+
+const windowBackgroundColor = (shouldUseDarkColors: boolean, material: WindowMaterial) =>
+  material === "off" ? getInitialWindowBackgroundColor(shouldUseDarkColors) : "#00000000";
 
 function getWorkspaceWindowOptions(
   shouldUseDarkColors: boolean,
@@ -364,8 +370,7 @@ function getWorkspaceWindowOptions(
   if (platform === "darwin") {
     const vibrancy = windowVibrancy(material);
     return {
-      backgroundColor:
-        material === "off" ? getInitialWindowBackgroundColor(shouldUseDarkColors) : "#00000000",
+      backgroundColor: windowBackgroundColor(shouldUseDarkColors, material),
       // Electron requires transparency at creation to enable glass without a restart.
       transparent: true,
       ...(vibrancy ? { vibrancy } : {}),
@@ -379,7 +384,11 @@ function getWorkspaceWindowOptions(
   }
 
   return {
-    backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+    backgroundColor: windowBackgroundColor(shouldUseDarkColors, material),
+    // Linux has no vibrancy: the compositor decides whether to blur what shows through. Electron drops
+    // the title bar buttons from a transparent window, but a clear background alone still reports an
+    // opaque region, so the compositor leaves stale pixels behind it.
+    ...(platform === "linux" ? { transparent: true } : {}),
     titleBarStyle: "hidden",
     titleBarOverlay: {
       color: TITLEBAR_COLOR,
@@ -394,13 +403,17 @@ function syncWindowAppearance(
   hasTitleBarOverlay: boolean,
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
+  material: WindowMaterial,
 ): Effect.Effect<void> {
   return Effect.sync(() => {
     if (window.isDestroyed()) {
       return;
     }
 
-    window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
+    // A solid native repaint would hide the material after the first theme change.
+    if (material === "off") {
+      window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
+    }
     const { titleBarOverlay } = getWorkspaceWindowOptions(shouldUseDarkColors, platform);
     if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
       window.setTitleBarOverlay(titleBarOverlay);
@@ -508,7 +521,7 @@ export const make = Effect.gen(function* () {
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
-    if (environment.platform === "darwin") {
+    if (supportsWindowGlass(environment.platform)) {
       const saved = yield* clientSettings.get.pipe(Effect.orElseSucceed(() => Option.none()));
       const settings = Option.getOrElse(saved, () => DEFAULT_CLIENT_SETTINGS);
       windowMaterial = settings.windowMaterial;
@@ -1499,16 +1512,17 @@ export const make = Effect.gen(function* () {
       else webContents.toggleDevTools();
     }),
     setWindowMaterial: Effect.fn("desktop.window.setWindowMaterial")(function* (material) {
-      if (environment.platform !== "darwin" || material === windowMaterial) return;
+      if (!supportsWindowGlass(environment.platform) || material === windowMaterial) return;
       const main = yield* electronWindow.main;
       for (const window of [...Option.toArray(main), ...threadPopouts.values()]) {
         if (window.isDestroyed()) continue;
         if ((material === "off") !== (windowMaterial === "off")) {
-          window.setBackgroundColor(
-            material === "off" ? getInitialWindowBackgroundColor(shouldUseDarkColors) : "#00000000",
-          );
+          window.setBackgroundColor(windowBackgroundColor(shouldUseDarkColors, material));
         }
-        if (windowVibrancy(material) !== windowVibrancy(windowMaterial)) {
+        if (
+          environment.platform === "darwin" &&
+          windowVibrancy(material) !== windowVibrancy(windowMaterial)
+        ) {
           window.setVibrancy(windowVibrancy(material));
         }
       }
@@ -1516,24 +1530,26 @@ export const make = Effect.gen(function* () {
     }),
     syncAppearance: Effect.gen(function* () {
       shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
-      // A solid native repaint would hide the material after the first theme change.
-      const glassEnabled = environment.platform === "darwin" && windowMaterial !== "off";
-      const main = glassEnabled ? Option.getOrNull(yield* electronWindow.main) : null;
-      const popouts = glassEnabled ? new Set(threadPopouts.values()) : null;
+      const main = Option.getOrNull(yield* electronWindow.main);
+      const popouts = new Set(threadPopouts.values());
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
-        window === main || popouts?.has(window)
-          ? Effect.void
-          : syncWindowAppearance(
-              window,
-              titleBarOverlay,
-              shouldUseDarkColors,
-              environment.platform,
-            ),
+        syncWindowAppearance(
+          window,
+          titleBarOverlay,
+          shouldUseDarkColors,
+          environment.platform,
+          window === main || popouts.has(window) ? windowMaterial : "off",
+        ),
       );
-      if (glassEnabled) return;
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
       for (const popout of threadPopouts.values()) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+        yield* syncWindowAppearance(
+          popout,
+          true,
+          shouldUseDarkColors,
+          environment.platform,
+          windowMaterial,
+        );
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

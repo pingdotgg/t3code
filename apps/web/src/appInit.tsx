@@ -29,7 +29,7 @@ import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocati
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
-import { isMacPlatform } from "./lib/utils";
+import { supportsWindowGlass } from "./lib/utils";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -77,7 +77,7 @@ import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadR
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
-  const macDesktop = isElectron && isMacPlatform(navigator.platform);
+  const glassDesktop = isElectron && supportsWindowGlass(navigator.platform);
   const root = document.documentElement;
   let applied: ClientSettings | null = null;
   let appliedSeparateFonts: boolean | null = null;
@@ -104,8 +104,8 @@ function startClientAppearance(): void {
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }
-    const windowGlass = macDesktop && settings.windowMaterial !== "off";
-    if (macDesktop) {
+    const windowGlass = glassDesktop && settings.windowMaterial !== "off";
+    if (glassDesktop) {
       if (previous?.windowMaterial !== settings.windowMaterial) {
         root.classList.toggle("window-glass", windowGlass);
       }

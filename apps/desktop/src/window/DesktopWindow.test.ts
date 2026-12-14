@@ -1062,10 +1062,39 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect.each([
-    { platform: "linux" as const, expectedHeight: 52 },
-    { platform: "win32" as const, expectedHeight: 40 },
-  ])(
+  it.effect("clears the Linux window for glass and keeps it clear when the theme changes", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+      const layer = layerTest({
+        window: fake.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "linux",
+        createdWindowOptions,
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.createMain;
+        yield* desktopWindow.setWindowMaterial("menu");
+        yield* desktopWindow.syncAppearance;
+        yield* desktopWindow.setWindowMaterial("off");
+      }).pipe(Effect.provide(layer));
+
+      const [options] = createdWindowOptions;
+      assert.isTrue(options?.transparent);
+      assert.equal(options?.backgroundColor, "#ffffff");
+      assert.isObject(options?.titleBarOverlay);
+      assert.equal(vi.mocked(fake.window.setVibrancy).mock.calls.length, 0);
+      assert.deepEqual(vi.mocked(fake.window.setBackgroundColor).mock.calls, [
+        ["#00000000"],
+        ["#ffffff"],
+      ]);
+    }),
+  );
+
+  it.effect.each([{ platform: "win32" as const, expectedHeight: 40 }])(
     "keeps $platform opaque with its $expectedHeight px title bar when a Mac material is requested",
     ({ platform, expectedHeight }) =>
       Effect.gen(function* () {

@@ -94,7 +94,7 @@ import {
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
-import { isMacPlatform } from "../../lib/utils";
+import { isMacPlatform, supportsWindowGlass } from "../../lib/utils";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
@@ -484,7 +484,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
-  const macDesktop = isElectron && isMacPlatform(navigator.platform);
+  const glassDesktop = isElectron && supportsWindowGlass(navigator.platform);
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
@@ -499,7 +499,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
       ? [gt`Contrast`]
       : []),
-    ...(macDesktop &&
+    ...(glassDesktop &&
     (settings.windowTint !== DEFAULT_UNIFIED_SETTINGS.windowTint ||
       settings.sidebarTint !== DEFAULT_UNIFIED_SETTINGS.sidebarTint ||
       settings.sidePanelTint !== DEFAULT_UNIFIED_SETTINGS.sidePanelTint ||
@@ -753,7 +753,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
-      ...(macDesktop
+      ...(glassDesktop
         ? {
             windowMaterial: DEFAULT_UNIFIED_SETTINGS.windowMaterial,
             windowTint: DEFAULT_UNIFIED_SETTINGS.windowTint,
