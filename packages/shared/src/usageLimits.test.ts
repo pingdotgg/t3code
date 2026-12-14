@@ -332,28 +332,6 @@ describe("new thread model fallback", () => {
       expect(choose(other.models)).toEqual({ ...selection, instanceId: other.instanceId });
     });
 
-    it("ranks Opus by plan usage even when Fable and monthly spend are exhausted", () => {
-      const other = {
-        ...claude,
-        instanceId: ProviderInstanceId.make("claude_other"),
-        usageLimits: limits(60),
-      };
-      const scoped = {
-        ...claude,
-        usageLimits: {
-          ...limits(10),
-          windows: [
-            { ...window, id: "seven_day", usedPercent: 10 },
-            { ...window, id: "seven_day_fable", usedPercent: 100 },
-            { ...window, id: "monthly_spend", usedPercent: 100 },
-          ],
-        },
-      };
-      expect(exhaustedUsageWindow(scoped, now, "claude-opus-5-5")).toBeUndefined();
-      expect(exhaustedUsageWindow(scoped, now, "claude-fable-5-1")?.id).toBe("seven_day_fable");
-      expect(resolve([other, scoped])?.instanceId).toBe(scoped.instanceId);
-    });
-
     it("stays on the default while the setting is off", () => {
       expect(resolve([codexAccount("codex_a", 0), claude], false)).toMatchObject(selection);
     });

@@ -1753,7 +1753,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
   );
 
   it.effect.each([false, true])(
-    "resolves delivery intent with fresh context %s against the active run",
+    "rechecks account fallback against an active run and a raced selection (fresh context %s)",
     (freshContext) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1902,48 +1902,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           ],
         );
 
-        yield* eventSink.write({
-          commandId: CommandId.make(`runtime-delivery-intent-completed-${freshContext}`),
-          events: [
-            {
-              id: EventId.make(`runtime-delivery-intent-run-completed-${freshContext}`),
-              type: "run.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
-            },
-            {
-              id: EventId.make(`runtime-delivery-intent-turn-completed-${freshContext}`),
-              type: "provider-turn.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...providerTurn, status: "completed", completedAt: now },
-            },
-          ],
-        });
-        const nextCommandId = CommandId.make(`runtime-delivery-intent-next-${freshContext}`);
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: nextCommandId,
-          threadId,
-          messageId: MessageId.make(`runtime-delivery-intent-next-${freshContext}`),
-          text: "The previous run finished before this arrived.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          deliveryIntent: "restart",
-        });
-        const restarted = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(
-          restarted.runs.map((candidate) => candidate.status),
-          ["completed", "starting"],
-        );
-        assert.deepEqual(
-          (yield* outbox.listByCommandId(nextCommandId)).map((effect) => effect.request.type),
-          ["provider-turn.start"],
+        const queuedId = CommandId.make("race-queued-send");
+        yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: queuedId,
+            threadId,
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(queuedId),
+            text: "Follow my latest selection when this starts.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+          })
+          .pipe(
+            Effect.provideService(AccountFallback, {
+              commandId: queuedId,
+              threadSelection: { ...modelSelection, model: "previous-pick" },
+              requestedSelection: undefined,
+            }),
+          );
+        const queued = yield* orchestrator.getThreadProjection(threadId);
+        assert.isTrue(
+          queued.messages.find((m) => m.id === MessageId.make(queuedId))?.followsThreadSelection,
         );
       }),
   );
@@ -5981,7 +5963,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             text: "Continue where you left off.",
             attachments: [],
             dispatchMode: { type: "start_immediately" },
-            createdBy: "user",
+            createdBy: "agent",
             creationSource: "server",
           })
           .pipe(

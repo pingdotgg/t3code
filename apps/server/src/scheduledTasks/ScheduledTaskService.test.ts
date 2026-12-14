@@ -6,8 +6,6 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  type ServerProvider,
   ProviderInstanceId,
   RunId,
   ScheduledTaskError,
@@ -1281,7 +1279,7 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect.each([false, true])("routes fresh-session tasks (fallback %s)", (enabled) =>
+it.effect("a fresh-session task launches one thread, then starts each later run fresh in it", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("project:test");
@@ -1289,41 +1287,13 @@ it.effect.each([false, true])("routes fresh-session tasks (fallback %s)", (enabl
     const sends = yield* Ref.make<Array<{ threadId: ThreadId; freshContext?: boolean }>>([]);
     const launched = ThreadId.make("thread:fresh-session-task");
     const seedLaunched = yield* Ref.make<Effect.Effect<void>>(Effect.void);
-    const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-    const seen: (string | undefined)[] = [];
-    const account = (id: string, usedPercent: number): ServerProvider => ({
-      instanceId: ProviderInstanceId.make(id),
-      driver: ProviderDriverKind.make("codex"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-09-01T00:00:00.000Z",
-      models: [{ slug: selection.model, name: "GPT", isCustom: false, capabilities: null }],
-      slashCommands: [],
-      skills: [],
-      usageLimits: {
-        checkedAt: "2026-09-01T00:00:00.000Z",
-        windows: [{ id: "primary", kind: "session", label: "Session", usedPercent }],
-      },
-    });
-    const accounts = [account("codex", 100), account("codex_b", 30)];
     const layer = makeScheduledTaskServiceLayer({
       sql,
       scheduler: { register: () => Effect.void },
-      serverSettings: {
-        fallbackToAvailableAccounts: enabled,
-        providerInstances: Object.fromEntries(
-          accounts.map((entry) => [entry.instanceId, { driver: entry.driver, enabled: true }]),
-        ),
-      },
-      providers: accounts,
       decorateLaunch: (real) => ({
         ...real,
         launch: (input) =>
           Ref.update(launches, (n) => n + 1).pipe(
-            Effect.tap(() => Effect.sync(() => seen.push(input.modelSelection.instanceId))),
             Effect.andThen(Effect.flatten(Ref.get(seedLaunched))),
             Effect.as(makeStubLaunchResult(launched, input)),
           ),
@@ -1337,10 +1307,7 @@ it.effect.each([false, true])("routes fresh-session tasks (fallback %s)", (enabl
               threadId: input.threadId,
               ...(input.freshContext === undefined ? {} : { freshContext: input.freshContext }),
             },
-          ]).pipe(
-            Effect.tap(() => Effect.sync(() => seen.push(input.modelSelection?.instanceId))),
-            Effect.andThen(real.sendToThread(input)),
-          ),
+          ]).pipe(Effect.andThen(real.sendToThread(input))),
       }),
     });
     yield* Effect.gen(function* () {
@@ -1356,7 +1323,7 @@ it.effect.each([false, true])("routes fresh-session tasks (fallback %s)", (enabl
                 type: "thread.created",
                 threadId: launched,
                 occurredAt: now,
-                payload: makeThread(launched, now, { projectId, modelSelection: selection }),
+                payload: makeThread(launched, now, { projectId }),
               },
             ],
           });
@@ -1392,7 +1359,6 @@ it.effect.each([false, true])("routes fresh-session tasks (fallback %s)", (enabl
       assert.equal(legacy.task.threadMode, "fresh_session");
       yield* service.runNow({ id: input.id });
 
-      assert.deepEqual(seen, enabled ? ["codex_b", "codex_b"] : ["codex", undefined]);
       assert.equal(yield* Ref.get(launches), 1);
       assert.deepEqual(yield* Ref.get(sends), [{ threadId: launched, freshContext: true }]);
       // Its thread stays in the old project, so moving the task leaves it for a new one.

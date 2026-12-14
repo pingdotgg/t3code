@@ -206,8 +206,7 @@ function isUsableSelection(candidate: ModelSelection, input: AccountChoiceInput)
 
 /**
  * With `fallbackToAvailableAccounts` on and the selection's account out of usage (`exhausted`
- * when a turn just said so), the same model on another account with usage left, else another
- * provider's default model.
+ * when a turn just said so), prefer the same model, then a same-provider default, then other providers.
  */
 export function availableAccountSelection(
   input: AccountChoiceInput & {
@@ -244,7 +243,12 @@ export function resolveNewThreadModelSelection(
 ) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection) return unchanged;
+  if (
+    input.explicitSelection ||
+    !selection ||
+    (!input.fallbackSelection && !input.settings?.fallbackToAvailableAccounts)
+  )
+    return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
   if (!provider || !window) return unchanged;

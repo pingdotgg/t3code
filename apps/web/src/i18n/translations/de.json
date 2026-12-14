@@ -9909,7 +9909,7 @@
   ],
   "053874d81eaeaa89": "Nutzungslimits",
   "3cf5edff32d8b019": "Nutzungslimits ausblenden",
-  "cf3de2fac97e66b9": [["model"], " auf ", ["provider"], " wird verwendet"],
+  "08f979c38ed4282d": ["Verwendet ", ["model"]],
   "895bec2dd692227a": [
     ["provider"],
     " hat kein Kontingent mehr · wird ",
@@ -18059,7 +18059,7 @@
   "c190142bc3ddfe92": "Ausweichmodell",
   "367731ba52fe87d8": "Keins",
   "c79388eb51b3174d": "Ausweichmodell nicht gespeichert",
-  "5152f6f8141e6866": "Wenn das Kontingent aufgebraucht ist, mit demselben Modell auf einem anderen Konto fortfahren, dann mit einem anderen Anbieter. Neue Threads versuchen zuerst das Ersatzmodell.",
+  "e1d3ba3fb452f122": "Ist das Kontingent aufgebraucht, können neue Nachrichten das Modell oder den Anbieter wechseln. Unterbrochene Läufe behalten Modell und Anbieter bei.",
   "8bbaf8cae77f3cb0": "Wechsel zu verfügbaren Konten zurücksetzen",
   "d92184121a0077d9": "Zu einem Konto mit verbleibendem Kontingent wechseln",
   "bd96d1be6b0a3e4e": "Neue Threads",

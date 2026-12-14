@@ -111,7 +111,7 @@ const withGuestAttachments = Effect.fn("ThreadMessageIntake.withGuestAttachments
 });
 
 /** Null unless the user lets sends move off an account that is out of usage. */
-export const readAccountChoice = Effect.fn("ThreadMessageIntake.readAccountChoice")(function* () {
+const readAccountChoice = Effect.fn("ThreadMessageIntake.readAccountChoice")(function* () {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
     Effect.flatMap((service) => service.getSettings),
     Effect.orElseSucceed(() => null),

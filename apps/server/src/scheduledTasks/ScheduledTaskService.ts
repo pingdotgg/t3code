@@ -55,10 +55,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AccountFallback } from "../orchestration-v2/CommandPolicy.ts";
-import { readAccountChoice } from "../orchestration-v2/ThreadMessageIntake.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -558,15 +554,6 @@ export const layer = Layer.effect(
     const mac = yield* Mac.Mac;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-    const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-    const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
-    const accountChoice =
-      Option.isSome(settings) && Option.isSome(registry)
-        ? readAccountChoice().pipe(
-            Effect.provideService(ServerSettings.ServerSettingsService, settings.value),
-            Effect.provideService(ProviderRegistry.ProviderRegistry, registry.value),
-          )
-        : Effect.succeed(null);
     const serviceScope = yield* Effect.scope;
     // Every outcome write names its own run, so a newer run's watch replaces the task's last one.
     // A steering task would otherwise leave one watch per occurrence on a turn that never ends.
@@ -1546,22 +1533,6 @@ export const layer = Layer.effect(
         const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
         // The orchestrator queues a steer-or-start prompt that would not join the running turn as is.
         const boundMode = scheduledTaskEffectiveSendMode(active);
-        const choose = yield* accountChoice;
-        // Bound tasks inherit the thread's current selection. Never redirect a steer.
-        const bound =
-          choose && boundThreadId !== null && boundMode === "queue"
-            ? yield* threadManagement
-                .getThreadShell(boundThreadId)
-                .pipe(Effect.orElseSucceed(() => null))
-            : null;
-        const replacement =
-          bound && choose
-            ? choose(
-                bound.modelSelection,
-                bound.projectId,
-                active.createdBy === "agent" || bound.createdBy === "agent",
-              )
-            : null;
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
@@ -1580,24 +1551,11 @@ export const layer = Layer.effect(
               text: prompt,
               attachments: [],
               mode: boundMode,
-              ...(replacement && bound?.projectId === projectId
-                ? { modelSelection: replacement }
-                : {}),
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
               createdBy: active.createdBy,
               creationSource: active.creationSource,
             })
             .pipe(
-              Effect.provideService(
-                AccountFallback,
-                replacement && bound?.projectId === projectId
-                  ? {
-                      commandId,
-                      threadSelection: bound.modelSelection,
-                      requestedSelection: undefined,
-                    }
-                  : undefined,
-              ),
               Effect.catchTags({
                 ThreadManagementThreadNotFoundError: (error) =>
                   retries === 0
@@ -1624,12 +1582,7 @@ export const layer = Layer.effect(
                       projectId: active.projectId,
                       title: active.title,
                       titleRenamed: true,
-                      modelSelection:
-                        choose?.(
-                          active.modelSelection,
-                          active.projectId,
-                          active.createdBy === "agent",
-                        ) ?? active.modelSelection,
+                      modelSelection: active.modelSelection,
                       runtimeMode: active.runtimeMode,
                       interactionMode: active.interactionMode,
                       workspaceStrategy,
@@ -1651,6 +1604,8 @@ export const layer = Layer.effect(
                 ),
               )
             : yield* Effect.exit(
+                // The stored selection only seeds fresh threads. A bound run
+                // follows the thread's current provider, so it passes none.
                 sendBound(boundThreadId, active.projectId, 2).pipe(
                   Effect.map((sent) => ({
                     threadId: boundThreadId,
