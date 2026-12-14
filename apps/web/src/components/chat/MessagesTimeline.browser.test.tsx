@@ -385,7 +385,7 @@ describe("MessagesTimeline work rows", () => {
 
     await screen.rerender(timeline(275));
     await vi.waitFor(() => {
-      expect(viewport.textContent).toContain("Previous result.");
+      // Cue draws 96px offscreen (not Legend's 250), so this shrink does not mount the reply.
       expect(shortfalls.length).toBeGreaterThan(0);
       expect(distance()).toBeLessThanOrEqual(1);
     });
@@ -541,13 +541,11 @@ describe("MessagesTimeline work rows", () => {
         change();
       });
 
-    // Start a smooth streaming pin, then narrow the viewport while it is running.
+    // Cue never animates the end follow: streaming pins instantly, then narrow the viewport.
     await screen.rerender(
       <MessagesTimeline {...props} timelineEntries={[...entries, reply("first")]} />,
     );
-    await vi.waitFor(() =>
-      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
-    );
+    await pinnedEnd("instant");
     expect(
       await distanceAfterResize(() => {
         container.style.width = "380px";
@@ -555,14 +553,14 @@ describe("MessagesTimeline work rows", () => {
     ).toBeLessThan(2);
     await pinnedEnd("instant");
 
-    // Normal streaming growth with a steady viewport still scrolls smoothly.
+    // Cue never animates the end follow: steady streaming growth pins instantly too.
     await screen.rerender(
       <MessagesTimeline
         {...props}
         timelineEntries={[...entries, reply("first"), reply("second")]}
       />,
     );
-    await pinnedEnd("smooth");
+    await pinnedEnd("instant");
 
     // Shrinking height (terminal drawer) pins immediately, including concurrent row growth
     // and while scrollToOffset temporarily clears Legend's isFollowingEnd.

@@ -1339,6 +1339,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
         cancelAutoLoadSettleFrame();
         dispatchHistoryAutoLoad("layout-settled");
       }
+      // A disclosure toggle is remembered at once: a throttled read could land after a thread
+      // switch and lose it.
+      const remembered = lastRememberedRef.current;
+      const disclosures = remembered?.position.disclosures;
+      if (
+        remembered?.threadKey === listIdentityKey &&
+        (disclosures?.runs !== paintedExpandedRunIds ||
+          disclosures.workGroups !== paintedExpandedWorkGroupIds ||
+          disclosures.attempts !== paintedExpandedAttemptIds)
+      ) {
+        growthReads.cancel();
+        handleScroll();
+        return;
+      }
     }
     growthReads.run();
   });
@@ -1374,9 +1388,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const list = listRef.current;
     if (!list) return;
     const state = list.getState();
-    // Scroll requests clear isFollowingEnd while settling, so also honor the pre-resize end band.
+    // Legend's instant follow already pins a following list as each row remeasures, and a pin of
+    // our own would suspend that for the frame. Scroll requests clear isFollowingEnd while
+    // settling, so pin only those that ended in the pre-resize end band.
     if (
-      !state.isFollowingEnd &&
+      state.isFollowingEnd ||
       !resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })
     ) {
       return;
