@@ -50,13 +50,14 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import {
   codexRpcError,
@@ -1724,7 +1725,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
       assert.lengthOf(sampleRequests, 1);
       assert.equal(
         (sampleRequests[0]?.params as { readonly prompt?: string })?.prompt,
-        CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+        PROMPT_SUGGESTION_INSTRUCTION,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -2367,6 +2368,51 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
           item.type === "system_notice" ? [`${item.title}\n${item.message}`] : [],
         );
       assert.isTrue(notices.some((notice) => notice.includes("Test hook warning")));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
+  it.effect("strips terminal escapes from a completed hook's warning", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-hook-warning-ansi",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitNotification("hook/completed", {
+                threadId,
+                turnId,
+                run: {
+                  id: "stop:0:/home/me/.codex/hooks.json",
+                  eventName: "stop",
+                  handlerType: "command",
+                  executionMode: "sync",
+                  scope: "turn",
+                  sourcePath: "/home/me/.codex/hooks.json",
+                  source: "user",
+                  displayOrder: 0,
+                  status: "completed",
+                  statusMessage: null,
+                  startedAt: 1_782_622_440,
+                  completedAt: 1_782_622_440,
+                  durationMs: 16,
+                  entries: [
+                    {
+                      kind: "warning",
+                      text: "\u001b[1m\u001b[38;2;166;227;161m[catellect]\u001b[0m \u001b[1mmain*\u001b[0m +25 -1 ?3",
+                    },
+                  ],
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("work");
+      const messages = harness
+        .turnItems()
+        .flatMap((item) => (item.type === "system_notice" ? [item.message] : []));
+      assert.include(messages, "[catellect] main* +25 -1 ?3");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

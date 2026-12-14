@@ -10,6 +10,7 @@ import {
   type IdleCompactionMode,
   isLocalProviderInstance,
   isProviderAvailable,
+  isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
@@ -242,17 +243,29 @@ export function resolveSourceControlWriterModelSelection(
     : settings.textGenerationModelSelection;
 }
 
+function isReviewGuideTargetUsable(
+  settings: ServerSettings,
+  providers: ReadonlyArray<ServerProvider> | undefined,
+  instanceId: ProviderInstanceId,
+): boolean {
+  const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
+  return (
+    isTextGenerationTargetUsable(settings, providers, instanceId) &&
+    (provider === undefined || isProviderCheckoutInvestigationCapable(provider))
+  );
+}
+
 export function resolveReviewGuideModelSelection(
   settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
   projectId: ProjectId | null,
 ): ModelSelection {
   const selection = settings.reviewGuideModelSelection;
-  // Text generators cannot investigate a checkout, so they never write review guides.
+  // Text generators and non-investigating agents cannot investigate a checkout read-only.
   return selection &&
     textGeneratorForSelection(settings, selection.instanceId) === undefined &&
     resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    isReviewGuideTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }

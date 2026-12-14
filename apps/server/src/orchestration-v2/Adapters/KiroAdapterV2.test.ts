@@ -1165,7 +1165,10 @@ describe("KiroAdapterV2 unknown model", () => {
   it.effect("fails the turn with Kiro's own unavailable-model message", () =>
     Effect.gen(function* () {
       const recorded = yield* readProviderReplayTranscript(
-        new URL("../testkit/fixtures/kiro_unknown_model/kiro_transcript.ndjson", import.meta.url),
+        new URL(
+          "../../../testkit/fixtures/kiro_unknown_model/kiro_transcript.ndjson",
+          import.meta.url,
+        ),
       );
       const firstPromptAnswer = recorded.entries.findIndex(
         (entry) =>

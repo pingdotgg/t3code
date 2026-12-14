@@ -17,10 +17,12 @@ import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
 import { serializeEditorDoc } from "~/composer-rich-text-doc";
@@ -935,3 +937,41 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toBe(result);
   },
 );
+
+it("detects visual start and end edges for prompt history in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  const wrapped = "alpha beta gamma delta epsilon zeta eta theta";
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <div style={{ width: "120px", font: "14px/20px sans-serif" }}>
+          <Composer value={wrapped} richTextEnabled={false} skills={[]} editorRef={editorRef} />
+        </div>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+  );
+  const editorDom = popoutWindow.document.querySelector<HTMLElement>('[contenteditable="true"]');
+  if (editorDom === null) throw new Error("expected pop-out composer editor");
+
+  await act(async () => {
+    editorRef.current!.focusAt(0);
+  });
+  await vi.waitFor(() =>
+    expect(editorDom.contains(popoutWindow.document.getSelection()?.anchorNode ?? null)).toBe(true),
+  );
+  expect(editorRef.current!.isCaretOnVisualEdge("start")).toBe(true);
+  expect(editorRef.current!.isCaretOnVisualEdge("end")).toBe(false);
+
+  await act(async () => {
+    editorRef.current!.focusAtEnd();
+  });
+  await vi.waitFor(() => {
+    expect(editorDom.contains(popoutWindow.document.getSelection()?.anchorNode ?? null)).toBe(true);
+    expect(editorRef.current!.isCaretOnVisualEdge("start")).toBe(false);
+    expect(editorRef.current!.isCaretOnVisualEdge("end")).toBe(true);
+  });
+});

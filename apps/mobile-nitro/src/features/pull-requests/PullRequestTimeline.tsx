@@ -24,9 +24,10 @@ import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
+import type { ActivityEvent } from "./pullRequestTimeline.ts";
 import { Avatar } from "./PullRequestUI.tsx";
 
 const normalizedReviewState = (state: string | null) => state?.toUpperCase().replaceAll("-", "_");
@@ -71,16 +72,6 @@ const EVENT_HEADER_TEXT_LAYOUT = { flex: 1, flexDirection: "row" as const, gap: 
 const FLEX_SHRINK_1 = { flexShrink: 1 } as const;
 const FLEX_1 = { flex: 1 } as const;
 const COMMENT_CARD_LAYOUT = { padding: 12, gap: 8 } as const;
-const COMMENT_COLLAPSED_LAYOUT = { maxHeight: 240, overflow: "hidden" as const };
-const COMMENT_EXPANDED_LAYOUT = { maxHeight: undefined, overflow: "visible" as const };
-const SHOW_MORE_LAYOUT = {
-  flexDirection: "row" as const,
-  justifyContent: "center" as const,
-  alignItems: "center" as const,
-  gap: 4,
-  paddingTop: 8,
-  paddingBottom: 4,
-};
 const DISCUSSION_CARD_LAYOUT = { padding: 12, gap: 8 } as const;
 const DISCUSSION_ROW_LAYOUT = {
   flexDirection: "row" as const,
@@ -164,6 +155,7 @@ export function PullRequestReactionPills(props: {
 
 /** Reactions and the edit button under a comment, like apps/mobile's PullRequestCommentFooter. */
 export function CommentFooter(props: {
+  readonly collapsed?: boolean;
   readonly params: PullRequestParams;
   readonly pr: PullRequestDetail | null;
   readonly comment: Pick<
@@ -180,15 +172,18 @@ export function CommentFooter(props: {
   const editableKind = comment.kind === "review" ? null : comment.kind;
   const canEdit = editableKind !== null && props.permissions.canEditComment(comment);
   const canReact = props.permissions.canReactComment(comment);
-  if (reactions.length === 0 && !canReact && !canEdit) return null;
+  const showReactions = !props.collapsed && (reactions.length > 0 || canReact);
+  if (!showReactions && !canEdit) return null;
   return (
     <View layout={FOOTER_LAYOUT}>
-      <PullRequestReactionPills
-        params={props.params}
-        subjectId={comment.id}
-        reactions={reactions}
-        canReact={canReact}
-      />
+      {showReactions ? (
+        <PullRequestReactionPills
+          params={props.params}
+          subjectId={comment.id}
+          reactions={reactions}
+          canReact={canReact}
+        />
+      ) : null}
       {canEdit && editableKind !== null ? <View layout={FLEX_1} /> : null}
       {canEdit && editableKind !== null ? (
         <Pressable
@@ -292,18 +287,22 @@ export function commentPreviewMarkdown(body: string): string {
   );
 }
 
-const TimelineComment = memo(function TimelineComment(props: {
+export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   readonly comment: PullRequestComment;
+  readonly params: PullRequestParams;
+  readonly pr: PullRequestDetail | null;
+  readonly permissions: PullRequestPermissions;
   readonly nowMs: number;
   readonly expanded: boolean;
   readonly onToggleExpanded: () => void;
-  readonly footer: ReactNode;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const styles = timelineStyles(theme);
   const { comment, expanded } = props;
-  const long = comment.body.length > 450 || hasMoreLines(comment.body, 8);
+  const hasBody = comment.body.trim() !== "";
+  const long = hasBody && (comment.body.length > 450 || hasMoreLines(comment.body, 8));
+  const collapsed = long && !expanded;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
   const changes = state === "CHANGES_REQUESTED";
@@ -329,28 +328,26 @@ const TimelineComment = memo(function TimelineComment(props: {
           {comment.path}
         </Text>
       ) : null}
-      {comment.body.trim() === "" ? null : (
+      {!hasBody ? null : (
         <View layout={COMMENT_CARD_LAYOUT} style={styles.card}>
-          <View layout={long && !expanded ? COMMENT_COLLAPSED_LAYOUT : COMMENT_EXPANDED_LAYOUT}>
-            <ForgeMarkdown
-              text={long && !expanded ? commentPreviewMarkdown(comment.body) : comment.body}
-            />
-          </View>
-          {long ? (
-            <Pressable onPress={props.onToggleExpanded} layout={SHOW_MORE_LAYOUT}>
-              <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                {expanded ? m(msg("Show less")) : m(msg("Show more"))}
-              </Text>
-              <Icon
-                name={expanded ? "chevron.up" : "chevron.down"}
-                size={10}
-                color={theme.foreground}
-              />
-            </Pressable>
-          ) : null}
+          <PullRequestBody
+            text={collapsed ? commentPreviewMarkdown(comment.body) : comment.body}
+            collapsed={collapsed}
+            fadeColor={theme.groupedCard}
+            onToggle={props.onToggleExpanded}
+          />
         </View>
       )}
-      {props.footer}
+      <CommentFooter
+        collapsed={collapsed}
+        params={props.params}
+        pr={props.pr}
+        comment={comment}
+        permissions={props.permissions}
+      />
+      {long && expanded ? (
+        <PullRequestBodyToggle expanded onToggle={props.onToggleExpanded} />
+      ) : null}
     </TimelineEvent>
   );
 });
@@ -443,8 +440,9 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
   );
 });
 
-export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
-  readonly comment: PullRequestComment;
+/** One timeline row; comments get apps/mobile's footer with reactions and edit. */
+export function ActivityEventRow(props: {
+  readonly event: ActivityEvent;
   readonly params: PullRequestParams;
   readonly pr: PullRequestDetail | null;
   readonly permissions: PullRequestPermissions;
@@ -452,23 +450,28 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   readonly expanded: boolean;
   readonly onToggleExpanded: () => void;
 }) {
-  return (
-    <TimelineComment
-      comment={props.comment}
-      nowMs={props.nowMs}
-      expanded={props.expanded}
-      onToggleExpanded={props.onToggleExpanded}
-      footer={
-        <CommentFooter
+  const { event } = props;
+  switch (event.kind) {
+    case "comment":
+      return (
+        <TimelineCommentRow
+          comment={event.comment}
           params={props.params}
           pr={props.pr}
-          comment={props.comment}
           permissions={props.permissions}
+          nowMs={props.nowMs}
+          expanded={props.expanded}
+          onToggleExpanded={props.onToggleExpanded}
         />
-      }
-    />
-  );
-});
+      );
+    case "discussion":
+      return (
+        <TimelineDiscussionRow thread={event.thread} params={props.params} nowMs={props.nowMs} />
+      );
+    case "commit":
+      return <TimelineCommitRow commit={event.commit} />;
+  }
+}
 
 const KINDS = [
   { id: "all", title: msg("All activity") },

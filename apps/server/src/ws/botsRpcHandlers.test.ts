@@ -32,6 +32,7 @@ const sampleRoutine: BotRoutineSummary = {
     },
     runtimeMode: "approval-required",
     interactionMode: "default",
+    sendMode: "queue",
     createdBy: "user",
     creationSource: "server",
     createdAt: now,
