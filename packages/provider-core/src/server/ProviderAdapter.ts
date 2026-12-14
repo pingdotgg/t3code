@@ -85,6 +85,8 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  /** Pending steers included in this prompt, in delivery order. */
+  carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });
 export type ProviderAdapterV2TurnMessage = typeof ProviderAdapterV2TurnMessage.Type;
 
@@ -136,7 +138,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
     providerTurn: OrchestrationV2ProviderTurn,
-    /** Questions the adapter keeps open after this turn ends; the rest of the turn's are dismissed. */
+    /** Questions and approvals the adapter keeps open after this turn ends. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
   Schema.Struct({
@@ -148,6 +150,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("subagent.updated"),
     driver: ProviderDriverKind,
     subagent: OrchestrationV2Subagent,
+    /** Persist a change seen after the run settled, when no run subscriber receives it. */
+    sessionScoped: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("message.updated"),
@@ -195,8 +199,10 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    /** Replace any retained live tail before appending (e.g., cursor-zero shell recovery). */
+    replace: Schema.optional(Schema.Boolean),
   }),
-  /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
+  /** Unpersisted predicted next prompt for the run; empty `text` withdraws it. */
   Schema.Struct({
     type: Schema.Literal("prompt_suggestion.updated"),
     driver: ProviderDriverKind,
@@ -814,7 +820,9 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
-  readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
+  readonly subscribeEvents?: (
+    accept?: (event: ProviderAdapterV2Event) => boolean,
+  ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
@@ -892,12 +900,17 @@ export interface ProviderAdapterV2SessionRuntime {
   /**
    * Copies the native session at its latest completed point and runs the provider's own
    * compaction on the copy, without touching the live session or its turn. Absent when the
-   * provider cannot, or compacts in the background by itself. The prepare scope owns cleanup on failure or interruption.
+   * provider cannot, or compacts in the background by itself. Null means no usable cut yet;
+   * retry on later usage in this turn. The prepare scope owns cleanup on failure or interruption.
    */
   readonly prepareCompaction?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<ProviderAdapterV2PreparedCompaction, ProviderAdapterV2Error, Scope.Scope>;
+  }) => Effect.Effect<
+    ProviderAdapterV2PreparedCompaction | null,
+    ProviderAdapterV2Error,
+    Scope.Scope
+  >;
   /**
    * Called only while no turn runs on the provider thread. Adds what the source session gained
    * after the cut to the copy and returns the same provider thread on the copy, or null when the
@@ -918,6 +931,8 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly discardPreparedCompaction?: (
     prepared: ProviderAdapterV2PreparedCompaction,
   ) => Effect.Effect<void>;
+  /** Whether the running provider can confirm which restart prompt it recorded. */
+  readonly supportsRestartSteerReceipts?: () => boolean;
   readonly steerTurn: (
     input: ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
@@ -997,6 +1012,12 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
 }
 
+export interface ViewedIdlePolicy {
+  readonly timeoutMs: number;
+  /** Completes when keeping this session warm would reuse stale state. */
+  readonly invalidated: Effect.Effect<void>;
+}
+
 export class ProviderAdapterV2 extends Context.Service<
   ProviderAdapterV2,
   {
@@ -1012,6 +1033,8 @@ export class ProviderAdapterV2 extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    /** Captured before opening each shared runtime. */
+    readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

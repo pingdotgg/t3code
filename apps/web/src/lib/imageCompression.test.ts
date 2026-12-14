@@ -278,7 +278,7 @@ describe("attachment max edge", () => {
   const image = (header: number[], name: string, type: string) =>
     new File([new Uint8Array([...header, ...new Uint8Array(2048).fill(7)])], name, { type });
 
-  function stubDecoder(bitmapSize: { width: number; height: number }) {
+  function stubDecoder(bitmapSize: { width: number; height: number }, maxEncodableEdge = Infinity) {
     const decode = vi.fn(async () => ({ ...bitmapSize, close: vi.fn() }));
     const canvases: Array<{ width: number; height: number }> = [];
     const encodes: Array<{ type: string; quality: number }> = [];
@@ -287,7 +287,10 @@ describe("attachment max edge", () => {
     vi.stubGlobal(
       "OffscreenCanvas",
       class {
-        constructor(width: number, height: number) {
+        constructor(
+          public width: number,
+          public height: number,
+        ) {
           canvases.push({ width, height });
         }
         getContext() {
@@ -295,7 +298,9 @@ describe("attachment max edge", () => {
         }
         async convertToBlob(options: { type: string; quality: number }) {
           encodes.push(options);
-          return new Blob([new Uint8Array(500_000)], { type: options.type });
+          const bytes =
+            Math.max(this.width, this.height) > maxEncodableEdge ? 12 * 1024 * 1024 : 500_000;
+          return new Blob([new Uint8Array(bytes)], { type: options.type });
         }
       },
     );
@@ -342,6 +347,45 @@ describe("attachment max edge", () => {
       expect(result.ok && result.recompressed).toBe(false);
     },
   );
+
+  it("keeps images over 2000px untouched when resizing is disabled", async () => {
+    const { canvases } = stubDecoder({ width: 3024, height: 4032 });
+    const original = image(pngHeader(3024, 4032), "tall.png", "image/png");
+
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024, { resize: false });
+
+    expect(result.ok && result.file).toBe(original);
+    expect(result.ok && result.recompressed).toBe(false);
+    expect(canvases).toEqual([]);
+  });
+
+  it("reencodes oversized files starting at original dimensions when resizing is disabled", async () => {
+    const { canvases } = stubDecoder({ width: 3200, height: 2400 });
+    const original = makeFile(12 * 1024 * 1024);
+
+    const result = await compressImageToByteLimit(original, 10 * 1024 * 1024, { resize: false });
+
+    expect(result.ok && result.recompressed).toBe(true);
+    expect(result.ok && result.imageSize).toEqual({ width: 3200, height: 2400 });
+    expect(canvases).toEqual([{ width: 3200, height: 2400 }]);
+  });
+
+  it("keeps shrinking down to 2000px fallback dimensions when resize is disabled and larger encodings exceed budget", async () => {
+    const { canvases } = stubDecoder({ width: 8000, height: 6000 }, 2000);
+
+    const result = await compressImageToByteLimit(makeFile(15 * 1024 * 1024), 10 * 1024 * 1024, {
+      resize: false,
+    });
+
+    expect(result.ok && result.recompressed).toBe(true);
+    expect(result.ok && result.imageSize).toEqual({ width: 2000, height: 1500 });
+    expect(canvases).toEqual([
+      { width: 8000, height: 6000 },
+      { width: 6000, height: 4500 },
+      { width: 4400, height: 3300 },
+      { width: 2000, height: 1500 },
+    ]);
+  });
 
   it.each([false, true])("attaches a small PNG only if it decodes: %s", async (decodes) => {
     const { decode } = stubDecoder({ width: 800, height: 600 });

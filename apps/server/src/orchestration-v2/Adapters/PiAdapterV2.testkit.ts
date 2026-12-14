@@ -21,8 +21,8 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
-import { PI_PROVIDER, PiAdapterV2Driver } from "@t3tools/provider-pi/server";
+import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
+import { PI_PROVIDER, PiAdapterV2Driver, PiDriver } from "@t3tools/provider-pi/server";
 
 export const PI_RPC_REPLAY_PROTOCOL = "pi.rpc-jsonl";
 export const PI_REPLAY_ANY = "<any>";
@@ -394,7 +394,7 @@ export function layer<E, R>(input: {
       displayName: undefined,
       enabled: true,
       config: {
-        ...PiAdapterV2Driver.defaultConfig(),
+        ...PiDriver.defaultConfig(),
         binaryPath: input.binaryPath,
         launchArgs: input.launchArgs,
       },
