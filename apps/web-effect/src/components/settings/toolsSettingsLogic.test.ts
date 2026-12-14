@@ -1,4 +1,7 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
   suggestMcpServerName,
   type AgentMcpServer,
   type McpServerConfig,
@@ -6,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
-import { isAgentMcpServerInT3 } from "./toolsSettingsLogic.ts";
+import { isAgentMcpServerInT3, mcpStartupFailureRows } from "./toolsSettingsLogic.ts";
 
 const found = (transport: McpServerTransport): AgentMcpServer => ({
   name: "tracker",
@@ -61,4 +64,29 @@ describe("isAgentMcpServerInT3", () => {
     assert.isTrue(isAgentMcpServerInT3(found(stdio(["a b"])), configs));
     assert.isFalse(isAgentMcpServerInT3(found(stdio(["a", "b"])), configs));
   });
+});
+
+it("lists MCP startup failures from enabled agents, leaving out servers turned off, as apps/web (#54291)", () => {
+  const failure = (name: string) => ({
+    name,
+    canDisable: true,
+    definedBy: "agent" as const,
+    projectId: null,
+  });
+  const provider = (id: string, enabled: boolean, names: ReadonlyArray<string>) => ({
+    instanceId: ProviderInstanceId.make(id),
+    driver: ProviderDriverKind.make("codex"),
+    displayName: `Codex ${id}`,
+    enabled,
+    mcpStartupFailures: names.map(failure),
+  });
+  const rows = mcpStartupFailureRows({
+    providers: [provider("a", true, ["tracker", "muted"]), provider("b", false, ["docs"])],
+    settings: { ...DEFAULT_SERVER_SETTINGS, disabledAgentMcpServers: ["muted"] },
+  });
+  assert.deepStrictEqual(
+    rows.map((row) => [row.name, row.provider]),
+    [["tracker", "Codex a"]],
+  );
+  assert.deepStrictEqual(mcpStartupFailureRows(null), []);
 });

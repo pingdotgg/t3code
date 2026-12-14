@@ -48,7 +48,8 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
-import { CopyLink, OpenPage } from "../thread/McpSignIn.ts";
+import { CopyLink, McpSignIn, OpenPage } from "../thread/McpSignIn.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { projectScopeMembers } from "./DataProjectScope.ts";
 import {
   configOf,
@@ -69,6 +70,7 @@ import {
   classifyMcpServerGroup,
   isAgentMcpServerInT3,
   mcpServerNote,
+  mcpStartupFailureRows,
   sortAgentMcpServers,
   type McpServerGroup,
   type McpServerNote,
@@ -1107,6 +1109,13 @@ export const ToolsSettings = Html.component({
       query: GetSessionGrants,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    // Each agent's MCP startup failures, which apps/web lists here rather than in chat.
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.environmentId === null ? undefined : { environmentId: props.environmentId },
+      restore: false,
+    },
   },
   reads: { i18n: I18n },
 })
@@ -1440,7 +1449,49 @@ export const ToolsSettings = Html.component({
           : h.p
               .class("px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl")
               .children(editDisabledReason);
+      const failures = canManage
+        ? mcpStartupFailureRows(Option.getOrNull(AsyncResult.value(h.queries.config)))
+        : [];
       return Settings.Page(h).children(
+        failures.length > 0 &&
+          Settings.Section(h, {
+            id: "mcp-failures",
+            title: m(msg("Needs attention")),
+            children: failures.map((failure) =>
+              Settings.Row(h, {
+                title: h.span
+                  .class("flex min-w-0 items-center gap-2")
+                  .children(
+                    h.span
+                      .attr("aria-hidden", "true")
+                      .class("size-2 shrink-0 rounded-full bg-warning"),
+                    h.span.class("min-w-0 break-all").children(failure.name),
+                  ),
+                description: failure.signIn
+                  ? m(msg`${{ provider: failure.provider }} needs a sign-in`)
+                  : m(msg`Failed to start in ${{ provider: failure.provider }}`),
+                controls: failure.signIn
+                  ? [
+                      McpSignIn(h, {
+                        key: `mcp-failure-sign-in:${failure.key}`,
+                        props: {
+                          server: failure.name,
+                          threadId: failure.signIn.threadId,
+                          providerThreadId: failure.signIn.providerThreadId,
+                          noticeAt: 0,
+                          requested: false,
+                          ...(h.props.environmentId === null
+                            ? {}
+                            : { environmentId: h.props.environmentId }),
+                          readOnly: false,
+                          dismissable: false,
+                        },
+                      }),
+                    ]
+                  : [],
+              }).key(failure.key),
+            ),
+          }),
         Settings.Section(h, {
           id: "mcp-servers",
           title: m(msg("MCP servers")),
@@ -1728,6 +1779,7 @@ export const ToolsSettings = Html.component({
       StartSignIn.layer,
       CompleteSignIn.layer,
       CheckSignInNext.layer,
+      LiveServerConfig.layer,
     ]),
   );
 

@@ -1,3 +1,4 @@
+import { mcpStartupFailureRows } from "./settings/toolsSettingsLogic.ts";
 import { msg } from "gt-i18n";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
@@ -782,12 +783,19 @@ function availabilityOf(
   return {
     ...model.availability,
     // apps/web's useHasSecretProvidersEnvironment and useHasMcpGatewayEnvironment: any environment.
+    // Tools stays reachable with servers to manage, or failures to fix, as apps/web.
     secretProviders:
       model.availability.secretProviders ||
       configs.some((config) => config.featureFlags?.secretProviders === true),
     mcpGateway:
       model.availability.mcpGateway ||
-      configs.some((config) => config.settings.mcpGatewayEnabled === true),
+      configs.some(
+        (config) =>
+          config.settings.mcpGatewayEnabled ||
+          config.settings.disabledAgentMcpServers.length > 0 ||
+          Object.keys(config.settings.mcpServers).length > 0 ||
+          mcpStartupFailureRows(config).length > 0,
+      ),
     cloud: hasCloudPublicConfig(),
     wsl: model.wslVisible,
     managedTunnel:

@@ -58,6 +58,8 @@ const props = Schema.Struct({
   /** Absent on the guest page, which can't sign anything in. */
   environmentId: Schema.optional(EnvironmentId),
   readOnly: Schema.Boolean,
+  /** False leaves out "Don't ask again", as apps/web's Settings → Tools sign-in. */
+  dismissable: Schema.optional(Schema.Boolean),
 });
 
 const signInArgs = {
@@ -498,6 +500,7 @@ export const McpSignIn = Html.component({
         // "Don't ask again" stops the notice in new threads on this environment, until the
         // server is signed in.
         const canDismiss =
+          h.props.dismissable !== false &&
           grantsScope(grants, AuthSettingsWriteScope) &&
           dismissed !== undefined &&
           !dismissed.includes(server);

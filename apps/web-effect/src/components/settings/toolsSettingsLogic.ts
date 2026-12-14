@@ -5,7 +5,11 @@ import {
   type McpGatewayServer,
   type McpServerConfig,
   type McpServerTransport,
+  type McpStartupFailure,
+  type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
@@ -235,4 +239,46 @@ export function formatAgentSourcesDetail(sources: ReadonlyArray<AgentMcpServerSo
       : `${source.agent} · ${source.project} (${source.file})`,
   );
   return [...new Set(lines)].join("\n");
+}
+
+export interface McpStartupFailureRow extends McpStartupFailure {
+  readonly key: string;
+  readonly provider: string;
+}
+
+/**
+ * apps/web's mcpFailuresByEnvironmentAtom: servers that failed to start in an enabled agent,
+ * leaving out ones the user turned off.
+ */
+export function mcpStartupFailureRows(
+  config: {
+    readonly providers: ReadonlyArray<
+      Pick<
+        ServerProvider,
+        "instanceId" | "driver" | "displayName" | "enabled" | "mcpStartupFailures"
+      >
+    >;
+    readonly settings: Pick<
+      ServerSettings,
+      "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
+    >;
+  } | null,
+): ReadonlyArray<McpStartupFailureRow> {
+  if (config === null) return [];
+  return config.providers.flatMap((provider) =>
+    !provider.enabled
+      ? []
+      : (provider.mcpStartupFailures ?? [])
+          .filter(({ name }) => !isAgentMcpServerOff(config.settings, name))
+          .map((failure) => ({
+            ...failure,
+            key: JSON.stringify([
+              provider.instanceId,
+              failure.name,
+              failure.definedBy,
+              failure.projectId,
+            ]),
+            provider: provider.displayName ?? provider.driver,
+          })),
+  );
 }
