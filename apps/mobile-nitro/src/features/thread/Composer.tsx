@@ -92,6 +92,7 @@ import {
   uploadAttachmentsForSend,
   useAttachmentUploadStatuses,
   useDraftAttachments,
+  usePreparingAttachmentCount,
 } from "../../state/composerAttachments.ts";
 import {
   clearComposerDraft,
@@ -760,6 +761,7 @@ export function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(composerKey);
+  const preparingCount = usePreparingAttachmentCount(composerKey);
   const uploadStatuses = useAttachmentUploadStatuses();
   const hasServerConfig = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -1153,7 +1155,7 @@ export function Composer(props: {
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
-    (expanded && attachments.length > 0) ||
+    (expanded && (attachments.length > 0 || preparingCount > 0)) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
@@ -1511,6 +1513,7 @@ export function Composer(props: {
               environmentId={environmentId}
               attachments={attachments}
               queued={keptAttachments}
+              preparing={preparingCount}
               enabled={editable}
               onRemove={(id) => removeDraftAttachment(composerKey, environmentId, id)}
               onRemoveQueued={(id) => removeQueuedRunEditAttachment(props.threadRef, id)}
@@ -1539,7 +1542,13 @@ export function Composer(props: {
                 flex: 1,
                 // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
                 // one-row composer unless attachments or the compaction control need it.
-                minWidth: expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
+                minWidth:
+                  expanded ||
+                  attachments.length > 0 ||
+                  preparingCount > 0 ||
+                  compactControl !== null
+                    ? 0
+                    : "40%",
                 height: editorHeight,
                 // apps/mobile's inline editor starts 4 pt after the attach button.
                 marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
@@ -1649,9 +1658,10 @@ export function Composer(props: {
             </View>
             {expanded ? null : (
               <>
-                {attachments.length > 0 && !showAttachmentStrip ? (
+                {(attachments.length > 0 || preparingCount > 0) && !showAttachmentStrip ? (
                   <CompactAttachments
                     attachments={attachments}
+                    preparing={preparingCount}
                     environmentId={environmentId}
                     limit={splitExpanded ? 3 : 1}
                     {...(editable
