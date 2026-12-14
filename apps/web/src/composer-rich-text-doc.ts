@@ -1113,21 +1113,19 @@ export function buildTiptapContent(
     }
     // The serializer separates a quote or list from the prose after it with one blank line; it is not an empty paragraph.
     // After a list it precedes any empty paragraphs the user left, so those survive.
+    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.
+    const afterProse = isProseLine(entries[entryIndex - 1], false) && isProseLine(entry, true);
     let proseIndex = entryIndex + 1;
-    if (openQuote === null && rootLists.length > 0 && isProseLine(entry, true)) {
+    if (afterProse || (openQuote === null && rootLists.length > 0 && isProseLine(entry, true))) {
       while (isProseLine(entries[proseIndex], true)) proseIndex += 1;
     }
     const blockSeparator =
       (openQuote !== null || rootLists.length > 0) &&
       isProseLine(entry, true) &&
       isProseLine(entries[proseIndex], false);
-    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.
-    let listIndex = entryIndex + 1;
-    while (isProseLine(entries[listIndex], true)) listIndex += 1;
-    const next = entries[listIndex];
+    const next = entries[proseIndex];
     const laterListSeparator =
-      isProseLine(entries[entryIndex - 1], false) &&
-      isProseLine(entry, true) &&
+      afterProse &&
       next !== undefined &&
       "line" in next &&
       next.line.list?.kind === "ordered" &&
