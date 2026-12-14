@@ -9,7 +9,7 @@ import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AgentSessionImportSource,
-  type OrchestrationProjectShell,
+  EventId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -32,26 +33,9 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
-
-const makeProjectShell = (workspaceRoot: string): OrchestrationProjectShell => ({
-  id: ProjectId.make("project-1"),
-  title: "Imported",
-  workspaceRoot,
-  defaultModelSelection: null,
-  scripts: [],
-  createdAt: "2026-01-01T00:00:00.000Z",
-  updatedAt: "2026-01-01T00:00:00.000Z",
-});
-
-const layerProjectStore = (importedWorkspaceRoots: ReadonlyArray<string>) =>
-  Layer.mock(ProjectStore.ProjectStoreV2)({
-    listShells: () =>
-      Effect.succeed(
-        importedWorkspaceRoots.map((workspaceRoot) => makeProjectShell(workspaceRoot)),
-      ),
-  });
 
 interface ScannerTestInput {
   readonly claudeHomePath: string;
@@ -67,25 +51,61 @@ interface ScannerTestInput {
   readonly processRunner?: Layer.Layer<ProcessRunner.ProcessRunner>;
 }
 
-const layerRuntimeRepository = (imported: ScannerTestInput["importedTranscripts"]) =>
-  Layer.mock(ProviderSessionRuntime.ProviderSessionRuntimeRepository)({
-    list: () =>
-      Effect.sync(() =>
-        (imported?.sources ?? []).map((source): ProviderSessionRuntime.ProviderSessionRuntime => ({
-          threadId: ThreadId.make(
-            `import:${source.providerInstanceId}:${source.providerSessionId}`,
-          ),
+const layerSeededStores = (input: ScannerTestInput) => {
+  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerProjectStore = ProjectStore.layer.pipe(Layer.provide(layerDatabase));
+  const layerRuntimeRepository = ProviderSessionRuntime.layer.pipe(Layer.provide(layerDatabase));
+  const layerStores = Layer.mergeAll(layerProjectStore, layerRuntimeRepository);
+  const layerSeed = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+      const timestamp = "2026-01-01T00:00:00.000Z";
+      for (const [index, workspaceRoot] of (input.importedWorkspaceRoots ?? []).entries()) {
+        const projectId = ProjectId.make(`project-${index + 1}`);
+        yield* projectStore.apply({
+          type: "project.created",
+          eventId: EventId.make(`seed:project:${index + 1}`),
+          sequence: index + 1,
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: timestamp,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: {
+            projectId,
+            title: "Imported",
+            workspaceRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        });
+      }
+      for (const source of input.importedTranscripts?.sources ?? []) {
+        const threadId = ThreadId.make(
+          `import:${source.providerInstanceId}:${source.providerSessionId}`,
+        );
+        yield* runtimes.upsert({
+          threadId,
           providerName: source.provider,
           providerInstanceId: source.providerInstanceId,
           adapterKey: source.provider,
           runtimeMode: "full-access",
           status: "stopped",
-          lastSeenAt: "2026-01-01T00:00:00.000Z",
+          lastSeenAt: timestamp,
           resumeCursor: null,
-          runtimePayload: { cwd: imported?.cwd, importedTranscripts: [source] },
-        })),
-      ),
-  });
+          runtimePayload: { cwd: input.importedTranscripts?.cwd },
+        });
+        yield* runtimes.recordImportedTranscript({ threadId, source });
+      }
+    }),
+  ).pipe(Layer.provide(layerStores));
+  return Layer.mergeAll(layerStores, layerSeed);
+};
 
 const layerScannerTest = (input: ScannerTestInput) =>
   (input.processRunner === undefined
@@ -127,8 +147,7 @@ const layerScannerTest = (input: ScannerTestInput) =>
           input.claudeHomePath,
           input.configBaseDir ?? { prefix: "t3code-scanner-config-" },
         ),
-        layerProjectStore(input.importedWorkspaceRoots ?? []),
-        layerRuntimeRepository(input.importedTranscripts),
+        layerSeededStores(input),
       ),
     ),
   );
@@ -263,13 +282,13 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
         );
       },
     });
-    const [scanner, settings] = yield* Effect.all([
-      AgentSessionScanner.AgentSessionScanner,
-      ServerSettings.ServerSettingsService,
-    ]).pipe(
-      Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
-      Effect.provideService(FileSystem.FileSystem, simulatedFileSystem),
+    const built = yield* Layer.build(
+      layerScannerTest({ claudeHomePath, codexHomePath }).pipe(
+        Layer.provide(Layer.succeed(FileSystem.FileSystem, simulatedFileSystem)),
+      ),
     );
+    const scanner = Context.get(built, AgentSessionScanner.AgentSessionScanner);
+    const settings = Context.get(built, ServerSettings.ServerSettingsService);
     return {
       scanner,
       settings,
@@ -1705,6 +1724,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const completed: Array<AgentSessionImportSource> = [];
         const imported = yield* Effect.gen(function* () {
           const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
           while (true) {
             const outcomes = yield* scanner
               .recentThreads(workspace, completed)
@@ -1714,13 +1734,29 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             );
             if (added.length === 0) return completed;
             completed.push(...added);
+            for (const source of added) {
+              const threadId = ThreadId.make(
+                `import:${source.providerInstanceId}:${source.providerSessionId}`,
+              );
+              yield* runtimes.upsert({
+                threadId,
+                providerName: source.provider,
+                providerInstanceId: source.providerInstanceId,
+                adapterKey: source.provider,
+                runtimeMode: "full-access",
+                status: "stopped",
+                lastSeenAt: "2026-01-01T00:00:00.000Z",
+                resumeCursor: null,
+                runtimePayload: { cwd: workspace },
+              });
+              yield* runtimes.recordImportedTranscript({ threadId, source });
+            }
           }
         }).pipe(
           Effect.provide(
             layerScannerTest({
               claudeHomePath,
               codexHomePath,
-              importedTranscripts: { cwd: workspace, sources: completed },
             }),
           ),
         );
