@@ -49,6 +49,7 @@ import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/sta
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
+  withLoadedPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
@@ -175,6 +176,23 @@ export function useComposerMenuItems({
           },
         ];
   const pullRequestLookup = usePullRequestList(pullRequestListTargets);
+  // Host text search skips fields rows show (e.g. Bitbucket ignores branches); keep loaded matches.
+  const pullRequestBaselineLookup = usePullRequestList(
+    composerTriggerKind !== "pull-request" ||
+      pullRequestProjectId === null ||
+      pullRequestTextQuery === null
+      ? EMPTY_PULL_REQUEST_LIST_TARGETS
+      : [
+          {
+            environmentId,
+            input: {
+              state: "all" as const,
+              projectId: pullRequestProjectId,
+              limit: COMPOSER_PULL_REQUEST_LIST_LIMIT,
+            },
+          },
+        ],
+  );
   const pullRequestTriggerNumber = (() => {
     if (composerTrigger?.kind !== "pull-request" || composerTrigger.query.length === 0) {
       return null;
@@ -394,7 +412,11 @@ export function useComposerMenuItems({
         : withLinkedComposerPullRequestsFirst({
             keyOf: threadPullRequestKeyOf,
             matches: rankPullRequestMatches(
-              (pullRequestLookup.data?.entries ?? []).filter((entry) => {
+              withLoadedPullRequestMatches(
+                pullRequestLookup.data?.entries ?? [],
+                pullRequestBaselineLookup.data?.entries ?? [],
+                composerTrigger.query,
+              ).filter((entry) => {
                 if (
                   entry.projectId !== pullRequestProjectId ||
                   entry.repository.trim().toLowerCase() !==

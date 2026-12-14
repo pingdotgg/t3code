@@ -25,6 +25,7 @@ import {
   pullRequestAuthorChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
+  withLoadedPullRequestMatches,
   type EnvironmentPullRequestEntry,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
@@ -183,6 +184,18 @@ describe("ranking what a search found", () => {
     expect(rankPullRequestMatches([other, target], "release").map((pr) => pr.number)).toEqual([
       1, 2,
     ]);
+  });
+
+  it("keeps a loaded target-branch match a host's text search left out", () => {
+    const found = row({ number: 2, title: "Stabilization notes" });
+    const target = row({ number: 1, title: "Fix typo", baseBranch: "stabilization" });
+    expect(
+      withLoadedPullRequestMatches(
+        [found],
+        [target, found, row({ number: 3 })],
+        "stabilization",
+      ).map((pr) => pr.number),
+    ).toEqual([2, 1]);
   });
 });
 
