@@ -45,6 +45,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
     const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const sql = yield* SqlClient.SqlClient;
     const outcomeDuringLookup = yield* Ref.make(false);
+    const sentNow: Array<RunId> = [];
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       ManagedPolicy.layerTest(),
@@ -78,6 +79,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               runId: run.id,
               role: "user",
               text: input.text,
+              attachments: input.attachments,
               ...(input.scheduledTaskId === undefined
                 ? {}
                 : { scheduledTaskId: input.scheduledTaskId }),
@@ -95,6 +97,9 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               },
             ];
           }),
+        hasUnreadSteer: (_threadId, messageId) =>
+          Effect.succeed(sentNow.includes(RunId.make(`run:${messageId}`))),
+        steerQueuedRun: ({ queuedRunId }) => Effect.sync(() => sentNow.push(queuedRunId) > 0),
         getThreadRecords: (_id, fields) =>
           Effect.gen(function* () {
             if (
@@ -118,21 +123,20 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
     );
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert(
-        yield* decodeUpsertInput({
-          id: "scheduled-task:busy-thread",
-          title: "Check progress",
-          prompt: "Check progress",
-          enabled: true,
-          schedule: { type: "interval", everyMs: 60_000 },
-          projectId: "project-busy-thread",
-          threadId: "thread:busy",
-          workspaceStrategy: { type: "root" },
-          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        }),
-      );
+      const input = yield* decodeUpsertInput({
+        id: "scheduled-task:busy-thread",
+        title: "Check progress",
+        prompt: "Check progress",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: "project-busy-thread",
+        threadId: "thread:busy",
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const { task } = yield* service.upsert(input);
 
       for (let interval = 0; interval < 3; interval++) {
         yield* TestClock.adjust("61 seconds");
@@ -156,13 +160,30 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       expect(Date.parse(listed?.nextRunAt ?? "")).toBeGreaterThan(
         Date.parse("2026-07-01T09:03:03.000Z"),
       );
+      // Accepted is not delivered: the agent has not read the waiting copy.
+      expect(listed?.lastRunQueued).toBe(true);
 
-      yield* Ref.update(thread, (current) => ({
-        ...current,
-        runs: current.runs.map((run) =>
+      // A steering task sends the waiting copy now instead of skipping or adding a second one.
+      yield* service.upsert({ ...input, sendMode: "auto" });
+      yield* TestClock.adjust("61 seconds");
+      yield* Effect.flatten(Ref.get(runDueWork));
+      expect(sentNow).toHaveLength(1);
+
+      // Promotion removes the waiting run before the provider reads the message.
+      const beforePromotion = yield* Ref.get(thread);
+      yield* Ref.set(thread, { ...beforePromotion, runs: [activeRun] });
+      yield* TestClock.adjust("61 seconds");
+      yield* Effect.flatten(Ref.get(runDueWork));
+      expect((yield* Ref.get(thread)).messages).toHaveLength(1);
+
+      // The provider declines the steer and its message returns to a held queue.
+      yield* service.upsert({ ...input, sendMode: "queue" });
+      yield* Ref.set(thread, {
+        ...beforePromotion,
+        runs: beforePromotion.runs.map((run) =>
           run.status === "queued" ? { ...run, queueHeld: true } : run,
         ),
-      }));
+      });
       yield* TestClock.adjust("61 seconds");
       yield* Effect.flatten(Ref.get(runDueWork));
       const [blocked] = (yield* service.list()).tasks;
@@ -210,7 +231,10 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           title: "Check once",
           prompt: "Check once",
           enabled: true,
-          schedule: { type: "once", runAt: "2026-07-01T09:07:00.000Z" },
+          schedule: {
+            type: "once",
+            runAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 60 })),
+          },
           projectId: "project-busy-thread",
           threadId: "thread:busy",
           workspaceStrategy: { type: "root" },

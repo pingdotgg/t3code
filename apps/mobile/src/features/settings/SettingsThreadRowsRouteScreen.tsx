@@ -620,9 +620,7 @@ function ItemFormSheet(props: {
                         {threadRowItemNode({ ...props.token, form }, props.content)}
                       </View>
                     ) : (
-                      threadRowItemNode({ ...props.token, form }, props.content, {
-                        alignToTitleLine: false,
-                      })
+                      threadRowItemNode({ ...props.token, form }, props.content)
                     )}
                   </View>
                 </View>

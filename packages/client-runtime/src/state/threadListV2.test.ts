@@ -100,4 +100,61 @@ describe("buildThreadListV2Items", () => {
       settledOpen!.id,
     ]);
   });
+
+  it("lays out collapsible group headings and shares snooze wake labels", () => {
+    const groupA = { id: "group-a", name: "Alpha" };
+    const groupB = { id: "group-b", name: "Beta" };
+    const wakeAt = "2026-06-03T09:00:00.000Z";
+    const threads = [
+      { ...active!, group: groupA },
+      { ...working!, group: groupA },
+      { ...pinned!, pinnedAt: null, group: null },
+      {
+        ...settledOther!,
+        id: settledOpen!.id,
+        snoozedUntil: wakeAt,
+        group: groupB,
+      },
+      {
+        ...settledOther!,
+        snoozedUntil: wakeAt,
+        group: groupB,
+      },
+    ];
+    const selectedKey = `${settledOpen!.environmentId}:${settledOpen!.id}`;
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: true,
+      selectedThreadKey: selectedKey,
+      toggledGroupKeys: new Set([groupA.id]),
+    });
+
+    const rows = buildThreadListV2ListItems({
+      ...layout,
+      pendingTasks: [],
+      snoozedShelfExpanded: true,
+      snoozeLabelNow: NOW,
+    });
+
+    // Active groupA is toggled collapsed (no selected thread -> 0 rows under its heading).
+    // Snoozed groupB starts collapsed, keeping only the selected thread with groupEnd/groupActive.
+    expect(
+      rows.map((row) =>
+        row.type === "v2-group"
+          ? `group:${row.heading.section}:${row.heading.group.id}:${row.heading.collapsed}:${row.sharedWakeLabelText !== undefined}`
+          : row.type === "v2-thread"
+            ? `${row.item.thread.id}:end=${row.item.groupEnd === true}:active=${row.item.groupActive === true}:wake=${row.snoozeWakeLabelText !== undefined}:div=${row.showTrailingDivider}`
+            : row.type,
+      ),
+    ).toEqual([
+      "group:active:group-a:true:false",
+      `${pinned!.id}:end=false:active=false:wake=false:div=false`,
+      "v2-snoozed-shelf",
+      "group:snoozed:group-b:true:true",
+      `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
+    ]);
+  });
 });
