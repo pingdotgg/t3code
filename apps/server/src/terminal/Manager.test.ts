@@ -161,8 +161,9 @@ class FakePtyAdapter {
   private nextPid = 9000;
   exitOnSubscribe: PtyAdapter.PtyExitEvent | undefined;
 
-  constructor(mode: "sync" | "async" = "sync") {
+  constructor(mode: "sync" | "async" = "sync", initialPid = 9000) {
     this.mode = mode;
+    this.nextPid = initialPid;
   }
 
   spawn(
@@ -1411,6 +1412,7 @@ it.layer(
         let runnerCalls = 0;
         const { manager } = yield* createManager(5, {
           processTable: null,
+          ptyAdapter: new FakePtyAdapter("sync", process.ppid),
           subprocessPollIntervalMs: 60_000,
         }).pipe(
           Effect.provideService(ProcessRunner.ProcessRunner, {
@@ -1423,9 +1425,8 @@ it.layer(
           Effect.provide(layerWithHostPlatform("win32")),
         );
         yield* manager.open(openInput());
-        expect(typeof (yield* manager.hasActiveSubprocess({ threadId: "thread-1" }))).toBe(
-          "boolean",
-        );
+        // `process.pid` is a live child of `process.ppid`, so native enumeration must detect it.
+        expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(true);
         expect(runnerCalls).toBe(0);
         yield* manager.close({ threadId: "thread-1" });
       }),
