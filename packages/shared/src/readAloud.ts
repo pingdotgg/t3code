@@ -317,7 +317,7 @@ export function readAloudSpeech(
   };
   const push = (run: Run) => {
     text += run.text;
-    sources.push(...run.sources);
+    for (const source of run.sources) sources.push(source);
   };
   const speak = (run: Run, node: Positioned) => {
     let spokenStart: number | null = null;
