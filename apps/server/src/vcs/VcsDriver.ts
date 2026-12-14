@@ -11,6 +11,7 @@ import type {
 import { CheckpointRef } from "@t3tools/contracts";
 import * as VcsProcess from "./VcsProcess.ts";
 
+// Older installs wrote these Git refs. Diffs and restores reconstruct their names from the scope.
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 
 export interface VcsCaptureCheckpointInput {

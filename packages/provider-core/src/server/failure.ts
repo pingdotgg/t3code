@@ -1,10 +1,10 @@
 import {
   GoogleAccountVerificationUrl,
   type NodeId,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2ProviderFailureClass,
-  type OrchestrationV2ProviderRetry,
-  type OrchestrationV2TurnItem,
+  type OrchestrationProviderFailure,
+  type OrchestrationProviderFailureClass,
+  type OrchestrationProviderRetry,
+  type OrchestrationTurnItem,
   type ProviderDriverKind,
   type ProviderThreadId,
   type ProviderTurnId,
@@ -345,11 +345,11 @@ export function makeProviderFailure(input: {
   readonly cause?: unknown;
   readonly message?: string | undefined;
   readonly code?: string | null | undefined;
-  readonly class?: OrchestrationV2ProviderFailureClass;
+  readonly class?: OrchestrationProviderFailureClass;
   readonly retryable?: boolean | null;
   readonly resetAt?: string | null;
   readonly verificationUrl?: unknown;
-}): OrchestrationV2ProviderFailure {
+}): OrchestrationProviderFailure {
   const curated = curatedCauseMessages(input.cause);
   const requestTooLarge =
     input.message !== undefined &&
@@ -387,11 +387,11 @@ export function makeProviderFailureTurnItem(input: {
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly itemOrdinal: number;
-  readonly failure: OrchestrationV2ProviderFailure;
-  readonly retry?: OrchestrationV2ProviderRetry;
+  readonly failure: OrchestrationProviderFailure;
+  readonly retry?: OrchestrationProviderRetry;
   readonly retryStartedAt?: DateTime.Utc;
   readonly occurredAt: DateTime.Utc;
-}): Extract<OrchestrationV2TurnItem, { readonly type: "error" }> {
+}): Extract<OrchestrationTurnItem, { readonly type: "error" }> {
   return {
     id:
       input.id ??
@@ -434,15 +434,15 @@ export function makeProviderRetryTurnItem(input: {
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly itemOrdinal: number;
-  readonly failure: OrchestrationV2ProviderFailure;
-  readonly retry: OrchestrationV2ProviderRetry;
+  readonly failure: OrchestrationProviderFailure;
+  readonly retry: OrchestrationProviderRetry;
   readonly status: Extract<
-    OrchestrationV2TurnItem["status"],
+    OrchestrationTurnItem["status"],
     "running" | "completed" | "failed" | "interrupted" | "cancelled"
   >;
   readonly startedAt: DateTime.Utc;
   readonly updatedAt: DateTime.Utc;
-}): Extract<OrchestrationV2TurnItem, { readonly type: "error" }> {
+}): Extract<OrchestrationTurnItem, { readonly type: "error" }> {
   const completed = input.status !== "running";
   let title = "Provider retry";
   if (input.status === "completed") {

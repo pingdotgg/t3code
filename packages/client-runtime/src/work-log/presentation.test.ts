@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { ThreadId, TurnItemId, type OrchestrationTurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, type M } from "gt-i18n";
 
@@ -69,8 +69,8 @@ describe("liveThoughtLine", () => {
 });
 
 function commandItem(
-  fields: Partial<Extract<OrchestrationV2TurnItem, { type: "command_execution" }>> = {},
-): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> {
+  fields: Partial<Extract<OrchestrationTurnItem, { type: "command_execution" }>> = {},
+): Extract<OrchestrationTurnItem, { type: "command_execution" }> {
   return {
     id: TurnItemId.make("command"),
     threadId: ThreadId.make("thread"),

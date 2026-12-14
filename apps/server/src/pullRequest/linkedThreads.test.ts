@@ -1,8 +1,8 @@
 import {
   ProjectId,
   ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
+  type OrchestrationAppThread,
+  type OrchestrationDomainEvent,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { assert, expect, it } from "@effect/vitest";
@@ -241,11 +241,11 @@ it("signals linked-thread changes only when a linked answer could change", () =>
     settledAt: null,
     deletedAt: null,
     updatedAt: now,
-  } as unknown as OrchestrationV2AppThread;
+  } as unknown as OrchestrationAppThread;
   const event = (
-    type: OrchestrationV2DomainEvent["type"],
-    payload: Partial<OrchestrationV2AppThread>,
-  ) => ({ type, threadId, payload: { ...base, ...payload } }) as OrchestrationV2DomainEvent;
+    type: OrchestrationDomainEvent["type"],
+    payload: Partial<OrchestrationAppThread>,
+  ) => ({ type, threadId, payload: { ...base, ...payload } }) as OrchestrationDomainEvent;
   const changed = makeLinkedThreadsChangeDetector();
 
   expect(

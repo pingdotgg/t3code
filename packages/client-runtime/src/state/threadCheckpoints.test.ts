@@ -6,8 +6,8 @@ import {
   NodeId,
   RunId,
   ThreadId,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2ConversationMessage,
+  type OrchestrationCheckpoint,
+  type OrchestrationConversationMessage,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -16,8 +16,8 @@ import { deriveThreadCheckpointSummaries } from "./threadCheckpoints.ts";
 
 function checkpoint(
   run: string,
-  overrides: Partial<OrchestrationV2Checkpoint> = {},
-): OrchestrationV2Checkpoint {
+  overrides: Partial<OrchestrationCheckpoint> = {},
+): OrchestrationCheckpoint {
   return {
     id: CheckpointId.make(`checkpoint-${run}`),
     threadId: ThreadId.make("thread"),
@@ -38,8 +38,8 @@ function checkpoint(
 function message(
   run: string,
   id: string,
-  overrides: Partial<OrchestrationV2ConversationMessage> = {},
-): OrchestrationV2ConversationMessage {
+  overrides: Partial<OrchestrationConversationMessage> = {},
+): OrchestrationConversationMessage {
   return {
     id: MessageId.make(id),
     threadId: ThreadId.make("thread"),
@@ -64,7 +64,7 @@ describe("deriveThreadCheckpointSummaries", () => {
     ]);
     const eligible = ["error", "missing", "ready"].map((status, index) =>
       checkpoint(`run-${index}`, {
-        status: status as OrchestrationV2Checkpoint["status"],
+        status: status as OrchestrationCheckpoint["status"],
         appRunOrdinal: 4 - index,
         files,
       }),

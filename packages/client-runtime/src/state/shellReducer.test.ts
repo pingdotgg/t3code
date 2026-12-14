@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  OrchestrationV2ShellHttpSnapshot,
+  OrchestrationShellHttpSnapshot,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -10,7 +10,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { v2Now, v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import {
+  fixtureNow,
+  fixtureProject,
+  fixtureShellSnapshot,
+  fixtureThreadShell,
+} from "./orchestrationTestFixtures.ts";
 import {
   decodeShellSnapshotDeferringPullRequests,
   type DeferredShellSnapshot,
@@ -37,57 +42,61 @@ const repositoryIdentity = {
 describe("applyShellStreamEvent", () => {
   it("ignores stale project updates without mutating the snapshot", () => {
     const snapshotWithProject = {
-      ...v2ShellSnapshot,
+      ...fixtureShellSnapshot,
       snapshotSequence: 4,
-      projects: [v2Project],
+      projects: [fixtureProject],
     };
 
     for (const sequence of [3, 4]) {
       const next = applyShellStreamEvent(snapshotWithProject, {
         kind: "project.updated",
         sequence,
-        project: { ...v2Project, title: "Stale Title" },
+        project: { ...fixtureProject, title: "Stale Title" },
       });
 
       expect(next).toBe(snapshotWithProject);
       expect(next.snapshotSequence).toBe(4);
-      expect(next.projects[0]?.title).toBe(v2Project.title);
+      expect(next.projects[0]?.title).toBe(fixtureProject.title);
     }
   });
 
   it("keeps prior repositoryIdentity when a delta arrives with null identity", () => {
-    const withIdentity = applyShellStreamEvent(v2ShellSnapshot, {
+    const withIdentity = applyShellStreamEvent(fixtureShellSnapshot, {
       kind: "project.updated",
       sequence: 1,
-      project: { ...v2Project, repositoryIdentity },
+      project: { ...fixtureProject, repositoryIdentity },
     });
     expect(withIdentity.projects[0]?.repositoryIdentity).toEqual(repositoryIdentity);
 
     const withoutIdentity = applyShellStreamEvent(withIdentity, {
       kind: "project.updated",
       sequence: 2,
-      project: { ...v2Project, title: "Still same root", repositoryIdentity: null },
+      project: { ...fixtureProject, title: "Still same root", repositoryIdentity: null },
     });
     expect(withoutIdentity.projects[0]?.title).toBe("Still same root");
     expect(withoutIdentity.projects[0]?.repositoryIdentity).toEqual(repositoryIdentity);
   });
 
   it("authoritative lower-sequence reset replaces client-ahead structural state", () => {
-    const unchanged = { ...v2Project, id: ProjectId.make("project-unchanged"), repositoryIdentity };
+    const unchanged = {
+      ...fixtureProject,
+      id: ProjectId.make("project-unchanged"),
+      repositoryIdentity,
+    };
     const previous = {
-      ...v2ShellSnapshot,
+      ...fixtureShellSnapshot,
       snapshotSequence: 9,
-      projects: [{ ...v2Project, title: "Client ahead", repositoryIdentity }, unchanged],
-      threads: [{ ...v2ThreadShell, title: "Local-only thread" }],
+      projects: [{ ...fixtureProject, title: "Client ahead", repositoryIdentity }, unchanged],
+      threads: [{ ...fixtureThreadShell, title: "Local-only thread" }],
     };
     const next = mergeShellSnapshotProjects(previous, {
-      ...v2ShellSnapshot,
+      ...fixtureShellSnapshot,
       snapshotSequence: 3,
       projects: [
-        { ...v2Project, title: "Server reset", repositoryIdentity: null },
+        { ...fixtureProject, title: "Server reset", repositoryIdentity: null },
         { ...unchanged, scripts: [...unchanged.scripts] },
       ],
-      threads: [{ ...v2ThreadShell, title: "Server thread" }],
+      threads: [{ ...fixtureThreadShell, title: "Server thread" }],
     });
 
     expect(next.snapshotSequence).toBe(3);
@@ -95,7 +104,7 @@ describe("applyShellStreamEvent", () => {
     expect(next.projects[0]?.repositoryIdentity).toEqual(repositoryIdentity);
     expect(next.projects[1]).toBe(unchanged);
     expect(
-      mergeShellSnapshotProjects(next, { ...v2ShellSnapshot, projects: [...next.projects] })
+      mergeShellSnapshotProjects(next, { ...fixtureShellSnapshot, projects: [...next.projects] })
         .projects,
     ).toBe(next.projects);
     expect(next.threads[0]?.title).toBe("Server thread");
@@ -103,20 +112,20 @@ describe("applyShellStreamEvent", () => {
 
   it("takes identity from a lower-sequence enrichment without reverting live thread state", () => {
     const previous = {
-      ...v2ShellSnapshot,
+      ...fixtureShellSnapshot,
       snapshotSequence: 5,
-      projects: [{ ...v2Project, repositoryIdentity: null }],
-      threads: [{ ...v2ThreadShell, title: "Newest title" }],
+      projects: [{ ...fixtureProject, repositoryIdentity: null }],
+      threads: [{ ...fixtureThreadShell, title: "Newest title" }],
     };
     const next = mergeShellSnapshotProjects(
       previous,
       {
-        ...v2ShellSnapshot,
+        ...fixtureShellSnapshot,
         snapshotSequence: 4,
-        projects: [{ ...v2Project, repositoryIdentity }],
-        threads: [{ ...v2ThreadShell, title: "Stale title" }],
+        projects: [{ ...fixtureProject, repositoryIdentity }],
+        threads: [{ ...fixtureThreadShell, title: "Stale title" }],
       },
-      { resolvedRepositoryIdentityRoots: [v2Project.workspaceRoot] },
+      { resolvedRepositoryIdentityRoots: [fixtureProject.workspaceRoot] },
     );
 
     expect(next.snapshotSequence).toBe(5);
@@ -136,14 +145,14 @@ describe("reuseUnchangedThreadShells", () => {
     snapshot: null,
     stack: null,
   };
-  const linked = { ...v2ThreadShell, pullRequests: [link] };
-  const other = { ...v2ThreadShell, id: ThreadId.make("thread-other"), title: "Other" };
+  const linked = { ...fixtureThreadShell, pullRequests: [link] };
+  const other = { ...fixtureThreadShell, id: ThreadId.make("thread-other"), title: "Other" };
 
   it("keeps the previous object for an unchanged row, even without its deferred links", () => {
-    const previous = { ...v2ShellSnapshot, threads: [linked, other] };
+    const previous = { ...fixtureShellSnapshot, threads: [linked, other] };
     const { pullRequests: _links, ...withoutLinks } = linked;
     const next = reuseUnchangedThreadShells(previous, {
-      ...v2ShellSnapshot,
+      ...fixtureShellSnapshot,
       snapshotSequence: 5,
       threads: [withoutLinks, { ...other, title: "Renamed" }],
     });
@@ -155,7 +164,7 @@ describe("reuseUnchangedThreadShells", () => {
 });
 
 describe("applyShellStreamEvents", () => {
-  const row = (id: string) => ({ ...v2ThreadShell, id: ThreadId.make(id) });
+  const row = (id: string) => ({ ...fixtureThreadShell, id: ThreadId.make(id) });
   const a = row("a");
   const b = row("b");
   const unchanged = row("unchanged");
@@ -164,10 +173,10 @@ describe("applyShellStreamEvents", () => {
   const added = row("new");
   const update = (
     sequence: number,
-    thread: typeof v2ThreadShell,
+    thread: typeof fixtureThreadShell,
     location: "active" | "archive" = "active",
   ): ShellStreamEvent => ({ kind: "thread.updated", sequence, location, thread });
-  const remove = (sequence: number, thread: typeof v2ThreadShell): ShellStreamEvent => ({
+  const remove = (sequence: number, thread: typeof fixtureThreadShell): ShellStreamEvent => ({
     kind: "thread.removed",
     sequence,
     location: "active",
@@ -175,11 +184,11 @@ describe("applyShellStreamEvents", () => {
   });
 
   it("matches sequential mixed deltas, including remove/reinsert order and stale events", () => {
-    const otherProject = { ...v2Project, id: ProjectId.make("other-project") };
+    const otherProject = { ...fixtureProject, id: ProjectId.make("other-project") };
     const seed = {
-      ...v2ShellSnapshot,
+      ...fixtureShellSnapshot,
       snapshotSequence: 4,
-      projects: [{ ...v2Project, repositoryIdentity }, otherProject],
+      projects: [{ ...fixtureProject, repositoryIdentity }, otherProject],
       threads: [a, b, unchanged],
       archivedThreads: [archived, oldArchive],
     };
@@ -197,10 +206,14 @@ describe("applyShellStreamEvents", () => {
       remove(13, added),
       update(14, added),
       update(15, { ...archived }),
-      { kind: "project.updated", sequence: 16, project: { ...v2Project, title: "Updated" } },
-      { kind: "project.updated", sequence: 17, project: { ...v2Project, workspaceRoot: "/moved" } },
-      { kind: "project.removed", sequence: 18, projectId: v2Project.id },
-      { kind: "project.updated", sequence: 19, project: v2Project },
+      { kind: "project.updated", sequence: 16, project: { ...fixtureProject, title: "Updated" } },
+      {
+        kind: "project.updated",
+        sequence: 17,
+        project: { ...fixtureProject, workspaceRoot: "/moved" },
+      },
+      { kind: "project.removed", sequence: 18, projectId: fixtureProject.id },
+      { kind: "project.updated", sequence: 19, project: fixtureProject },
     ];
     const sequential = events.reduce(applyShellStreamEvent, seed);
     const next = applyShellStreamEvents(seed, events);
@@ -222,7 +235,7 @@ describe("applyShellStreamEvents", () => {
   });
 
   it("keeps collection identities for equal rows and rejects stale deltas without indexing", () => {
-    const seed = { ...v2ShellSnapshot, threads: [a, b], snapshotSequence: 4 };
+    const seed = { ...fixtureShellSnapshot, threads: [a, b], snapshotSequence: 4 };
     const next = applyShellStreamEvents(seed, [update(5, { ...a }), update(6, { ...b })]);
     expect(next).toEqual(
       [update(5, { ...a }), update(6, { ...b })].reduce(applyShellStreamEvent, seed),
@@ -236,14 +249,14 @@ describe("applyShellStreamEvents", () => {
   });
 
   it("handles cursor heartbeats and sparse thread.patched deltas preserving untouched fields", () => {
-    const later = DateTime.makeUnsafe(DateTime.toEpochMillis(v2Now) + 5_000);
+    const later = DateTime.makeUnsafe(DateTime.toEpochMillis(fixtureNow) + 5_000);
     const tracked = {
       ...a,
       pendingBackgroundTasks: [],
       providerInstanceHistory: [ProviderInstanceId.make("codex")],
     };
     const seed = {
-      ...v2ShellSnapshot,
+      ...fixtureShellSnapshot,
       snapshotSequence: 4,
       threads: [tracked, b],
       archivedThreads: [archived],
@@ -306,7 +319,7 @@ describe("applyShellStreamEvents", () => {
   });
 
   it("flags missing active thread.patched targets without advancing snapshotSequence past them", () => {
-    const seed = { ...v2ShellSnapshot, snapshotSequence: 4, threads: [a] };
+    const seed = { ...fixtureShellSnapshot, snapshotSequence: 4, threads: [a] };
     const missingId = ThreadId.make("missing-thread");
 
     const single = applyShellStreamEventsWithStatus(seed, [
@@ -351,8 +364,8 @@ describe("applyShellStreamEvents", () => {
 });
 
 describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
-  const encodeHttp = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
-  const decodeHttp = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
+  const encodeHttp = Schema.encodeSync(Schema.toCodecJson(OrchestrationShellHttpSnapshot));
+  const decodeHttp = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationShellHttpSnapshot));
   const link: ThreadPullRequestLink = {
     host: "github.com",
     repository: "pingdotgg/t3code",
@@ -371,19 +384,19 @@ describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
         const plainId = ThreadId.make("thread-plain");
         const omittedId = ThreadId.make("thread-omitted");
         const { pullRequests: _omittedLinks, ...omittedThread } = {
-          ...v2ThreadShell,
+          ...fixtureThreadShell,
           id: omittedId,
-          lineage: { ...v2ThreadShell.lineage, rootThreadId: omittedId },
+          lineage: { ...fixtureThreadShell.lineage, rootThreadId: omittedId },
         };
-        const snapshot: OrchestrationV2ShellHttpSnapshot = {
-          ...v2ShellSnapshot,
+        const snapshot: OrchestrationShellHttpSnapshot = {
+          ...fixtureShellSnapshot,
           snapshotSequence: 12,
           threads: [
-            { ...v2ThreadShell, pullRequests: [link] },
+            { ...fixtureThreadShell, pullRequests: [link] },
             {
-              ...v2ThreadShell,
+              ...fixtureThreadShell,
               id: plainId,
-              lineage: { ...v2ThreadShell.lineage, rootThreadId: plainId },
+              lineage: { ...fixtureThreadShell.lineage, rootThreadId: plainId },
               pullRequests: [],
             },
             omittedThread,
@@ -395,7 +408,7 @@ describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
 
         const decoded: DeferredShellSnapshot =
           yield* decodeShellSnapshotDeferringPullRequests(wire);
-        expect(decoded.threads[0]?.id).toBe(v2ThreadShell.id);
+        expect(decoded.threads[0]?.id).toBe(fixtureThreadShell.id);
         expect(decoded.threads[0]?.pullRequests).toBeUndefined();
         expect(decoded.threads[1]?.id).toBe(plainId);
         expect(decoded.threads[1]?.pullRequests).toBeUndefined();
@@ -407,9 +420,9 @@ describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
           JSON.parse(
             JSON.stringify(
               encodeHttp({
-                ...v2ShellSnapshot,
+                ...fixtureShellSnapshot,
                 snapshotSequence: 11,
-                threads: [{ ...v2ThreadShell, pullRequests: [link] }],
+                threads: [{ ...fixtureThreadShell, pullRequests: [link] }],
                 compactShell: true,
                 idTable: true,
               }),
@@ -422,15 +435,15 @@ describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
         expect(reusedDeferred.threads[0]?.pullRequests).toEqual([link]);
 
         const filled = yield* decoded.loadPullRequests!;
-        expect(filled.get(v2ThreadShell.id)).toEqual([link]);
+        expect(filled.get(fixtureThreadShell.id)).toEqual([link]);
         expect(filled.get(plainId)).toEqual([]);
         expect(filled.has(omittedId)).toBe(false);
 
-        const { pullRequests: _stripped, ...withoutPullRequests } = v2ThreadShell;
+        const { pullRequests: _stripped, ...withoutPullRequests } = fixtureThreadShell;
         const omittedWire = JSON.parse(
           JSON.stringify(
             encodeHttp({
-              ...v2ShellSnapshot,
+              ...fixtureShellSnapshot,
               snapshotSequence: 13,
               threads: [withoutPullRequests],
               compactShell: true,
@@ -448,9 +461,9 @@ describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
         const explicitEmptyWire = JSON.parse(
           JSON.stringify(
             encodeHttp({
-              ...v2ShellSnapshot,
+              ...fixtureShellSnapshot,
               snapshotSequence: 14,
-              threads: [{ ...v2ThreadShell, pullRequests: [] }],
+              threads: [{ ...fixtureThreadShell, pullRequests: [] }],
               compactShell: true,
               idTable: true,
             }),

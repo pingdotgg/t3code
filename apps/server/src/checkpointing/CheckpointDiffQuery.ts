@@ -21,9 +21,9 @@ import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
   nestedScopePaths,
-} from "../orchestration-v2/CheckpointService.ts";
-import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+} from "../orchestration/CheckpointService.ts";
+import type { ProjectionCheckpointContext } from "../orchestration/ProjectionStore.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import {
   CheckpointDiffResultInvalidError,
   CheckpointRefUnavailableError,

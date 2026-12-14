@@ -14,21 +14,21 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   defaultInstanceIdForDriver,
   type ChatAttachment,
   type ModelSelection,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2PlanStep,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
+  type OrchestrationConversationMessage,
+  type OrchestrationExecutionNode,
+  type OrchestrationPlanArtifact,
+  type OrchestrationPlanStep,
+  type OrchestrationProviderCapabilities,
+  type OrchestrationProviderFailure,
+  type OrchestrationProviderSession,
+  type OrchestrationProviderThread,
+  type OrchestrationProviderTurn,
+  type OrchestrationSubagent,
+  type OrchestrationTurnItem,
   mcpServerVariableRecord,
   type ProviderInstanceId,
   type ServerProviderModel,
@@ -85,7 +85,7 @@ export { cursorSdkModelSelection } from "./sdkModel.ts";
 const CURSOR_DRIVER_KIND = CursorAgentSdk.CURSOR_PROVIDER;
 export const CURSOR_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CURSOR_DRIVER_KIND);
 
-export const CursorProviderCapabilitiesV2 = {
+export const CursorProviderCapabilities = {
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,
     supportsModelSwitchInSession: true,
@@ -183,7 +183,7 @@ export const CursorProviderCapabilitiesV2 = {
   runtimePolicy: {
     enforcement: "native",
   },
-} satisfies OrchestrationV2ProviderCapabilities;
+} satisfies OrchestrationProviderCapabilities;
 
 export interface CursorRuntimeAgentPolicy {
   readonly autoReview: boolean;
@@ -191,7 +191,7 @@ export interface CursorRuntimeAgentPolicy {
 }
 
 export function cursorRuntimeAgentPolicy(
-  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   platform: NodeJS.Platform,
 ): CursorRuntimeAgentPolicy {
   const sandboxPolicyType =
@@ -254,12 +254,12 @@ export function cursorMcpServers(
 }
 
 function providerSession(input: {
-  readonly providerSessionId: OrchestrationV2ProviderSession["id"];
+  readonly providerSessionId: OrchestrationProviderSession["id"];
   readonly providerInstanceId: ProviderInstanceId;
   readonly cwd: string | null;
   readonly model: string;
   readonly now: DateTime.Utc;
-}): OrchestrationV2ProviderSession {
+}): OrchestrationProviderSession {
   return {
     id: input.providerSessionId,
     driver: CursorAgentSdk.CURSOR_PROVIDER,
@@ -267,7 +267,7 @@ function providerSession(input: {
     status: "ready",
     cwd: input.cwd ?? process.cwd(),
     model: input.model,
-    capabilities: CursorProviderCapabilitiesV2,
+    capabilities: CursorProviderCapabilities,
     createdAt: input.now,
     updatedAt: input.now,
     lastError: null,
@@ -275,16 +275,16 @@ function providerSession(input: {
 }
 
 function makeProviderThread(input: {
-  readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
+  readonly idAllocator: IdAllocator.IdAllocator["Service"];
   readonly providerInstanceId: ProviderInstanceId;
-  readonly appThreadId: OrchestrationV2ProviderThread["appThreadId"];
-  readonly providerSessionId: OrchestrationV2ProviderThread["providerSessionId"];
+  readonly appThreadId: OrchestrationProviderThread["appThreadId"];
+  readonly providerSessionId: OrchestrationProviderThread["providerSessionId"];
   readonly nativeThreadId: string;
   readonly storeCwd: string;
-  readonly ownerNodeId?: OrchestrationV2ProviderThread["ownerNodeId"];
-  readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
+  readonly ownerNodeId?: OrchestrationProviderThread["ownerNodeId"];
+  readonly forkedFrom?: OrchestrationProviderThread["forkedFrom"];
   readonly now: DateTime.Utc;
-}): OrchestrationV2ProviderThread {
+}): OrchestrationProviderThread {
   return {
     id: input.idAllocator.derive.providerThread({
       driver: CursorAgentSdk.CURSOR_PROVIDER,
@@ -312,7 +312,7 @@ function makeProviderThread(input: {
   };
 }
 
-function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
+function nativeThreadId(providerThread: OrchestrationProviderThread): string {
   const id = providerThread.nativeThreadRef?.nativeId;
   if (id === null || id === undefined) {
     throw new ProviderAdapter.ProviderAdapterProtocolError({
@@ -334,7 +334,7 @@ const CURSOR_AGENT_SETTING_SOURCES = [
 
 /** Whether the checkout's own Cursor config (settings, hooks, MCP servers) may load: only unrestricted turns. */
 function cursorLoadsProjectConfig(
-  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   platform: NodeJS.Platform,
 ): boolean {
   const policy = cursorRuntimeAgentPolicy(runtimePolicy, platform);
@@ -348,7 +348,7 @@ export function makeCursorAgentOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly models?: ReadonlyArray<ServerProviderModel>;
   readonly sdkModels?: ReadonlyArray<SDKModel>;
-  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly threadId: ThreadId;
   readonly platform: NodeJS.Platform;
 }): AgentOptions {
@@ -606,7 +606,7 @@ function cursorToolSearchResults(
 
 function cursorTodoSteps(
   toolCall: Extract<ToolCall, { readonly type: "updateTodos" }>,
-): ReadonlyArray<OrchestrationV2PlanStep> {
+): ReadonlyArray<OrchestrationPlanStep> {
   const todos =
     toolCall.result?.status === "success" ? toolCall.result.value.todos : toolCall.args.todos;
   return todos
@@ -961,11 +961,11 @@ function textFromAgentMessage(message: AgentMessage): string {
 
 interface CursorProjectionTarget {
   readonly threadId: ThreadId;
-  readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"] | null;
-  readonly rootNodeId: OrchestrationV2ExecutionNode["rootNodeId"];
-  readonly parentNodeId: OrchestrationV2ExecutionNode["id"];
-  readonly providerThreadId: OrchestrationV2ProviderThread["id"] | null;
-  readonly providerTurnId: OrchestrationV2ProviderTurn["id"] | null;
+  readonly runId: ProviderAdapter.ProviderAdapterTurnInput["runId"] | null;
+  readonly rootNodeId: OrchestrationExecutionNode["rootNodeId"];
+  readonly parentNodeId: OrchestrationExecutionNode["id"];
+  readonly providerThreadId: OrchestrationProviderThread["id"] | null;
+  readonly providerTurnId: OrchestrationProviderTurn["id"] | null;
 }
 
 // Cursor results can omit output; retain more streamed fallback than the persisted tail.
@@ -993,12 +993,12 @@ interface ActiveCursorToolCall {
 }
 
 interface ActiveCursorSubagent {
-  task: OrchestrationV2Subagent;
+  task: OrchestrationSubagent;
   toolCall: Extract<ToolCall, { readonly type: "task" }>;
   readonly callId: string;
   readonly childThreadId: ThreadId;
-  readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
-  readonly turnItemId: OrchestrationV2TurnItem["id"];
+  readonly childRootNodeId: OrchestrationExecutionNode["id"];
+  readonly turnItemId: OrchestrationTurnItem["id"];
   readonly turnItemOrdinal: number;
   nextChildOrdinal: number;
   resultProjected: boolean;
@@ -1023,9 +1023,9 @@ interface ActiveCursorTextStream {
 }
 
 interface ActiveCursorTurn {
-  readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   readonly run: CursorAgentSdk.CursorAgentSdkRun;
-  readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+  readonly providerTurnId: OrchestrationProviderTurn["id"];
   readonly startedAt: DateTime.Utc;
   readonly completed: Deferred.Deferred<void, never>;
   readonly itemOrdinals: Map<string, number>;
@@ -1094,20 +1094,20 @@ interface CursorLiveAgent {
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
 }
 
-export interface CursorAdapterV2Options {
+export interface CursorAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly environment: NodeJS.ProcessEnv;
   readonly getModels?: () => ReadonlyArray<ServerProviderModel>;
   readonly getSdkModels?: () => ReadonlyArray<SDKModel>;
 }
 
-export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
-  options: CursorAdapterV2Options,
+export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
+  options: CursorAdapterOptions,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
-  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const idAllocator = yield* IdAllocator.IdAllocator;
   const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
   const platform = yield* HostProcess.Platform;
   const host = yield* ProviderHost.ProviderHost;
@@ -1116,17 +1116,17 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   const adapterOptions = options;
   const apiKey = adapterOptions.environment.CURSOR_API_KEY?.trim() || undefined;
 
-  return ProviderAdapter.ProviderAdapterV2.of({
+  return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CursorAgentSdk.CURSOR_PROVIDER,
     getCapabilities: Effect.fn("CursorAdapter.getCapabilities")(function () {
-      return Effect.succeed(CursorProviderCapabilitiesV2);
+      return Effect.succeed(CursorProviderCapabilities);
     }),
     planSelectionTransition: Effect.fn("CursorAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
-    openSession: Effect.fn("CursorAdapterV2.openSession")(
-      function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
+    openSession: Effect.fn("CursorAdapter.openSession")(
+      function* (input: ProviderAdapter.ProviderAdapterOpenSessionInput) {
         const sessionScope = yield* Effect.scope;
         const createdAt = yield* DateTime.now;
         const session = providerSession({
@@ -1136,7 +1136,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           model: input.modelSelection.model,
           now: createdAt,
         });
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const liveAgent = yield* Ref.make<CursorLiveAgent | null>(null);
         // What the native conversation was told since it started or was last compacted.
         const told = yield* Ref.make<{
@@ -1165,8 +1165,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         const backgroundShells = new Map<
           string,
           {
-            readonly providerThreadId: OrchestrationV2ProviderThread["id"];
-            readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"];
+            readonly providerThreadId: OrchestrationProviderThread["id"];
+            readonly runId: ProviderAdapter.ProviderAdapterTurnInput["runId"];
             readonly pid: number | undefined;
             readonly command: string;
             readonly stop: () => void;
@@ -1175,19 +1175,19 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           }
         >();
         // Runs a Stop ended; a shell they started that is reported only afterwards is stopped too.
-        const stoppedRuns = new Set<ProviderAdapter.ProviderAdapterV2TurnInput["runId"]>();
-        let latestRunId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"] | undefined;
+        const stoppedRuns = new Set<ProviderAdapter.ProviderAdapterTurnInput["runId"]>();
+        let latestRunId: ProviderAdapter.ProviderAdapterTurnInput["runId"] | undefined;
         // A Stop or rollback bumps this, which drops wakes still queued behind another run.
         let wakeGeneration = 0;
-        const publishedProviderThread = yield* Ref.make<OrchestrationV2ProviderThread | null>(null);
-        const planIds = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact["id"]>());
+        const publishedProviderThread = yield* Ref.make<OrchestrationProviderThread | null>(null);
+        const planIds = yield* Ref.make(new Map<string, OrchestrationPlanArtifact["id"]>());
 
-        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterEvent) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
 
         const withBackgroundShells = (
-          providerThread: OrchestrationV2ProviderThread,
-        ): OrchestrationV2ProviderThread => ({
+          providerThread: OrchestrationProviderThread,
+        ): OrchestrationProviderThread => ({
           ...providerThread,
           pendingBackgroundTasks: [...backgroundShells].flatMap(([taskId, shell]) =>
             shell.providerThreadId === providerThread.id
@@ -1216,7 +1216,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             (live === null || live.session.isAlive?.() === false)
           );
         };
-        const emitStartupPhase = Effect.fn("CursorAdapterV2.emitStartupPhase")(function* (
+        const emitStartupPhase = Effect.fn("CursorAdapter.emitStartupPhase")(function* (
           requested: string | undefined,
         ) {
           const phase = requested ?? (nextTurnLaunches() ? "launch" : undefined);
@@ -1236,8 +1236,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           startupPhase === undefined ? emitStartupPhase(undefined) : Effect.void,
         );
 
-        const emitProviderThread = Effect.fn("CursorAdapterV2.emitProviderThread")(function* (
-          providerThread: OrchestrationV2ProviderThread,
+        const emitProviderThread = Effect.fn("CursorAdapter.emitProviderThread")(function* (
+          providerThread: OrchestrationProviderThread,
           sessionScoped = false,
         ) {
           const listed = withBackgroundShells(providerThread);
@@ -1250,8 +1250,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
         });
 
-        const publishBackgroundShells = Effect.fn("CursorAdapterV2.publishBackgroundShells")(
-          function* (providerThreadId: OrchestrationV2ProviderThread["id"]) {
+        const publishBackgroundShells = Effect.fn("CursorAdapter.publishBackgroundShells")(
+          function* (providerThreadId: OrchestrationProviderThread["id"]) {
             const published = yield* Ref.get(publishedProviderThread);
             if (published?.id !== providerThreadId) return;
             const turn = yield* Ref.get(activeTurn);
@@ -1263,8 +1263,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           },
         );
 
-        const onBackgroundShell = Effect.fn("CursorAdapterV2.onBackgroundShell")(function* (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+        const onBackgroundShell = Effect.fn("CursorAdapter.onBackgroundShell")(function* (
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           shell: CursorAgentSdk.CursorBackgroundShellEvent,
         ) {
           const providerThreadId = turnInput.providerThread.id;
@@ -1326,7 +1326,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
         });
 
-        const stopBackgroundShells = (providerThreadId?: OrchestrationV2ProviderThread["id"]) =>
+        const stopBackgroundShells = (providerThreadId?: OrchestrationProviderThread["id"]) =>
           Effect.sync(() => {
             wakeGeneration += 1;
             for (const shell of backgroundShells.values()) {
@@ -1640,7 +1640,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             nativeId: active.callId,
             strength: "strong" as const,
           };
-          const node: OrchestrationV2ExecutionNode = {
+          const node: OrchestrationExecutionNode = {
             id: nodeId,
             threadId: active.target.threadId,
             runId: active.target.runId,
@@ -1673,7 +1673,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             completedAt: input.completed ? now : null,
             updatedAt: now,
           } satisfies Pick<
-            OrchestrationV2TurnItem,
+            OrchestrationTurnItem,
             | "id"
             | "threadId"
             | "runId"
@@ -1691,7 +1691,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           >;
           const outputText =
             cursorToolOutputText(toolCall) || streamedOutputTail(active.streamedOutput);
-          let turnItem: OrchestrationV2TurnItem;
+          let turnItem: OrchestrationTurnItem;
           switch (toolCall.type) {
             case "shell":
               turnItem = {
@@ -1853,7 +1853,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             nativeId: input.callId,
             strength: "strong" as const,
           };
-          const plan: OrchestrationV2PlanArtifact = {
+          const plan: OrchestrationPlanArtifact = {
             id: planId,
             threadId: input.context.input.threadId,
             runId: input.context.input.runId,
@@ -2004,7 +2004,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly callId: string;
           readonly toolCall: Extract<ToolCall, { readonly type: "task" }>;
           readonly completed: boolean;
-          readonly status?: OrchestrationV2Subagent["status"];
+          readonly status?: OrchestrationSubagent["status"];
         }) {
           const args = input.toolCall.args;
           const result =
@@ -2012,12 +2012,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const existing = input.context.subagents.get(input.callId);
           if (
             existing !== undefined &&
-            !isOrchestrationV2WorkActive(existing.task.status) &&
+            !isOrchestrationWorkActive(existing.task.status) &&
             !input.completed
           )
             return;
           const now = yield* DateTime.now;
-          const status: OrchestrationV2Subagent["status"] =
+          const status: OrchestrationSubagent["status"] =
             input.status ??
             (input.completed
               ? cursorToolFailed(input.toolCall)
@@ -2048,7 +2048,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               driver: CursorAgentSdk.CURSOR_PROVIDER,
               nativeThreadId: `${input.context.run.runId}:task:${input.callId}`,
             });
-          const task: OrchestrationV2Subagent = {
+          const task: OrchestrationSubagent = {
             ...(existing?.task ?? {
               id: nodeId,
               threadId: input.context.input.threadId,
@@ -2365,7 +2365,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           update: Extract<InteractionUpdate, { readonly type: "tool-call-delta" }>,
         ) {
           const subagent = context.subagents.get(update.callId);
-          if (subagent === undefined || !isOrchestrationV2WorkActive(subagent.task.status)) {
+          if (subagent === undefined || !isOrchestrationWorkActive(subagent.task.status)) {
             return;
           }
           const taskUpdate = update.taskUpdate;
@@ -2631,11 +2631,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
 
         const providerTurnPayload = (input: {
           readonly context: ActiveCursorTurn;
-          readonly status: OrchestrationV2ProviderTurn["status"];
+          readonly status: OrchestrationProviderTurn["status"];
           readonly completedAt: DateTime.Utc | null;
-          readonly tokenUsage?: OrchestrationV2ProviderTurn["tokenUsage"];
+          readonly tokenUsage?: OrchestrationProviderTurn["tokenUsage"];
           readonly promptDropped?: true;
-        }): OrchestrationV2ProviderTurn => ({
+        }): OrchestrationProviderTurn => ({
           id: input.context.providerTurnId,
           providerThreadId: input.context.input.providerThread.id,
           nodeId: input.context.input.rootNodeId,
@@ -2673,10 +2673,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         const finalizeTurn = Effect.fnUntraced(function* (input: {
           readonly context: ActiveCursorTurn;
           readonly status: Extract<
-            OrchestrationV2ProviderTurn["status"],
+            OrchestrationProviderTurn["status"],
             "completed" | "interrupted" | "failed" | "cancelled"
           >;
-          readonly failure?: OrchestrationV2ProviderFailure;
+          readonly failure?: OrchestrationProviderFailure;
           readonly threadDisposition?: "reusable" | "broken";
         }) {
           if (input.context.finalized) {
@@ -2694,7 +2694,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           }
           input.context.tools.clear();
           for (const subagent of input.context.subagents.values()) {
-            if (!isOrchestrationV2WorkActive(subagent.task.status)) continue;
+            if (!isOrchestrationWorkActive(subagent.task.status)) continue;
             yield* emitSubagent({
               context: input.context,
               callId: subagent.callId,
@@ -2821,7 +2821,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           context: ActiveCursorTurn,
           result: RunResult,
         ): Extract<
-          OrchestrationV2ProviderTurn["status"],
+          OrchestrationProviderTurn["status"],
           "completed" | "interrupted" | "failed" | "cancelled"
         > => {
           if (context.interrupted) {
@@ -2838,7 +2838,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         };
 
         const resolveWorkspaceMcpServers = (
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
         ) => {
           const { cwd } = runtimePolicy;
           return cwd === null
@@ -2863,7 +2863,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly operation: "create" | "resume";
           readonly threadId: ThreadId;
           readonly modelSelection: ModelSelection;
-          readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+          readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
           readonly agentId?: string;
           readonly storeCwd?: string | undefined;
           readonly reportLaunch?: boolean;
@@ -2942,39 +2942,40 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         });
 
         let cursorSkills: ReadonlyMap<string, ServerProviderSkill> | undefined;
-        const resolveCursorSkillText = Effect.fn("CursorAdapterV2.resolveCursorSkillText")(
-          function* (rawText: string, cwd: string | undefined) {
-            if (
-              cursorSkills === undefined &&
-              (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
-            ) {
-              const skills = yield* discoverCursorSkills(cwd, adapterOptions.environment).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              );
-              cursorSkills = new Map(
-                skills
-                  .filter((skill) => skill.enabled && skill.userInvocable !== false)
-                  .map((skill) => [skill.name, skill]),
-              );
-            }
-            if (cursorSkills === undefined) return rawText;
-            const skillsByName = cursorSkills;
-            const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
-            const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
-              const skill = skillsByName.get(name);
-              return skill?.userInvocationOnly === true
-                ? fileSystem.readFileString(skill.path).pipe(
-                    Effect.map((contents) => [{ name, contents }]),
-                    Effect.orElseSucceed(() => []),
-                  )
-                : Effect.succeed([]);
-            });
-            return appendCursorInvokedSkills(text, invoked.flat());
-          },
-        );
+        const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(function* (
+          rawText: string,
+          cwd: string | undefined,
+        ) {
+          if (
+            cursorSkills === undefined &&
+            (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
+          ) {
+            const skills = yield* discoverCursorSkills(cwd, adapterOptions.environment).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+            cursorSkills = new Map(
+              skills
+                .filter((skill) => skill.enabled && skill.userInvocable !== false)
+                .map((skill) => [skill.name, skill]),
+            );
+          }
+          if (cursorSkills === undefined) return rawText;
+          const skillsByName = cursorSkills;
+          const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
+          const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
+            const skill = skillsByName.get(name);
+            return skill?.userInvocationOnly === true
+              ? fileSystem.readFileString(skill.path).pipe(
+                  Effect.map((contents) => [{ name, contents }]),
+                  Effect.orElseSucceed(() => []),
+                )
+              : Effect.succeed([]);
+          });
+          return appendCursorInvokedSkills(text, invoked.flat());
+        });
         const resolveUserMessage = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           hasBrowserTools: boolean,
@@ -3069,8 +3070,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           };
         });
 
-        const startTurn = Effect.fn("CursorAdapterV2.startTurn")(
-          function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
+        const startTurn = Effect.fn("CursorAdapter.startTurn")(
+          function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
             const current = yield* Ref.get(activeTurn);
             if (current !== null) {
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -3455,7 +3456,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         });
         yield* Effect.addFinalizer(() => closeSession());
 
-        const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+        const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CursorAgentSdk.CURSOR_PROVIDER,
           providerSessionId: input.providerSessionId,
@@ -3477,8 +3478,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 (shell) => shell.providerThreadId === providerThread.id,
               ),
             ),
-          ensureThread: Effect.fn("CursorAdapterV2.ensureThread")(
-            function* (threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput) {
+          ensureThread: Effect.fn("CursorAdapter.ensureThread")(
+            function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
               const opened = yield* openAgent({
                 operation: "create",
                 threadId: threadInput.threadId,
@@ -3509,8 +3510,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ),
               ),
           ),
-          resumeThread: Effect.fn("CursorAdapterV2.resumeThread")(
-            function* (threadInput: { readonly providerThread: OrchestrationV2ProviderThread }) {
+          resumeThread: Effect.fn("CursorAdapter.resumeThread")(
+            function* (threadInput: { readonly providerThread: OrchestrationProviderThread }) {
               const agentId = nativeThreadId(threadInput.providerThread);
               const opened = yield* openAgent({
                 operation: "resume",
@@ -3546,9 +3547,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ),
               ),
           ),
-          nativeTurnKept: Effect.fn("CursorAdapterV2.nativeTurnKept")(
+          nativeTurnKept: Effect.fn("CursorAdapter.nativeTurnKept")(
             function* (keptInput: {
-              readonly providerThread: OrchestrationV2ProviderThread;
+              readonly providerThread: OrchestrationProviderThread;
               readonly nativeTurnId: string;
             }) {
               // This session still holds the stopped request and replays it on the next turn itself.
@@ -3588,8 +3589,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               ...turnInput,
               message: { ...turnInput.message, text: "/compress" },
             }),
-          steerTurn: Effect.fn("CursorAdapterV2.steerTurn")(
-            function* (turnInput: ProviderAdapter.ProviderAdapterV2SteerInput) {
+          steerTurn: Effect.fn("CursorAdapter.steerTurn")(
+            function* (turnInput: ProviderAdapter.ProviderAdapterSteerInput) {
               const context = yield* Ref.get(activeTurn);
               if (
                 context === null ||
@@ -3650,7 +3651,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ),
               ),
           ),
-          awaitBackgroundTasks: Effect.fn("CursorAdapterV2.awaitBackgroundTasks")(function* ({
+          awaitBackgroundTasks: Effect.fn("CursorAdapter.awaitBackgroundTasks")(function* ({
             providerThread,
             taskIds,
             awaited,
@@ -3676,8 +3677,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const shell = backgroundShells.get(taskId);
               if (shell?.providerThreadId === providerThread.id) shell.stop();
             }),
-          interruptTurn: Effect.fn("CursorAdapterV2.interruptTurn")(
-            function* (turnInput: ProviderAdapter.ProviderAdapterV2InterruptInput) {
+          interruptTurn: Effect.fn("CursorAdapter.interruptTurn")(
+            function* (turnInput: ProviderAdapter.ProviderAdapterInterruptInput) {
               const context = yield* Ref.get(activeTurn);
               // A user Stop ends what the agent left running too; a steer leaves it alone.
               if (turnInput.requestRuntimeRestart === true) {
@@ -3730,7 +3731,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 }),
               }),
             ),
-          readThreadSnapshot: Effect.fn("CursorAdapterV2.readThreadSnapshot")(
+          readThreadSnapshot: Effect.fn("CursorAdapter.readThreadSnapshot")(
             function* (snapshotInput) {
               const requestedAgentId = nativeThreadId(snapshotInput.providerThread);
               const agent = yield* openAgent({
@@ -3744,7 +3745,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const messages = yield* agent.session.listMessages;
               const now = yield* DateTime.now;
               const threadId = snapshotInput.providerThread.appThreadId ?? input.threadId;
-              const projectedMessages: Array<OrchestrationV2ConversationMessage> = messages.flatMap(
+              const projectedMessages: Array<OrchestrationConversationMessage> = messages.flatMap(
                 (message) => {
                   const text = textFromAgentMessage(message);
                   if (text.length === 0) {
@@ -3798,8 +3799,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ),
               ),
           ),
-          rollbackThread: Effect.fn("CursorAdapterV2.rollbackThread")(
-            function* (rollbackInput: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) {
+          rollbackThread: Effect.fn("CursorAdapter.rollbackThread")(
+            function* (rollbackInput: ProviderAdapter.ProviderAdapterRollbackThreadInput) {
               const current = yield* Ref.get(activeTurn);
               if (current !== null) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -3931,11 +3932,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   });
 });
 
-export type CursorAdapterV2DriverEnv =
+export type CursorAdapterDriverEnv =
   | CursorAgentSdk.CursorAgentSdkRunner
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
   | Path.Path
-  | IdAllocator.IdAllocatorV2
+  | IdAllocator.IdAllocator
   | McpProviderSessions.McpProviderSessions
   | ProviderHost.ProviderHost;

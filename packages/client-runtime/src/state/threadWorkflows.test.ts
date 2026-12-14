@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { RunId, type OrchestrationThreadProjection } from "@t3tools/contracts";
 
 import {
   canForkProjectedAssistantItem,
@@ -56,7 +56,7 @@ describe("thread workflows", () => {
         ],
         messages: [],
         turnItems: stopRequested ? [{ runId: "active", type: "run_interrupt_request" }] : [],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       expect(
         threadCanSteer(projection, {
           compactCommandIsActive,
@@ -85,7 +85,7 @@ describe("thread workflows", () => {
           nativeThreadRef: { driver: "cursor", nativeId: "agent-123", strength: "strong" },
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    } as unknown as OrchestrationThreadProjection;
 
     expect(threadSupportsProviderHandoff(projection)).toBe(true);
     expect(

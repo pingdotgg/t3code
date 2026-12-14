@@ -1,8 +1,8 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -108,7 +108,7 @@ export function threadSteersDuringCompaction(projection: Projection | null | und
   );
 }
 
-function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): boolean {
+function supportsSteering(turns: OrchestrationProviderCapabilities["turns"]): boolean {
   return (
     turns.supportsActiveSteering ||
     (turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart)
@@ -261,8 +261,8 @@ export function queuedRunMoves(
 }
 
 export function canForkProjectedAssistantItem(input: {
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
-  readonly capabilities?: OrchestrationV2ProviderCapabilities | undefined;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
+  readonly capabilities?: OrchestrationProviderCapabilities | undefined;
 }): boolean {
   const item = input.projectedItem.item;
   if (item.type !== "assistant_message" || item.runId === null || item.status !== "completed") {

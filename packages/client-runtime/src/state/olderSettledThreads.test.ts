@@ -1,13 +1,13 @@
 import {
   EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2GetShellSnapshotError,
+  ORCHESTRATION_WS_METHODS,
+  OrchestrationGetShellSnapshotError,
   ProjectId,
   ThreadId,
-  type OrchestrationV2OlderSettledThreadsPage,
-  type OrchestrationV2SearchThreadsResult,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationOlderSettledThreadsPage,
+  type OrchestrationSearchThreadsRpcResult,
+  type OrchestrationShellSnapshot,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -71,7 +71,7 @@ const row = (
     settledOverride: input.settledDay === undefined ? null : "settled",
     settledAt: input.settledDay === undefined ? null : DateTime.makeUnsafe(input.settledDay * DAY),
     createdAt: DateTime.makeUnsafe((input.createdDay ?? 1) * DAY),
-  }) as unknown as OrchestrationV2ThreadShell;
+  }) as unknown as OrchestrationThreadShell;
 
 describe("settled shelf listing", () => {
   const pages = (frontier: OlderSettledPages["frontier"]): OlderSettledPages => ({
@@ -211,8 +211,8 @@ const makeAtoms = Effect.fn(function* () {
   const replies =
     yield* Queue.unbounded<
       Effect.Effect<
-        OrchestrationV2OlderSettledThreadsPage | OrchestrationV2SearchThreadsResult,
-        OrchestrationV2GetShellSnapshotError
+        OrchestrationOlderSettledThreadsPage | OrchestrationSearchThreadsRpcResult,
+        OrchestrationGetShellSnapshotError
       >
     >();
   const requests: unknown[] = [];
@@ -231,8 +231,8 @@ const makeAtoms = Effect.fn(function* () {
       );
     });
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: reply,
-    [ORCHESTRATION_V2_WS_METHODS.searchThreads]: reply,
+    [ORCHESTRATION_WS_METHODS.getOlderSettledThreads]: reply,
+    [ORCHESTRATION_WS_METHODS.searchThreads]: reply,
   } as unknown as WsRpcProtocolClient;
   const session = {
     client,
@@ -316,7 +316,7 @@ const shellSnapshot = (input: {
       asOfSequence: input.asOfSequence,
       counts: [{ projectId: project, count: input.count }],
     },
-  } as unknown as OrchestrationV2ShellSnapshot);
+  } as unknown as OrchestrationShellSnapshot);
 
 describe("createOlderSettledThreadAtoms", () => {
   it.effect("reads pages in order until a short one, and retries a failed page", () =>
@@ -373,7 +373,7 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(registry.get(onePage).status).toBe("pending");
       yield* Queue.offer(
         replies,
-        Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "read failed" })),
+        Effect.fail(new OrchestrationGetShellSnapshotError({ message: "read failed" })),
       );
       expect((yield* until(onePage, (pages) => pages.status === "failed")).frontier).toEqual({
         settledAt: before,

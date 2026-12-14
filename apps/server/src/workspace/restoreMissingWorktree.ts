@@ -1,6 +1,6 @@
 import {
   ThreadId,
-  type OrchestrationV2LinkOrigin,
+  type OrchestrationLinkOrigin,
   type Project,
   type ProjectId,
   type TerminalCwdNotFoundError,
@@ -67,7 +67,7 @@ interface WorktreeThread {
   readonly projectId: ProjectId;
   readonly worktreePath: string | null;
   readonly branch: string | null;
-  readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
+  readonly linkOrigin?: OrchestrationLinkOrigin | undefined;
 }
 
 export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree")(function* (

@@ -14,7 +14,7 @@ import { useEnvironmentPresentation } from "./presentation";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
+  OrchestrationProjectedTurnItem,
   ProjectId,
   ThreadPullRequestLink,
   VcsListRefsInput,
@@ -564,7 +564,7 @@ export function useCheckpointDiff(target: CheckpointDiffTarget) {
 export function useTurnItemDetail(
   target: {
     readonly environmentId: EnvironmentId;
-    readonly row: OrchestrationV2ProjectedTurnItem;
+    readonly row: OrchestrationProjectedTurnItem;
   } | null,
 ) {
   return useEnvironmentQuery(

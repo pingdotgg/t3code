@@ -2,7 +2,7 @@ import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationWorkActive } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowUpLeftIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -29,7 +29,7 @@ export function ProviderSubagentBar(props: {
   const { status } = props;
   const gt = useGT();
   const messages = useMessages();
-  const live = status !== null && isOrchestrationV2WorkActive(status.status);
+  const live = status !== null && isOrchestrationWorkActive(status.status);
   const modelDescription =
     props.effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${props.effortLabel}`;
   const announcement = formatProviderSubagentStatus(

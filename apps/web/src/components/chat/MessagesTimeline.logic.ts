@@ -61,11 +61,11 @@ import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../..
 import {
   idleCompactionOf,
   isCompactionCommandMessage,
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   type MessageId,
-  type OrchestrationV2IdleCompaction,
+  type OrchestrationIdleCompaction,
   type WorktreeSetupSnapshot,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type RunAttemptId,
   type RuntimeRequestId,
   RunId,
@@ -686,7 +686,7 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       message: ChatMessage;
-      projectedItem?: OrchestrationV2ProjectedTurnItem;
+      projectedItem?: OrchestrationProjectedTurnItem;
       showAssistantMeta: boolean;
       /** The footer moved to an assistant-meta row below this run's trailing rows. */
       assistantMetaBelow?: boolean;
@@ -703,7 +703,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "assistant-meta";
-      projectedItem?: OrchestrationV2ProjectedTurnItem;
+      projectedItem?: OrchestrationProjectedTurnItem;
       id: string;
       createdAt: string;
       message: ChatMessage;
@@ -714,8 +714,8 @@ type MessagesTimelineRowContent =
       kind: "event";
       id: string;
       createdAt: string;
-      projectedItem: OrchestrationV2ProjectedTurnItem;
-      subagents?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+      projectedItem: OrchestrationProjectedTurnItem;
+      subagents?: ReadonlyArray<OrchestrationProjectedTurnItem>;
       agentDisclosure?: AgentDisclosure | undefined;
       resourceSummary?: boolean;
     }
@@ -1211,7 +1211,7 @@ function groupTimelineEntriesByTurn(
     if (runId !== null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
   }
   const groupsByRunId = new Map<RunId, TurnGroup>();
-  // Key runless responses per prompt to prevent V2 runs unfolding imported turns.
+  // Key runless responses per prompt to prevent runs unfolding imported turns.
   let runlessKey: RunId | null = null;
   let responseKey: RunId | null = null;
   let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
@@ -2184,7 +2184,7 @@ export function deriveMessagesTimelineRows(
   // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
   // continuing?" question folds into the compaction it asked for.
-  const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
+  const compactionRuns = new Map<RunId, OrchestrationIdleCompaction | undefined>();
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
@@ -2414,7 +2414,7 @@ export function deriveMessagesTimelineRows(
         compaction.status !== "failed" &&
         compaction.status !== "cancelled" &&
         compaction.status !== "interrupted" &&
-        !isOrchestrationV2WorkActive(compaction.status);
+        !isOrchestrationWorkActive(compaction.status);
       nextRows.push({
         kind: "context-compaction",
         id: timelineEntry.id,

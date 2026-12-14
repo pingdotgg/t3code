@@ -1,15 +1,15 @@
 import type {
   OrchestrationProjectShell,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ShellStreamItem,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2ThreadShellPatch,
+  OrchestrationShellSnapshot,
+  OrchestrationShellStreamItem,
+  OrchestrationThreadShell,
+  OrchestrationThreadShellPatch,
 } from "@t3tools/contracts";
 import { sameData } from "./sameData.ts";
 
 export function sameThreadPullRequests(
-  left: OrchestrationV2ThreadShell["pullRequests"],
-  right: OrchestrationV2ThreadShell["pullRequests"],
+  left: OrchestrationThreadShell["pullRequests"],
+  right: OrchestrationThreadShell["pullRequests"],
 ): boolean {
   return left === right || sameData(left, right);
 }
@@ -20,10 +20,10 @@ export function sameThreadPullRequests(
  * whose rows carry their links, so an omitted field is not filled from the previous row.
  */
 export function reuseUnchangedThreadShells(
-  previous: OrchestrationV2ShellSnapshot | null,
-  next: OrchestrationV2ShellSnapshot,
+  previous: OrchestrationShellSnapshot | null,
+  next: OrchestrationShellSnapshot,
   deferredLinks = true,
-): OrchestrationV2ShellSnapshot {
+): OrchestrationShellSnapshot {
   if (previous === null || previous.threads.length === 0) return next;
   const previousById = new Map(previous.threads.map((thread) => [thread.id, thread] as const));
   let changed = false;
@@ -74,10 +74,10 @@ export interface MergeShellSnapshotOptions {
 }
 
 export function mergeShellSnapshotProjects(
-  previous: OrchestrationV2ShellSnapshot | null | undefined,
-  next: OrchestrationV2ShellSnapshot,
+  previous: OrchestrationShellSnapshot | null | undefined,
+  next: OrchestrationShellSnapshot,
   options?: MergeShellSnapshotOptions,
-): OrchestrationV2ShellSnapshot {
+): OrchestrationShellSnapshot {
   if (previous === null || previous === undefined) {
     return next;
   }
@@ -124,9 +124,9 @@ export function mergeShellSnapshotProjects(
 }
 
 export function applyShellStreamThreadPatch(
-  existing: OrchestrationV2ThreadShell,
-  patch: OrchestrationV2ThreadShellPatch,
-): OrchestrationV2ThreadShell {
+  existing: OrchestrationThreadShell,
+  patch: OrchestrationThreadShellPatch,
+): OrchestrationThreadShell {
   let next: Record<string, unknown> | undefined;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
@@ -134,14 +134,14 @@ export function applyShellStreamThreadPatch(
     next[key] = value;
   }
   if (next === undefined) return existing;
-  const patched = next as OrchestrationV2ThreadShell;
+  const patched = next as OrchestrationThreadShell;
   return sameData(existing, patched) ? existing : patched;
 }
 
 export function applyShellStreamEvent(
-  snapshot: OrchestrationV2ShellSnapshot,
+  snapshot: OrchestrationShellSnapshot,
   event: ShellStreamEvent,
-): OrchestrationV2ShellSnapshot {
+): OrchestrationShellSnapshot {
   if (event.sequence <= snapshot.snapshotSequence) return snapshot;
 
   switch (event.kind) {
@@ -174,7 +174,7 @@ export function applyShellStreamEvent(
       if (existing !== undefined && sameData(existing, event.thread)) {
         return { ...snapshot, snapshotSequence: event.sequence };
       }
-      const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
+      const withoutThread = (threads: OrchestrationShellSnapshot["threads"]) =>
         threads.filter((thread) => thread.id !== event.thread.id);
       return {
         ...snapshot,
@@ -191,7 +191,7 @@ export function applyShellStreamEvent(
     }
     case "thread.patched": {
       if (event.location !== "active") {
-        const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
+        const withoutThread = (threads: OrchestrationShellSnapshot["threads"]) =>
           threads.filter((thread) => thread.id !== event.threadId);
         return {
           ...snapshot,
@@ -249,17 +249,14 @@ function batchRows<T extends { readonly id: unknown }>(rows: ReadonlyArray<T>) {
   };
 }
 
-export type ShellStreamEvent = Extract<
-  OrchestrationV2ShellStreamItem,
-  { readonly sequence: number }
->;
+export type ShellStreamEvent = Extract<OrchestrationShellStreamItem, { readonly sequence: number }>;
 
 /** Apply ordered deltas and report if a patch arrived for a thread absent from the local snapshot. */
 export function applyShellStreamEventsWithStatus(
-  snapshot: OrchestrationV2ShellSnapshot,
+  snapshot: OrchestrationShellSnapshot,
   events: ReadonlyArray<ShellStreamEvent>,
 ): {
-  readonly snapshot: OrchestrationV2ShellSnapshot;
+  readonly snapshot: OrchestrationShellSnapshot;
   readonly missingPatchTarget: boolean;
 } {
   if (events.length === 1) {
@@ -346,8 +343,8 @@ export function applyShellStreamEventsWithStatus(
 
 /** Apply ordered deltas with one index and at most one new array per collection. */
 export function applyShellStreamEvents(
-  snapshot: OrchestrationV2ShellSnapshot,
+  snapshot: OrchestrationShellSnapshot,
   events: ReadonlyArray<ShellStreamEvent>,
-): OrchestrationV2ShellSnapshot {
+): OrchestrationShellSnapshot {
   return applyShellStreamEventsWithStatus(snapshot, events).snapshot;
 }

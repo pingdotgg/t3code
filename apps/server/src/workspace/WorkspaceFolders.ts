@@ -24,7 +24,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -437,7 +437,7 @@ export const sameProjectFolders = (
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const projects = yield* ProjectStore.ProjectStoreV2;
+  const projects = yield* ProjectStore.ProjectStore;
   const taskFolders = yield* TaskFolderStore.TaskFolderStore;
   const git = yield* GitVcsDriver.GitVcsDriver;
 

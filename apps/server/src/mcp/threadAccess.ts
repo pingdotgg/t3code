@@ -1,7 +1,7 @@
 import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
-} from "../orchestration-v2/ProjectionStore.ts";
+} from "../orchestration/ProjectionStore.ts";
 import {
   CommandId,
   EnvironmentId,
@@ -14,7 +14,7 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
   ThreadId,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 import {
   hasThreadLinks,
@@ -22,13 +22,13 @@ import {
   threadLinkCandidates,
   threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
-import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import type { OrchestratorError } from "../orchestration/Orchestrator.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
@@ -155,7 +155,7 @@ export const unavailable = () =>
   });
 
 export const dispatchFailure = (
-  error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
+  error: OrchestratorError | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
 ) =>
   error._tag === "ThreadManagementProviderInstanceDisabledError" ||
   error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
@@ -182,7 +182,7 @@ export interface CallerLimits {
 export interface Caller {
   readonly scope: McpInvocationContext.McpInvocationScope;
   readonly threads: ThreadManagement.ThreadManagementService["Service"];
-  readonly caller: OrchestrationV2ThreadShell | undefined;
+  readonly caller: OrchestrationThreadShell | undefined;
   readonly limits: CallerLimits;
 }
 
@@ -228,7 +228,7 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
 // A peer link's approved access, not the caller's own modes, refused a target running above it.
 const refusedByLinkAccess = (
   client: McpInvocationContext.McpClientCaller | undefined,
-  target: Pick<OrchestrationV2ThreadShell, "runtimeMode">,
+  target: Pick<OrchestrationThreadShell, "runtimeMode">,
 ) =>
   client?.linked === true &&
   client.access !== "read-only" &&
@@ -238,7 +238,7 @@ const refusedByLinkAccess = (
 
 export const assertTargetWithinLimits = (
   limits: CallerLimits,
-  target: Pick<OrchestrationV2ThreadShell, "id" | "runtimeMode" | "interactionMode">,
+  target: Pick<OrchestrationThreadShell, "id" | "runtimeMode" | "interactionMode">,
   client?: McpInvocationContext.McpClientCaller,
 ) =>
   resolveRuntimeMode(limits.runtimeMode, target.runtimeMode).pipe(
@@ -257,7 +257,7 @@ export const assertTargetWithinLimits = (
 
 /** Sends refuse provider-run subagents before any dispatch or claim, so the refusal can name the parent. */
 export const assertSendableThread = (
-  target: Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "creationSource">,
+  target: Pick<OrchestrationThreadShell, "id" | "lineage" | "creationSource">,
   callerId: ThreadId | undefined,
 ) =>
   isProviderNativeSubagentThread(target)
@@ -276,7 +276,7 @@ export const assertSendableThread = (
 /** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
 export const isLiveCallerShell = (
   shell: Pick<
-    OrchestrationV2ThreadShell,
+    OrchestrationThreadShell,
     "archivedAt" | "activeRunId" | "providerInstanceId" | "pendingBackgroundTasks"
   > | null,
   providerInstanceId: ProviderInstanceId | undefined,

@@ -1,5 +1,5 @@
-import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import { type OrchestrationUserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -46,7 +46,7 @@ const splitAttachments = (value: string) => {
   return { prefix: value.slice(0, marker), suffix };
 };
 
-type Option = OrchestrationV2UserInputQuestion["options"][number];
+type Option = OrchestrationUserInputQuestion["options"][number];
 
 const findChoice = (options: ReadonlyArray<Option>, value: string) =>
   options.find((option) => option.value === value);
@@ -55,11 +55,11 @@ const findChoice = (options: ReadonlyArray<Option>, value: string) =>
 // Multi-select forms stay with the generic mapping: it keeps the companion as its own
 // question, and clients cannot yet send selected choices and custom text as one answer.
 export const extractOpenCodeElicitationForm: NonNullable<
-  AcpAdapterV2Flavor["extractElicitationForm"]
+  AcpAdapterFlavor["extractElicitationForm"]
 > = (request) => {
   if (request.mode !== "form" || !isForm(request.requestedSchema)) return undefined;
   const { properties } = request.requestedSchema;
-  const questions: Array<OrchestrationV2UserInputQuestion> = [];
+  const questions: Array<OrchestrationUserInputQuestion> = [];
   const withCompanion = new Set<string>();
   let choices = 0;
   for (const [id, field] of Object.entries(properties)) {

@@ -1,7 +1,7 @@
-import type { OrchestrationV2Run, WorktreeSetupSnapshot } from "@t3tools/contracts";
+import type { OrchestrationRun, WorktreeSetupSnapshot } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-type SetupRun = Pick<OrchestrationV2Run, "startedAt" | "status" | "userMessageId" | "requestedAt">;
+type SetupRun = Pick<OrchestrationRun, "startedAt" | "status" | "userMessageId" | "requestedAt">;
 
 export function resolveVisibleWorktreeSetup(input: {
   live: WorktreeSetupSnapshot | null;

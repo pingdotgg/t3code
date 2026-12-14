@@ -1,5 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts";
-import { restoreHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { restoreHistoryPageBodies } from "@t3tools/shared/orchestrationDedupedBodies";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

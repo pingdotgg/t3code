@@ -12,7 +12,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
+  type OrchestrationDomainEvent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,19 +23,19 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { ClaudeProviderCapabilities } from "../orchestration/Adapters/ClaudeAdapter.ts";
+import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
+import * as EffectWorker from "../orchestration/EffectWorker.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
+import * as ThreadLaunchService from "../orchestration/ThreadLaunchService.ts";
+import * as UsageLimitRecoveryWorker from "../orchestration/UsageLimitRecoveryWorker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -52,8 +52,8 @@ const instanceId = ProviderInstanceId.make("claudeAgent");
 const modelSelection = { instanceId, model: "claude-test" };
 
 type StartedTurn = {
-  readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
 };
 
 const makeAdapter = (
@@ -61,15 +61,15 @@ const makeAdapter = (
   turns: Array<StartedTurn>,
   interrupt: () => Effect.Effect<void>,
 ) => {
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         return {
           instanceId,
           driver,
@@ -81,7 +81,7 @@ const makeAdapter = (
             status: "ready",
             cwd,
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -138,7 +138,7 @@ const makeAdapter = (
 };
 
 const makeLayer = (
-  adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+  adapter: ProviderAdapter.ProviderAdapter["Service"],
   sweeps: Map<string, Effect.Effect<void>>,
 ) => {
   const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
@@ -214,15 +214,15 @@ it.effect.each([
       const layerTest = makeLayer(adapter, sweeps);
 
       yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const orchestrator = yield* Orchestrator.Orchestrator;
+        const worker = yield* EffectWorker.OrchestrationEffectWorker;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const sweep = Effect.andThen(
           Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
           worker.drain(),
         );
         const parentThreadId = ThreadId.make("thread:task-cancel-limit-parent");
-        const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        const watch = (predicate: (event: OrchestrationDomainEvent) => boolean) =>
           orchestrator.streamDomainEvents.pipe(
             Stream.filter(predicate),
             Stream.take(1),
@@ -338,7 +338,7 @@ it.effect.each([
               },
               threadDisposition: "reusable",
             },
-          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
           (event) => Queue.offer(child.events, event),
           { discard: true },
         );
@@ -383,8 +383,8 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
     );
 
     yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const orchestrator = yield* Orchestrator.Orchestrator;
+      const worker = yield* EffectWorker.OrchestrationEffectWorker;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const parentThreadId = ThreadId.make("thread:task-cancel-follow-up-parent");
       const turnRunning = () =>
@@ -465,7 +465,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
         (event) => Queue.offer(child.events, event),
         { discard: true },
       );
@@ -530,8 +530,8 @@ const withListedDelegate = <A, E>(
     );
 
     yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const orchestrator = yield* Orchestrator.Orchestrator;
+      const worker = yield* EffectWorker.OrchestrationEffectWorker;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const projectId = ProjectId.make("project:task-listed-delegate");
       const parentThreadId = ThreadId.make("thread:task-listed-delegate-parent");
@@ -641,7 +641,7 @@ const withListedDelegate = <A, E>(
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
         (event) => Queue.offer(parent.events, event),
         { discard: true },
       );

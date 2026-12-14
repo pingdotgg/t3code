@@ -2,8 +2,8 @@ import {
   EnvironmentId,
   PeerLinkThreadReadError,
   WS_METHODS,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationThreadStreamItem,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -21,7 +21,11 @@ import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import {
+  fixtureMessageRow,
+  fixtureProjection,
+  fixtureThreadId,
+} from "./orchestrationTestFixtures.ts";
 import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
@@ -29,17 +33,17 @@ it.effect(
   "keeps loaded messages when a linked thread retries and reopens on the same snapshot",
   () =>
     Effect.gen(function* () {
-      const recent = v2MessageRow("Recent message", 2);
-      const older = v2MessageRow("Earlier message", 1);
-      const snapshot = (historyCursor: string): OrchestrationV2ThreadStreamItem => ({
+      const recent = fixtureMessageRow("Recent message", 2);
+      const older = fixtureMessageRow("Earlier message", 1);
+      const snapshot = (historyCursor: string): OrchestrationThreadStreamItem => ({
         kind: "snapshot",
         snapshotSequence: 7,
-        projection: { ...v2Projection, turnItems: [recent.item], visibleTurnItems: [recent] },
+        projection: { ...fixtureProjection, turnItems: [recent.item], visibleTurnItems: [recent] },
         historyCursor,
         hasMoreHistory: true,
       });
       const subscriptions = yield* Queue.unbounded<{
-        items: Queue.Queue<OrchestrationV2ThreadStreamItem, PeerLinkThreadReadError>;
+        items: Queue.Queue<OrchestrationThreadStreamItem, PeerLinkThreadReadError>;
         stopped: Deferred.Deferred<void>;
       }>();
       const requested: string[] = [];
@@ -48,7 +52,7 @@ it.effect(
           Stream.unwrap(
             Effect.gen(function* () {
               const items = yield* Queue.unbounded<
-                OrchestrationV2ThreadStreamItem,
+                OrchestrationThreadStreamItem,
                 PeerLinkThreadReadError
               >();
               const stopped = yield* Deferred.make<void>();
@@ -58,7 +62,7 @@ it.effect(
             }),
           ),
         [WS_METHODS.peerLinksThreadHistoryPage]: ({ cursor }: { cursor: string }) =>
-          Effect.sync((): OrchestrationV2ThreadHistoryPage => {
+          Effect.sync((): OrchestrationThreadHistoryPage => {
             requested.push(cursor);
             return cursor === "before-recent"
               ? {
@@ -72,7 +76,7 @@ it.effect(
       } as unknown as RpcSession["client"];
       const target = {
         environmentId: EnvironmentId.make("via"),
-        input: { environmentId: EnvironmentId.make("linked"), threadId: v2ThreadId },
+        input: { environmentId: EnvironmentId.make("linked"), threadId: fixtureThreadId },
       };
       const supervisor = EnvironmentSupervisor.of({
         target: { environmentId: target.environmentId, label: "Via" },

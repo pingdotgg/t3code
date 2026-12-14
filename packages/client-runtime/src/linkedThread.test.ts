@@ -2,9 +2,9 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationConversationMessage,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationThreadStreamItem,
   type PeerLinkClientPairingResult,
   RunId,
 } from "@t3tools/contracts";
@@ -22,28 +22,28 @@ import {
   LINKED_THREAD_RETRY_MS,
   type LinkedThreadView,
 } from "./linkedThread.ts";
-import { v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
+import { fixtureNow, fixtureProjection } from "./state/orchestrationTestFixtures.ts";
 
 const snapshot = (
   snapshotSequence: number,
   historyCursor: string | null = null,
-): OrchestrationV2ThreadStreamItem => ({
+): OrchestrationThreadStreamItem => ({
   kind: "snapshot",
   snapshotSequence,
-  projection: v2Projection,
+  projection: fixtureProjection,
   historyCursor,
   hasMoreHistory: historyCursor !== null,
 });
 
-const retitled = (sequence: number, title: string): OrchestrationV2ThreadStreamItem => ({
+const retitled = (sequence: number, title: string): OrchestrationThreadStreamItem => ({
   kind: "event",
   sequence,
   event: {
     id: EventId.make(`event:${sequence}`),
     type: "thread.metadata-updated",
-    threadId: v2Projection.thread.id,
-    occurredAt: v2Now,
-    payload: { ...v2Projection.thread, title },
+    threadId: fixtureProjection.thread.id,
+    occurredAt: fixtureNow,
+    payload: { ...fixtureProjection.thread, title },
   },
 });
 
@@ -69,7 +69,7 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
       Effect.forkChild,
     );
 
-    expect(titleOf(yield* Queue.take(views))).toBe(v2Projection.thread.title);
+    expect(titleOf(yield* Queue.take(views))).toBe(fixtureProjection.thread.title);
     expect(titleOf(yield* Queue.take(views))).toBe("Renamed");
     // Out of reach: the thread stays as read, with the reason beside it.
     const waiting = yield* Queue.take(views);
@@ -80,7 +80,7 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
     // It answers again: its snapshot replaces the thread and clears the reason.
     const back = yield* Queue.take(views);
     expect([titleOf(back), back.error, back.thread.sequence]).toEqual([
-      v2Projection.thread.title,
+      fixtureProjection.thread.title,
       null,
       5,
     ]);
@@ -93,7 +93,7 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
 it.effect("loads the turns before a snapshot's window once per request", () =>
   Effect.gen(function* () {
     const asked: string[] = [];
-    const page: OrchestrationV2ThreadHistoryPage = {
+    const page: OrchestrationThreadHistoryPage = {
       snapshotSequence: 1,
       items: [],
       nextCursor: null,
@@ -128,9 +128,9 @@ it.effect("loads the turns before a snapshot's window once per request", () =>
 
 it.effect("preserves older loaded messages across a same-sequence linked snapshot refresh", () =>
   Effect.gen(function* () {
-    const olderMessage: OrchestrationV2ConversationMessage = {
+    const olderMessage: OrchestrationConversationMessage = {
       id: MessageId.make("msg-older"),
-      threadId: v2Projection.thread.id,
+      threadId: fixtureProjection.thread.id,
       runId: RunId.make("run-older"),
       nodeId: null,
       role: "assistant",
@@ -139,17 +139,17 @@ it.effect("preserves older loaded messages across a same-sequence linked snapsho
       attachments: [],
       createdBy: "agent",
       creationSource: "provider",
-      createdAt: v2Now,
-      updatedAt: v2Now,
+      createdAt: fixtureNow,
+      updatedAt: fixtureNow,
     };
-    const page: OrchestrationV2ThreadHistoryPage = {
+    const page: OrchestrationThreadHistoryPage = {
       snapshotSequence: 1,
       items: [],
       messages: [olderMessage],
       nextCursor: null,
       hasMoreHistory: false,
     };
-    const items = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+    const items = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
     const views = yield* Queue.unbounded<LinkedThreadView>();
     yield* followLinkedThread({
       items: Stream.fromQueue(items),

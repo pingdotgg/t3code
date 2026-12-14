@@ -5,7 +5,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-  type OrchestrationV2Subagent,
+  type OrchestrationSubagent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -18,8 +18,8 @@ import {
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
 function subagent(
-  overrides: Omit<Partial<OrchestrationV2Subagent>, "id"> & { readonly id: string },
-): OrchestrationV2Subagent {
+  overrides: Omit<Partial<OrchestrationSubagent>, "id"> & { readonly id: string },
+): OrchestrationSubagent {
   const { id, ...rest } = overrides;
   return {
     id: NodeId.make(id),

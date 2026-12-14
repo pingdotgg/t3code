@@ -24,7 +24,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -67,7 +67,7 @@ const picksMachine = (item: LinkRequestItem) =>
 export function LinkRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: LinkRequestItem;
-  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly visibility: OrchestrationProjectedTurnItem["visibility"];
 }) {
   const { item } = props;
   const messages = useMessages();
@@ -88,7 +88,7 @@ export function LinkRequestCard(props: {
             : MinusIcon;
     return (
       <WorkLogRow
-        data-v2-item-type={item.type}
+        data-item-type={item.type}
         icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
         label={display.label}
       />
@@ -136,7 +136,7 @@ function PendingLinkRequest(props: {
 
   return (
     <div
-      data-v2-item-type={item.type}
+      data-item-type={item.type}
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
     >
       <div className="flex min-w-0 flex-col gap-1">

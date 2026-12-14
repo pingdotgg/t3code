@@ -5,7 +5,7 @@ import {
   ProviderSessionId,
   ProviderTurnId,
   ThreadId,
-  type OrchestrationV2ProviderTurn,
+  type OrchestrationProviderTurn,
 } from "@t3tools/contracts";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Deferred from "effect/Deferred";
@@ -14,7 +14,13 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 
-import { at, makePiAdapter, makeSessionTreeFake, piRef, sessionMessage } from "./fakePi.testkit.ts";
+import {
+  at,
+  makeFakePiAdapter,
+  makeSessionTreeFake,
+  piRef,
+  sessionMessage,
+} from "./fakePi.testkit.ts";
 
 const layerTest = AdapterHarness.testLayer();
 
@@ -76,7 +82,7 @@ it.effect.each([
       ],
       ...(switchApplied === undefined ? {} : { hangSwitch: switchApplied }),
     });
-    const harness = yield* AdapterHarness.open(yield* makePiAdapter(tree.fake), {
+    const harness = yield* AdapterHarness.open(yield* makeFakePiAdapter(tree.fake), {
       threadId: ThreadId.make("pi-rollback"),
       providerSessionId: ProviderSessionId.make("pi-rollback"),
       model: "default",
@@ -85,7 +91,7 @@ it.effect.each([
     const thread = yield* harness.ensureThread();
     const providerThread = thread.currentProviderThread();
     const turns = (repeated ? [1, 2, 3, 4] : [1, 2, 3]).map(
-      (ordinal): OrchestrationV2ProviderTurn => ({
+      (ordinal): OrchestrationProviderTurn => ({
         id: ProviderTurnId.make(`turn-${ordinal}`),
         providerThreadId: providerThread.id,
         nodeId: NodeId.make(`node-${ordinal}`),

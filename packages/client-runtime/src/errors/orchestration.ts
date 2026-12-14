@@ -1,11 +1,11 @@
 import {
   OrchestrationDispatchCommandError,
-  OrchestrationV2ThreadLaunchError,
+  OrchestrationThreadLaunchError,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
-const isOrchestrationV2ThreadLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
+const isOrchestrationThreadLaunchError = Schema.is(OrchestrationThreadLaunchError);
 
 export function wasBootstrapThreadDeleted(error: unknown): boolean {
   return (
@@ -20,5 +20,5 @@ export function wasBootstrapThreadNotCreated(error: unknown): boolean {
 }
 
 export function wasLaunchThreadIdTaken(error: unknown): boolean {
-  return isOrchestrationV2ThreadLaunchError(error) && error.threadIdTaken === true;
+  return isOrchestrationThreadLaunchError(error) && error.threadIdTaken === true;
 }

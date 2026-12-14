@@ -17,7 +17,7 @@ import {
 import type {
   AgentFeedbackPreview,
   EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
+  OrchestrationProjectedTurnItem,
 } from "@t3tools/contracts";
 import { CheckIcon, ChevronDownIcon, LockIcon, MessageSquareIcon, MinusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -35,7 +35,7 @@ const TITLE = msg("Feedback for the T3 team");
 export function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: FeedbackRequestItem;
-  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly visibility: OrchestrationProjectedTurnItem["visibility"];
 }) {
   const m = useMessages();
   const { item } = props;
@@ -48,7 +48,7 @@ export function FeedbackRequestCard(props: {
           ? CheckIcon
           : MinusIcon;
     return (
-      <Collapsible data-v2-item-type={item.type}>
+      <Collapsible data-item-type={item.type}>
         <CollapsibleTrigger
           render={
             <WorkLogButton
@@ -119,7 +119,7 @@ function PendingFeedbackRequest(props: {
 
   return (
     <section
-      data-v2-item-type={props.item.type}
+      data-item-type={props.item.type}
       aria-label={m(TITLE)}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
     >

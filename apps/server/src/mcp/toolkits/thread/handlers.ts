@@ -3,10 +3,10 @@ import {
   type ProviderUserInputAnswers,
   type RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
   type RunId,
   OrchestratorMcpFailure,
-  type OrchestrationV2Command,
+  type OrchestrationCommand,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -26,12 +26,12 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
-import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import type * as ThreadManagement from "../../../orchestration/ThreadManagementService.ts";
+import * as ThreadMessageIntake from "../../../orchestration/ThreadMessageIntake.ts";
+import * as ThreadSearch from "../../../orchestration/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
-import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
-import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import { queuedRunsInDeliveryOrder } from "../../../orchestration/QueuedRunOrder.ts";
+import { rejectionText } from "../../../orchestration/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -55,7 +55,7 @@ function cutQueuedText(text: string, limit: number) {
 }
 
 export function queueEntry(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  projection: Pick<OrchestrationThreadProjection, "runs" | "messages">,
   runId: RunId,
   limit: number,
 ) {
@@ -66,7 +66,7 @@ export function queueEntry(
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
-  command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
+  command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationCommand,
 ) {
   const { threads, projection } = yield* readThread(threadId);
   const result = yield* threads
@@ -508,7 +508,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
           .pipe(Effect.mapError(dispatchFailure));
       }
-      let command: OrchestrationV2Command;
+      let command: OrchestrationCommand;
       switch (input.action) {
         case "snooze":
           if (input.snoozedUntil === undefined) {

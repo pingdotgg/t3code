@@ -1,4 +1,4 @@
-import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts";
+import type { OrchestrationFileSearchResult } from "@t3tools/contracts";
 import { groupFileSearchResults } from "@t3tools/client-runtime/work-log/item-detail";
 import { splitSearchText, type SearchRange } from "@t3tools/shared/paletteSearch";
 import { useGT, plural, part as gtPart } from "gt-react";
@@ -100,7 +100,7 @@ const resultsClassName = cn("max-h-96 overflow-y-auto", fileToolResultTextClassN
 
 export function FileSearchResults(props: {
   readonly pattern: string | undefined;
-  readonly results: ReadonlyArray<OrchestrationV2FileSearchResult>;
+  readonly results: ReadonlyArray<OrchestrationFileSearchResult>;
   readonly workspaceRoot: string | undefined;
 }) {
   const gt = useGT();

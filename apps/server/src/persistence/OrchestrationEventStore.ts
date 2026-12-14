@@ -5,14 +5,14 @@ import {
   CommandId,
   EventId,
   IsoDateTime,
-  isKnownOrchestrationV2EventType,
+  isKnownOrchestrationEventType,
   NonNegativeInt,
-  OrchestrationV2DomainEventJson,
-  OrchestrationV2StoredEvent,
+  OrchestrationDomainEventJson,
+  OrchestrationStoredEvent,
   ProjectId,
   StoredProjectIcon,
   ThreadId,
-  type OrchestrationV2DomainEvent,
+  type OrchestrationDomainEvent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -27,8 +27,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
-import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
+import { replayAndBufferProjectedLiveEvents } from "../orchestration/LiveStreamBudget.ts";
+import { makeShellChangeLog, type ShellChanges } from "../orchestration/ShellChangeLog.ts";
 
 import {
   toPersistenceDecodeError,
@@ -54,7 +54,7 @@ export class OrchestrationEventStore extends Context.Service<
     ) => Effect.Effect<ApplicationProjectEvent, OrchestrationEventStoreError>;
 
     readonly prepareProgressInsert?: (
-      event: OrchestrationV2DomainEvent,
+      event: OrchestrationDomainEvent,
       ordinal?: Statement.Fragment,
       skipUnchangedNode?: boolean,
     ) => Effect.Effect<
@@ -69,8 +69,8 @@ export class OrchestrationEventStore extends Context.Service<
     >;
     readonly appendAgentEvents: (input: {
       readonly commandId?: CommandId;
-      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
-    }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, OrchestrationEventStoreError>;
+      readonly events: ReadonlyArray<OrchestrationDomainEvent>;
+    }) => Effect.Effect<ReadonlyArray<OrchestrationStoredEvent>, OrchestrationEventStoreError>;
 
     /** Unknown event types fail unless skipUnknownEventTypes logs and drops them; only client replay may opt in. */
     readonly readAgentEvents: (input?: {
@@ -78,10 +78,10 @@ export class OrchestrationEventStore extends Context.Service<
       readonly throughSequence?: number;
       readonly threadId?: ThreadId;
       readonly commandId?: CommandId;
-      readonly eventType?: OrchestrationV2DomainEvent["type"];
+      readonly eventType?: OrchestrationDomainEvent["type"];
       readonly limit?: number;
       readonly skipUnknownEventTypes?: boolean;
-    }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestrationEventStoreError>;
+    }) => Stream.Stream<OrchestrationStoredEvent, OrchestrationEventStoreError>;
 
     readonly getAgentReplayStats: (input: {
       readonly threadId: ThreadId;
@@ -201,12 +201,12 @@ interface ApplicationEventRow {
   readonly correlation_id: string | null;
 }
 
-const decodeV2EventJson = Schema.decodeUnknownEffect(OrchestrationV2DomainEventJson);
-const encodeV2EventJson = Schema.encodeEffect(OrchestrationV2DomainEventJson);
+const decodeEventJson = Schema.decodeUnknownEffect(OrchestrationDomainEventJson);
+const encodeEventJson = Schema.encodeEffect(OrchestrationDomainEventJson);
 // The event JSON codec already validated the event; decoding it again is the hot cost in replay
 // and append.
-const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
-  OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
+const decodeStoredEventHeader = Schema.decodeUnknownEffect(
+  OrchestrationStoredEvent.mapFields(({ event: _event, ...fields }) => fields),
 );
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -220,7 +220,7 @@ const parseJson = (json: string) => {
   }
 };
 
-function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, unknown> {
+function metadataForEvent(event: OrchestrationDomainEvent): Record<string, unknown> {
   return {
     ...(event.runId === undefined ? {} : { runId: event.runId }),
     ...(event.nodeId === undefined ? {} : { nodeId: event.nodeId }),
@@ -234,12 +234,12 @@ function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, u
 }
 
 // Replay decodes rows one by one; a span per row would trace every replayed event.
-const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow) {
+const rowToStoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow) {
   const payload = yield* parseJson(row.payload_json);
   const metadata = yield* parseJson(row.metadata_json);
   const values =
     typeof metadata === "object" && metadata !== null ? (metadata as Record<string, unknown>) : {};
-  const event = yield* decodeV2EventJson({
+  const event = yield* decodeEventJson({
     id: row.event_id,
     threadId: row.stream_id,
     type: row.event_type,
@@ -254,7 +254,7 @@ const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow
     ...(values.rawEventId === undefined ? {} : { rawEventId: values.rawEventId }),
     ...(values.cleanup === undefined ? {} : { cleanup: values.cleanup }),
   });
-  const { sequence, commandId } = yield* decodeV2StoredEventHeader({
+  const { sequence, commandId } = yield* decodeStoredEventHeader({
     sequence: row.sequence,
     commandId: row.command_id,
   });
@@ -280,7 +280,7 @@ const rowToProjectEvent = Effect.fnUntraced(function* (row: ApplicationEventRow)
 function rowToApplicationStoredEvent(
   row: ApplicationEventRow,
 ): Effect.Effect<ApplicationStoredEvent, Schema.SchemaError> {
-  return row.aggregate_kind === "project" ? rowToProjectEvent(row) : rowToV2StoredEvent(row);
+  return row.aggregate_kind === "project" ? rowToProjectEvent(row) : rowToStoredEvent(row);
 }
 
 const isKnownProjectEventType = Schema.is(ProjectEventType);
@@ -289,7 +289,7 @@ const keepKnownEventTypeRow = (row: ApplicationEventRow) =>
   (
     row.aggregate_kind === "project"
       ? isKnownProjectEventType(row.event_type)
-      : isKnownOrchestrationV2EventType(row.event_type)
+      : isKnownOrchestrationEventType(row.event_type)
   )
     ? Effect.succeed(true)
     : Effect.logWarning("Skipping an application event row with an unknown event type", {
@@ -433,7 +433,7 @@ const makeEventStore = Effect.gen(function* () {
     readonly throughSequence?: number;
     readonly threadId?: ThreadId;
     readonly commandId?: CommandId;
-    readonly eventType?: OrchestrationV2DomainEvent["type"];
+    readonly eventType?: OrchestrationDomainEvent["type"];
     readonly onlyAgentEvents?: boolean;
     readonly limit: number;
   }) =>
@@ -482,7 +482,7 @@ const makeEventStore = Effect.gen(function* () {
   // Encoding and inserts share the enclosing append span. A repeated prompt needs its
   // preceding insert's sequence before it can refer to that anchor.
   const prepareInsert = Effect.fnUntraced(function* (
-    event: OrchestrationV2DomainEvent,
+    event: OrchestrationDomainEvent,
     commandId: CommandId | undefined,
     prompts: Set<string> | undefined,
     ordinal?: Statement.Fragment,
@@ -500,7 +500,7 @@ const makeEventStore = Effect.gen(function* () {
       if (prompts.has(promptKey)) return undefined;
       prompts.add(promptKey);
     }
-    const encoded = yield* encodeV2EventJson(event);
+    const encoded = yield* encodeEventJson(event);
     const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
     const payloadJson = yield* encodeJson(encoded.payload);
     // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
@@ -557,7 +557,7 @@ const makeEventStore = Effect.gen(function* () {
         ${commandId ?? null},
         ${event.rawEventId === undefined ? "server" : "provider"},
         ${compareNode !== undefined ? sql`incoming.payload` : ordinal ? sql`json_set(${storedPayload}, '$.ordinal', ${ordinal})` : storedPayload},
-        ${yield* encodeJson(metadataForV2Event(event))},
+        ${yield* encodeJson(metadataForEvent(event))},
         2
       ${
         compareNode === undefined
@@ -578,10 +578,10 @@ const makeEventStore = Effect.gen(function* () {
   });
 
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] =
-    /* Each append runs under the EventStoreV2.append span. */
+    /* Each append runs under the EventStore.append span. */
     Effect.fnUntraced(
       function* (input) {
-        const stored: Array<OrchestrationV2StoredEvent> = [];
+        const stored: Array<OrchestrationStoredEvent> = [];
         let index = 0;
         while (index < input.events.length) {
           const group = [];
@@ -609,7 +609,7 @@ const makeEventStore = Effect.gen(function* () {
                 if (oldest !== undefined) promptHints.delete(oldest);
               }
             }
-            const { sequence, commandId } = yield* decodeV2StoredEventHeader({
+            const { sequence, commandId } = yield* decodeStoredEventHeader({
               sequence: row?.sequence,
               commandId: input.commandId ?? null,
             });
@@ -668,7 +668,7 @@ const makeEventStore = Effect.gen(function* () {
       Stream.bufferArray({ capacity: 1 }),
       input?.skipUnknownEventTypes === true ? Stream.filterEffect(keepKnownEventTypeRow) : identity,
       Stream.mapEffect((row) =>
-        rowToV2StoredEvent(row).pipe(
+        rowToStoredEvent(row).pipe(
           Effect.mapError(
             toPersistenceDecodeError("OrchestrationEventStore.readAgentEvents:decode"),
           ),

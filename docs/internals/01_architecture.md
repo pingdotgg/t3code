@@ -30,13 +30,13 @@ default or sync promise.
 ## Durable intent and side effects
 
 Orchestration state is decided as events, and persisted projections are the source of truth once
-applied. The [orchestrator](../../apps/server/src/orchestration-v2/Orchestrator.ts) serializes
+applied. The [orchestrator](../../apps/server/src/orchestration/Orchestrator.ts) serializes
 commands and decides events without doing I/O.
-[EventSink](../../apps/server/src/orchestration-v2/EventSink.ts) commits events, persisted
+[EventSink](../../apps/server/src/orchestration/EventSink.ts) commits events, persisted
 projections, command receipts, and outbox effects in one database transaction, then notifies
 subscribers.
 
-The [effect worker](../../apps/server/src/orchestration-v2/EffectWorker.ts) runs side effects after
+The [effect worker](../../apps/server/src/orchestration/EffectWorker.ts) runs side effects after
 commit and feeds results back as commands. A command acknowledgement therefore means intent
 committed, not that provider, checkpoint, or follow-up work finished. Never put external I/O in
 command decisions or the database transaction. Effects tied to a lost provider process are retired

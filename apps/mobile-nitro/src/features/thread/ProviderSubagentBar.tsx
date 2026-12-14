@@ -2,7 +2,7 @@ import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { isOrchestrationV2WorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { isOrchestrationWorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { MaskedView, Text, View } from "nitro-ui-renderer";
@@ -32,7 +32,7 @@ export function ProviderSubagentBar(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { status } = props;
-  const live = status !== null && isOrchestrationV2WorkActive(status.status);
+  const live = status !== null && isOrchestrationWorkActive(status.status);
   const nowMs = useSecondClock(live);
   const visibleStatus = formatProviderSubagentStatus(status, nowMs, m);
   const statusLabel = live

@@ -1,6 +1,6 @@
 import {
-  OrchestrationV2ShellHttpSnapshot,
-  type OrchestrationV2ShellSnapshot,
+  OrchestrationShellHttpSnapshot,
+  type OrchestrationShellSnapshot,
   type ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 
 import { StoredOrchestrationShellSnapshot } from "../platform/orchestrationCache.ts";
 
-export interface DeferredShellSnapshot extends OrchestrationV2ShellSnapshot {
+export interface DeferredShellSnapshot extends OrchestrationShellSnapshot {
   readonly loadPullRequests?: Effect.Effect<
     ReadonlyMap<ThreadId, ReadonlyArray<ThreadPullRequestLink>>
   >;
@@ -43,7 +43,7 @@ function detachPullRequests(snapshot: unknown): ReadonlyArray<unknown> {
   });
 }
 
-function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
+function deferPullRequests<S extends OrchestrationShellSnapshot>(
   snapshot: S,
   rawLinks: ReadonlyArray<unknown>,
 ): S & Required<Pick<DeferredShellSnapshot, "loadPullRequests">> {
@@ -79,7 +79,7 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
 }
 
 const decodeShellSnapshotJson = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
+  Schema.toCodecJson(OrchestrationShellHttpSnapshot),
 );
 
 export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(function* (

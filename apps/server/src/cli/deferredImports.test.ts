@@ -21,7 +21,7 @@ vi.mock("../server.ts", () => {
   hooks.importsAttempted.push("server");
   throw new Error("server import failed");
 });
-vi.mock("../orchestration-v2/runtimeLayer.ts", () => {
+vi.mock("../orchestration/runtimeLayer.ts", () => {
   hooks.importsAttempted.push("runtimeLayer");
   throw new Error("runtime import failed");
 });

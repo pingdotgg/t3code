@@ -13,11 +13,11 @@ import {
   ThreadId,
   type ChatAttachment,
   type ModelSelection,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-  OrchestrationV2UserInputQuestion,
+  type OrchestrationProviderThread,
+  type OrchestrationProviderTurn,
+  type OrchestrationSubagent,
+  type OrchestrationTurnItem,
+  OrchestrationUserInputQuestion,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -59,7 +59,7 @@ import {
   at,
   makeFakeChildHandle,
   makeFakePi,
-  makePiAdapter,
+  makeFakePiAdapter,
   makeSessionTreeFake,
   pi,
   piRef,
@@ -77,7 +77,7 @@ import {
 import { makePiRpcConnection } from "./rpc.ts";
 
 const layerTest = AdapterHarness.testLayer();
-const decodeQuestions = Schema.decodeUnknownSync(Schema.Array(OrchestrationV2UserInputQuestion));
+const decodeQuestions = Schema.decodeUnknownSync(Schema.Array(OrchestrationUserInputQuestion));
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 
 const THREAD_ID = ThreadId.make("thread-pi-test");
@@ -121,9 +121,9 @@ const UNCAPTURED_TREE = {
 const piTurn = (
   providerThreadId: ProviderThreadId,
   ordinal: number,
-  nativeTurnRef: OrchestrationV2ProviderTurn["nativeTurnRef"],
-  overrides: Partial<OrchestrationV2ProviderTurn> = {},
-): OrchestrationV2ProviderTurn => ({
+  nativeTurnRef: OrchestrationProviderTurn["nativeTurnRef"],
+  overrides: Partial<OrchestrationProviderTurn> = {},
+): OrchestrationProviderTurn => ({
   id: ProviderTurnId.make(`turn-${ordinal}`),
   providerThreadId,
   nodeId: NodeId.make(`node-${ordinal}`),
@@ -136,9 +136,9 @@ const piTurn = (
   ...overrides,
 });
 const turnCheckpoint = (
-  providerTurn: OrchestrationV2ProviderTurn,
+  providerTurn: OrchestrationProviderTurn,
   checkpointId = `checkpoint-${providerTurn.ordinal}`,
-): ProviderAdapter.ProviderAdapterV2RollbackTarget => ({
+): ProviderAdapter.ProviderAdapterRollbackTarget => ({
   type: "provider_turn",
   checkpointId: CheckpointId.make(checkpointId),
   appRunOrdinal: providerTurn.ordinal,
@@ -147,7 +147,7 @@ const turnCheckpoint = (
 const uncapturedTurns = (
   id: ProviderThreadId,
   window = { startedAt: 150, completedAt: 200 },
-): ReadonlyArray<OrchestrationV2ProviderTurn> => [
+): ReadonlyArray<OrchestrationProviderTurn> => [
   piTurn(id, 1, piRef("u1"), { startedAt: at(0), completedAt: at(50) }),
   piTurn(id, 2, piRef("synthetic-2", "weak"), {
     status: "cancelled",
@@ -156,7 +156,7 @@ const uncapturedTurns = (
   }),
 ];
 
-type EventPred = (event: ProviderAdapter.ProviderAdapterV2Event) => boolean;
+type EventPred = (event: ProviderAdapter.ProviderAdapterEvent) => boolean;
 const afterEvents = (harness: AdapterHarness.AdapterHarness): EventPred => {
   const seen = new Set(harness.events());
   return (event) => !seen.has(event);
@@ -168,7 +168,7 @@ interface OpenPiOptions {
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly model?: string;
   readonly modelSelection?: ModelSelection;
-  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly withOffers?: boolean;
   readonly initialNativeThreadId?: string;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
@@ -181,7 +181,7 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
   const offers = options.withOffers
     ? yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>()
     : undefined;
-  const adapter = yield* makePiAdapter(fake, {
+  const adapter = yield* makeFakePiAdapter(fake, {
     ...(options.forkFake === undefined ? {} : { forkFake: options.forkFake }),
     ...(options.spawner === undefined ? {} : { spawner: options.spawner }),
     ...(offers === undefined
@@ -234,12 +234,10 @@ const finishTurn = Effect.fn("PiTest.finishTurn")(function* (
   return yield* turn.awaitTerminal();
 });
 
-const awaitItem = Effect.fn("PiTest.awaitItem")(function* <
-  T extends OrchestrationV2TurnItem["type"],
->(
+const awaitItem = Effect.fn("PiTest.awaitItem")(function* <T extends OrchestrationTurnItem["type"]>(
   harness: AdapterHarness.AdapterHarness,
   type: T,
-  pred?: (item: Extract<OrchestrationV2TurnItem, { readonly type: T }>) => boolean,
+  pred?: (item: Extract<OrchestrationTurnItem, { readonly type: T }>) => boolean,
   fresh?: EventPred,
 ) {
   const event = yield* harness.awaitEventOf(
@@ -248,9 +246,9 @@ const awaitItem = Effect.fn("PiTest.awaitItem")(function* <
       (fresh === undefined || fresh(e)) &&
       e.turnItem.type === type &&
       (pred === undefined ||
-        pred(e.turnItem as Extract<OrchestrationV2TurnItem, { readonly type: T }>)),
+        pred(e.turnItem as Extract<OrchestrationTurnItem, { readonly type: T }>)),
   );
-  return event.turnItem as Extract<OrchestrationV2TurnItem, { readonly type: T }>;
+  return event.turnItem as Extract<OrchestrationTurnItem, { readonly type: T }>;
 });
 
 const awaitSession = Effect.fn("PiTest.awaitSession")(function* (
@@ -267,7 +265,7 @@ const awaitSession = Effect.fn("PiTest.awaitSession")(function* (
 
 const awaitSubagent = Effect.fn("PiTest.awaitSubagent")(function* (
   harness: AdapterHarness.AdapterHarness,
-  pred: (subagent: OrchestrationV2Subagent) => boolean,
+  pred: (subagent: OrchestrationSubagent) => boolean,
 ) {
   return (yield* harness.awaitEventOf("subagent.updated", (e) => pred(e.subagent))).subagent;
 });
@@ -296,12 +294,12 @@ const wasDispatched = Effect.fn("PiTest.wasDispatched")(function* (
   return committed;
 });
 
-describe("PiAdapterV2", () => {
+describe("PiAdapter", () => {
   piTest(
     "rejects unsupported Plan mode before opening a session or starting a turn",
     Effect.gen(function* () {
       const fake = yield* makeFakePi();
-      const adapter = yield* makePiAdapter(fake);
+      const adapter = yield* makeFakePiAdapter(fake);
       const openError = yield* AdapterHarness.open(adapter, {
         threadId: THREAD_ID,
         providerSessionId: SESSION_ID,
@@ -1035,7 +1033,7 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const { fake, harness } = yield* openPiSession();
       const now = yield* DateTime.now;
-      const placeholder: OrchestrationV2ProviderThread = {
+      const placeholder: OrchestrationProviderThread = {
         id: ProviderThreadId.make("thread:provider:pi:native-thread:pending:run:thread-pi-test:1"),
         driver: PI_PROVIDER,
         providerInstanceId: PI_INSTANCE_ID,
@@ -2227,7 +2225,7 @@ describe("PiAdapterV2", () => {
       const id = thread.currentProviderThread().id;
       const t = (ordinal: number, entryId: string | null) =>
         piTurn(id, ordinal, entryId === null ? null : piRef(entryId));
-      const rollBackToFirst = (turns: ReadonlyArray<OrchestrationV2ProviderTurn>) =>
+      const rollBackToFirst = (turns: ReadonlyArray<OrchestrationProviderTurn>) =>
         thread.rollback(turnCheckpoint(turns[0]!), turns);
       const forkedEntries = () => fake.requestsOf("fork").map((r) => r.entryId);
 
@@ -2322,7 +2320,7 @@ describe("PiAdapterV2", () => {
         const providerThread = thread.currentProviderThread();
         const [first, next] = uncapturedTurns(providerThread.id);
         const target = { ...first!, startedAt: at(scenario === "adopted prompt" ? 20 : 0) };
-        const boundary: OrchestrationV2ProviderTurn = {
+        const boundary: OrchestrationProviderTurn = {
           ...next!,
           nativeTurnRef: piRef("u3"),
           nativeThreadRef: piRef(switched),
@@ -2382,7 +2380,7 @@ describe("PiAdapterV2", () => {
         const forkFile = "/fake/rewound.jsonl";
         const mk = (
           ord: number,
-          ref: OrchestrationV2ProviderTurn["nativeTurnRef"],
+          ref: OrchestrationProviderTurn["nativeTurnRef"],
           file = sessionFile,
         ) =>
           piTurn(providerThread.id, ord, ref, {

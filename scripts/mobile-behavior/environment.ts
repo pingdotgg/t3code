@@ -15,12 +15,12 @@ import {
   MessageId,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
-  OrchestrationV2ShellSnapshot,
+  OrchestrationShellSnapshot,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   WsRpcGroup,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -242,7 +242,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const shell = () =>
     http
       .get(`${origin}/api/orchestration/shell`)
-      .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(OrchestrationV2ShellSnapshot)));
+      .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(OrchestrationShellSnapshot)));
   const createProject = Effect.fn("environment.createProject")(function* (
     title: string,
     workspaceRoot: string,
@@ -312,7 +312,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const until = Effect.fn("environment.until")(function* <A>(
     description: string,
     threadId: ThreadId,
-    pick: (value: OrchestrationV2ThreadProjection) => A | undefined,
+    pick: (value: OrchestrationThreadProjection) => A | undefined,
   ) {
     for (let attempt = 0; attempt < 150; attempt++) {
       const found = pick(yield* projection(threadId));
@@ -336,7 +336,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     });
   });
 
-  const isSettled = (value: OrchestrationV2ThreadProjection) =>
+  const isSettled = (value: OrchestrationThreadProjection) =>
     value.runs.length > 0 &&
     value.runs.every((run) =>
       ["completed", "failed", "interrupted", "cancelled"].includes(run.status),

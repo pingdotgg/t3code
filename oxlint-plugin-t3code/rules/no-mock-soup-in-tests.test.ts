@@ -65,7 +65,7 @@ describe("t3code/no-mock-soup-in-tests", () => {
 });
 
 const storyRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {
-  filename: "apps/server/src/orchestration-v2/story/Helper.ts",
+  filename: "apps/server/src/orchestration/story/Helper.ts",
 });
 
 storyRule.invalid(

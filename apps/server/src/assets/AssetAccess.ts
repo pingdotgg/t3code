@@ -54,7 +54,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -278,7 +278,7 @@ const readToolOutputImage = Effect.fn("AssetAccess.readToolOutputImage")(functio
   readonly itemId: TurnItemId;
   readonly index: number;
 }) {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
   const item = yield* orchestrator.getTurnItem(input);
   const image =
     item?.type === "dynamic_tool" ? toolOutputImages(item.output)[input.index] : undefined;

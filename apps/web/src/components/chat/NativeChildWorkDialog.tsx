@@ -1,8 +1,8 @@
 import type {
   EnvironmentId,
-  OrchestrationV2GetNativeChildWorkResult,
-  OrchestrationV2NativeChildStep,
-  OrchestrationV2NativeChildWork,
+  OrchestrationGetNativeChildWorkResult,
+  OrchestrationNativeChildStep,
+  OrchestrationNativeChildWork,
   ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -60,7 +60,7 @@ function NativeChildWorkContent(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
-  const query = useEnvironmentQuery<OrchestrationV2GetNativeChildWorkResult, unknown>(
+  const query = useEnvironmentQuery<OrchestrationGetNativeChildWorkResult, unknown>(
     orchestrationEnvironment.nativeChildWork({
       environmentId: props.environmentId,
       input: { threadId: props.threadId },
@@ -93,7 +93,7 @@ function NativeChildWorkContent(props: {
   );
 }
 
-function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
+function NativeChild(props: { readonly child: OrchestrationNativeChildWork }) {
   const { child } = props;
   const gt = useGT();
   const role = child.role || gt`Subagent`;
@@ -123,7 +123,7 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
   );
 }
 
-function NativeChildStep(props: { readonly step: OrchestrationV2NativeChildStep }) {
+function NativeChildStep(props: { readonly step: OrchestrationNativeChildStep }) {
   const { step } = props;
   return (
     <li className="flex min-w-0 flex-col gap-1">

@@ -6,8 +6,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { newGroupFor } from "../orchestration-v2/threadGroups.ts";
-import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { newGroupFor } from "../orchestration/threadGroups.ts";
+import type * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
 type Threads = ThreadManagement.ThreadManagementService["Service"];

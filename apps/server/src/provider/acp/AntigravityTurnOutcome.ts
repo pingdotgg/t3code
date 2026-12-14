@@ -3,7 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+import type { OrchestrationProviderFailure } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -249,7 +249,7 @@ function turnFailure(
   now: DateTime.Utc | undefined,
 ):
   | {
-      readonly failure: OrchestrationV2ProviderFailure;
+      readonly failure: OrchestrationProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
     }
@@ -262,7 +262,7 @@ function turnFailure(
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
-  const reusable = (failure: OrchestrationV2ProviderFailure) =>
+  const reusable = (failure: OrchestrationProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(

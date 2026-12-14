@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -26,7 +26,7 @@ const layerFor = (project?: {
 }) =>
   WorkspaceFolders.layer.pipe(
     Layer.provide(
-      Layer.mock(ProjectStore.ProjectStoreV2)({
+      Layer.mock(ProjectStore.ProjectStore)({
         get: () =>
           project === undefined
             ? Effect.succeedNone

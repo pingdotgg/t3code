@@ -6,8 +6,8 @@ import {
   MessageId,
   type OrchestratorMcpFailure,
   ThreadHandoffError,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ThreadHandoff,
+  type OrchestrationAppThread,
+  type OrchestrationThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
@@ -36,8 +36,8 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
-import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../../orchestration/ProjectionStore.ts";
+import * as ThreadManagement from "../../orchestration/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
@@ -55,7 +55,7 @@ const DEFAULT_CONTINUATION =
 const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
-type HandoffState = OrchestrationV2ThreadHandoff["state"];
+type HandoffState = OrchestrationThreadHandoff["state"];
 
 /**
  * Moves a thread to a linked environment with its conversation and git work. One copy stays
@@ -95,7 +95,7 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
-    }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
+    }) => Effect.Effect<OrchestrationThreadHandoff, ThreadHandoffError>;
     /**
      * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
      * clears a failed one, so its notice closes on every client.
@@ -190,7 +190,7 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projections = yield* ProjectionStore.ProjectionStore;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const forwarding = yield* PeerForwarding.PeerForwarding;
@@ -225,7 +225,7 @@ const make = Effect.gen(function* () {
   const setHandoff = (
     threadId: ThreadId,
     expected: HandoffState | null,
-    handoff: OrchestrationV2ThreadHandoff | null,
+    handoff: OrchestrationThreadHandoff | null,
     step: string,
     /** The move a clear ends, so clearing a later one is its own command. */
     clearing?: string,
@@ -256,7 +256,7 @@ const make = Effect.gen(function* () {
   const failMove = Effect.fnUntraced(function* (
     threadId: ThreadId,
     expected: HandoffState,
-    failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+    failed: Extract<OrchestrationThreadHandoff, { readonly state: "failed" }>,
   ) {
     yield* setHandoff(threadId, expected, failed, "failed");
     yield* Effect.gen(function* () {
@@ -592,8 +592,8 @@ const make = Effect.gen(function* () {
   /** The move itself, from `departing`: package, send, import, then mark departed. */
   const recovering = new Map<ThreadId, string>();
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
-    thread: OrchestrationV2AppThread,
-    handoff: Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>,
+    thread: OrchestrationAppThread,
+    handoff: Extract<OrchestrationThreadHandoff, { state: "departing" }>,
   ) {
     const threadId = thread.id;
     const stopRecovering = () => {
@@ -786,7 +786,7 @@ const make = Effect.gen(function* () {
       stopRecovering();
       return yield* result.failure;
     }
-    const departed: OrchestrationV2ThreadHandoff = {
+    const departed: OrchestrationThreadHandoff = {
       state: "departed",
       handoffId: handoff.handoffId,
       environmentId: handoff.environmentId,
@@ -1118,7 +1118,7 @@ const make = Effect.gen(function* () {
               message: "The thread is running a turn. Stop it, then move it.",
             });
           }
-          const pending: OrchestrationV2ThreadHandoff = {
+          const pending: OrchestrationThreadHandoff = {
             state: "pending",
             ...base,
             acceptedAt: DateTime.formatIso(yield* DateTime.now),
@@ -1143,7 +1143,7 @@ const make = Effect.gen(function* () {
             message: SUBAGENTS_STILL_WORK,
           });
         }
-        const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
+        const moving: OrchestrationThreadHandoff = { state: "departing", ...base };
         yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));

@@ -27,11 +27,11 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ShellHttpSnapshot,
-  OrchestrationV2ShellResumable,
-  OrchestrationV2ThreadBoundedSnapshot,
-  OrchestrationV2ThreadHistoryPage,
+  ORCHESTRATION_WS_METHODS,
+  OrchestrationShellHttpSnapshot,
+  OrchestrationShellResumable,
+  OrchestrationThreadBoundedSnapshot,
+  OrchestrationThreadHistoryPage,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -50,11 +50,11 @@ import {
   type EnvironmentOrchestrationThreadHistoryQuery,
   type IsoDateTime,
   type ModelCapabilities,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2SubscribeShellInput,
-  type OrchestrationV2SubscribeThreadInput,
-  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationDomainEvent,
+  type OrchestrationShellStreamItem,
+  type OrchestrationSubscribeShellInput,
+  type OrchestrationSubscribeThreadInput,
+  type OrchestrationThreadStreamItem,
   type ProjectEntry,
   type PullRequestDiffInput,
   type ResourceMonitorProcessSample,
@@ -125,21 +125,21 @@ import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
 import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
-import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
-import * as EventSink from "../src/orchestration-v2/EventSink.ts";
-import * as EventStore from "../src/orchestration-v2/EventStore.ts";
-import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
-import * as NativeChildWorkQuery from "../src/orchestration-v2/NativeChildWorkQuery.ts";
-import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
-import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
-import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
-import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
-import * as PullRequestSyncReactor from "../src/orchestration-v2/PullRequestSyncReactor.ts";
-import * as ThreadIssueService from "../src/orchestration-v2/ThreadIssueService.ts";
-import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
-import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
-import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
+import * as CommandOutputHub from "../src/orchestration/CommandOutputHub.ts";
+import * as EventSink from "../src/orchestration/EventSink.ts";
+import * as EventStore from "../src/orchestration/EventStore.ts";
+import * as OrchestrationHttp from "../src/orchestration/http.ts";
+import * as NativeChildWorkQuery from "../src/orchestration/NativeChildWorkQuery.ts";
+import * as Orchestrator from "../src/orchestration/Orchestrator.ts";
+import * as ProjectStore from "../src/orchestration/ProjectStore.ts";
+import * as ProjectionStore from "../src/orchestration/ProjectionStore.ts";
+import * as ProviderSessionManager from "../src/orchestration/ProviderSessionManager.ts";
+import * as PullRequestSyncReactor from "../src/orchestration/PullRequestSyncReactor.ts";
+import * as ThreadIssueService from "../src/orchestration/ThreadIssueService.ts";
+import * as ThreadLaunchService from "../src/orchestration/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../src/orchestration/ThreadManagementService.ts";
+import * as ThreadSearch from "../src/orchestration/ThreadSearch.ts";
+import * as ThreadViewers from "../src/orchestration/ThreadViewers.ts";
 import * as PeerClientPairing from "../src/peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
@@ -231,7 +231,7 @@ import {
   shellFleetEvents,
   threadCreated,
   turnEvents,
-} from "./TransferBudgetV2Fixture.integration.ts";
+} from "./TransferBudgetFixture.integration.ts";
 import {
   WIRE_BENCHMARK_BUCKETS,
   buildWireTransferBenchmarkReport,
@@ -285,7 +285,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
-} satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
+} satisfies Required<Omit<OrchestrationSubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
@@ -295,7 +295,7 @@ const CLIENT_SHELL_SUBSCRIPTION = {
   acceptShellDeltas: true,
 } satisfies Required<
   Omit<
-    OrchestrationV2SubscribeShellInput,
+    OrchestrationSubscribeShellInput,
     "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities"
   >
 >;
@@ -324,16 +324,16 @@ const CLIENT_HISTORY_QUERY = query(CLIENT_HISTORY_OPT_INS);
 const CLIENT_SHELL_QUERY = query(CLIENT_SHELL_OPT_INS);
 
 const decodeBoundedSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationThreadBoundedSnapshot)),
 );
 const decodeHistoryPage = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage)),
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationThreadHistoryPage)),
 );
 const decodeShellSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot)),
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationShellHttpSnapshot)),
 );
 const decodeShellResumable = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ShellResumable)),
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationShellResumable)),
 );
 const decodePullRequestDiff = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(PullRequestDiffResult)),
@@ -434,13 +434,13 @@ function makeRichMultiTurnThreadBatches(input: {
   readonly threadId: ThreadId;
   readonly completedTurns: number;
   readonly leaveLastTurnRunning: boolean;
-}): ReadonlyArray<ReadonlyArray<OrchestrationV2DomainEvent>> {
+}): ReadonlyArray<ReadonlyArray<OrchestrationDomainEvent>> {
   const providerInstanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = {
     instanceId: providerInstanceId,
     model: "claude-sonnet-4-6",
   };
-  const batches: Array<ReadonlyArray<OrchestrationV2DomainEvent>> = [
+  const batches: Array<ReadonlyArray<OrchestrationDomainEvent>> = [
     [
       threadCreated(CLAUDE_PROVIDER, input.threadId, {
         projectId: BENCH_PROJECT_ID,
@@ -466,7 +466,7 @@ function makeRichMultiTurnThreadBatches(input: {
       `provider-turn:provider:claudeAgent:native-turn:${encodeURIComponent(`turn:run-attempt:${encodeURIComponent(runId)}:attempt:1`)}`,
     );
     const userMessageId = MessageId.make(`${input.threadId}:u:${turn}`);
-    const events: OrchestrationV2DomainEvent[] = [];
+    const events: OrchestrationDomainEvent[] = [];
     const baseSec = turn * 180;
     const runStartAt = at(baseSec);
     const common = (occurredAt: DateTime.Utc) => ({
@@ -1085,8 +1085,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       const layerThreadManagement = Layer.unwrap(
         Effect.gen(function* () {
-          const projections = yield* ProjectionStore.ProjectionStoreV2;
-          const sink = yield* EventSink.EventSinkV2;
+          const projections = yield* ProjectionStore.ProjectionStore;
+          const sink = yield* EventSink.EventSink;
           return Layer.mock(ThreadManagementService.ThreadManagementService)({
             ensureLegacyTranscript: () => Effect.void,
             dispatch: (command) => {
@@ -1366,7 +1366,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
         Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+        Layer.mock(ProviderSessionManager.ProviderSessionManager)({}),
         Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
         Layer.mock(IssueService.IssueService)({}),
         Layer.mock(AgentMcpServers.AgentMcpServers)({}),
@@ -1438,7 +1438,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         layerTelemetry,
         layerEnrichment,
         Layer.succeed(TerminalManager.TerminalManager, terminalManager),
-        Layer.mock(Orchestrator.OrchestratorV2)({}),
+        Layer.mock(Orchestrator.Orchestrator)({}),
         Layer.mock(PullRequestService.PullRequestService)({
           diff: () => Effect.succeed(prDiffFixture),
         }),
@@ -1571,9 +1571,9 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       ).pipe(Layer.provide(ServerHttp.layerHttpCompression), Layer.provide(NodeHttpPlatform.layer));
 
       const serviceContext = yield* Layer.build(layerAllServices);
-      const sink = Context.get(serviceContext, EventSink.EventSinkV2);
-      const projectStore = Context.get(serviceContext, ProjectStore.ProjectStoreV2);
-      const projectionStore = Context.get(serviceContext, ProjectionStore.ProjectionStoreV2);
+      const sink = Context.get(serviceContext, EventSink.EventSink);
+      const projectStore = Context.get(serviceContext, ProjectStore.ProjectStore);
+      const projectionStore = Context.get(serviceContext, ProjectionStore.ProjectionStore);
       const commandOutputHub = Context.get(serviceContext, CommandOutputHub.CommandOutputHub);
       const vcsBroadcaster = Context.get(serviceContext, VcsStatusBroadcaster.VcsStatusBroadcaster);
       const lifecycleEvents = Context.get(
@@ -1646,7 +1646,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             "threadId" in event.payload
               ? { ...event.payload, threadId: STREAM_THREAD_ID }
               : event.payload,
-        })) as ReadonlyArray<OrchestrationV2DomainEvent>,
+        })) as ReadonlyArray<OrchestrationDomainEvent>,
       });
       yield* sink.write({ events: shellFleetEvents(CODEX_PROVIDER) });
 
@@ -1702,8 +1702,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         client: MeasuredWsClient,
         input: { readonly threadId: ThreadId; readonly afterSequence?: number },
       ) {
-        const queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-        yield* client.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+        const queue = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
+        yield* client.client[ORCHESTRATION_WS_METHODS.subscribeThread]({
           ...CLIENT_THREAD_SUBSCRIPTION,
           ...input,
         }).pipe(
@@ -1890,8 +1890,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       // Shell live updates: 5 sequential active-thread updates over subscribeShell.
       const wsShell = yield* openWs();
-      const shellQueue = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
-      yield* wsShell.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
+      const shellQueue = yield* Queue.unbounded<OrchestrationShellStreamItem>();
+      yield* wsShell.client[ORCHESTRATION_WS_METHODS.subscribeShell]({
         ...CLIENT_SHELL_SUBSCRIPTION,
         afterSequence: decodedShell.snapshotSequence,
         ...(decodedShell.projectIdentities !== undefined
@@ -1974,12 +1974,10 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       // Mobile path: socket cold open of the same folded finished thread.
       const wsFolded = yield* openWs();
-      const foldedSocketItems = yield* wsFolded.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread](
-        {
-          ...CLIENT_THREAD_SUBSCRIPTION,
-          threadId: FOLDED_THREAD_ID,
-        },
-      ).pipe(
+      const foldedSocketItems = yield* wsFolded.client[ORCHESTRATION_WS_METHODS.subscribeThread]({
+        ...CLIENT_THREAD_SUBSCRIPTION,
+        threadId: FOLDED_THREAD_ID,
+      }).pipe(
         Stream.takeUntil((item) => item.kind === "synchronized"),
         Stream.runCollect,
         Scope.provide(wsFolded.scope),
@@ -2072,7 +2070,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       yield* wsStream.recorder.awaitFlushed;
       const beforeDispatch = wsStream.recorder.totals();
       const dispatchMessageId = MessageId.make("bench-dispatch-user-msg-1");
-      const dispatchResult = yield* wsStream.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+      const dispatchResult = yield* wsStream.client[ORCHESTRATION_WS_METHODS.dispatchCommand]({
         type: "message.dispatch",
         commandId: CommandId.make("bench-dispatch-cmd-1"),
         threadId: STREAM_THREAD_ID,
@@ -2353,7 +2351,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         readonly text: string;
         readonly running: boolean;
       }>();
-      yield* wsCommand.client[ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]({
+      yield* wsCommand.client[ORCHESTRATION_WS_METHODS.subscribeCommandOutput]({
         threadId: STREAM_THREAD_ID,
         itemId: liveCommandId,
       }).pipe(
@@ -2457,7 +2455,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           observedAt: FIXED_TIME,
         }).pipe(Effect.orDie);
       }
-      yield* wsControl.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+      yield* wsControl.client[ORCHESTRATION_WS_METHODS.dispatchCommand]({
         type: "thread.visit",
         commandId: CommandId.make(`bench-visit-${mode}`),
         threadId: STREAM_THREAD_ID,
@@ -2496,7 +2494,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
 
       const wsIdleResume = yield* openWs();
-      const idleItems = yield* wsIdleResume.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+      const idleItems = yield* wsIdleResume.client[ORCHESTRATION_WS_METHODS.subscribeThread]({
         ...CLIENT_THREAD_SUBSCRIPTION,
         threadId: FOLDED_THREAD_ID,
         afterSequence: foldedSnapshot.snapshotSequence,
@@ -2532,11 +2530,11 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             "threadId" in event.payload
               ? { ...event.payload, threadId: STREAM_THREAD_ID }
               : event.payload,
-        })) as ReadonlyArray<OrchestrationV2DomainEvent>,
+        })) as ReadonlyArray<OrchestrationDomainEvent>,
       });
       const wsShortResume = yield* openWs();
       const shortResumeItems = yield* wsShortResume.client[
-        ORCHESTRATION_V2_WS_METHODS.subscribeThread
+        ORCHESTRATION_WS_METHODS.subscribeThread
       ]({
         ...CLIENT_THREAD_SUBSCRIPTION,
         threadId: STREAM_THREAD_ID,

@@ -114,7 +114,7 @@ import {
   useComposerDraftSettings,
 } from "./use-composer-drafts";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
-import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
+import { orchestrationWorktreePending } from "@t3tools/shared/orchestrationThreadError";
 import {
   compactionBlocksSteering,
   resolveComposerDispatchMode,
@@ -502,7 +502,7 @@ export function useThreadComposerState(input: {
   const latestRun = selectedThread?.latestRun ?? null;
   const promptSuggestionQuery = useEnvironmentQuery(
     selectedThread && latestRun !== null && serverConfig?.settings.promptSuggestionsEnabled === true
-      ? orchestrationEnvironment.v2.promptSuggestion({
+      ? orchestrationEnvironment.promptSuggestion({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id },
         })
@@ -1004,7 +1004,7 @@ export function useThreadComposerState(input: {
       return resolve(msg("Side chats start after the first message."));
     }
     if (
-      orchestrationV2WorktreePending(
+      orchestrationWorktreePending(
         selectedThreadShell.worktreePath ?? null,
         selectedThreadProjection?.projection.runs ?? [],
       )

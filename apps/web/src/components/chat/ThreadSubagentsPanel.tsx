@@ -26,8 +26,8 @@ import {
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationSubagent,
+  type OrchestrationThreadShell,
   type ScopedThreadRef,
   type ServerProvider,
   type ThreadId,
@@ -85,7 +85,7 @@ import { AgentElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
-import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
+import { EnvironmentSubagentAvatar } from "./LifecycleRow";
 import {
   resolvePanelSubagentStopTarget,
   toSubagentElapsedInput,
@@ -102,7 +102,7 @@ const TRIGGER_CLASS =
 interface PanelCtxValue {
   readonly threadRef: ScopedThreadRef;
   readonly currentThread: Pick<
-    OrchestrationV2ThreadShell,
+    OrchestrationThreadShell,
     "projectId" | "worktreePath" | "branch"
   > | null;
   readonly currentProject: ReturnType<typeof useProjects>[number] | undefined;
@@ -336,8 +336,8 @@ function SubagentRowLayout(props: {
 
 function RemoteSubagentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
-  readonly subagent: OrchestrationV2Subagent & {
-    readonly remoteChild: NonNullable<OrchestrationV2Subagent["remoteChild"]>;
+  readonly subagent: OrchestrationSubagent & {
+    readonly remoteChild: NonNullable<OrchestrationSubagent["remoteChild"]>;
   };
 }) {
   const ctx = use(PanelCtx)!;

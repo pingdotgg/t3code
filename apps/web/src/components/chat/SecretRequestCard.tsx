@@ -22,7 +22,7 @@ import {
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type SecretProviderId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -54,7 +54,7 @@ import { WorkLogRow } from "./WorkLog";
 export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
-  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly visibility: OrchestrationProjectedTurnItem["visibility"];
 }) {
   const { item } = props;
   const messages = useMessages();
@@ -68,7 +68,7 @@ export function SecretRequestCard(props: {
           : MinusIcon;
     return (
       <WorkLogRow
-        data-v2-item-type={item.type}
+        data-item-type={item.type}
         icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
         wrapLabel
         label={
@@ -216,7 +216,7 @@ function PendingSecretRequestForm(props: {
 
   return (
     <form
-      data-v2-item-type={item.type}
+      data-item-type={item.type}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
       onSubmit={onSubmit}
       autoComplete="off"

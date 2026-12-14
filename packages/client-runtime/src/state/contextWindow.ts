@@ -1,9 +1,9 @@
 import {
   resolveIdleCompaction,
   type ModelSelection,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2ProviderTurnTokenUsage,
-  type OrchestrationV2ProviderThread,
+  type OrchestrationProviderTurn,
+  type OrchestrationProviderTurnTokenUsage,
+  type OrchestrationProviderThread,
   type ServerProvider,
   type ServerSettings,
   type ThreadTokenUsageSnapshot,
@@ -65,11 +65,11 @@ export function keptProviderTurns(
  * the previous provider's report behind. Without an active provider thread, every turn is a candidate.
  */
 export function latestProviderTurnTokenUsage(
-  turns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "tokenUsage">>,
+  turns: ReadonlyArray<Pick<OrchestrationProviderTurn, "providerThreadId" | "tokenUsage">>,
   projection?: Pick<ThreadStructure, "thread" | "contextTransfers"> | null,
-  providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage"> | null,
-): OrchestrationV2ProviderTurnTokenUsage | null {
-  let latest: OrchestrationV2ProviderTurnTokenUsage | null = null;
+  providerThread?: Pick<OrchestrationProviderThread, "id" | "contextUsage"> | null,
+): OrchestrationProviderTurnTokenUsage | null {
+  let latest: OrchestrationProviderTurnTokenUsage | null = null;
   for (const { providerThreadId, tokenUsage } of turns) {
     if (tokenUsage === undefined) continue;
     if (providerThread != null && providerThreadId !== providerThread.id) continue;
@@ -99,7 +99,7 @@ type CompactionItem = Extract<ThreadStructureTurnItem, { readonly type: "compact
 // A retired provider thread's items say nothing about the active conversation.
 function isRetiredProviderThreadItem(
   item: CompactionItem,
-  providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined,
+  providerThread: Pick<OrchestrationProviderThread, "id"> | null | undefined,
 ): boolean {
   return (
     providerThread != null &&
@@ -146,8 +146,8 @@ export function deriveLatestContextWindowSnapshot(
   entries: ReadonlyArray<{
     readonly item: ThreadStructureTurnItem;
   }>,
-  liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
-  providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
+  liveUsage?: OrchestrationProviderTurnTokenUsage | null,
+  providerThread?: Pick<OrchestrationProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
 ): ContextWindowSnapshot | null {
   const latestCompletedCompaction = entries.findLast(
     (entry): entry is { readonly item: CompactionItem } =>

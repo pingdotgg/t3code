@@ -28,7 +28,7 @@ import {
   ProviderInteractionMode,
   type RunId,
   RuntimeMode,
-  OrchestrationV2LinkedSender,
+  OrchestrationLinkedSender,
   ThreadId,
 } from "@t3tools/contracts";
 
@@ -41,9 +41,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadCommandExecutor from "../orchestration/ThreadCommandExecutor.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -267,7 +267,7 @@ const withModeLimit = (
     : { ...invocation, client: { ...invocation.client, narrowedTo: limit.value } };
 };
 
-const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
+const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationLinkedSender);
 
 /** Records the thread a linked environment calls for; a malformed header only loses the name. */
 const withSenderThread = (
@@ -280,7 +280,7 @@ const withSenderThread = (
   if (environmentId === undefined || threadId === undefined || title === undefined)
     return invocation;
   if (rest.length > 0) return invocation;
-  let decoded: Option.Option<OrchestrationV2LinkedSender>;
+  let decoded: Option.Option<OrchestrationLinkedSender>;
   try {
     decoded = decodeSenderThread({
       environmentId: decodeURIComponent(environmentId),
@@ -343,7 +343,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
-  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStore);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with

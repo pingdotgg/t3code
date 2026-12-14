@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { createMessageSearchTriggers } from "../../orchestration-v2/messageSearchIndex.ts";
+import { createMessageSearchTriggers } from "../../orchestration/messageSearchIndex.ts";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

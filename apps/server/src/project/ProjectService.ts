@@ -27,19 +27,19 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as LegacyV1ThreadImporter from "../orchestration/legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import {
   decodeProjectCommandRejection,
   encodeProjectCommandRejection,
   planProjectCommand,
   type ProjectCommand,
-} from "../orchestration-v2/ProjectCommands.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+} from "../orchestration/ProjectCommands.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
+import * as ThreadCommandExecutor from "../orchestration/ThreadCommandExecutor.ts";
+import { planThreadDeletion } from "../orchestration/ThreadDeletion.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -206,12 +206,12 @@ export class ProjectService extends Context.Service<
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
 export const make = Effect.gen(function* () {
-  const projects = yield* ProjectStore.ProjectStoreV2;
+  const projects = yield* ProjectStore.ProjectStore;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-  const threadProjections = yield* ProjectionStore.ProjectionStoreV2;
-  const eventSink = yield* EventSink.EventSinkV2;
-  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const threadProjections = yield* ProjectionStore.ProjectionStore;
+  const eventSink = yield* EventSink.EventSink;
+  const idAllocator = yield* IdAllocator.IdAllocator;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;

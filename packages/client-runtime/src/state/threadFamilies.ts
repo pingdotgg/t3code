@@ -1,11 +1,11 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationShellSnapshot,
+  type OrchestrationThreadFamily,
+  type OrchestrationThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -20,11 +20,11 @@ import { arrayElementsEqual } from "./entities.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 
-const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
-const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
+const EMPTY_FAMILY: OrchestrationThreadFamily = { snapshotSequence: 0, threads: [] };
+const EMPTY_READS: ReadonlyArray<OrchestrationThreadFamily> = [];
 
 interface MountedRows {
-  readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>;
+  readonly rows: Atom.Atom<ReadonlyArray<OrchestrationThreadFamily>>;
   readonly count: number;
 }
 const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
@@ -36,7 +36,7 @@ const AWAITING_AUTHORITATIVE_SHELL = AsyncResult.initial<never, never>(true);
 export type ThreadFamilyRead = "pending" | "failed" | "settled";
 
 export function threadFamilyRead(
-  result: AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>,
+  result: AsyncResult.AsyncResult<OrchestrationThreadFamily, unknown>,
 ): ThreadFamilyRead {
   // A failure whose retry is in flight is pending, so callers do not restart that retry.
   if (result.waiting) return "pending";
@@ -50,12 +50,12 @@ export function threadFamilyRead(
  * stale.
  */
 function threadFamilyRowsMissingFromShell(input: {
-  readonly shellThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
+  readonly shellThreads: ReadonlyArray<OrchestrationThreadShell>;
+  readonly families: ReadonlyArray<OrchestrationThreadFamily>;
   readonly removedAt: ReadonlyMap<ThreadId, number>;
-}): ReadonlyArray<OrchestrationV2ThreadShell> {
+}): ReadonlyArray<OrchestrationThreadShell> {
   const present = new Set<ThreadId>(input.shellThreads.map((thread) => thread.id));
-  const missing: OrchestrationV2ThreadShell[] = [];
+  const missing: OrchestrationThreadShell[] = [];
   for (const family of input.families) {
     for (const thread of family.threads) {
       if (present.has(thread.id)) continue;
@@ -109,7 +109,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const config = yield* session.value.initialConfig;
       // Servers without families send every child in the shell, so absent means gone.
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
-      return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+      return yield* request(ORCHESTRATION_WS_METHODS.getThreadFamily, {
         threadId: input.threadId,
         compactShell: true,
         compactIds: true,
@@ -148,7 +148,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
   );
 
   const familyRowsAtom = Atom.family((key: string) =>
-    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadFamily> => {
+    Atom.make((get): ReadonlyArray<OrchestrationThreadFamily> => {
       const family = selectEnvironmentQueryData(get(familyAtom(key)));
       return family === null ? EMPTY_READS : [family];
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
@@ -162,7 +162,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     key: string,
-    rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>,
+    rows: Atom.Atom<ReadonlyArray<OrchestrationThreadFamily>>,
   ): (() => void) => {
     const atom = mountsAtom(environmentId);
     const mounts = registry.get(atom);
@@ -211,10 +211,10 @@ export function createThreadFamilyAtoms<R, ER, E>(
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     interface FamilySnapshot {
-      readonly snapshot: OrchestrationV2ShellSnapshot;
+      readonly snapshot: OrchestrationShellSnapshot;
       readonly removedAt: ReadonlyMap<ThreadId, number>;
-      readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
-      readonly merged: OrchestrationV2ShellSnapshot;
+      readonly families: ReadonlyArray<OrchestrationThreadFamily>;
+      readonly merged: OrchestrationShellSnapshot;
     }
     const view = Atom.make((get): FamilySnapshot | null => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));

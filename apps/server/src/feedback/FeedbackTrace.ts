@@ -1,4 +1,4 @@
-import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationRun, OrchestrationTurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { FEEDBACK_TRACE_TURNS, type FeedbackTrace, resolveT3ToolName } from "./FeedbackReport.ts";
@@ -18,7 +18,7 @@ export const FEEDBACK_TRACE_ITEM_TYPES = [
   "file_search",
   "web_search",
   "subagent",
-] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+] as const satisfies ReadonlyArray<OrchestrationTurnItem["type"]>;
 
 // Claude and Codex namespace or mark tools from other MCP servers; other harnesses name them
 // like built-ins, so there every tool that is not T3's could be one.
@@ -30,7 +30,7 @@ const OTHER_TOOL = "mcp";
 type Entry = FeedbackTrace["entries"][number];
 
 const toolName = (
-  item: OrchestrationV2TurnItem,
+  item: OrchestrationTurnItem,
   t3Tools: ReadonlyArray<string>,
   namesBuiltIns: boolean,
 ): string => {
@@ -47,7 +47,7 @@ const toolName = (
     : OTHER_TOOL;
 };
 
-const outcome = (item: OrchestrationV2TurnItem): NonNullable<Entry["outcome"]> => {
+const outcome = (item: OrchestrationTurnItem): NonNullable<Entry["outcome"]> => {
   if (item.status === "failed") return "error";
   if (item.status !== "completed") return "unfinished";
   return item.type === "command_execution" &&
@@ -67,14 +67,14 @@ export const feedbackTraceWindow = (turns: number) =>
  * or output. With `withText`, also the scrubbed message text of the last `turns` of them.
  */
 export const buildFeedbackTrace = (input: {
-  readonly runs: ReadonlyArray<OrchestrationV2Run>;
-  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly runs: ReadonlyArray<OrchestrationRun>;
+  readonly items: ReadonlyArray<OrchestrationTurnItem>;
   readonly turns: number;
   readonly withText: boolean;
   readonly sensitive: ReadonlyArray<string>;
   readonly t3Tools: ReadonlyArray<string>;
-  readonly driverOf: (run: OrchestrationV2Run) => string | undefined;
-  readonly submittingRunId: OrchestrationV2Run["id"];
+  readonly driverOf: (run: OrchestrationRun) => string | undefined;
+  readonly submittingRunId: OrchestrationRun["id"];
 }): FeedbackTrace => {
   const window = feedbackTraceWindow(input.turns);
   const started = input.runs
@@ -84,7 +84,7 @@ export const buildFeedbackTrace = (input: {
   const firstTextTurn = input.withText ? runs.length - input.turns + 1 : Infinity;
   const turnOf = new Map(runs.map((run, index) => [run.id, { turn: index + 1, run }] as const));
   // The `t3_feedback` call making this report is still running; listed, it reads as a hung call.
-  const submitting = (item: OrchestrationV2TurnItem) =>
+  const submitting = (item: OrchestrationTurnItem) =>
     item.runId === input.submittingRunId &&
     item.type === "dynamic_tool" &&
     outcome(item) === "unfinished" &&

@@ -18,16 +18,16 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as IssueService from "../../../issue/IssueService.ts";
-import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as Orchestrator from "../../../orchestration/Orchestrator.ts";
+import * as ThreadIssueService from "../../../orchestration/ThreadIssueService.ts";
+import * as ThreadManagementService from "../../../orchestration/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
-  Orchestrator.OrchestratorV2,
+  Orchestrator.Orchestrator,
   ProjectService.ProjectService,
   IssueService.IssueService,
   ThreadIssueService.ThreadIssueService,

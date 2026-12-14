@@ -24,10 +24,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { OrchestratorCommandRejectedError } from "../orchestration/Orchestrator.ts";
+import * as ThreadIssueService from "../orchestration/ThreadIssueService.ts";
+import * as ThreadLaunch from "../orchestration/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";

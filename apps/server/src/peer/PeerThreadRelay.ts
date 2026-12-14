@@ -1,7 +1,7 @@
 import {
-  OrchestrationV2GetTurnItemResult,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadStreamItem,
+  OrchestrationGetTurnItemResult,
+  OrchestrationThreadHistoryPage,
+  OrchestrationThreadStreamItem,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
@@ -47,25 +47,25 @@ export class PeerThreadRelay extends Context.Service<
     /** A snapshot of the thread, then its live items, until the client or the peer ends it. */
     readonly subscribe: (
       input: PeerLinkSubscribeThreadInput,
-    ) => Stream.Stream<OrchestrationV2ThreadStreamItem, PeerLinkThreadReadError>;
+    ) => Stream.Stream<OrchestrationThreadStreamItem, PeerLinkThreadReadError>;
     /** The turns before a snapshot's window, as the owner's client pages them. */
     readonly historyPage: (
       input: PeerLinkThreadHistoryInput,
-    ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, PeerLinkThreadReadError>;
+    ) => Effect.Effect<OrchestrationThreadHistoryPage, PeerLinkThreadReadError>;
     /** One item in full, for a row the reader opens. */
     readonly item: (
       input: PeerLinkThreadItemInput,
-    ) => Effect.Effect<OrchestrationV2GetTurnItemResult, PeerLinkThreadReadError>;
+    ) => Effect.Effect<OrchestrationGetTurnItemResult, PeerLinkThreadReadError>;
   }
 >()("t3/peer/PeerThreadRelay") {}
 
 const decodeStreamItem = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationThreadStreamItem)),
 );
 const decodeHistoryPage = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
+  Schema.toCodecJson(OrchestrationThreadHistoryPage),
 );
-const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationGetTurnItemResult));
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
 const unreachable = (label: string, cause?: unknown) =>

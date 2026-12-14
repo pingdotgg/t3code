@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadDetailSnapshot, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationThreadDetailSnapshot, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -13,7 +13,7 @@ export type ThreadSnapshotHistoryMeta = {
 export type ThreadSnapshotLoadResult =
   | {
       readonly _tag: "present";
-      readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
+      readonly snapshot: OrchestrationThreadDetailSnapshot;
       readonly history?: ThreadSnapshotHistoryMeta;
     }
   | { readonly _tag: "missing" }

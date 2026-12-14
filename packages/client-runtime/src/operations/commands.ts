@@ -6,16 +6,16 @@ import {
   CommandId,
   CheckpointId,
   CheckpointScopeId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2CheckpointUnavailableError,
+  ORCHESTRATION_WS_METHODS,
+  OrchestrationCheckpointUnavailableError,
   WS_METHODS,
   type ChatAttachment,
   MessageId,
   type ModelSelection,
   type NodeId,
-  type OrchestrationV2Command,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2GetThreadProjectionInput,
+  type OrchestrationCommand,
+  type OrchestrationCreationSource,
+  type OrchestrationGetThreadProjectionInput,
   type PlanId,
   type ProjectId,
   type ProjectIconOverride,
@@ -34,7 +34,7 @@ import {
   type UploadChatAttachment,
   type GuestMessageId,
 } from "@t3tools/contracts";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -59,7 +59,7 @@ import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
 interface CommandMetadata {
   readonly commandId?: CommandId;
   readonly createdAt?: string;
-  readonly creationSource?: OrchestrationV2CreationSource;
+  readonly creationSource?: OrchestrationCreationSource;
 }
 
 export interface CreateProjectInput extends CommandMetadata {
@@ -155,7 +155,7 @@ export interface VisitThreadInput extends ThreadCommandInput {
 export type MarkThreadUnreadInput = ThreadCommandInput;
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
-  readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryUpdate | null;
+  readonly limitRecovery?: import("@t3tools/contracts").OrchestrationLimitRecoveryUpdate | null;
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
   readonly branch?: string | null;
@@ -225,7 +225,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
     readonly context?: import("@t3tools/contracts").OrchestrationMessageContext;
-    readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
+    readonly idleCompaction?: import("@t3tools/contracts").OrchestrationIdleCompaction;
   };
   readonly modelSelection?: ModelSelection;
   readonly titleSeed?: string;
@@ -360,13 +360,13 @@ export function withCommandDispatch<A, E, R, D>(
   });
 }
 
-const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
+const dispatch = Effect.fnUntraced(function* (command: OrchestrationCommand) {
   const observe = yield* CommandDispatchObserver;
   if (observe === undefined)
-    return yield* request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
+    return yield* request(ORCHESTRATION_WS_METHODS.dispatchCommand, command);
   const session = yield* currentSession();
   observe(session);
-  return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
+  return yield* requestInSession(session, ORCHESTRATION_WS_METHODS.dispatchCommand, command);
 });
 
 // The socket can close after the server accepted the frame but before it answered.
@@ -411,7 +411,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
 export { resendAfterSocketLoss };
 
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
-  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+  command: Extract<OrchestrationCommand, { type: "message.dispatch" }>,
   resend: boolean,
   maxResends?: number,
 ) {
@@ -435,9 +435,9 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
 
 const getProjection = (
   threadId: ThreadId,
-  options?: Omit<OrchestrationV2GetThreadProjectionInput, "threadId">,
+  options?: Omit<OrchestrationGetThreadProjectionInput, "threadId">,
 ) =>
-  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+  request(ORCHESTRATION_WS_METHODS.getThreadProjection, {
     threadId,
     acceptPrunedOffWindowMessages: true,
     ...options,
@@ -923,7 +923,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
                 ? {}
                 : { branch: bootstrap.branch }),
             };
-    const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+    const launch = request(ORCHESTRATION_WS_METHODS.launchThread, {
       commandId,
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,
@@ -1182,7 +1182,7 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
         input.checkpointId === undefined
           ? `run ordinal ${input.turnCount ?? "unknown"}`
           : `checkpoint ${input.checkpointId}`;
-      return yield* new OrchestrationV2CheckpointUnavailableError({
+      return yield* new OrchestrationCheckpointUnavailableError({
         threadId: input.threadId,
         target,
       });
@@ -1359,12 +1359,12 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
 });
 
 export type LinkThreadPullRequestInput = Omit<
-  Extract<OrchestrationV2Command, { type: "thread.pull-request.link" }>,
+  Extract<OrchestrationCommand, { type: "thread.pull-request.link" }>,
   "type" | "commandId"
 > &
   CommandMetadata;
 export type UnlinkThreadPullRequestInput = Omit<
-  Extract<OrchestrationV2Command, { type: "thread.pull-request.unlink" }>,
+  Extract<OrchestrationCommand, { type: "thread.pull-request.unlink" }>,
   "type" | "commandId"
 > &
   CommandMetadata;
@@ -1378,12 +1378,12 @@ export const linkThreadPullRequest = Effect.fn("EnvironmentCommands.linkThreadPu
   },
 );
 export type LinkThreadIssueInput = Omit<
-  Extract<OrchestrationV2Command, { type: "thread.issue.link" }>,
+  Extract<OrchestrationCommand, { type: "thread.issue.link" }>,
   "type" | "commandId"
 > &
   CommandMetadata;
 export type UnlinkThreadIssueInput = Omit<
-  Extract<OrchestrationV2Command, { type: "thread.issue.unlink" }>,
+  Extract<OrchestrationCommand, { type: "thread.issue.unlink" }>,
   "type" | "commandId"
 > &
   CommandMetadata;
@@ -1406,7 +1406,7 @@ export const unlinkThreadIssue = Effect.fn("EnvironmentCommands.unlinkThreadIssu
   });
 });
 export type WatchThreadPullRequestInput = Omit<
-  Extract<OrchestrationV2Command, { type: "thread.pull-request.watch" }>,
+  Extract<OrchestrationCommand, { type: "thread.pull-request.watch" }>,
   "type" | "commandId"
 > &
   CommandMetadata;

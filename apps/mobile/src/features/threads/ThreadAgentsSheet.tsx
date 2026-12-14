@@ -9,11 +9,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   type EnvironmentId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationSubagent,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
@@ -63,7 +63,7 @@ type AgentSection =
       readonly kind: "workflow";
       readonly node: AgentNode;
       readonly group: SubagentWorkflowGroup;
-      readonly subagent: OrchestrationV2Subagent;
+      readonly subagent: OrchestrationSubagent;
     }
   | { readonly kind: "agents"; readonly nodes: AgentNode[] };
 
@@ -87,12 +87,12 @@ type ThreadAgentsSheetProps = StaticScreenProps<AgentsTarget> & {
 };
 
 const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
-  OrchestrationV2ThreadProjection,
+  OrchestrationThreadProjection,
   "runs" | "subagents"
 > | null>(null).pipe(Atom.withLabel("mobile-thread-subagents-source:empty"));
-const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>(
-  [],
-).pipe(Atom.withLabel("mobile-thread-descendant-subagents:empty"));
+const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationThreadShell>>([]).pipe(
+  Atom.withLabel("mobile-thread-descendant-subagents:empty"),
+);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-running-subagents:empty"),
 );
@@ -502,7 +502,7 @@ function useSubagentElapsed(
   timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">,
   tickSeconds: boolean,
 ): string | null {
-  const running = isOrchestrationV2WorkActive(timing.status);
+  const running = isOrchestrationWorkActive(timing.status);
   const nowMs = useVisibleSecondClock(tickSeconds && running);
   const messages = useMessages();
   const elapsedMs = deriveSubagentElapsedMs(

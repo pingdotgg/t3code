@@ -7,7 +7,7 @@ import type {
   SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
-import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId, type OrchestrationSubagent } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState, type ReactNode } from "react";
@@ -52,7 +52,7 @@ const RAIL_ICON: Record<WorkflowRailTone, string> = {
 /** apps/mobile's ThreadWorkflowGroup: collapsible workflow card with horizontal phase rail and member rows. */
 export function ThreadWorkflowGroup(props: {
   readonly environmentId: EnvironmentId;
-  readonly subagent: OrchestrationV2Subagent;
+  readonly subagent: OrchestrationSubagent;
   readonly group: SubagentWorkflowGroup;
   readonly onOpen: (threadId: ThreadId, title: string) => void;
   readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;

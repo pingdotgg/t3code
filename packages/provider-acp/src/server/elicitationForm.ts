@@ -1,7 +1,4 @@
-import type {
-  OrchestrationV2UserInputQuestion,
-  ProviderUserInputAnswers,
-} from "@t3tools/contracts";
+import type { OrchestrationUserInputQuestion, ProviderUserInputAnswers } from "@t3tools/contracts";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { unknownRecord } from "./clientPolicy.ts";
@@ -18,18 +15,18 @@ type Field =
       readonly maxItems: number;
     };
 
-type Option = OrchestrationV2UserInputQuestion["options"][number];
+type Option = OrchestrationUserInputQuestion["options"][number];
 
 /** A form as the user answers it, and the elicitation response their answers make. */
 export interface ElicitationQuestionForm {
-  readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+  readonly questions: ReadonlyArray<OrchestrationUserInputQuestion>;
   readonly respond: (
     answers: ProviderUserInputAnswers,
   ) => EffectAcpSchema.CreateElicitationResponse;
 }
 
 export interface ElicitationForm {
-  readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+  readonly questions: ReadonlyArray<OrchestrationUserInputQuestion>;
   /**
    * Types answers as the schema declares them. Unknown keys and options are
    * dropped, as is an answer that does not fit its field. Returns undefined
@@ -283,7 +280,7 @@ export function parseElicitationForm(
     }
   }
   const folded = new Set(companions.values());
-  const questions: OrchestrationV2UserInputQuestion[] = [];
+  const questions: OrchestrationUserInputQuestion[] = [];
   for (const { id, property, options } of parsedFields) {
     if (folded.has(id)) continue;
     const field = fields.get(id);

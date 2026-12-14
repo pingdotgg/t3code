@@ -12,7 +12,7 @@ import {
   type ModelSelection,
   type ProjectScript,
   type RuntimeMode,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -25,10 +25,10 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
-import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
-import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration/Orchestrator.ts";
+import * as ThreadImportService from "../../../orchestration/ThreadImportService.ts";
+import * as ThreadLaunch from "../../../orchestration/ThreadLaunchService.ts";
+import * as ThreadManagement from "../../../orchestration/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -62,7 +62,7 @@ const clientLaunchHarness = (input: {
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
-  readonly callerThread?: OrchestrationV2ThreadShell;
+  readonly callerThread?: OrchestrationThreadShell;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -141,7 +141,7 @@ const clientLaunchHarness = (input: {
                 projectId: launch.projectId,
                 modelSelection: launch.modelSelection,
                 deletedAt: null,
-              } as unknown as OrchestrationV2ThreadShell),
+              } as unknown as OrchestrationThreadShell),
         );
       },
     }),
@@ -428,7 +428,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
         activeRunId: "run:bot",
         archivedAt: null,
         deletedAt: null,
-      } as unknown as OrchestrationV2ThreadShell,
+      } as unknown as OrchestrationThreadShell,
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(

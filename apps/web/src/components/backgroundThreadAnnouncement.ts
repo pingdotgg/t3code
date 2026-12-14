@@ -1,8 +1,8 @@
-import type { OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
+import type { OrchestrationRunStatus, RunId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@t3tools/shared/orchestrationPendingBackgroundWork";
 
 import { msg } from "gt-react";
 
@@ -20,7 +20,7 @@ export interface BackgroundThreadSnapshot {
   /** Null for a subagent's request, which the parent's shell only knows by kind. */
   readonly requestId: string | null;
   readonly runId: RunId | null;
-  readonly runStatus: OrchestrationV2RunStatus | null;
+  readonly runStatus: OrchestrationRunStatus | null;
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
   readonly activeRunId: RunId | null;
   /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
@@ -46,7 +46,7 @@ export function resolveBackgroundThreadRequest(
 
 /** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
 export function resolveBackgroundThreadRunStatus(thread: {
-  readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
+  readonly latestRun: { readonly status: OrchestrationRunStatus } | null;
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly source: Pick<
     SidebarThreadSummary["source"],
@@ -55,7 +55,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
   >;
-}): OrchestrationV2RunStatus | null {
+}): OrchestrationRunStatus | null {
   const status = thread.latestRun?.status ?? null;
   if (
     status === "completed" &&

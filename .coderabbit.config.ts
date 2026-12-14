@@ -7,7 +7,7 @@ const DOC_RULES = [
   {
     files: "docs/internals/01_architecture.md",
     applyTo:
-      "{apps/server/src/orchestration-v2,apps/server/src/checkpointing,packages/contracts/src,apps/desktop/src/snapShot}/**/*.ts",
+      "{apps/server/src/orchestration,apps/server/src/checkpointing,packages/contracts/src,apps/desktop/src/snapShot}/**/*.ts",
     instructions:
       "Hold changed code to the architectural boundaries in docs/internals/01_architecture.md.",
   },
@@ -19,7 +19,7 @@ const DOC_RULES = [
   {
     files: "docs/internals/03_providers.md",
     applyTo:
-      "{packages/provider-*,apps/server/src/provider,apps/server/src/orchestration-v2/Adapters}/**/*.{ts,json}",
+      "{packages/provider-*,apps/server/src/provider,apps/server/src/orchestration/Adapters}/**/*.{ts,json}",
     instructions:
       "Hold provider changes to docs/internals/03_providers.md, including strict ACP spec compliance for non-first-party agents and bumping updatedAt on model-manifest.json edits.",
   },
@@ -52,7 +52,7 @@ const DOC_RULES = [
   {
     files: "docs/internals/07_server-updates.md",
     applyTo:
-      "apps/server/src/{serviceLauncher.ts,desktopUpdate/**,cloud/serviceSelectionLock.ts,orchestration-v2/ProviderRuntimeRecoveryService.ts,orchestration-v2/RestartContinuation.ts}",
+      "apps/server/src/{serviceLauncher.ts,desktopUpdate/**,cloud/serviceSelectionLock.ts,orchestration/ProviderRuntimeRecoveryService.ts,orchestration/RestartContinuation.ts}",
     instructions:
       "Hold update, rollback, and restart-recovery changes to docs/internals/07_server-updates.md.",
   },
@@ -107,7 +107,7 @@ const DOC_RULES = [
   {
     files: "docs/internals/16_performance-regressions.md",
     applyTo:
-      "{apps/server/src/orchestration-v2,apps/server/integration,apps/mobile/src}/**/*.{ts,tsx}",
+      "{apps/server/src/orchestration,apps/server/integration,apps/mobile/src}/**/*.{ts,tsx}",
     instructions:
       "Hold wire payload, indexing, and mobile animation changes to docs/internals/16_performance-regressions.md.",
   },

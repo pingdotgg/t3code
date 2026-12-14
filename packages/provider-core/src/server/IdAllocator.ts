@@ -32,7 +32,7 @@ import * as Schema from "effect/Schema";
 
 import { randomUuidV4 } from "./randomUuid.ts";
 
-export const IdAllocatorV2Kind = Schema.Literals([
+export const IdAllocatorKind = Schema.Literals([
   "command",
   "event",
   "raw_event",
@@ -53,12 +53,12 @@ export const IdAllocatorV2Kind = Schema.Literals([
   "context_transfer",
   "plan",
 ]);
-export type IdAllocatorV2Kind = typeof IdAllocatorV2Kind.Type;
+export type IdAllocatorKind = typeof IdAllocatorKind.Type;
 
-export class IdAllocatorV2AllocationError extends Schema.TaggedError<IdAllocatorV2AllocationError>()(
-  "IdAllocatorV2AllocationError",
+export class IdAllocatorAllocationError extends Schema.TaggedError<IdAllocatorAllocationError>()(
+  "IdAllocatorAllocationError",
   {
-    kind: IdAllocatorV2Kind,
+    kind: IdAllocatorKind,
     input: Schema.optional(Schema.Unknown),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -68,69 +68,69 @@ export class IdAllocatorV2AllocationError extends Schema.TaggedError<IdAllocator
   }
 }
 
-export const IdAllocatorV2Error = Schema.Union([IdAllocatorV2AllocationError]);
-export type IdAllocatorV2Error = typeof IdAllocatorV2Error.Type;
+export const IdAllocatorError = Schema.Union([IdAllocatorAllocationError]);
+export type IdAllocatorError = typeof IdAllocatorError.Type;
 
-export interface IdAllocatorV2Allocate {
+export interface IdAllocatorAllocate {
   readonly command: (input: {
     readonly fixtureName: string;
     readonly commandName: string;
-  }) => Effect.Effect<CommandId, IdAllocatorV2Error>;
+  }) => Effect.Effect<CommandId, IdAllocatorError>;
   readonly event: (input: {
     readonly threadId?: ThreadId;
     readonly commandId?: CommandId;
     readonly providerSessionId?: ProviderSessionId;
-  }) => Effect.Effect<EventId, IdAllocatorV2Error>;
+  }) => Effect.Effect<EventId, IdAllocatorError>;
   readonly rawEvent: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly method: string | null;
-  }) => Effect.Effect<RawEventId, IdAllocatorV2Error>;
+  }) => Effect.Effect<RawEventId, IdAllocatorError>;
   readonly project: (input: {
     readonly fixtureName: string;
-  }) => Effect.Effect<ProjectId, IdAllocatorV2Error>;
+  }) => Effect.Effect<ProjectId, IdAllocatorError>;
   readonly thread: (input: {
     readonly fixtureName?: string;
     readonly projectId?: ProjectId;
-  }) => Effect.Effect<ThreadId, IdAllocatorV2Error>;
+  }) => Effect.Effect<ThreadId, IdAllocatorError>;
   readonly message: (input: {
     readonly threadId: ThreadId;
     readonly ordinal: number;
-  }) => Effect.Effect<MessageId, IdAllocatorV2Error>;
+  }) => Effect.Effect<MessageId, IdAllocatorError>;
   readonly providerSession: (input: {
     readonly providerInstanceId: ProviderInstanceId;
     readonly threadId: ThreadId;
-  }) => Effect.Effect<ProviderSessionId, IdAllocatorV2Error>;
+  }) => Effect.Effect<ProviderSessionId, IdAllocatorError>;
   readonly runtimeRequest: (input: {
     readonly driver: ProviderDriverKind;
     readonly providerTurnId?: ProviderTurnId;
     readonly nativeRequestId?: string;
-  }) => Effect.Effect<RuntimeRequestId, IdAllocatorV2Error>;
+  }) => Effect.Effect<RuntimeRequestId, IdAllocatorError>;
   readonly checkpointScope: (input: {
     readonly threadId: ThreadId;
     readonly name: string;
-  }) => Effect.Effect<CheckpointScopeId, IdAllocatorV2Error>;
+  }) => Effect.Effect<CheckpointScopeId, IdAllocatorError>;
   readonly checkpoint: (input: {
     readonly checkpointScopeId: CheckpointScopeId;
     readonly name: string;
-  }) => Effect.Effect<CheckpointId, IdAllocatorV2Error>;
+  }) => Effect.Effect<CheckpointId, IdAllocatorError>;
   readonly contextHandoff: (input: {
     readonly threadId: ThreadId;
     readonly fromProviderInstanceId: ProviderInstanceId;
     readonly toProviderInstanceId: ProviderInstanceId;
-  }) => Effect.Effect<ContextHandoffId, IdAllocatorV2Error>;
+  }) => Effect.Effect<ContextHandoffId, IdAllocatorError>;
   readonly contextTransfer: (input: {
     readonly sourceThreadId: ThreadId;
     readonly targetThreadId: ThreadId;
     readonly type: string;
-  }) => Effect.Effect<ContextTransferId, IdAllocatorV2Error>;
+  }) => Effect.Effect<ContextTransferId, IdAllocatorError>;
   readonly plan: (input: {
     readonly threadId: ThreadId;
     readonly runId?: RunId;
     readonly driver: ProviderDriverKind;
-  }) => Effect.Effect<PlanId, IdAllocatorV2Error>;
+  }) => Effect.Effect<PlanId, IdAllocatorError>;
 }
 
-export interface IdAllocatorV2Derive {
+export interface IdAllocatorDerive {
   readonly providerSession: (input: {
     readonly providerInstanceId: ProviderInstanceId;
   }) => ProviderSessionId;
@@ -193,13 +193,13 @@ export interface IdAllocatorV2Derive {
   readonly approvalTurnItem: (input: { readonly requestId: RuntimeRequestId }) => TurnItemId;
 }
 
-export class IdAllocatorV2 extends Context.Service<
-  IdAllocatorV2,
+export class IdAllocator extends Context.Service<
+  IdAllocator,
   {
-    readonly allocate: IdAllocatorV2Allocate;
-    readonly derive: IdAllocatorV2Derive;
+    readonly allocate: IdAllocatorAllocate;
+    readonly derive: IdAllocatorDerive;
   }
->()("@t3tools/provider-core/server/IdAllocator/IdAllocatorV2") {}
+>()("@t3tools/provider-core/server/IdAllocator") {}
 
 const encodePart = (part: string | number): string => encodeURIComponent(String(part));
 
@@ -229,7 +229,7 @@ export function deriveThreadFromProviderThread(input: {
 // nests the parent's encoded ids, so hash it to a short stable id instead. Adapters
 // re-derive child ids on resume, so a child stored under its legacy id keeps it.
 const makeDeriveSubagentThread =
-  (legacyThreadIds: ReadonlySet<string>): IdAllocatorV2Derive["subagentThread"] =>
+  (legacyThreadIds: ReadonlySet<string>): IdAllocatorDerive["subagentThread"] =>
   (input) => {
     const legacy = deriveThreadFromProviderThread(input);
     if (legacyThreadIds.has(legacy)) return legacy;
@@ -265,17 +265,17 @@ export function deriveReimportedProviderThread(
 
 const randomId =
   <Id, Input>(input: {
-    readonly kind: IdAllocatorV2Kind;
+    readonly kind: IdAllocatorKind;
     readonly prefix: string;
     readonly parts: ReadonlyArray<string | number>;
     readonly make: (value: string) => Id;
   }) =>
-  (allocationInput: Input): Effect.Effect<Id, IdAllocatorV2Error> =>
+  (allocationInput: Input): Effect.Effect<Id, IdAllocatorError> =>
     randomUuidV4.pipe(
       Effect.map((uuid) => input.make(joinId(input.prefix, ...input.parts, uuid))),
       Effect.mapError(
         (cause) =>
-          new IdAllocatorV2AllocationError({
+          new IdAllocatorAllocationError({
             kind: input.kind,
             input: allocationInput,
             cause,
@@ -291,7 +291,7 @@ export const isDelegatedTaskThread = (threadId: ThreadId): boolean =>
 const compactDigest = (key: string) =>
   NodeCrypto.createHash("sha256").update(key).digest("base64url").slice(0, 22);
 
-export const derive: IdAllocatorV2Derive = {
+export const derive: IdAllocatorDerive = {
   providerSession: (input) =>
     ProviderSessionId.make(
       joinId("provider-session", "provider-instance", input.providerInstanceId, "shared"),
@@ -346,7 +346,7 @@ const make = Effect.gen(function* () {
     .uuidV7()
     .pipe(Effect.map((uuid) => EventId.make(`event:${uuid}`)));
 
-  return IdAllocatorV2.of({
+  return IdAllocator.of({
     allocate: {
       command: (input) =>
         randomId<CommandId, typeof input>({
@@ -470,17 +470,17 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(IdAllocatorV2, make);
+export const layer = Layer.effect(IdAllocator, make);
 
 /** For adapters: subagent threads already stored under a legacy derived id keep that id. */
 export const layerWithLegacySubagentThreads = (
   legacyThreadIds: ReadonlySet<string>,
-): Layer.Layer<IdAllocatorV2, never, SecureRandom.SecureRandom> =>
+): Layer.Layer<IdAllocator, never, SecureRandom.SecureRandom> =>
   Layer.effect(
-    IdAllocatorV2,
+    IdAllocator,
     Effect.gen(function* () {
-      const base = yield* IdAllocatorV2;
-      return IdAllocatorV2.of({
+      const base = yield* IdAllocator;
+      return IdAllocator.of({
         allocate: base.allocate,
         derive: { ...base.derive, subagentThread: makeDeriveSubagentThread(legacyThreadIds) },
       });

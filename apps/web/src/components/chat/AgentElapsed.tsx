@@ -1,5 +1,5 @@
 import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationWorkActive } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -48,7 +48,7 @@ export function AgentElapsed({
 }) {
   const m = useMessages();
   const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
-  const live = isOrchestrationV2WorkActive(agent.status);
+  const live = isOrchestrationWorkActive(agent.status);
   const { status, startedAt, completedAt } = agent;
   if (deriveSubagentElapsedMs(agent, 0) === null) {
     return null;

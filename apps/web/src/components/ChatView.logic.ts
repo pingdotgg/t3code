@@ -5,7 +5,7 @@ import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
-  type OrchestrationV2ProviderTurn,
+  type OrchestrationProviderTurn,
   type RunAttemptId,
 } from "@t3tools/contracts";
 import {
@@ -15,11 +15,11 @@ import {
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+} from "@t3tools/shared/orchestrationThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import {
@@ -1795,11 +1795,8 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
     ),
   );
   const attemptsById = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
-  const providerTurnsById = new Map<
-    OrchestrationV2ProviderTurn["id"],
-    OrchestrationV2ProviderTurn
-  >();
-  const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationV2ProviderTurn>();
+  const providerTurnsById = new Map<OrchestrationProviderTurn["id"], OrchestrationProviderTurn>();
+  const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationProviderTurn>();
   for (const turn of projection.providerTurns) {
     providerTurnsById.set(turn.id, turn);
     if (turn.runAttemptId === null) continue;

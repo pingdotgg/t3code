@@ -1,6 +1,6 @@
 import {
   type EnvironmentId,
-  type OrchestrationV2LinkOrigin,
+  type OrchestrationLinkOrigin,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   type ProviderInteractionMode,
@@ -19,10 +19,7 @@ import type * as Scope from "effect/Scope";
 import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
-import {
-  DispatchModeLimit,
-  type DispatchModeRefusal,
-} from "../orchestration-v2/DispatchModeLimit.ts";
+import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
@@ -277,7 +274,7 @@ export interface StartedModes {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   /** The linked environment the caller acts for. The thread must carry it. */
-  readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+  readonly linkOrigin: OrchestrationLinkOrigin | undefined;
 }
 
 /**

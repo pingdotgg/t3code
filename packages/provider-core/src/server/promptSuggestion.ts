@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
 
-import type { ProviderAdapterV2TurnInput } from "./ProviderAdapter.ts";
+import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 
 /** Instruction for providers that predict the next prompt by sampling a throwaway turn. */
 export const PROMPT_SUGGESTION_INSTRUCTION =
@@ -12,7 +12,7 @@ export const PROMPT_SUGGESTION_INSTRUCTION =
 
 // Accepting a suggestion inserts only text, so repeating this prompt drops its attachments.
 export function repeatsAttachmentPrompt(
-  turn: Pick<ProviderAdapterV2TurnInput, "message" | "inlineContextLength">,
+  turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength">,
   suggestion: string,
 ): boolean {
   return (
@@ -24,7 +24,7 @@ export function repeatsAttachmentPrompt(
 
 /** The trimmed suggestion to offer after `turn`, or null when it is not worth offering. */
 export function offerablePromptSuggestion(
-  turn: Pick<ProviderAdapterV2TurnInput, "message" | "inlineContextLength" | "appThread">,
+  turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength" | "appThread">,
   suggestion: string,
 ): string | null {
   const text = suggestion.trim();

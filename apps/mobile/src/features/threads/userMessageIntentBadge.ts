@@ -1,4 +1,4 @@
-import type { OrchestrationV2UserMessageInputIntent } from "@t3tools/contracts";
+import type { OrchestrationUserMessageInputIntent } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -9,7 +9,7 @@ export interface UserMessageIntentBadgePresentation {
 }
 
 export function resolveUserMessageIntentBadge(
-  intent: OrchestrationV2UserMessageInputIntent | undefined,
+  intent: OrchestrationUserMessageInputIntent | undefined,
   unread = false,
   resolve: MessageResolver = m,
 ): UserMessageIntentBadgePresentation | null {

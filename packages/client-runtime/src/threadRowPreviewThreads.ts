@@ -3,7 +3,7 @@ import type { EnvironmentThreadShell } from "./state/shell.ts";
 import {
   type EnvironmentId,
   IssueTrackerKind,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   ProjectId,
   type ProviderInstanceId,
   RunId,
@@ -269,7 +269,7 @@ function previewThread(
     spec.status === "approval";
   // Seen after the run ended, except where the status needs the run to be unseen.
   const unseen = spec.status === "done" || spec.status === "failed" || spec.status === "woke";
-  const shell: OrchestrationV2ThreadShell = {
+  const shell: OrchestrationThreadShell = {
     id,
     projectId: project.id,
     title: title,

@@ -4,7 +4,7 @@ import {
   linkOriginIsFenced,
   managedPolicyDeniedMessage,
   managedRuntimeModeDenial,
-  type OrchestrationV2LinkOrigin,
+  type OrchestrationLinkOrigin,
   type ProjectId,
   type ProjectTrackedFolder,
   type ProviderInteractionMode,
@@ -42,8 +42,8 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -306,7 +306,7 @@ export type ProjectCommandsNow = ProjectCommands | Effect.Effect<ProjectCommands
  * tools only (see `mcp/linkOrigin.ts`), so work it started never runs one.
  */
 export const projectCommandsForLink = (
-  origin: OrchestrationV2LinkOrigin | undefined,
+  origin: OrchestrationLinkOrigin | undefined,
 ): ProjectCommands =>
   origin === undefined || !linkOriginIsFenced(origin) ? "permitted" : "request-not-permitted";
 
@@ -317,7 +317,7 @@ export const projectCommandsForLink = (
  * Full access here whatever it records.
  */
 export const projectCommandsForAgent = (
-  origin: OrchestrationV2LinkOrigin | undefined,
+  origin: OrchestrationLinkOrigin | undefined,
   modes: {
     readonly runtimeMode: RuntimeMode;
     readonly interactionMode: ProviderInteractionMode;
@@ -431,7 +431,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const config = yield* ServerConfig.ServerConfig;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const projects = yield* ProjectStore.ProjectStoreV2;
+  const projects = yield* ProjectStore.ProjectStore;
   const git = yield* GitWorkflowService.GitWorkflowService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const store = yield* TaskFolderStore.TaskFolderStore;
@@ -439,7 +439,7 @@ const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const onWindows = yield* HostProcess.isWindows;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projections = yield* ProjectionStore.ProjectionStore;
   const approvals = yield* LayoutCommandApprovals.LayoutCommandApprovals;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const layoutCommandsOffBy = ManagedPolicy.deniedBy(managedPolicy, "worktreeLayoutCommands");

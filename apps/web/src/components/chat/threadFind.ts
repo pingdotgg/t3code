@@ -1,11 +1,11 @@
 import type {
-  OrchestrationV2SearchThreadInput,
+  OrchestrationSearchThreadInput,
   ProviderInstanceId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
 
-export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
+export type ThreadFindStart = NonNullable<OrchestrationSearchThreadInput["start"]>;
 export type ThreadFindPositionReader = (query: string) => ThreadFindStart | undefined;
 
 export function buildThreadFindInput({
@@ -29,7 +29,7 @@ export function buildThreadFindInput({
   }[];
   readonly serverSkills: boolean;
   readonly providerInstanceId?: ProviderInstanceId | null | undefined;
-}): OrchestrationV2SearchThreadInput {
+}): OrchestrationSearchThreadInput {
   return {
     threadId,
     query,

@@ -2,9 +2,9 @@ import type {
   EnvironmentId,
   ScopedThreadRef,
   ThreadId,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2UserInputQuestion,
+  OrchestrationThreadProjection,
+  OrchestrationRuntimeRequest,
+  OrchestrationUserInputQuestion,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
   ProviderApprovalPushHooks,
@@ -14,7 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
+import { getProjectionArrayReplacementIndex } from "./orchestrationProjection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
@@ -331,7 +331,7 @@ export function fullAccessOverrideExplanation(
 }
 
 export interface ThreadUserInputQuestion extends Omit<
-  OrchestrationV2UserInputQuestion,
+  OrchestrationUserInputQuestion,
   "multiSelect"
 > {
   readonly multiSelect: boolean;
@@ -341,7 +341,7 @@ export interface ThreadPendingUserInput {
   readonly requestId: RuntimeRequestId;
   readonly createdAt: string;
   readonly questions: ReadonlyArray<ThreadUserInputQuestion>;
-  readonly responseCapability: OrchestrationV2RuntimeRequest["responseCapability"]["type"];
+  readonly responseCapability: OrchestrationRuntimeRequest["responseCapability"]["type"];
   readonly responseMode?: "message";
   readonly dismissible: boolean;
 }
@@ -353,7 +353,7 @@ export interface PendingThreadRequests {
 
 export function seedUserInputDraftAnswers<Draft extends { readonly customAnswer?: string }>(
   questions: ReadonlyArray<
-    Pick<OrchestrationV2UserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">
+    Pick<OrchestrationUserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">
   >,
   drafts: Record<string, Draft>,
 ): Record<string, Draft | { customAnswer: string }> {
@@ -469,7 +469,7 @@ export function makeThreadRequestsResolvedAnnouncer(
   let announced: ReadonlySet<RuntimeRequestId> | null = null;
   return (
     runtimeRequests: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status">
+      Pick<OrchestrationThreadProjection["runtimeRequests"][number], "id" | "status">
     >,
   ) => {
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
@@ -552,10 +552,10 @@ export function derivePendingThreadRequests(
 
 export function createQuestionHistoryProjector<
   Row extends ThreadStructureVisibleTurnItem =
-    OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+    OrchestrationThreadProjection["visibleTurnItems"][number],
 >() {
   type Rows = ReadonlyArray<Row>;
-  type Requests = OrchestrationV2ThreadProjection["runtimeRequests"];
+  type Requests = OrchestrationThreadProjection["runtimeRequests"];
   let previousRows: Rows | undefined;
   let previousRequests: Requests | undefined;
   let previousResult: Rows | undefined;

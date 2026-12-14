@@ -1,7 +1,7 @@
 import { T3WebSocket } from "app-t3platform";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_WS_METHODS } from "@t3tools/contracts";
 import { WebSocket as NitroWebSocket } from "nitro-networking";
 import { markStartupPhase, startupTraceIsActive } from "./startupTrace.ts";
 
@@ -37,7 +37,7 @@ const openSocket = makeConstructor((url, headers) =>
     : new NitroWebSocket(url),
 );
 let tracedSocketCount = 0;
-const shellRequestTag = JSON.stringify(ORCHESTRATION_V2_WS_METHODS.subscribeShell);
+const shellRequestTag = JSON.stringify(ORCHESTRATION_WS_METHODS.subscribeShell);
 
 export const layer: Layer.Layer<Socket.WebSocketConstructor> = Layer.succeed(
   Socket.WebSocketConstructor,

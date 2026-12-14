@@ -1,4 +1,4 @@
-import { RunId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { RunId, ThreadId, TurnItemId, type OrchestrationTurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -28,7 +28,7 @@ const baseItem = {
   updatedAt: now,
 };
 
-function workEntry(item: OrchestrationV2TurnItem) {
+function workEntry(item: OrchestrationTurnItem) {
   const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
     visibleTurnItems: [
       {
@@ -46,8 +46,8 @@ function workEntry(item: OrchestrationV2TurnItem) {
 }
 
 function errorItem(
-  overrides: Partial<Extract<OrchestrationV2TurnItem, { type: "error" }>> = {},
-): Extract<OrchestrationV2TurnItem, { type: "error" }> {
+  overrides: Partial<Extract<OrchestrationTurnItem, { type: "error" }>> = {},
+): Extract<OrchestrationTurnItem, { type: "error" }> {
   return {
     ...baseItem,
     type: "error",
@@ -61,7 +61,7 @@ function errorItem(
   };
 }
 
-describe("runtime diagnostics in the v2 work log", () => {
+describe("runtime diagnostics in the work log", () => {
   it("shows the retained error message in place of a generic row label", () => {
     const entry = workEntry(errorItem());
 

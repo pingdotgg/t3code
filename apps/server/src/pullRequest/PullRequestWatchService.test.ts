@@ -5,7 +5,7 @@ import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   type PullRequestSummary,
-  type OrchestrationV2ServerCommand as OrchestrationCommand,
+  type OrchestrationServerCommand as OrchestrationCommand,
   type OrchestrationProjectShell,
   type ThreadPullRequestLink,
   SourceControlProviderKind,
@@ -18,11 +18,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import {
   type PullRequestTestThread,
-  v2PullRequestThread,
-} from "../orchestration-v2/testkit/pullRequestFixtures.ts";
+  toPullRequestThreadShell,
+} from "../orchestration/testkit/pullRequestFixtures.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestWatchService from "./PullRequestWatchService.ts";
 import type { PullRequestTarget } from "./pullRequestTarget.ts";
@@ -136,12 +136,12 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   let reads = 0;
   const readsArrived = yield* Deferred.make<void>();
   const dependencies = Layer.mergeAll(
-    Layer.mock(Orchestrator.OrchestratorV2)({
+    Layer.mock(Orchestrator.Orchestrator)({
       getThreadShell: (id) =>
         Effect.succeed(
           id === thread?.id
             ? {
-                ...v2PullRequestThread(thread),
+                ...toPullRequestThreadShell(thread),
                 ...(options.snoozedUntil !== undefined && {
                   snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil),
                 }),

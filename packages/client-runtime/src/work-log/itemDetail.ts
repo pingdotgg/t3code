@@ -1,7 +1,7 @@
 import type {
   AssetResource,
-  OrchestrationV2FileSearchResult,
-  OrchestrationV2TurnItem,
+  OrchestrationFileSearchResult,
+  OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
@@ -25,7 +25,7 @@ import * as DateTime from "effect/DateTime";
 const MAX_TEXT_BLOCK_DEPTH = 4;
 
 export function threadReadTarget(
-  item: OrchestrationV2TurnItem | undefined,
+  item: OrchestrationTurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,
 ) {
   if (item?.type !== "dynamic_tool" || resolveT3McpToolId(item.toolName) !== "t3_thread_read") {
@@ -147,7 +147,7 @@ interface ToolArgument {
 export function toolArgumentLanguage(
   argument: ToolArgument,
   tool?: Pick<
-    Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+    Extract<OrchestrationTurnItem, { type: "dynamic_tool" }>,
     "toolName" | "nativeItemRef"
   >,
 ): "html" | "typescript" | "json" | null {
@@ -300,7 +300,7 @@ function toolCallHasLines(lines: ReturnType<typeof toolCallLines>): boolean {
   return lines.command !== null || lines.args !== null || lines.argsText !== null;
 }
 
-const LIVE_TURN_ITEM_STATUSES: ReadonlySet<OrchestrationV2TurnItem["status"]> = new Set([
+const LIVE_TURN_ITEM_STATUSES: ReadonlySet<OrchestrationTurnItem["status"]> = new Set([
   "idle",
   "pending",
   "running",
@@ -311,11 +311,11 @@ const LIVE_TURN_ITEM_STATUSES: ReadonlySet<OrchestrationV2TurnItem["status"]> = 
  * A running item keeps one key, so an open row fetches once while it streams and
  * again when it finishes, not on every update.
  */
-export function turnItemDetailRevision(item: OrchestrationV2TurnItem): string {
+export function turnItemDetailRevision(item: OrchestrationTurnItem): string {
   return LIVE_TURN_ITEM_STATUSES.has(item.status) ? "live" : DateTime.formatIso(item.updatedAt);
 }
 
-export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean {
+export function turnItemNeedsDetailFetch(item: OrchestrationTurnItem): boolean {
   switch (item.type) {
     case "reasoning":
       return item.textOmitted === true;
@@ -341,7 +341,7 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
 
 // App calls store the provider result beside the app reference; its images get no preview.
 function dynamicToolOutputText(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+  item: Extract<OrchestrationTurnItem, { readonly type: "dynamic_tool" }>,
 ): string | null {
   const output = item.output;
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
@@ -396,7 +396,7 @@ function numberedFileReadLines(lines: ReadonlyArray<string>, prefix: RegExp, sta
 const COLON_READ_LINE = /^ *(\d+): ?(.*)$/s;
 const TAB_READ_LINE = /^ *(\d+) *\t(.*)$/s;
 
-export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt | null {
+export function fileReadExcerpt(item: OrchestrationTurnItem): FileReadExcerpt | null {
   if (item.type !== "dynamic_tool" || item.status !== "completed" || item.outputOmitted) {
     return null;
   }
@@ -544,14 +544,14 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
 
 export interface FileSearchResultGroup {
   readonly fileName: string;
-  readonly results: ReadonlyArray<OrchestrationV2FileSearchResult>;
+  readonly results: ReadonlyArray<OrchestrationFileSearchResult>;
 }
 
 /** Results under one heading per file, in first-seen order, the way `rg --heading` prints them. */
 export function groupFileSearchResults(
-  results: ReadonlyArray<OrchestrationV2FileSearchResult>,
+  results: ReadonlyArray<OrchestrationFileSearchResult>,
 ): ReadonlyArray<FileSearchResultGroup> {
-  const groups = new Map<string, OrchestrationV2FileSearchResult[]>();
+  const groups = new Map<string, OrchestrationFileSearchResult[]>();
   for (const result of results) {
     const group = groups.get(result.fileName);
     if (group) group.push(result);
@@ -560,7 +560,7 @@ export function groupFileSearchResults(
   return Array.from(groups, ([fileName, grouped]) => ({ fileName, results: grouped }));
 }
 
-function fileSearchResultsText(results: ReadonlyArray<OrchestrationV2FileSearchResult>): string {
+function fileSearchResultsText(results: ReadonlyArray<OrchestrationFileSearchResult>): string {
   const groups = groupFileSearchResults(results).map((group) => [
     group.fileName,
     ...group.results.flatMap((result) => {
@@ -577,7 +577,7 @@ function fileSearchResultsText(results: ReadonlyArray<OrchestrationV2FileSearchR
 }
 
 export function fileSearchFailureText(
-  item: Extract<OrchestrationV2TurnItem, { type: "file_search" }>,
+  item: Extract<OrchestrationTurnItem, { type: "file_search" }>,
 ): string | null {
   if (item.status !== "failed" || item.results?.length !== 1) return null;
   const result = item.results[0];
@@ -594,7 +594,7 @@ export function fileSearchFailureText(
     : preview;
 }
 
-export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
+export function turnItemOutputText(item: OrchestrationTurnItem): string | null {
   switch (item.type) {
     case "notification":
       return item.detail?.trim() || null;
@@ -629,7 +629,7 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
 }
 
 export function turnItemOutputImages(
-  item: OrchestrationV2TurnItem,
+  item: OrchestrationTurnItem,
 ): ReadonlyArray<Extract<AssetResource, { readonly _tag: "tool-output-image" }>> {
   if (
     item.type !== "dynamic_tool" ||
@@ -646,7 +646,7 @@ export function turnItemOutputImages(
   }));
 }
 
-export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
+export function turnItemHasDetail(item: OrchestrationTurnItem): boolean {
   switch (item.type) {
     case "reasoning":
       return item.text.trim().length > 0 || item.textOmitted === true;

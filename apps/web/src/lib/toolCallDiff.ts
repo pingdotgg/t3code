@@ -1,11 +1,11 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationTurnItem } from "@t3tools/contracts";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 
-type FileChange = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
+type FileChange = Extract<OrchestrationTurnItem, { type: "file_change" }>;
 
 function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">) {
   let patch = item.diffStr;

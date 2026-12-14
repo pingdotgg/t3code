@@ -3,7 +3,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
-  type OrchestrationV2ProviderThread,
+  type OrchestrationProviderThread,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -48,7 +48,7 @@ function coldClaudeThread(threadId = "thread-claude") {
     model: "claude-opus-4-6",
   });
   const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
-  const providerThread: OrchestrationV2ProviderThread = {
+  const providerThread: OrchestrationProviderThread = {
     id: ProviderThreadId.make("provider-thread-claude"),
     driver: CLAUDE_DRIVER,
     providerInstanceId: CLAUDE,

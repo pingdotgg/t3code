@@ -1,6 +1,6 @@
 /** Shared ranking keeps command palettes and MCP thread search consistent across surfaces. */
 
-import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts";
+import type { OrchestrationThreadOpens } from "@t3tools/contracts";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
 
@@ -1259,8 +1259,8 @@ function decay(ageMs: number): number {
   return 2 ** (-Math.max(0, ageMs) / SEARCH_RECENCY_HALF_LIFE_MS);
 }
 
-/** Server-stored open history; see `OrchestrationV2ThreadOpens`. */
-export type ThreadOpenStats = OrchestrationV2ThreadOpens;
+/** Server-stored open history; see `OrchestrationThreadOpens`. */
+export type ThreadOpenStats = OrchestrationThreadOpens;
 
 /**
  * Next open stats after an open at `at`. `query` is the palette query that

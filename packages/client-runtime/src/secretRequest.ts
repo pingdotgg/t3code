@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
   SecretReference,
   secretRequestPageUrl,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
   type SecretProviderId,
   type SecretRequestAnswerInput,
   type ServerConfig,
@@ -14,10 +14,7 @@ import * as Schema from "effect/Schema";
 import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-export type SecretRequestItem = Extract<
-  OrchestrationV2TurnItem,
-  { readonly type: "secret_request" }
->;
+export type SecretRequestItem = Extract<OrchestrationTurnItem, { readonly type: "secret_request" }>;
 
 export const secretRequestPrivacyLabel = (
   item: Pick<SecretRequestItem, "delivery">,

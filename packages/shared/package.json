@@ -32,9 +32,9 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
-    "./orchestrationV2ThreadError": {
-      "types": "./src/orchestrationV2ThreadError.ts",
-      "import": "./src/orchestrationV2ThreadError.ts"
+    "./orchestrationThreadError": {
+      "types": "./src/orchestrationThreadError.ts",
+      "import": "./src/orchestrationThreadError.ts"
     },
     "./delimitedPreview": {
       "types": "./src/delimitedPreview.ts",
@@ -516,17 +516,17 @@
       "types": "./src/nodeSqliteClient.ts",
       "import": "./src/nodeSqliteClient.ts"
     },
-    "./orchestrationV2BoundedSnapshot": {
-      "types": "./src/orchestrationV2BoundedSnapshot.ts",
-      "import": "./src/orchestrationV2BoundedSnapshot.ts"
+    "./orchestrationBoundedSnapshot": {
+      "types": "./src/orchestrationBoundedSnapshot.ts",
+      "import": "./src/orchestrationBoundedSnapshot.ts"
     },
-    "./orchestrationV2DedupedBodies": {
-      "types": "./src/orchestrationV2DedupedBodies.ts",
-      "import": "./src/orchestrationV2DedupedBodies.ts"
+    "./orchestrationDedupedBodies": {
+      "types": "./src/orchestrationDedupedBodies.ts",
+      "import": "./src/orchestrationDedupedBodies.ts"
     },
-    "./orchestrationV2Timeline": {
-      "types": "./src/orchestrationV2Timeline.ts",
-      "import": "./src/orchestrationV2Timeline.ts"
+    "./orchestrationTimeline": {
+      "types": "./src/orchestrationTimeline.ts",
+      "import": "./src/orchestrationTimeline.ts"
     },
     "./t3McpToolPresentation": {
       "types": "./src/t3McpToolPresentation.ts",
@@ -540,13 +540,13 @@
       "types": "./src/Array.ts",
       "import": "./src/Array.ts"
     },
-    "./orchestrationV2PendingBackgroundWork": {
-      "types": "./src/orchestrationV2PendingBackgroundWork.ts",
-      "import": "./src/orchestrationV2PendingBackgroundWork.ts"
+    "./orchestrationPendingBackgroundWork": {
+      "types": "./src/orchestrationPendingBackgroundWork.ts",
+      "import": "./src/orchestrationPendingBackgroundWork.ts"
     },
-    "./orchestrationV2ManualContinuation": {
-      "types": "./src/orchestrationV2ManualContinuation.ts",
-      "import": "./src/orchestrationV2ManualContinuation.ts"
+    "./orchestrationManualContinuation": {
+      "types": "./src/orchestrationManualContinuation.ts",
+      "import": "./src/orchestrationManualContinuation.ts"
     },
     "./hostClassification": {
       "types": "./src/hostClassification.ts",

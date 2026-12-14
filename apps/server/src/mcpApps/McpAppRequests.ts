@@ -7,7 +7,7 @@ import {
   type McpAppToolInfo,
   type McpAppToolInfoInput,
   type McpAppUpdateModelContextInput,
-  type OrchestrationV2AppThread,
+  type OrchestrationAppThread,
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
@@ -20,10 +20,10 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderSessionManager from "../orchestration/ProviderSessionManager.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 
 /** Reports stopped sessions without starting them; app views must not spend provider turns. */
@@ -48,23 +48,23 @@ export class McpAppRequests extends Context.Service<
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8 = new TextEncoder();
 
-const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterV2McpTool) =>
+const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
 
-const toolTitle = (tool: ProviderAdapter.ProviderAdapterV2McpTool) =>
+const toolTitle = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && typeof tool.annotations.title === "string"
     ? tool.annotations.title
     : undefined;
 
 const make = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManager;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
 
   const fail = (threadId: ThreadId, reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ threadId, reason, ...(cause === undefined ? {} : { cause }) });
-  const adapterFailure = (threadId: ThreadId) => (cause: ProviderAdapter.ProviderAdapterV2Error) =>
+  const adapterFailure = (threadId: ThreadId) => (cause: ProviderAdapter.ProviderAdapterError) =>
     fail(
       threadId,
       cause._tag === "ProviderAdapterSessionStoppedError" ? "session-stopped" : "request-failed",
@@ -106,7 +106,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause))),
     );
     if (runtime === undefined) return yield* fail(input.threadId, "session-stopped");
-    const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps | undefined = runtime.mcpApps;
+    const mcpApps: ProviderAdapter.ProviderAdapterMcpApps | undefined = runtime.mcpApps;
     if (mcpApps === undefined) return yield* fail(input.threadId, "provider-unsupported");
     return { app, providerThread, mcpApps };
   });
@@ -173,7 +173,7 @@ const make = Effect.gen(function* () {
     while (current !== null && !seen.has(current)) {
       if (current === ancestorId) return true;
       seen.add(current);
-      const records: { readonly thread: OrchestrationV2AppThread } = yield* threadManagement
+      const records: { readonly thread: OrchestrationAppThread } = yield* threadManagement
         .getThreadRecords(current, [])
         .pipe(Effect.mapError((cause) => fail(threadId, "request-failed", cause)));
       const { lineage } = records.thread;

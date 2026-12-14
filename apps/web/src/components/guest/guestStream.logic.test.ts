@@ -8,7 +8,7 @@ import {
   TurnItemId,
   type GuestShareView,
   type GuestStreamEvent,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -50,7 +50,7 @@ const base = {
   updatedAt: now,
 } as const;
 
-const reply = (id: string, text: string): OrchestrationV2TurnItem => ({
+const reply = (id: string, text: string): OrchestrationTurnItem => ({
   ...base,
   id: TurnItemId.make(id),
   type: "assistant_message",
@@ -59,7 +59,7 @@ const reply = (id: string, text: string): OrchestrationV2TurnItem => ({
   streaming: false,
 });
 
-const guestMessageRow = (id: string, guestMessageId: GuestMessageId): OrchestrationV2TurnItem => ({
+const guestMessageRow = (id: string, guestMessageId: GuestMessageId): OrchestrationTurnItem => ({
   ...base,
   id: TurnItemId.make(id),
   type: "user_message",
@@ -77,7 +77,7 @@ const snapshot = (snapshotSequence = 1): GuestStreamEvent => ({
   item: { kind: "snapshot", snapshotSequence, projection },
 });
 
-const itemEvent = (sequence: number, item: OrchestrationV2TurnItem): GuestStreamEvent => ({
+const itemEvent = (sequence: number, item: OrchestrationTurnItem): GuestStreamEvent => ({
   type: "thread",
   item: {
     kind: "event",

@@ -1,10 +1,10 @@
 import {
-  OrchestrationV2ShellStreamItemBase,
-  OrchestrationV2ThreadShell,
-  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationShellStreamItemBase,
+  OrchestrationThreadShell,
+  ORCHESTRATION_WS_METHODS,
   RpcScopeAuthorization,
   withCompactShellStreamItemWire,
-  WsOrchestrationV2SubscribeShellRpc,
+  WsOrchestrationSubscribeShellRpc,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -16,14 +16,14 @@ import * as SchemaParser from "effect/SchemaParser";
 import { sameData } from "../state/sameData.ts";
 
 const decodeThreadShell = SchemaParser.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ThreadShell),
+  Schema.toCodecJson(OrchestrationThreadShell),
 );
 
 // Covers every thread that updates while an agent runs; older entries only cost a redecode.
 const REMEMBERED_THREAD_SHELLS = 64;
 const lastDecodedThreadShells = new Map<
   unknown,
-  { readonly wire: unknown; readonly thread: OrchestrationV2ThreadShell }
+  { readonly wire: unknown; readonly thread: OrchestrationThreadShell }
 >();
 
 /**
@@ -31,8 +31,8 @@ const lastDecodedThreadShells = new Map<
  * mid-range phone. A payload equal to the last one for its thread reuses that decoded value.
  */
 const ThreadShellReusingUnchanged = Schema.declareConstructor<
-  OrchestrationV2ThreadShell,
-  typeof OrchestrationV2ThreadShell.Encoded
+  OrchestrationThreadShell,
+  typeof OrchestrationThreadShell.Encoded
 >()(
   [],
   () => (wire, _ast, options) => {
@@ -53,9 +53,9 @@ const ThreadShellReusingUnchanged = Schema.declareConstructor<
 );
 
 const ShellStreamItem = withCompactShellStreamItemWire(
-  OrchestrationV2ShellStreamItemBase.mapMembers((members) =>
+  OrchestrationShellStreamItemBase.mapMembers((members) =>
     members.map((member) =>
-      "thread" in member.fields && member.fields.thread === OrchestrationV2ThreadShell
+      "thread" in member.fields && member.fields.thread === OrchestrationThreadShell
         ? Schema.Struct({ ...member.fields, thread: ThreadShellReusingUnchanged })
         : member,
     ),
@@ -63,10 +63,10 @@ const ShellStreamItem = withCompactShellStreamItemWire(
 );
 
 /** `WsRpcGroup` as the client decodes it: shell stream thread updates reuse unchanged decodes. */
-export const WsRpcClientGroup = WsRpcGroup.omit(ORCHESTRATION_V2_WS_METHODS.subscribeShell)
+export const WsRpcClientGroup = WsRpcGroup.omit(ORCHESTRATION_WS_METHODS.subscribeShell)
   .add(
-    WsOrchestrationV2SubscribeShellRpc.setSuccess(
-      RpcSchema.Stream(ShellStreamItem, WsOrchestrationV2SubscribeShellRpc.successSchema.error),
+    WsOrchestrationSubscribeShellRpc.setSuccess(
+      RpcSchema.Stream(ShellStreamItem, WsOrchestrationSubscribeShellRpc.successSchema.error),
     ),
   )
   .middleware(RpcScopeAuthorization);

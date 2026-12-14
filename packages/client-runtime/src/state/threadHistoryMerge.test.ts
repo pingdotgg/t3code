@@ -1,13 +1,13 @@
 import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
+  OrchestrationConversationMessage,
+  OrchestrationProjectedTurnItem,
+  OrchestrationSubagent,
+  OrchestrationThreadProjection,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { fixtureProjection, fixtureThreadId } from "./orchestrationTestFixtures.ts";
 import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   resolveThreadHistoryPrefetchDistance,
@@ -34,7 +34,7 @@ import {
   nextEarlierHistoryContinuationBudget,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import { applyOrchestrationProjectionEvent } from "./orchestrationProjection.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
 
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
@@ -44,12 +44,12 @@ function row(index: number) {
   return {
     position: index,
     visibility: "local",
-    sourceThreadId: v2ThreadId,
+    sourceThreadId: fixtureThreadId,
     sourceItemId: id,
     item: {
       id,
       type: "command_execution",
-      threadId: v2ThreadId,
+      threadId: fixtureThreadId,
       runId: null,
       nodeId: null,
       providerThreadId: null,
@@ -66,7 +66,7 @@ function row(index: number) {
       completedAt: NOW,
       updatedAt: NOW,
     },
-  } satisfies OrchestrationV2ProjectedTurnItem;
+  } satisfies OrchestrationProjectedTurnItem;
 }
 
 describe("threadHistoryMerge", () => {
@@ -114,7 +114,7 @@ describe("threadHistoryMerge", () => {
   });
 
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
-    const initial = { ...v2Projection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
+    const initial = { ...fixtureProjection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
     const preview = [row(1), row(3)];
     const partial = mergeOlderHistoryIntoProjection(initial, preview);
     const updated = { ...row(1), item: { ...row(1).item, title: "newer live title" } };
@@ -184,8 +184,8 @@ describe("threadHistoryMerge", () => {
   it("places pages beside gaps by ordinal and tracks what each leaves unloaded", () => {
     const rows = (first: number, last: number) =>
       Array.from({ length: last - first + 1 }, (_, offset) => row(first + offset));
-    let projection: OrchestrationV2ThreadProjection = {
-      ...v2Projection,
+    let projection: OrchestrationThreadProjection = {
+      ...fixtureProjection,
       turnItems: [],
       visibleTurnItems: rows(90, 99),
     };
@@ -255,7 +255,7 @@ describe("threadHistoryMerge", () => {
   it("prepends older rows and dedupes by source identity", () => {
     const recent = [row(2), row(3)];
     const projection = {
-      ...v2Projection,
+      ...fixtureProjection,
       turnItems: recent.map((entry) => entry.item),
       visibleTurnItems: recent.map((entry, position) => ({ ...entry, position })),
     };
@@ -278,9 +278,9 @@ describe("threadHistoryMerge", () => {
 
   it("adds older subagent records and keeps the newer record of one already held", () => {
     const subagent = (id: string, model: string) =>
-      ({ id, model, status: "completed" }) as unknown as OrchestrationV2Subagent;
+      ({ id, model, status: "completed" }) as unknown as OrchestrationSubagent;
     const live = subagent("agent-live", "claude-sonnet-live");
-    const projection = { ...v2Projection, subagents: [live] };
+    const projection = { ...fixtureProjection, subagents: [live] };
     const merged = mergeOlderSubagentsIntoProjection(projection, [
       subagent("agent-old", "claude-haiku-4-5-20251001"),
       subagent("agent-live", "claude-sonnet-stale"),
@@ -301,7 +301,7 @@ describe("threadHistoryMerge", () => {
     const local = row(1);
     const preview = { ...inherited(1), item: { ...row(1).item, title: "newer inherited title" } };
     const projection = {
-      ...v2Projection,
+      ...fixtureProjection,
       turnItems: [local.item],
       visibleTurnItems: [preview, local],
     };
@@ -311,7 +311,7 @@ describe("threadHistoryMerge", () => {
     ).toEqual([
       ["fork-source", "item-0"],
       ["fork-source", "item-1"],
-      [v2ThreadId, "item-1"],
+      [fixtureThreadId, "item-1"],
     ]);
     expect(merged.visibleTurnItems[1]?.item).toBe(preview.item);
     expect(merged.turnItems).toEqual([local.item]);
@@ -321,7 +321,7 @@ describe("threadHistoryMerge", () => {
   it("retains merged older rows when a live turn-item update arrives", () => {
     const recent = [row(2), row(3)];
     const projection = {
-      ...v2Projection,
+      ...fixtureProjection,
       turnItems: recent.map((entry) => entry.item),
       visibleTurnItems: recent.map((entry, position) => ({ ...entry, position })),
     };
@@ -330,10 +330,10 @@ describe("threadHistoryMerge", () => {
       ...row(3).item,
       output: "streamed",
     };
-    const next = applyOrchestrationV2ProjectionEvent(merged, {
+    const next = applyOrchestrationProjectionEvent(merged, {
       id: "event-live-item" as never,
       type: "turn-item.updated",
-      threadId: v2ThreadId,
+      threadId: fixtureThreadId,
       occurredAt: NOW,
       payload: liveItem,
     } as never);
@@ -356,7 +356,7 @@ describe("threadHistoryMerge", () => {
       const card = {
         id: "item-question" as never,
         type: "user_input_request" as const,
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId,
         nodeId,
         providerThreadId: null,
@@ -374,14 +374,14 @@ describe("threadHistoryMerge", () => {
         updatedAt: NOW,
       };
       const coldOpen = {
-        ...v2Projection,
+        ...fixtureProjection,
         runs: [
           {
             id: runId,
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             ordinal: 1,
-            providerInstanceId: v2Projection.thread.providerInstanceId,
-            modelSelection: v2Projection.thread.modelSelection,
+            providerInstanceId: fixtureProjection.thread.providerInstanceId,
+            modelSelection: fixtureProjection.thread.modelSelection,
             providerThreadId: null,
             userMessageId: "question-message" as never,
             rootNodeId: nodeId,
@@ -419,7 +419,7 @@ describe("threadHistoryMerge", () => {
         {
           position: 1,
           visibility: "local",
-          sourceThreadId: v2ThreadId,
+          sourceThreadId: fixtureThreadId,
           sourceItemId: card.id,
           item: card,
         },
@@ -576,7 +576,7 @@ describe("threadHistoryMerge", () => {
     const retainedMessages = [
       {
         id: promptId,
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: bgRunId,
         nodeId: null,
         role: "user" as const,
@@ -591,7 +591,7 @@ describe("threadHistoryMerge", () => {
       },
       {
         id: bgAssistantId,
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: bgRunId,
         nodeId: null,
         role: "assistant" as const,
@@ -605,7 +605,7 @@ describe("threadHistoryMerge", () => {
       },
       {
         id: delegatedId,
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: activeRunId,
         nodeId: null,
         role: "user" as const,
@@ -620,7 +620,7 @@ describe("threadHistoryMerge", () => {
       },
       {
         id: latestAssistantId,
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: activeRunId,
         nodeId: null,
         role: "assistant" as const,
@@ -634,15 +634,15 @@ describe("threadHistoryMerge", () => {
       },
     ];
     const recentRow = row(10);
-    const coldSnapshot: OrchestrationV2ThreadProjection = {
-      ...v2Projection,
+    const coldSnapshot: OrchestrationThreadProjection = {
+      ...fixtureProjection,
       runs: [
         {
           id: bgRunId,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           ordinal: 1,
-          providerInstanceId: v2Projection.thread.providerInstanceId,
-          modelSelection: v2Projection.thread.modelSelection,
+          providerInstanceId: fixtureProjection.thread.providerInstanceId,
+          modelSelection: fixtureProjection.thread.modelSelection,
           providerThreadId: null,
           userMessageId: promptId,
           rootNodeId: null,
@@ -656,10 +656,10 @@ describe("threadHistoryMerge", () => {
         },
         {
           id: activeRunId,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           ordinal: 2,
-          providerInstanceId: v2Projection.thread.providerInstanceId,
-          modelSelection: v2Projection.thread.modelSelection,
+          providerInstanceId: fixtureProjection.thread.providerInstanceId,
+          modelSelection: fixtureProjection.thread.modelSelection,
           providerThreadId: null,
           userMessageId: delegatedId,
           rootNodeId: null,
@@ -676,9 +676,9 @@ describe("threadHistoryMerge", () => {
         {
           id: "pt-active" as never,
           driver: "claudeAgent" as never,
-          providerInstanceId: v2Projection.thread.providerInstanceId,
+          providerInstanceId: fixtureProjection.thread.providerInstanceId,
           providerSessionId: null,
-          appThreadId: v2ThreadId,
+          appThreadId: fixtureThreadId,
           ownerNodeId: null,
           nativeThreadRef: null,
           nativeConversationHeadRef: null,
@@ -700,15 +700,15 @@ describe("threadHistoryMerge", () => {
       visibleTurnItems: [{ ...recentRow, position: 0 }],
     };
 
-    const bgCmdRow: OrchestrationV2ProjectedTurnItem = {
+    const bgCmdRow: OrchestrationProjectedTurnItem = {
       position: 0,
       visibility: "local",
-      sourceThreadId: v2ThreadId,
+      sourceThreadId: fixtureThreadId,
       sourceItemId: "item-bg-cmd" as never,
       item: {
         id: "item-bg-cmd" as never,
         type: "command_execution",
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: bgRunId,
         nodeId: null,
         providerThreadId: null,
@@ -729,15 +729,15 @@ describe("threadHistoryMerge", () => {
         updatedAt: t1,
       },
     };
-    const delegatedRow: OrchestrationV2ProjectedTurnItem = {
+    const delegatedRow: OrchestrationProjectedTurnItem = {
       position: 1,
       visibility: "local",
-      sourceThreadId: v2ThreadId,
+      sourceThreadId: fixtureThreadId,
       sourceItemId: "item-delegated" as never,
       item: {
         id: "item-delegated" as never,
         type: "user_message",
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: activeRunId,
         nodeId: null,
         providerThreadId: null,
@@ -763,15 +763,15 @@ describe("threadHistoryMerge", () => {
       id: typeof early1Id,
       text: string,
       at: DateTime.Utc,
-    ): OrchestrationV2ProjectedTurnItem => ({
+    ): OrchestrationProjectedTurnItem => ({
       position: ordinal,
       visibility: "local",
-      sourceThreadId: v2ThreadId,
+      sourceThreadId: fixtureThreadId,
       sourceItemId: `item-${id}` as never,
       item: {
         id: `item-${id}` as never,
         type: "assistant_message",
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: activeRunId,
         nodeId: null,
         providerThreadId: null,
@@ -811,9 +811,9 @@ describe("threadHistoryMerge", () => {
 
     // Simulate a returned authoritative page.messages record for early1Id merged before fallback
     // restoration, proving strict precedence: live messages -> returned records -> inferred fallback.
-    const authoritativeEarly1: OrchestrationV2ConversationMessage = {
+    const authoritativeEarly1: OrchestrationConversationMessage = {
       id: early1Id,
-      threadId: v2ThreadId,
+      threadId: fixtureThreadId,
       runId: activeRunId,
       nodeId: null,
       role: "assistant",
@@ -825,7 +825,7 @@ describe("threadHistoryMerge", () => {
       createdAt: t3,
       updatedAt: t3,
     };
-    const withReturnedRecords: OrchestrationV2ThreadProjection = {
+    const withReturnedRecords: OrchestrationThreadProjection = {
       ...mergedItems,
       messages: [
         ...mergedItems.messages.slice(0, 3),
@@ -861,9 +861,9 @@ describe("threadHistoryMerge", () => {
       text: string,
       seconds: number,
       runId: string,
-    ): OrchestrationV2ConversationMessage => ({
+    ): OrchestrationConversationMessage => ({
       id: id as never,
-      threadId: v2ThreadId,
+      threadId: fixtureThreadId,
       runId: runId as never,
       nodeId: `node-${runId}` as never,
       role,
@@ -884,12 +884,12 @@ describe("threadHistoryMerge", () => {
       seconds: number,
       runId: string,
       options?: { readonly textOmitted?: true; readonly inherited?: true },
-    ): OrchestrationV2ProjectedTurnItem => {
+    ): OrchestrationProjectedTurnItem => {
       const at = DateTime.makeUnsafe(`2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`);
       return {
         position: ordinal,
         visibility: options?.inherited ? "inherited" : "local",
-        sourceThreadId: options?.inherited ? ("fork-source" as never) : v2ThreadId,
+        sourceThreadId: options?.inherited ? ("fork-source" as never) : fixtureThreadId,
         sourceItemId: id as never,
         item:
           role === "user"
@@ -927,7 +927,7 @@ describe("threadHistoryMerge", () => {
       };
     };
 
-    const workflowMsg: OrchestrationV2ConversationMessage = {
+    const workflowMsg: OrchestrationConversationMessage = {
       ...makeMessage("msg-workflow", "user", "Workflow script", 1, "run-0"),
       workflowScript: true,
     };
@@ -982,12 +982,12 @@ describe("threadHistoryMerge", () => {
     );
     const queuedMsg = makeMessage("msg-queued", "user", "Queued follow-up", 40, "run-queued");
 
-    const projection: OrchestrationV2ThreadProjection = {
-      ...v2Projection,
+    const projection: OrchestrationThreadProjection = {
+      ...fixtureProjection,
       runs: [
         {
           id: "run-rolled-back" as never,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           ordinal: 3,
           providerInstanceId: "codex" as never,
           modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
@@ -1004,7 +1004,7 @@ describe("threadHistoryMerge", () => {
         },
         {
           id: "run-queued" as never,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           ordinal: 4,
           providerInstanceId: "codex" as never,
           modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
@@ -1048,7 +1048,7 @@ describe("threadHistoryMerge", () => {
     expect(merged.messages.findLast((message) => message.role === "user")?.id).toBe(queuedMsg.id);
 
     // Even when runs[] omits the queued run and timestamps tie, older restored prompts stay ahead.
-    const sameTimestampNoRuns: OrchestrationV2ThreadProjection = {
+    const sameTimestampNoRuns: OrchestrationThreadProjection = {
       ...projection,
       runs: [],
       messages: [
@@ -1074,9 +1074,9 @@ describe("threadHistoryMerge", () => {
     const makeTimestamp = (offsetMs: number) => DateTime.makeUnsafe(baseMs + offsetMs);
     const runId = "run-large" as never;
     const queuedRunId = "run-queued-large" as never;
-    const workflowMsg: OrchestrationV2ConversationMessage = {
+    const workflowMsg: OrchestrationConversationMessage = {
       id: "msg-workflow" as never,
-      threadId: v2ThreadId,
+      threadId: fixtureThreadId,
       runId: "run-wf" as never,
       nodeId: null,
       role: "user",
@@ -1089,9 +1089,9 @@ describe("threadHistoryMerge", () => {
       createdAt: makeTimestamp(0),
       updatedAt: makeTimestamp(0),
     };
-    const queuedMsg: OrchestrationV2ConversationMessage = {
+    const queuedMsg: OrchestrationConversationMessage = {
       id: "msg-queued" as never,
-      threadId: v2ThreadId,
+      threadId: fixtureThreadId,
       runId: queuedRunId,
       nodeId: null,
       role: "user",
@@ -1104,17 +1104,17 @@ describe("threadHistoryMerge", () => {
       updatedAt: makeTimestamp(500),
     };
 
-    const existingMessages: OrchestrationV2ConversationMessage[] = [workflowMsg];
-    const existingRows: OrchestrationV2ProjectedTurnItem[] = [];
-    const olderRows: OrchestrationV2ProjectedTurnItem[] = [];
+    const existingMessages: OrchestrationConversationMessage[] = [workflowMsg];
+    const existingRows: OrchestrationProjectedTurnItem[] = [];
+    const olderRows: OrchestrationProjectedTurnItem[] = [];
 
     for (let ordinal = 1; ordinal <= 2_000; ordinal += 1) {
       const at = makeTimestamp(ordinal * 10);
       const id = `msg-${String(ordinal).padStart(4, "0")}` as never;
-      const itemRow: OrchestrationV2ProjectedTurnItem = {
+      const itemRow: OrchestrationProjectedTurnItem = {
         position: ordinal,
         visibility: "local",
-        sourceThreadId: v2ThreadId,
+        sourceThreadId: fixtureThreadId,
         sourceItemId: `item-${ordinal}` as never,
         item: {
           ...row(ordinal).item,
@@ -1134,7 +1134,7 @@ describe("threadHistoryMerge", () => {
         existingRows.push(itemRow);
         existingMessages.push({
           id,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           runId,
           nodeId: null,
           role: "assistant",
@@ -1154,15 +1154,15 @@ describe("threadHistoryMerge", () => {
 
     // Feed restored rows in reverse order plus duplicates of existing messages to exercise sorting/deduping.
     const pageRows = [...olderRows].reverse().concat(existingRows.slice(0, 50));
-    const projection: OrchestrationV2ThreadProjection = {
-      ...v2Projection,
+    const projection: OrchestrationThreadProjection = {
+      ...fixtureProjection,
       runs: [
         {
           id: queuedRunId,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           ordinal: 2,
-          providerInstanceId: v2Projection.thread.providerInstanceId,
-          modelSelection: v2Projection.thread.modelSelection,
+          providerInstanceId: fixtureProjection.thread.providerInstanceId,
+          modelSelection: fixtureProjection.thread.modelSelection,
           providerThreadId: null,
           userMessageId: queuedMsg.id,
           rootNodeId: null,
@@ -1205,9 +1205,9 @@ describe("threadHistoryMerge", () => {
       role: "user" | "assistant",
       text: string,
       seconds: number,
-    ): OrchestrationV2ConversationMessage => ({
+    ): OrchestrationConversationMessage => ({
       id: id as never,
-      threadId: v2ThreadId,
+      threadId: fixtureThreadId,
       runId: "run-1" as never,
       nodeId: "node-1" as never,
       role,
@@ -1225,10 +1225,10 @@ describe("threadHistoryMerge", () => {
       messageId: string,
       role: "user" | "assistant",
       text: string,
-    ): OrchestrationV2ProjectedTurnItem => ({
+    ): OrchestrationProjectedTurnItem => ({
       position: ordinal,
       visibility: "local",
-      sourceThreadId: v2ThreadId,
+      sourceThreadId: fixtureThreadId,
       sourceItemId: id as never,
       item:
         role === "user"
@@ -1257,7 +1257,7 @@ describe("threadHistoryMerge", () => {
 
     const userRow = makeMessageRow(1, "item-user", "msg-user", "user", "Do the refactor");
     const anchorBase = row(1);
-    const anchorRow: OrchestrationV2ProjectedTurnItem = {
+    const anchorRow: OrchestrationProjectedTurnItem = {
       ...anchorBase,
       sourceItemId: "item-work-1" as never,
       item: {
@@ -1294,8 +1294,8 @@ describe("threadHistoryMerge", () => {
     const midMsg1 = makeMessage("msg-mid-1", "assistant", "Checking files...", 3);
     const midMsg2 = makeMessage("msg-mid-2", "assistant", "Running checks...", 4);
 
-    const initial: OrchestrationV2ThreadProjection = {
-      ...v2Projection,
+    const initial: OrchestrationThreadProjection = {
+      ...fixtureProjection,
       messages: [userMsg, finalMsg],
       turnItems: [userRow.item, anchorRow.item, finalAssistantRow.item],
       visibleTurnItems: [userRow, anchorRow, finalAssistantRow],
@@ -1313,7 +1313,7 @@ describe("threadHistoryMerge", () => {
         nextCursor: null,
       }),
     ).toBe(initial);
-    const dtCursorOnlyAnchor: OrchestrationV2ProjectedTurnItem = {
+    const dtCursorOnlyAnchor: OrchestrationProjectedTurnItem = {
       ...anchorRow,
       item: {
         ...anchorRow.item,
@@ -1324,7 +1324,7 @@ describe("threadHistoryMerge", () => {
         },
       },
     };
-    const dtCursorOnlyInitial: OrchestrationV2ThreadProjection = {
+    const dtCursorOnlyInitial: OrchestrationThreadProjection = {
       ...initial,
       turnItems: [userRow.item, dtCursorOnlyAnchor.item, finalAssistantRow.item],
       visibleTurnItems: [userRow, dtCursorOnlyAnchor, finalAssistantRow],
@@ -1365,12 +1365,12 @@ describe("threadHistoryMerge", () => {
     expect(expanded.visibleTurnItems[1]?.item.deferredWork).toBeUndefined();
 
     // Messages from a rolled-back run are dropped if a history page raced with rollback.
-    const rolledBackProjection: OrchestrationV2ThreadProjection = {
+    const rolledBackProjection: OrchestrationThreadProjection = {
       ...initial,
       runs: [
         {
           id: "run-rolled-back" as never,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           ordinal: 2,
           providerInstanceId: "codex" as never,
           modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
@@ -1387,7 +1387,7 @@ describe("threadHistoryMerge", () => {
         },
       ],
     };
-    const rolledBackMsg: OrchestrationV2ConversationMessage = {
+    const rolledBackMsg: OrchestrationConversationMessage = {
       ...makeMessage("msg-rolled-back", "assistant", "Should stay hidden", 6),
       runId: "run-rolled-back" as never,
     };
@@ -1406,9 +1406,9 @@ describe("threadHistoryMerge", () => {
       text: string,
       seconds: number,
       runId: string,
-    ): OrchestrationV2ConversationMessage => ({
+    ): OrchestrationConversationMessage => ({
       id: id as never,
-      threadId: v2ThreadId,
+      threadId: fixtureThreadId,
       runId: runId as never,
       nodeId: `node-${runId}` as never,
       role: "user",
@@ -1426,10 +1426,10 @@ describe("threadHistoryMerge", () => {
       messageId: string,
       text: string,
       runId: string,
-    ): OrchestrationV2ProjectedTurnItem => ({
+    ): OrchestrationProjectedTurnItem => ({
       position: ordinal,
       visibility: "local",
-      sourceThreadId: v2ThreadId,
+      sourceThreadId: fixtureThreadId,
       sourceItemId: id as never,
       item: {
         ...row(ordinal).item,
@@ -1446,7 +1446,7 @@ describe("threadHistoryMerge", () => {
       },
     });
 
-    const workflowMsg: OrchestrationV2ConversationMessage = {
+    const workflowMsg: OrchestrationConversationMessage = {
       ...makeMessage("msg-workflow", "Workflow script", 1, "run-0"),
       workflowScript: true,
     };
@@ -1456,12 +1456,12 @@ describe("threadHistoryMerge", () => {
     const u2Msg = makeMessage("msg-u2", "Older detached prompt", 30, "run-2");
     const queuedMsg = makeMessage("msg-queued", "Queued follow-up", 50, "run-queued");
 
-    const holdingQueued: OrchestrationV2ThreadProjection = {
-      ...v2Projection,
+    const holdingQueued: OrchestrationThreadProjection = {
+      ...fixtureProjection,
       runs: [
         {
           id: "run-queued" as never,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           ordinal: 4,
           providerInstanceId: "codex" as never,
           modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
@@ -1500,7 +1500,7 @@ describe("threadHistoryMerge", () => {
 
     // Even when runs[] omits the queued run and timestamps tie, the older prompt stays before Q
     // while an opening workflowScript message without an ordinal stays first on a timestamp tie.
-    const sameTimestampNoRuns: OrchestrationV2ThreadProjection = {
+    const sameTimestampNoRuns: OrchestrationThreadProjection = {
       ...holdingQueued,
       runs: [],
       messages: [

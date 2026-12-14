@@ -27,7 +27,7 @@ export function ThreadCommandOutput(props: {
 }) {
   const gt = useGT();
   const { data, error } = useEnvironmentQuery(
-    orchestrationEnvironment.v2.commandOutput({
+    orchestrationEnvironment.commandOutput({
       environmentId: props.environmentId,
       input: { threadId: props.threadId, itemId: props.itemId },
     }),

@@ -10,7 +10,7 @@ import {
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
   type ProviderThreadId,
   type ServerSettings,
   type ThreadId,
@@ -47,7 +47,7 @@ const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
  * apps/mobile's sign-in notice row: a system notice naming an MCP server that needs a sign-in
  * opens the sign-in sheet, until the server is signed in or turned off. Null for any other row.
  */
-export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2TurnItem) {
+export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationTurnItem) {
   const canSignIn = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
   const notice = item.type === "system_notice" && item.mcpSignIn !== undefined ? item : null;
   const signedIn = useAtomValue(

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { readableSearchText } from "../../orchestration-v2/messageSearchIndex.ts";
+import { readableSearchText } from "../../orchestration/messageSearchIndex.ts";
 
 // Link labels now read with every escape decoded, so messages stored before keep
 // search_text (and their index entries) that hide names like `posts.$postId.tsx`.

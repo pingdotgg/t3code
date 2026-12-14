@@ -1,4 +1,4 @@
-import { OrchestrationV2ThreadShellJson } from "@t3tools/contracts";
+import { OrchestrationThreadShellJson } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -7,7 +7,7 @@ import { StoredOrchestrationShellSnapshot } from "./orchestrationCache.ts";
 
 const ROWS_PER_CHUNK = 32;
 
-const encodeThreadChunk = Schema.encodeEffect(Schema.Array(OrchestrationV2ThreadShellJson));
+const encodeThreadChunk = Schema.encodeEffect(Schema.Array(OrchestrationThreadShellJson));
 const EncodedRows = Schema.Array(Schema.Unknown);
 const encodeEnvelope = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -37,7 +37,7 @@ export function makeStoredShellSnapshotEncoder(
 ) {
   const yieldToHost = options.yieldToHost ?? yieldToHostTimer;
   const rowsPerChunk = options.rowsPerChunk ?? ROWS_PER_CHUNK;
-  const encodedRows = new WeakMap<OrchestrationV2ThreadShellJson, unknown>();
+  const encodedRows = new WeakMap<OrchestrationThreadShellJson, unknown>();
 
   return Effect.fnUntraced(function* (stored: typeof StoredOrchestrationShellSnapshot.Type) {
     let hasWorked = false;
@@ -48,15 +48,15 @@ export function makeStoredShellSnapshotEncoder(
     });
     const encodeMisses =
       /* Cache encoding runs for shell update batches; avoid tracing each batch. */
-      Effect.fnUntraced(function* (misses: ReadonlyArray<OrchestrationV2ThreadShellJson>) {
+      Effect.fnUntraced(function* (misses: ReadonlyArray<OrchestrationThreadShellJson>) {
         yield* yieldBetweenChunks;
         const chunk = yield* encodeThreadChunk(misses);
         chunk.forEach((row, index) => encodedRows.set(misses[index]!, row));
       });
     const encodeRows =
       /* Cache encoding runs for shell update batches; avoid tracing each batch. */
-      Effect.fnUntraced(function* (rows: ReadonlyArray<OrchestrationV2ThreadShellJson>) {
-        let misses: Array<OrchestrationV2ThreadShellJson> = [];
+      Effect.fnUntraced(function* (rows: ReadonlyArray<OrchestrationThreadShellJson>) {
+        let misses: Array<OrchestrationThreadShellJson> = [];
         for (const row of rows) {
           if (encodedRows.has(row)) continue;
           misses.push(row);

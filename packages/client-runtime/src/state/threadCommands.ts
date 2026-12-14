@@ -4,11 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationShellSnapshot,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
@@ -93,10 +93,10 @@ export type LoadEarlierThreadHistoryInput = {
 };
 
 function applySettle(
-  thread: OrchestrationV2ThreadShell,
+  thread: OrchestrationThreadShell,
   now: DateTime.Utc,
   accepted: boolean,
-): OrchestrationV2ThreadShell {
+): OrchestrationThreadShell {
   return !accepted &&
     (thread.pendingRuntimeRequest !== null ||
       ["preparing", "queued", "starting", "running", "waiting"].includes(thread.status))
@@ -117,11 +117,11 @@ function applySettle(
 }
 
 function applySnooze(
-  thread: OrchestrationV2ThreadShell,
+  thread: OrchestrationThreadShell,
   snoozedUntil: string,
   now: DateTime.Utc,
   accepted: boolean,
-): OrchestrationV2ThreadShell {
+): OrchestrationThreadShell {
   return (!accepted &&
     ((thread.pendingRuntimeRequest !== null &&
       thread.pendingRuntimeRequest.kind !== "user_input") ||
@@ -137,7 +137,7 @@ function applySnooze(
 
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
-  snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationShellSnapshot | null>,
   /** Offline settle and snooze are sent once this reports a synchronized shell. */
   shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>,
   commandHistoryAtom: (
@@ -621,7 +621,7 @@ export function createThreadEnvironmentAtoms<R, E>(
           }),
     readFamily: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:read-family",
-      tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+      tag: ORCHESTRATION_WS_METHODS.getThreadFamily,
     }),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, commandHistoryAtom);

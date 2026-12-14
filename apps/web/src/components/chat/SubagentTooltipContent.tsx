@@ -1,11 +1,11 @@
 import type {
-  OrchestrationV2ThreadShell,
-  OrchestrationV2TurnItemStatus,
+  OrchestrationThreadShell,
+  OrchestrationTurnItemStatus,
   OrchestrationProjectShell,
   ServerProvider,
   ProviderDriverKind,
   ProviderInstanceId,
-  OrchestrationV2Subagent,
+  OrchestrationSubagent,
 } from "@t3tools/contracts";
 import {
   resolveSubagentMetadata,
@@ -35,19 +35,19 @@ export function SubagentTooltipContent(props: {
   title: string;
   model: string | null;
   providerInstanceId: ProviderInstanceId;
-  origin: OrchestrationV2Subagent["origin"];
-  modelSelection?: OrchestrationV2Subagent["modelSelection"];
+  origin: OrchestrationSubagent["origin"];
+  modelSelection?: OrchestrationSubagent["modelSelection"];
   provider?: ServerProvider | undefined;
   providers?: ReadonlyArray<ServerProvider> | undefined;
   driver?: ProviderDriverKind | undefined;
   elapsed?: ReactNode;
-  parentThread?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | undefined;
+  parentThread?: Pick<OrchestrationThreadShell, "projectId" | "worktreePath"> | undefined;
   childThread?:
-    | Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath" | "modelSelection">
+    | Pick<OrchestrationThreadShell, "branch" | "worktreePath" | "modelSelection">
     | undefined;
   parentProject?: Pick<OrchestrationProjectShell, "workspaceRoot"> | undefined;
   childProject?: Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot"> | undefined;
-  status: OrchestrationV2TurnItemStatus;
+  status: OrchestrationTurnItemStatus;
   result?: string | null | undefined;
   progress?: string | null | undefined;
 }) {

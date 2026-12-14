@@ -1,12 +1,12 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   type EnvironmentId,
   type ThreadId,
-  type OrchestrationV2ThreadLinkMetadata,
+  type OrchestrationThreadLinkMetadata,
   type OrchestrationGetTurnDiffResult,
-  type OrchestrationV2GetTurnItemInput,
+  type OrchestrationGetTurnItemInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -58,14 +58,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   const shellState = options.shellState;
   const liveTurnItem = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:turn-item",
-    tag: ORCHESTRATION_V2_WS_METHODS.getTurnItem,
+    tag: ORCHESTRATION_WS_METHODS.getTurnItem,
     staleTimeMs: 60_000,
     idleTtlMs: 60_000,
   });
   // A settled item's revision is its updatedAt, so the answer for it never goes stale.
   const settledTurnItem = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:turn-item",
-    tag: ORCHESTRATION_V2_WS_METHODS.getTurnItem,
+    tag: ORCHESTRATION_WS_METHODS.getTurnItem,
     staleTimeMs: Number.POSITIVE_INFINITY,
     idleTtlMs: 5 * 60_000,
   });
@@ -86,7 +86,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   return {
     threadTitles: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-titles",
-      tag: ORCHESTRATION_V2_WS_METHODS.getThreadTitles,
+      tag: ORCHESTRATION_WS_METHODS.getThreadTitles,
       staleTimeMs: 0,
       idleTtlMs: 0,
       // Deleting a thread the shell already left out keeps these ids, so the query would not rerun.
@@ -111,13 +111,13 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         }
         const config = yield* session.value.initialConfig;
         if (config.threadLinkMetadata === true) {
-          return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, input);
+          return yield* request(ORCHESTRATION_WS_METHODS.getThreadLinkMetadata, input);
         }
-        const titles = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, input);
+        const titles = yield* request(ORCHESTRATION_WS_METHODS.getThreadTitles, input);
         return Object.fromEntries(
           Object.entries(titles).map(([id, title]) => [
             id,
-            { title, projectId: null } satisfies OrchestrationV2ThreadLinkMetadata,
+            { title, projectId: null } satisfies OrchestrationThreadLinkMetadata,
           ]),
         );
       }),
@@ -145,104 +145,102 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         });
       }),
     }),
-    v2: {
-      dispatchCommand: createEnvironmentRpcCommand(runtime, {
-        label: "environment-data:orchestration-v2:dispatch-command",
-        tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
-      }),
-      shell: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-        label: "environment-data:orchestration-v2:shell",
-        tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-      }),
-      thread: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-        label: "environment-data:orchestration-v2:thread",
-        tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
-        idleTtlMs: 0,
-      }),
-      // One expanded command row's output. A running command's subscription ends
-      // as soon as its row closes, so hidden rows receive nothing; a finished
-      // command's final output stays cached so reopening it does not refetch.
-      commandOutput: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-        label: "environment-data:orchestration-v2:command-output",
-        tag: ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
-        idleTtlMs: 0,
-        completeWhen: (view: CommandOutputView) => !view.running,
-        completedTtlMs: 5 * 60_000,
-        // `scan` emits its seed first; skipping it keeps the row "loading" until the first frame.
-        transform: (frames) =>
-          frames.pipe(
-            Stream.scan(() => EMPTY_COMMAND_OUTPUT, applyCommandOutputFrame),
-            Stream.filter((view) => view !== EMPTY_COMMAND_OUTPUT),
-          ),
-      }),
-      // The open thread's predicted next prompt, while its composer is mounted.
-      promptSuggestion: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-        label: "environment-data:orchestration-v2:prompt-suggestion",
-        tag: ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
-        idleTtlMs: 0,
-      }),
-    },
+    dispatchCommand: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:dispatch-command",
+      tag: ORCHESTRATION_WS_METHODS.dispatchCommand,
+    }),
+    shell: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:orchestration:shell",
+      tag: ORCHESTRATION_WS_METHODS.subscribeShell,
+    }),
+    thread: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread",
+      tag: ORCHESTRATION_WS_METHODS.subscribeThread,
+      idleTtlMs: 0,
+    }),
+    // One expanded command row's output. A running command's subscription ends
+    // as soon as its row closes, so hidden rows receive nothing; a finished
+    // command's final output stays cached so reopening it does not refetch.
+    commandOutput: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:orchestration:command-output",
+      tag: ORCHESTRATION_WS_METHODS.subscribeCommandOutput,
+      idleTtlMs: 0,
+      completeWhen: (view: CommandOutputView) => !view.running,
+      completedTtlMs: 5 * 60_000,
+      // `scan` emits its seed first; skipping it keeps the row "loading" until the first frame.
+      transform: (frames) =>
+        frames.pipe(
+          Stream.scan(() => EMPTY_COMMAND_OUTPUT, applyCommandOutputFrame),
+          Stream.filter((view) => view !== EMPTY_COMMAND_OUTPUT),
+        ),
+    }),
+    // The open thread's predicted next prompt, while its composer is mounted.
+    promptSuggestion: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:orchestration:prompt-suggestion",
+      tag: ORCHESTRATION_WS_METHODS.subscribePromptSuggestion,
+      idleTtlMs: 0,
+    }),
     turnDiff: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:turn-diff",
-      tag: ORCHESTRATION_V2_WS_METHODS.getTurnDiff,
+      tag: ORCHESTRATION_WS_METHODS.getTurnDiff,
       ...onCheckpointDiffAnswer,
     }),
     workflowScript: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:workflow-script",
-      tag: ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
+      tag: ORCHESTRATION_WS_METHODS.getWorkflowScript,
       staleTimeMs: 300_000,
       idleTtlMs: 300_000,
     }),
     // Mounted only while a subagent inspector is open; running children change between opens.
     nativeChildWork: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:native-child-work",
-      tag: ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
+      tag: ORCHESTRATION_WS_METHODS.getNativeChildWork,
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
-      tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
+      tag: ORCHESTRATION_WS_METHODS.stopWorkflow,
     }),
     forceStopThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:force-stop-thread",
-      tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,
+      tag: ORCHESTRATION_WS_METHODS.forceStopThread,
     }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;
-      readonly input: OrchestrationV2GetTurnItemInput;
+      readonly input: OrchestrationGetTurnItemInput;
     }) =>
       target.input.revision === undefined || target.input.revision === "live"
         ? liveTurnItem(target)
         : settledTurnItem(target),
     fullThreadDiff: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:full-thread-diff",
-      tag: ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff,
+      tag: ORCHESTRATION_WS_METHODS.getFullThreadDiff,
       ...onCheckpointDiffAnswer,
     }),
     threadFind: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-find",
-      tag: ORCHESTRATION_V2_WS_METHODS.searchThread,
+      tag: ORCHESTRATION_WS_METHODS.searchThread,
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
     threadFindProgressive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-find-progressive",
-      tag: ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
+      tag: ORCHESTRATION_WS_METHODS.searchThreadStream,
       completeWhen: (result) => result.complete !== false,
       idleTtlMs: 0,
     }),
     threadSearch: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-search",
-      tag: ORCHESTRATION_V2_WS_METHODS.searchThreads,
+      tag: ORCHESTRATION_WS_METHODS.searchThreads,
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
     archivedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:archived-shell-snapshot",
-      tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
+      tag: ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot,
       execute: (input) =>
-        request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
+        request(ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot, {
           compactShell: true,
           compactIds: true,
           ...input,
@@ -257,9 +255,9 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     }),
     threadFamily: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-family-for-delete",
-      tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+      tag: ORCHESTRATION_WS_METHODS.getThreadFamily,
       execute: (input) =>
-        request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        request(ORCHESTRATION_WS_METHODS.getThreadFamily, {
           compactShell: true,
           compactIds: true,
           ...input,
@@ -270,7 +268,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     // Read right before deleting a worktree, so never served from cache.
     worktreeThreadIds: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:worktree-thread-ids",
-      tag: ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
+      tag: ORCHESTRATION_WS_METHODS.getWorktreeThreadIds,
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),

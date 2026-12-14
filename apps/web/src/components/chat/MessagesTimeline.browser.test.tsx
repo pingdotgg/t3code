@@ -16,7 +16,7 @@ import {
   TurnItemId,
   ScheduledTaskId,
   ThreadId,
-  type OrchestrationV2Subagent,
+  type OrchestrationSubagent,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -214,7 +214,7 @@ function work(id: string, entry: Record<string, unknown>): Entry {
   } as Entry;
 }
 
-function v2Item(type: string, fields: Record<string, unknown>) {
+function makeProjectedItem(type: string, fields: Record<string, unknown>) {
   const id = (fields.id as string | undefined) ?? type;
   return {
     position: 0,
@@ -413,7 +413,7 @@ describe("MessagesTimeline work rows", () => {
       onTestFinished(() => {
         environmentQuery.titles = null;
       });
-      const projectedItem = v2Item("dynamic_tool", {
+      const projectedItem = makeProjectedItem("dynamic_tool", {
         runId: null,
         toolName: "mcp__t3-code__t3_thread_read",
         input: { threadId: "older-thread" },
@@ -605,9 +605,9 @@ describe("MessagesTimeline work rows", () => {
       const childThreadId = ThreadId.make("shared-child");
       const task = (
         id: string,
-        status: OrchestrationV2Subagent["status"],
+        status: OrchestrationSubagent["status"],
         result: string,
-      ): OrchestrationV2Subagent => ({
+      ): OrchestrationSubagent => ({
         id: NodeId.make(id),
         threadId: ThreadId.make("thread-1"),
         runId: null,
@@ -649,7 +649,7 @@ describe("MessagesTimeline work rows", () => {
             label: "Notification fallback",
             tone: "info",
             itemType: "notification",
-            projectedItem: v2Item("notification", {
+            projectedItem: makeProjectedItem("notification", {
               id: `notification-${id}`,
               source:
                 source === "legacy"
@@ -689,7 +689,7 @@ describe("MessagesTimeline work rows", () => {
         id,
         kind: "event",
         createdAt: CREATED_AT,
-        projectedItem: v2Item("subagent", {
+        projectedItem: makeProjectedItem("subagent", {
           id,
           status: "running",
           subagentId: id,
@@ -757,7 +757,7 @@ describe("MessagesTimeline work rows", () => {
       input: { path },
       updatedAt: DateTime.makeUnsafe(CREATED_AT),
     };
-    const fetched = v2Item("dynamic_tool", {
+    const fetched = makeProjectedItem("dynamic_tool", {
       ...fields,
       output: [
         {
@@ -773,7 +773,7 @@ describe("MessagesTimeline work rows", () => {
     environmentQuery.data = { item: fetched.item };
     await using screen = await renderTimeline(
       deriveTimelineEntriesFromVisibleTurnItems({
-        visibleTurnItems: [v2Item("dynamic_tool", { ...fields, outputOmitted: true })],
+        visibleTurnItems: [makeProjectedItem("dynamic_tool", { ...fields, outputOmitted: true })],
         optimisticMessages: [],
       }),
       { workspaceRoot: "/repo" },
@@ -836,7 +836,7 @@ describe("MessagesTimeline work rows", () => {
       input: { path: relativePath },
       updatedAt: DateTime.makeUnsafe(CREATED_AT),
     };
-    const fetched = v2Item("dynamic_tool", {
+    const fetched = makeProjectedItem("dynamic_tool", {
       ...fields,
       output: [{ type: "text", text: `File not found: ${relativePath}` }],
     }) as { item: unknown };
@@ -844,7 +844,7 @@ describe("MessagesTimeline work rows", () => {
     environmentQuery.data = { item: fetched.item };
     await using screen = await renderTimeline(
       deriveTimelineEntriesFromVisibleTurnItems({
-        visibleTurnItems: [v2Item("dynamic_tool", { ...fields, outputOmitted: true })],
+        visibleTurnItems: [makeProjectedItem("dynamic_tool", { ...fields, outputOmitted: true })],
         optimisticMessages: [],
       }),
       { workspaceRoot: "/repo", markdownCwd: "/worktrees/feature" },
@@ -888,7 +888,7 @@ describe("MessagesTimeline work rows", () => {
       await using screen = await renderTimeline(
         deriveTimelineEntriesFromVisibleTurnItems({
           visibleTurnItems: [
-            v2Item("dynamic_tool", {
+            makeProjectedItem("dynamic_tool", {
               id: "read-config",
               runId: null,
               toolName: "Read",
@@ -921,7 +921,7 @@ describe("MessagesTimeline work rows", () => {
     await using screen = await renderTimeline(
       deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: [
-          v2Item("feedback_request", {
+          makeProjectedItem("feedback_request", {
             feedbackStatus: "sent",
             updatedAt: DateTime.makeUnsafe(CREATED_AT),
             preview: {
@@ -951,7 +951,7 @@ describe("MessagesTimeline work rows", () => {
     await using screen = await renderTimeline(
       deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: [
-          v2Item("user_input_request", {
+          makeProjectedItem("user_input_request", {
             updatedAt: DateTime.makeUnsafe(CREATED_AT),
             requestId: "question",
             questions: [
@@ -2019,7 +2019,7 @@ describe("MessagesTimeline thread find", () => {
       { id: "before-gap", ordinal: 1, date: "2026-09-27T12:00:00Z", text: "Earlier in history" },
       { id: "after-gap", ordinal: 9, date: "2026-09-27T11:00:00Z", text: "Later in history" },
     ].map(({ id, ordinal, date, text }) =>
-      v2Item("user_message", {
+      makeProjectedItem("user_message", {
         id,
         messageId: MessageId.make(id),
         ordinal,
@@ -2115,7 +2115,7 @@ describe("MessagesTimeline thread find", () => {
   it("prefetches a detached history gap when scrolling down toward it", async () => {
     setup();
     const entries = Array.from({ length: 16 }, (_, index) =>
-      v2Item("user_message", {
+      makeProjectedItem("user_message", {
         id: `gap-scroll-${index}`,
         messageId: MessageId.make(`gap-scroll-${index}`),
         ordinal: index < 12 ? index + 1 : index + 100,

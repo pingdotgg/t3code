@@ -1,7 +1,7 @@
 import {
-  OrchestrationV2GetTurnItemResult,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadStreamItem,
+  OrchestrationGetTurnItemResult,
+  OrchestrationThreadHistoryPage,
+  OrchestrationThreadStreamItem,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
@@ -20,9 +20,9 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { subscribeOrchestrationV2Thread } from "../ws.ts";
+import { subscribeOrchestrationThread } from "../ws.ts";
 
 /** How soon an open stream ends after its link is revoked here. */
 const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
@@ -30,10 +30,10 @@ const NO_STORE = { "cache-control": "no-store" };
 
 // The owner's thread types hold DateTime values; the JSON codec writes them as strings.
 const encodeStreamItem = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationThreadStreamItem)),
 );
-const encodeHistoryPage = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
-const encodeItem = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const encodeHistoryPage = Schema.encodeEffect(Schema.toCodecJson(OrchestrationThreadHistoryPage));
+const encodeItem = Schema.encodeEffect(Schema.toCodecJson(OrchestrationGetTurnItemResult));
 
 const refusal = (status: number, error: string) =>
   HttpServerResponse.jsonUnsafe({ error }, { status, headers: NO_STORE });
@@ -97,7 +97,7 @@ const streamRoute = HttpRouter.add(
   Effect.gen(function* () {
     const admitted = yield* admitLink;
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
-    const items = yield* subscribeOrchestrationV2Thread({
+    const items = yield* subscribeOrchestrationThread({
       threadId: admitted.threadId,
       acceptBoundedSnapshot: true,
       ...(admitted.params.get("compactTurnItems") === "1" ? { acceptCompactTurnItems: true } : {}),

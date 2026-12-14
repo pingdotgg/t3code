@@ -2,8 +2,8 @@ import { T, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
-  type OrchestrationV2LimitRecovery,
-  type OrchestrationV2LimitRecoveryUpdate,
+  type OrchestrationLimitRecovery,
+  type OrchestrationLimitRecoveryUpdate,
   type RunId,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
@@ -32,11 +32,11 @@ type RecoveryProps = {
   settled: boolean;
   requestPending: boolean;
   snoozedUntil: string | null;
-  recovery: OrchestrationV2LimitRecovery | null;
+  recovery: OrchestrationLimitRecovery | null;
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
-  onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
+  onChange: (recovery: OrchestrationLimitRecoveryUpdate) => Promise<void>;
 };
 
 function parseEpochMs(isoDate: string | null): number | null {

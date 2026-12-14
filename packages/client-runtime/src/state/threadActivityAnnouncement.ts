@@ -1,5 +1,5 @@
-import type { OrchestrationV2Run, OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
-import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import type { OrchestrationRun, OrchestrationRunStatus, RunId } from "@t3tools/contracts";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationThreadError";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -20,7 +20,7 @@ export interface ThreadActivitySnapshot {
   /** The pending approval or question, when there is one. */
   readonly requestId: string | null;
   readonly runId: RunId | null;
-  readonly runStatus: OrchestrationV2RunStatus | null;
+  readonly runStatus: OrchestrationRunStatus | null;
 }
 
 export interface ThreadAnnouncementMemory {
@@ -36,21 +36,21 @@ export interface ThreadAnnouncementMemory {
   readonly idleRunId: RunId | null;
 }
 
-const ACTIVE_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus | null> = new Set([
+const ACTIVE_RUN_STATUSES: ReadonlySet<OrchestrationRunStatus | null> = new Set([
   "preparing",
   "starting",
   "running",
   "waiting",
 ]);
 
-const STARTING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus | null> = new Set([
+const STARTING_RUN_STATUSES: ReadonlySet<OrchestrationRunStatus | null> = new Set([
   "queued",
   "preparing",
   "starting",
 ]);
 
 export function runOutcomeText(
-  status: OrchestrationV2RunStatus | null,
+  status: OrchestrationRunStatus | null,
   resolve: M = mFallback,
 ): string | null {
   switch (status) {
@@ -68,7 +68,7 @@ export function runOutcomeText(
 
 interface RunState {
   readonly runId: RunId;
-  readonly status: OrchestrationV2RunStatus;
+  readonly status: OrchestrationRunStatus;
 }
 
 /**
@@ -90,7 +90,7 @@ export function isDetailBehindShell(detailRun: RunState | null, shellRun: RunSta
  */
 export function announcedRun(
   activityRun: (RunState & { readonly startedAt: string | null }) | null,
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  runs: ReadonlyArray<OrchestrationRun>,
 ): RunState | null {
   if (activityRun?.status !== "cancelled" || activityRun.startedAt !== null) return activityRun;
   const run = latestExecutedRun(runs);
@@ -190,7 +190,7 @@ export function nextThreadAnnouncement(
 export function offeredPromptSuggestion<Suggestion extends { readonly runId: RunId }>(
   suggestion: Suggestion | null | undefined,
   latestRun: (RunState & { readonly startedAt: string | null }) | null | undefined,
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  runs: ReadonlyArray<OrchestrationRun>,
 ): Suggestion | null {
   const run = announcedRun(latestRun ?? null, runs);
   const skippedUnseenRun =

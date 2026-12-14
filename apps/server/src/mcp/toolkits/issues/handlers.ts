@@ -3,7 +3,7 @@ import {
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -12,8 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as IssueService from "../../../issue/IssueService.ts";
-import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
+import * as Orchestrator from "../../../orchestration/Orchestrator.ts";
+import * as ThreadIssueService from "../../../orchestration/ThreadIssueService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -39,7 +39,7 @@ interface ResolvedTarget extends IssueRef {
 
 /** What the tools report from a thread shell; exported so the shape is testable without a layer. */
 function listThreadIssues(
-  thread: Pick<OrchestrationV2ThreadShell, "issues">,
+  thread: Pick<OrchestrationThreadShell, "issues">,
 ): ListThreadIssuesResult {
   return {
     issues: (thread.issues ?? []).map((link) => ({
@@ -57,7 +57,7 @@ function listThreadIssues(
 }
 
 const make = Effect.gen(function* () {
-  const engine = yield* Orchestrator.OrchestratorV2;
+  const engine = yield* Orchestrator.Orchestrator;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 

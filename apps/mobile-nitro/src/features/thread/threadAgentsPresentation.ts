@@ -11,7 +11,7 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import type { OrchestrationV2Subagent, ServerProvider } from "@t3tools/contracts";
+import type { OrchestrationSubagent, ServerProvider } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
@@ -20,7 +20,7 @@ import { m, type MessageResolver } from "../../i18n/messages.ts";
 
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
 
-export function orderAgentsSheetRows<T extends Pick<OrchestrationV2Subagent, "status">>(
+export function orderAgentsSheetRows<T extends Pick<OrchestrationSubagent, "status">>(
   subagents: ReadonlyArray<T>,
 ): ReadonlyArray<T> {
   return copySorted(
@@ -41,7 +41,7 @@ export interface SubagentRowPresentation {
 }
 
 function rowTitle(
-  subagent: Pick<OrchestrationV2Subagent, "title" | "prompt">,
+  subagent: Pick<OrchestrationSubagent, "title" | "prompt">,
   resolve: MessageResolver,
 ): string {
   const title = subagent.title?.trim();
@@ -51,17 +51,14 @@ function rowTitle(
   return promptTitle(prompt);
 }
 
-function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
+function rowTone(status: OrchestrationSubagent["status"]): SubagentRowTone {
   if (isActiveSubagentStatus(status)) return "working";
   if (status === "completed") return "completed";
   if (status === "failed") return "failed";
   return "stopped";
 }
 
-function rowStatusLabel(
-  status: OrchestrationV2Subagent["status"],
-  resolve: MessageResolver,
-): string {
+function rowStatusLabel(status: OrchestrationSubagent["status"], resolve: MessageResolver): string {
   switch (status) {
     case "pending":
     case "running":
@@ -83,7 +80,7 @@ function rowStatusLabel(
 
 export function resolveSubagentRowPresentation(
   subagent: Pick<
-    OrchestrationV2Subagent,
+    OrchestrationSubagent,
     "title" | "prompt" | "status" | "progress" | "result" | "childThreadId" | "remoteChild"
   >,
   canOpenRemote = false,

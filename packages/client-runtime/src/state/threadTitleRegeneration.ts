@@ -1,6 +1,6 @@
 import type {
   CommandId,
-  OrchestrationV2ShellSnapshot,
+  OrchestrationShellSnapshot,
   ThreadId,
   ThreadTitleRegenerationOutcome,
 } from "@t3tools/contracts";
@@ -14,13 +14,13 @@ export interface TitleRegenerationRequest {
 }
 
 export interface TitleRegenerationSources {
-  readonly snapshot: Atom.Atom<OrchestrationV2ShellSnapshot | null>;
+  readonly snapshot: Atom.Atom<OrchestrationShellSnapshot | null>;
   readonly disconnected: Atom.Atom<boolean>;
   readonly historyInvalidated: Atom.Atom<boolean>;
 }
 
 function settledOutcome(
-  snapshot: OrchestrationV2ShellSnapshot | null,
+  snapshot: OrchestrationShellSnapshot | null,
   request: TitleRegenerationRequest,
 ): ThreadTitleRegenerationOutcome | null | undefined {
   if (snapshot === null) return undefined;

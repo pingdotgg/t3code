@@ -6,8 +6,8 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationSubagent,
+  type OrchestrationThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
@@ -24,9 +24,9 @@ import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 /** Stop for a row, or null when there is nothing to stop or the viewer may not stop it. */
 export function useSubagentStop(props: {
   readonly environmentId: EnvironmentId;
-  readonly subagent: OrchestrationV2Subagent | null;
+  readonly subagent: OrchestrationSubagent | null;
   readonly childThreadId?: ThreadId | null;
-  readonly childShell?: OrchestrationV2ThreadShell | null;
+  readonly childShell?: OrchestrationThreadShell | null;
   readonly active?: boolean;
   readonly stopTarget?: OverviewSubagentStopTarget | null;
 }): TreeRowStop | null {

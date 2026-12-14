@@ -3,7 +3,7 @@ import * as NodeUtil from "node:util";
 import { type ProjectSettingsOverrides } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as Settings from "../serverSettings.ts";
 
 export function deletedProjectOverridePatch(entry: ProjectSettingsOverrides | undefined) {
@@ -15,7 +15,7 @@ export function deletedProjectOverridePatch(entry: ProjectSettingsOverrides | un
 
 export const sweep = Effect.gen(function* () {
   const serverSettings = yield* Settings.ServerSettingsService;
-  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const projectStore = yield* ProjectStore.ProjectStore;
 
   const settings = yield* serverSettings.getSettings;
   const projects = yield* projectStore.list({ includeDeleted: true });

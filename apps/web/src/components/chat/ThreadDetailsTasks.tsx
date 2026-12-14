@@ -1,4 +1,4 @@
-import type { OrchestrationV2PlanStep } from "@t3tools/contracts";
+import type { OrchestrationPlanStep } from "@t3tools/contracts";
 import { CheckIcon, ChevronDownIcon, CircleDotIcon, CircleIcon } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
@@ -13,7 +13,7 @@ const STATUS_LABEL = {
   pending: msg({ context: "task step that has not started" })`Pending`,
   running: msg("Running"),
   completed: msg("Completed"),
-} satisfies Record<OrchestrationV2PlanStep["status"], string | Msg>;
+} satisfies Record<OrchestrationPlanStep["status"], string | Msg>;
 
 /** The agent's latest task list; collapsed, or in a short card, it keeps only the current step. */
 export function ThreadDetailsTasks({

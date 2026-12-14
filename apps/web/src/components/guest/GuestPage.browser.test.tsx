@@ -5,13 +5,13 @@ import {
   GuestShareId,
   GuestStreamEvent,
   MessageId,
-  OrchestrationV2ThreadHistoryPage,
+  OrchestrationThreadHistoryPage,
   ProviderDriverKind,
   RunId,
   TurnItemId,
   type GuestShareView,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
+  type OrchestrationRun,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -27,7 +27,7 @@ import { GuestPage } from "./GuestPage";
 const SHARE_ID = "share-1";
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)));
 const encodeHistoryPage = Schema.encodeSync(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage)),
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationThreadHistoryPage)),
 );
 
 const fixture = makeThreadProjectionFixture();
@@ -35,7 +35,7 @@ const threadId = fixture.thread.id;
 const started = DateTime.makeUnsafe("2026-10-23T10:00:00.000Z");
 const finished = DateTime.makeUnsafe("2026-10-23T10:00:05.000Z");
 
-const run = (id: string, ordinal: number, status: OrchestrationV2Run["status"]) =>
+const run = (id: string, ordinal: number, status: OrchestrationRun["status"]) =>
   ({
     id: RunId.make(id),
     threadId,
@@ -52,7 +52,7 @@ const run = (id: string, ordinal: number, status: OrchestrationV2Run["status"]) 
     completedAt: status === "running" ? null : finished,
     checkpointId: null,
     contextHandoffId: null,
-  }) satisfies OrchestrationV2Run;
+  }) satisfies OrchestrationRun;
 
 const itemBase = (id: string, ordinal: number, runId = "run-1") => ({
   id: TurnItemId.make(id),
@@ -78,9 +78,9 @@ const reply = (id: string, ordinal: number, text: string, runId?: string) =>
     messageId: MessageId.make(id),
     text,
     streaming: false,
-  }) satisfies OrchestrationV2TurnItem;
+  }) satisfies OrchestrationTurnItem;
 
-const items: ReadonlyArray<OrchestrationV2TurnItem> = [
+const items: ReadonlyArray<OrchestrationTurnItem> = [
   {
     ...itemBase("user", 0),
     type: "user_message",
@@ -120,8 +120,8 @@ const view: GuestShareView = {
 
 /** The stream's opening, as the server sends it: the share, then the owner's snapshot. */
 const opening = (
-  runs: ReadonlyArray<OrchestrationV2Run>,
-  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  runs: ReadonlyArray<OrchestrationRun>,
+  turnItems: ReadonlyArray<OrchestrationTurnItem>,
   historyCursor?: string,
 ): ReadonlyArray<GuestStreamEvent> => [
   { type: "view", view },
@@ -289,14 +289,14 @@ describe("GuestPage", () => {
 
   it("loads earlier guest turns past notifications until reaching the earlier user message", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
-    const notice: OrchestrationV2TurnItem = {
+    const notice: OrchestrationTurnItem = {
       ...itemBase("notice-1", 1),
       type: "notification",
       source: { kind: "monitor" },
       outcome: "completed",
       summary: "Checks finished",
     };
-    const prompt: OrchestrationV2TurnItem = {
+    const prompt: OrchestrationTurnItem = {
       ...itemBase("prompt-0", 0),
       type: "user_message",
       createdBy: "user",
@@ -306,7 +306,7 @@ describe("GuestPage", () => {
       text: "Original user request",
       attachments: [],
     };
-    const row = (item: OrchestrationV2TurnItem) => ({
+    const row = (item: OrchestrationTurnItem) => ({
       position: 0,
       visibility: "local" as const,
       sourceThreadId: threadId,
@@ -319,7 +319,7 @@ describe("GuestPage", () => {
       if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
         const cursor = new URL(url, window.location.origin).searchParams.get("cursor")!;
         cursors.push(cursor);
-        const page: OrchestrationV2ThreadHistoryPage =
+        const page: OrchestrationThreadHistoryPage =
           cursor === "cursor-2"
             ? {
                 snapshotSequence: 1,

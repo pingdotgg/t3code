@@ -1,19 +1,15 @@
-import {
-  GitCommandError,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { GitCommandError, type OrchestrationThreadShell, type ProjectId } from "@t3tools/contracts";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 
 type CheckoutThread = Pick<
-  OrchestrationV2ThreadShell,
+  OrchestrationThreadShell,
   "id" | "title" | "projectId" | "worktreePath" | "activityRunStatus"
 >;
 

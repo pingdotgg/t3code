@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { OrchestrationV2AppThreadJson, ThreadId } from "@t3tools/contracts";
+import { OrchestrationAppThreadJson, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -8,13 +8,13 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as EventStore from "../../orchestration-v2/EventStore.ts";
-import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import * as ProjectionReplay from "../../orchestration-v2/testkit/ProjectionReplay.ts";
+import * as EventStore from "../../orchestration/EventStore.ts";
+import * as ProjectionStore from "../../orchestration/ProjectionStore.ts";
+import * as ProjectionReplay from "../../orchestration/testkit/ProjectionReplay.ts";
 import { listLinkedPullRequestThreads } from "../../pullRequest/linkedThreads.ts";
 import { runMigrations } from "../Migrations.ts";
 
-const decodeThread = Schema.decodeSync(Schema.fromJsonString(OrchestrationV2AppThreadJson));
+const decodeThread = Schema.decodeSync(Schema.fromJsonString(OrchestrationAppThreadJson));
 const updatedAt = "2026-09-01T00:00:00.000Z";
 const linked = {
   projectId: "project-1",

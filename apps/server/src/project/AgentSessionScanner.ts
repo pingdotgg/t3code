@@ -37,8 +37,8 @@ import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { CLAUDE_COMPACTION_TITLE } from "../orchestration-v2/Adapters/claudePreparedCompaction.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
+import { CLAUDE_COMPACTION_TITLE } from "../orchestration/Adapters/claudePreparedCompaction.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -1029,7 +1029,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const projectStore = yield* ProjectStore.ProjectStore;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
   const configuredT3Dirs = {
     baseDir: path.resolve(serverConfig.baseDir),

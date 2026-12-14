@@ -106,7 +106,7 @@ import {
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -138,7 +138,7 @@ import {
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
-import { HandoffRow } from "./chat/V2LifecycleRow";
+import { HandoffRow } from "./chat/LifecycleRow";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -155,7 +155,7 @@ import {
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
+import { orchestrationWorktreePending } from "@t3tools/shared/orchestrationThreadError";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -1918,7 +1918,7 @@ export default function ChatView(props: ChatViewProps) {
   // ThreadTimeline derives the full work log. ChatView only needs work rows for scroll
   // anchoring and feedback placement; otherwise keep user messages and question cards (for answer folding).
   const serverTimelineRows = serverVisibleTurnItems.filter(
-    (row): row is OrchestrationV2ProjectedTurnItem =>
+    (row): row is OrchestrationProjectedTurnItem =>
       isCompleteTurnItemRow(row) &&
       (needsChatViewWorkEntries ||
         row.item.type === "user_message" ||
@@ -3418,7 +3418,7 @@ export default function ChatView(props: ChatViewProps) {
               : sideChatsOffered && !isServerThread
                 ? gt`Side chats start after the first message.`
                 : sideChat.available &&
-                    orchestrationV2WorktreePending(
+                    orchestrationWorktreePending(
                       activeThread?.worktreePath ?? null,
                       serverProjection?.runs ?? [],
                     )

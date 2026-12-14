@@ -9,7 +9,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationSubagent } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Atom } from "effect/reactivity";
@@ -27,10 +27,10 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 import type { SubagentRowTone } from "./threadAgentsPresentation.ts";
 
 type MetaSubagent = Pick<
-  OrchestrationV2Subagent,
+  OrchestrationSubagent,
   "threadId" | "childThreadId" | "model" | "modelSelection" | "providerInstanceId" | "remoteChild"
 > & {
-  readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
+  readonly driver?: OrchestrationSubagent["driver"] | undefined;
 };
 
 const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);

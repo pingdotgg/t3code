@@ -20,7 +20,7 @@ import {
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type {
-  AcpAdapterV2Flavor,
+  AcpAdapterFlavor,
   AcpApprovalPresentation,
   AcpPromptSteerBoundary,
 } from "@t3tools/provider-acp/server/adapter";
@@ -300,7 +300,7 @@ function splitSingleSelectAttachmentAnswer(
  * lexical order (q1, q10, q2), and a count in the message.
  */
 export const extractAntigravityElicitationForm: NonNullable<
-  AcpAdapterV2Flavor["extractElicitationForm"]
+  AcpAdapterFlavor["extractElicitationForm"]
 > = (request) => {
   if (request.mode !== "form" || !isAskQuestionForm(request.requestedSchema)) return undefined;
   const form = parseElicitationForm(request.requestedSchema, request.message);

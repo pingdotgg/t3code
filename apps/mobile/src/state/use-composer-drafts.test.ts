@@ -8,9 +8,9 @@ import {
   type EnvironmentShellStatus,
 } from "@t3tools/client-runtime/state/shell";
 import {
-  v2ShellSnapshot,
-  v2ThreadShell,
-} from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+  fixtureShellSnapshot,
+  fixtureThreadShell,
+} from "../../../../packages/client-runtime/src/state/orchestrationTestFixtures";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -22,8 +22,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ShellSnapshot,
+  type OrchestrationThreadShell,
+  type OrchestrationShellSnapshot,
   type ModelSelection,
 } from "@t3tools/contracts";
 import { onTestFinished, vi } from "vite-plus/test";
@@ -268,11 +268,11 @@ function modelReconciliationHarness(
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
   const selectedThreadId = ThreadId.make("another-selected-thread");
-  const initialSnapshot: OrchestrationV2ShellSnapshot = {
-    ...v2ShellSnapshot,
+  const initialSnapshot: OrchestrationShellSnapshot = {
+    ...fixtureShellSnapshot,
     threads: [
-      { ...v2ThreadShell, id: threadId },
-      { ...v2ThreadShell, id: selectedThreadId },
+      { ...fixtureThreadShell, id: threadId },
+      { ...fixtureThreadShell, id: selectedThreadId },
     ],
   };
   const shellStateAtom = Atom.make<EnvironmentShellState>({
@@ -328,7 +328,7 @@ function modelReconciliationHarness(
       registry.set(shellStateAtom, { ...registry.get(shellStateAtom), status });
       flush();
     },
-    update(changes: Partial<OrchestrationV2ThreadShell>, status?: EnvironmentShellStatus) {
+    update(changes: Partial<OrchestrationThreadShell>, status?: EnvironmentShellStatus) {
       const state = registry.get(shellStateAtom);
       const snapshot = Option.getOrThrow(state.snapshot);
       registry.set(shellStateAtom, {

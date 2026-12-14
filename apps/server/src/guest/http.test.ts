@@ -7,8 +7,8 @@ import {
   GUEST_SHARE_PARAM,
   GuestShareId,
   GuestStreamEvent,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2TurnItem,
+  OrchestrationThreadHistoryPage,
+  OrchestrationTurnItem,
   ThreadId,
   guestSessionCookieName,
 } from "@t3tools/contracts";
@@ -21,7 +21,7 @@ import * as Stream from "effect/Stream";
 import { HttpRouter } from "effect/http";
 
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import { buildBoundedThreadStreamSnapshot } from "../orchestration-v2/ThreadStream.ts";
+import { buildBoundedThreadStreamSnapshot } from "../orchestration/ThreadStream.ts";
 import { GuestShareService } from "./GuestShareService.ts";
 import * as GuestHttp from "./http.ts";
 
@@ -29,9 +29,9 @@ const decodeGuestStreamEvent = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)),
 );
 const decodeHistoryPage = Schema.decodeUnknownSync(
-  Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
+  Schema.toCodecJson(OrchestrationThreadHistoryPage),
 );
-const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
+const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationTurnItem);
 
 it.effect("negotiates compact guest SSE snapshots and history pages on the wire", () =>
   Effect.scoped(

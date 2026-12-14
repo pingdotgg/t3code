@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- The release timer runs in web and native clients, outside an Effect runtime.
 import type {
   EnvironmentId,
-  OrchestrationV2ShellSnapshot,
+  OrchestrationShellSnapshot,
   ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
@@ -35,7 +35,7 @@ export const SYNCING_SHOW_DELAY_MS = 180;
 
 export interface SteadyShellInput {
   readonly environmentId: EnvironmentId;
-  readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly snapshot: OrchestrationShellSnapshot | null;
   /**
    * The snapshot's server sequence. It moves with new server data and with nothing else, and
    * it comes from the snapshot itself: a second atom could be one update behind the rows.
@@ -79,7 +79,7 @@ const DEFAULT_SIGNALS: SteadyShellSignals = { foreground: 0, requests: 0, onScre
  */
 type SteadyShellMode = "following" | "waiting" | "parked";
 
-type ThreadShell = OrchestrationV2ShellSnapshot["threads"][number];
+type ThreadShell = OrchestrationShellSnapshot["threads"][number];
 
 /**
  * The rows that a late catch-up changed or added, kept where they were until the trailing
@@ -88,7 +88,7 @@ type ThreadShell = OrchestrationV2ShellSnapshot["threads"][number];
 interface HeldRows {
   readonly threads: ReadonlyMap<ThreadId, HeldRow>;
   /** The live snapshot the shown rows were built from. */
-  readonly source: OrchestrationV2ShellSnapshot;
+  readonly source: OrchestrationShellSnapshot;
 }
 
 interface HeldRow {
@@ -98,7 +98,7 @@ interface HeldRow {
 }
 
 interface SteadyShell {
-  readonly shown: OrchestrationV2ShellSnapshot | null;
+  readonly shown: OrchestrationShellSnapshot | null;
   readonly shownSequence: number | null;
   readonly shownGeneration: number;
   readonly held: HeldRows | null;
@@ -154,7 +154,7 @@ function sameShell(a: SteadyShell, b: SteadyShell): boolean {
 }
 
 interface ShellView {
-  readonly shown: OrchestrationV2ShellSnapshot | null;
+  readonly shown: OrchestrationShellSnapshot | null;
   readonly held: HeldRows | null;
 }
 
@@ -172,8 +172,8 @@ function asksUser(shown: ThreadShell | undefined, live: ThreadShell): boolean {
  * list row does not show, and new parents that a subagent's request rolls up through.
  */
 function holdChangedRows(
-  shown: OrchestrationV2ShellSnapshot | null,
-  live: OrchestrationV2ShellSnapshot | null,
+  shown: OrchestrationShellSnapshot | null,
+  live: OrchestrationShellSnapshot | null,
 ): ShellView {
   if (shown === null || live === null) return { shown: live, held: null };
   const before = new Map(shown.threads.map((thread) => [thread.id, thread]));
@@ -199,8 +199,8 @@ function holdChangedRows(
  * each step that another environment causes skips the scan.
  */
 const urgentRowsShown = new WeakMap<
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ShellSnapshot | null
+  OrchestrationShellSnapshot,
+  OrchestrationShellSnapshot | null
 >();
 
 /**
@@ -209,9 +209,9 @@ const urgentRowsShown = new WeakMap<
  * complete, since a replay can pass through a request that later events answer.
  */
 function showUrgentRows(
-  shown: OrchestrationV2ShellSnapshot | null,
-  live: OrchestrationV2ShellSnapshot | null,
-): OrchestrationV2ShellSnapshot | null {
+  shown: OrchestrationShellSnapshot | null,
+  live: OrchestrationShellSnapshot | null,
+): OrchestrationShellSnapshot | null {
   if (shown === null || live === null || urgentRowsShown.get(live) === shown) return shown;
   const before = new Map(shown.threads.map((thread) => [thread.id, thread]));
   let kept = 0;
@@ -232,7 +232,7 @@ function showUrgentRows(
 /** `live` with the held rows in place of their server versions. */
 function showHeldRows(
   held: ReadonlyMap<ThreadId, HeldRow>,
-  live: OrchestrationV2ShellSnapshot | null,
+  live: OrchestrationShellSnapshot | null,
 ): ShellView {
   if (live === null) return { shown: live, held: null };
   const threads = new Map<ThreadId, HeldRow>();
@@ -505,7 +505,7 @@ export function createSteadyShellAtoms<E>(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
+  ) => Atom.Atom<OrchestrationShellSnapshot | null>;
   readonly shellStateAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
   readonly rowActionsAtom: (environmentId: EnvironmentId) => Atom.Atom<number>;
   readonly connectionStateAtom: (
@@ -569,7 +569,7 @@ export function createSteadyShellAtoms<E>(input: {
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
-      (get): OrchestrationV2ShellSnapshot | null =>
+      (get): OrchestrationShellSnapshot | null =>
         get(stateAtom).shells.get(environmentId)?.shown ?? null,
     ).pipe(Atom.withLabel(`steady-shell-snapshot:${environmentId}`)),
   );

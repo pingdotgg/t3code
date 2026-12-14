@@ -38,13 +38,13 @@ import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
   ThreadGroup,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2DelegatedFrom,
-  OrchestrationV2RunStatus,
-  OrchestrationV2TurnItemStatus,
+  OrchestrationActor,
+  OrchestrationCreationSource,
+  OrchestrationDelegatedFrom,
+  OrchestrationRunStatus,
+  OrchestrationTurnItemStatus,
   isProviderNativeSubagentThread,
-} from "./orchestrationV2.ts";
+} from "./orchestration.ts";
 import {
   ProviderOptionSelection,
   ProviderOptionSelections,
@@ -360,8 +360,8 @@ export const OrchestratorMcpCreatedThread = Schema.Struct({
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpCreatedThreadStatus,
   title: Schema.String,
-  createdBy: OrchestrationV2Actor,
-  creationSource: OrchestrationV2CreationSource,
+  createdBy: OrchestrationActor,
+  creationSource: OrchestrationCreationSource,
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
 });
@@ -374,7 +374,7 @@ export type OrchestratorMcpCreateThreadsResult = typeof OrchestratorMcpCreateThr
 
 export const OrchestratorMcpThreadStatus = Schema.Union([
   Schema.Literal("idle"),
-  OrchestrationV2RunStatus,
+  OrchestrationRunStatus,
 ]);
 export type OrchestratorMcpThreadStatus = typeof OrchestratorMcpThreadStatus.Type;
 
@@ -453,8 +453,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
   link: Schema.optional(Schema.String),
-  createdBy: OrchestrationV2Actor,
-  creationSource: OrchestrationV2CreationSource,
+  createdBy: OrchestrationActor,
+  creationSource: OrchestrationCreationSource,
   status: OrchestratorMcpThreadStatus,
   latestRunId: Schema.NullOr(RunId),
   providerInstanceId: ProviderInstanceId,
@@ -483,7 +483,7 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   readOnly: OrchestratorMcpThreadReadOnly,
   /** The linked environment's thread that delegated this one; absent otherwise. */
-  delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  delegatedFrom: Schema.optional(OrchestrationDelegatedFrom),
   itemCount: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -523,8 +523,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
   link: Schema.optional(Schema.String),
-  createdBy: OrchestrationV2Actor,
-  creationSource: OrchestrationV2CreationSource,
+  createdBy: OrchestrationActor,
+  creationSource: OrchestrationCreationSource,
   status: OrchestratorMcpThreadStatus,
   latestRunId: Schema.NullOr(RunId),
   activeRunId: Schema.NullOr(RunId),
@@ -545,7 +545,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   readOnly: OrchestratorMcpThreadReadOnly,
   /** The linked environment's thread that delegated this one; absent otherwise. */
-  delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  delegatedFrom: Schema.optional(OrchestrationDelegatedFrom),
   runCount: NonNegativeInt,
   itemCount: NonNegativeInt,
   pendingRequestCount: NonNegativeInt,
@@ -571,7 +571,7 @@ export type OrchestratorMcpThreadDetail = typeof OrchestratorMcpThreadDetail.Typ
 export const OrchestratorMcpThreadRun = Schema.Struct({
   runId: RunId,
   ordinal: PositiveInt,
-  status: OrchestrationV2RunStatus,
+  status: OrchestrationRunStatus,
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
@@ -589,11 +589,11 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   subagentId: Schema.optional(NodeId),
   runId: Schema.NullOr(RunId),
   messageId: Schema.NullOr(MessageId),
-  createdBy: Schema.NullOr(OrchestrationV2Actor),
-  creationSource: Schema.NullOr(OrchestrationV2CreationSource),
+  createdBy: Schema.NullOr(OrchestrationActor),
+  creationSource: Schema.NullOr(OrchestrationCreationSource),
   senderThreadId: Schema.optional(ThreadId),
   type: Schema.String,
-  status: OrchestrationV2TurnItemStatus,
+  status: OrchestrationTurnItemStatus,
   title: Schema.NullOr(Schema.String),
   text: Schema.NullOr(Schema.String),
   textTruncated: Schema.Boolean,
@@ -642,7 +642,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   messageId: MessageId,
   runId: RunId,
   taskId: Schema.optional(NodeId),
-  status: OrchestrationV2RunStatus,
+  status: OrchestrationRunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
   /** With `steered`: whether the provider has read the message yet. */
   read: Schema.optional(Schema.Boolean),
@@ -678,7 +678,7 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   timedOut: Schema.Boolean,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   /** With untilDelegatedWorkSettled, once settled: the run whose reply is the thread's result. */
-  resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
+  resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationRunStatus })),
   /** What the run returned against the `outputSchema` it was sent with. Absent until submitted. */
   output: Schema.optional(Schema.Json),
 });

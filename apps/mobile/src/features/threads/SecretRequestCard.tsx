@@ -20,7 +20,7 @@ import {
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type SecretProviderId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -46,7 +46,7 @@ const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 
 export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
   readonly iconColor: ColorValue;
 }) {
   const m = useMessages();

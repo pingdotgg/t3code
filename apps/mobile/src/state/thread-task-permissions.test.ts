@@ -12,14 +12,14 @@ import {
   TurnItemId,
   type ModelSelection,
   type OrchestrationMessageContext,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
 import {
-  v2Now,
-  v2Projection,
-} from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+  fixtureNow,
+  fixtureProjection,
+} from "../../../../packages/client-runtime/src/state/orchestrationTestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
@@ -39,7 +39,7 @@ const state = vi.hoisted(() => ({
     runtimeMode: undefined as RuntimeMode | undefined,
   },
   serverConfig: null as ServerConfig | null,
-  projection: null as OrchestrationV2ThreadProjection | null,
+  projection: null as OrchestrationThreadProjection | null,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
   queuedEdit: null as QueuedRunEdit | null,
@@ -361,7 +361,7 @@ describe("mobile task permissions", () => {
       contextTransfers: [],
       visibleTurnItems: [],
       updatedAt: DateTime.makeUnsafe(0),
-    } as unknown as OrchestrationV2ThreadProjection;
+    } as unknown as OrchestrationThreadProjection;
     state.compactModel = "gpt-5.4";
     // The notice's minute clock (the epoch here) trails a deadline the send's exact time has passed.
     state.compactDueAt = "2026-01-01T00:00:00.000Z";
@@ -804,13 +804,13 @@ describe("mobile handoff preview and submission", () => {
       },
     } as unknown as ServerConfig;
     state.draft.modelSelection = selection;
-    const source = v2Projection.thread.modelSelection;
+    const source = fixtureProjection.thread.modelSelection;
     state.projection = {
-      ...v2Projection,
+      ...fixtureProjection,
       runs: [
         {
           id: RunId.make("source-run"),
-          threadId: v2Projection.thread.id,
+          threadId: fixtureProjection.thread.id,
           ordinal: 1,
           providerInstanceId: source.instanceId,
           modelSelection: source,
@@ -819,9 +819,9 @@ describe("mobile handoff preview and submission", () => {
           rootNodeId: null,
           activeAttemptId: null,
           status: "completed",
-          requestedAt: v2Now,
-          startedAt: v2Now,
-          completedAt: v2Now,
+          requestedAt: fixtureNow,
+          startedAt: fixtureNow,
+          completedAt: fixtureNow,
           checkpointId: null,
           contextHandoffId: null,
         },
@@ -830,11 +830,11 @@ describe("mobile handoff preview and submission", () => {
         {
           position: 0,
           visibility: "local",
-          sourceThreadId: v2Projection.thread.id,
+          sourceThreadId: fixtureProjection.thread.id,
           sourceItemId: TurnItemId.make("reply"),
           item: {
             id: TurnItemId.make("reply"),
-            threadId: v2Projection.thread.id,
+            threadId: fixtureProjection.thread.id,
             runId: RunId.make("source-run"),
             nodeId: null,
             providerThreadId: null,
@@ -848,9 +848,9 @@ describe("mobile handoff preview and submission", () => {
             title: null,
             text: "Task started",
             streaming: false,
-            startedAt: v2Now,
-            completedAt: v2Now,
-            updatedAt: v2Now,
+            startedAt: fixtureNow,
+            completedAt: fixtureNow,
+            updatedAt: fixtureNow,
           },
         },
       ],

@@ -54,16 +54,16 @@ import type {
   ChatAttachment,
   EnvironmentId,
   MessageId,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2ExecutionNode,
+  OrchestrationActor,
+  OrchestrationCreationSource,
+  OrchestrationExecutionNode,
   OrchestrationMessageContext,
-  OrchestrationV2GetTurnItemInput,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2RunAttempt,
-  OrchestrationV2RunStatus,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserMessageInputIntent,
+  OrchestrationGetTurnItemInput,
+  OrchestrationProjectedTurnItem,
+  OrchestrationRunAttempt,
+  OrchestrationRunStatus,
+  OrchestrationTurnItem,
+  OrchestrationUserMessageInputIntent,
   RunAttemptId,
   ScheduledTaskId,
   TurnItemId,
@@ -149,18 +149,18 @@ export interface ThreadFeedMessage {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly runId: RunId | null;
   readonly streaming: boolean;
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
-  readonly createdBy?: OrchestrationV2Actor;
-  readonly creationSource?: OrchestrationV2CreationSource;
+  readonly inputIntent?: OrchestrationUserMessageInputIntent;
+  readonly createdBy?: OrchestrationActor;
+  readonly creationSource?: OrchestrationCreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
-  readonly linkedSender?: import("@t3tools/contracts").OrchestrationV2LinkedSender;
-  readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
-  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly linkedSender?: import("@t3tools/contracts").OrchestrationLinkedSender;
+  readonly idleCompaction?: import("@t3tools/contracts").OrchestrationIdleCompaction;
+  readonly visibility: OrchestrationProjectedTurnItem["visibility"];
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;
   readonly updatedAt: string;
-  readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem?: OrchestrationProjectedTurnItem;
 }
 
 export interface LocalThreadMessage {
@@ -298,7 +298,7 @@ type ThreadFeedEntryContent =
 
 export interface ThreadFeedLatestRun {
   readonly runId: RunId;
-  readonly status: OrchestrationV2RunStatus;
+  readonly status: OrchestrationRunStatus;
   readonly startedAt: string | null;
   readonly completedAt: string | null;
   readonly turnEnded?: boolean;
@@ -380,7 +380,7 @@ type ThreadFeedActivityGroup = Extract<ThreadFeedEntry, { readonly type: "activi
 
 // Immutable source rows let retained history keep its identities while the active item streams.
 const projectedEntriesCache = new WeakMap<
-  OrchestrationV2ProjectedTurnItem,
+  OrchestrationProjectedTurnItem,
   {
     readonly attemptId: RunAttemptId | null;
     readonly locale: string | undefined;
@@ -516,7 +516,7 @@ function memoizeValue<T>(build: () => T): () => T {
   };
 }
 
-function itemIsToolLike(item: OrchestrationV2TurnItem): boolean {
+function itemIsToolLike(item: OrchestrationTurnItem): boolean {
   return (
     item.type === "reasoning" ||
     item.type === "command_execution" ||
@@ -530,7 +530,7 @@ function itemIsToolLike(item: OrchestrationV2TurnItem): boolean {
   );
 }
 
-function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
+function itemIsProminent(item: OrchestrationTurnItem): boolean {
   return (
     item.type === "fork" ||
     item.type === "thread_created" ||
@@ -543,7 +543,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
   );
 }
 
-function itemStatus(item: OrchestrationV2TurnItem): ThreadFeedActivity["status"] {
+function itemStatus(item: OrchestrationTurnItem): ThreadFeedActivity["status"] {
   if (item.type === "notification") return item.outcome === "failed" ? "failure" : null;
   if (item.type === "error") {
     if (item.status === "failed")
@@ -555,7 +555,7 @@ function itemStatus(item: OrchestrationV2TurnItem): ThreadFeedActivity["status"]
   return item.status === "completed" ? "success" : "neutral";
 }
 
-function itemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycleStatus {
+function itemLifecycleStatus(item: OrchestrationTurnItem): WorkLogToolLifecycleStatus {
   switch (item.status) {
     case "pending":
     case "running":
@@ -573,7 +573,7 @@ function itemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycl
   }
 }
 
-function itemWorkLogTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntry["tone"] {
+function itemWorkLogTone(item: OrchestrationTurnItem): WorkLogPresentationEntry["tone"] {
   if (item.type === "error") return "info";
   if (item.type === "reasoning") return "thinking";
   switch (item.type) {
@@ -589,7 +589,7 @@ function itemWorkLogTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntr
   }
 }
 
-function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
+function itemIcon(item: OrchestrationTurnItem): ThreadFeedActivity["icon"] {
   if (item.type === "notification") {
     const source = item.source;
     switch (source.kind) {
@@ -671,7 +671,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
 }
 
 function itemToolPresentation(
-  item: OrchestrationV2TurnItem,
+  item: OrchestrationTurnItem,
   resolve: M,
 ): T3McpToolPresentation | null {
   if (item.type !== "dynamic_tool") {
@@ -684,7 +684,7 @@ function itemToolPresentation(
 }
 
 function itemSummary(
-  item: OrchestrationV2TurnItem,
+  item: OrchestrationTurnItem,
   toolPresentation: T3McpToolPresentation | null,
   resolve: M,
 ): string {
@@ -778,7 +778,7 @@ function itemSummary(
   }
 }
 
-function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
+function itemPreview(item: OrchestrationTurnItem, resolve: M): string | null {
   switch (item.type) {
     case "reasoning":
       return item.text || null;
@@ -847,7 +847,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
 }
 
 function toWorkLogEntry(
-  item: OrchestrationV2TurnItem,
+  item: OrchestrationTurnItem,
   createdAt: string,
   summary: string,
   detail: string | null,
@@ -925,8 +925,8 @@ function toWorkLogEntry(
 }
 
 export function formatItemFullDetail(
-  row: OrchestrationV2ProjectedTurnItem,
-  item: OrchestrationV2TurnItem,
+  row: OrchestrationProjectedTurnItem,
+  item: OrchestrationTurnItem,
   resolve: M = mFallback,
 ): string {
   if (item.type === "user_input_request" && item.questionAnswer) {
@@ -950,8 +950,8 @@ export function formatItemFullDetail(
 }
 
 export function formatItemCopyText(
-  row: OrchestrationV2ProjectedTurnItem,
-  item: OrchestrationV2TurnItem,
+  row: OrchestrationProjectedTurnItem,
+  item: OrchestrationTurnItem,
   resolve: M = mFallback,
   options?: { readonly isRead?: boolean },
 ): string {
@@ -979,13 +979,13 @@ export function formatItemCopyText(
 const COPY_DETAIL_FETCH_TIMEOUT_MS = 3_000;
 
 export type WorkRowTurnItemFetcher = (
-  request: OrchestrationV2GetTurnItemInput,
+  request: OrchestrationGetTurnItemInput,
   signal: AbortSignal,
-) => Promise<OrchestrationV2TurnItem | null>;
+) => Promise<OrchestrationTurnItem | null>;
 
 export async function resolveWorkRowCopyText(input: {
   readonly row: ThreadFeedActivity;
-  readonly fetchedItem: OrchestrationV2TurnItem | null;
+  readonly fetchedItem: OrchestrationTurnItem | null;
   readonly isRead: boolean;
   readonly resolve?: M;
   readonly fetchTurnItem: WorkRowTurnItemFetcher;
@@ -1035,7 +1035,7 @@ export async function resolveWorkRowCopyText(input: {
 
 export interface WorkRowCopyRequest {
   readonly row: ThreadFeedActivity;
-  readonly fetchedItem: OrchestrationV2TurnItem | null;
+  readonly fetchedItem: OrchestrationTurnItem | null;
   readonly isRead: boolean;
   readonly fetchTurnItem: WorkRowTurnItemFetcher;
 }
@@ -1119,7 +1119,7 @@ export function createWorkRowCopyCoordinator(
 }
 
 function toFeedActivity(
-  row: OrchestrationV2ProjectedTurnItem,
+  row: OrchestrationProjectedTurnItem,
   attemptId: RunAttemptId | null,
   resolve: M,
 ): ThreadFeedActivity {
@@ -1663,7 +1663,7 @@ function deriveThreadFeedRunFolds(
   const activeRunId = unsettledRunId(latestRun);
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
-    const hasItem = (matches: (item: OrchestrationV2TurnItem) => boolean) =>
+    const hasItem = (matches: (item: OrchestrationTurnItem) => boolean) =>
       group.entries.some(
         (entry) =>
           entry.type === "activity-group" &&
@@ -3130,10 +3130,10 @@ function liveToolActivitySummary(
 }
 
 interface ThreadFeedBuild {
-  readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly rows: ReadonlyArray<OrchestrationProjectedTurnItem>;
   readonly locale: string | undefined;
-  readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
-  readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
+  readonly attempts: ReadonlyArray<OrchestrationRunAttempt> | undefined;
+  readonly nodes: ReadonlyArray<OrchestrationExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
@@ -3189,11 +3189,11 @@ function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>
 }
 
 export function buildThreadFeed(
-  visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  visibleTurnItems: ReadonlyArray<OrchestrationProjectedTurnItem>,
   options?: {
     readonly anchoredMessages?: ReadonlyArray<LocalThreadMessage>;
-    readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
-    readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
+    readonly attempts?: ReadonlyArray<OrchestrationRunAttempt>;
+    readonly nodes?: ReadonlyArray<OrchestrationExecutionNode>;
     readonly cache?: ThreadFeedCache;
     readonly resolve?: M;
     /** Keys the caches; text comes from `resolve`. */
@@ -3207,10 +3207,10 @@ export function buildThreadFeed(
     (options?.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
   );
   const nodeById = new Map((options?.nodes ?? []).map((node) => [node.id, node] as const));
-  const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
+  const resolveAttemptId = (item: OrchestrationTurnItem): RunAttemptId | null => {
     if (item.nodeId === null || item.runId === null) return null;
-    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    let nodeId: OrchestrationExecutionNode["id"] | null = item.nodeId;
+    const visited = new Set<OrchestrationExecutionNode["id"]>();
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);

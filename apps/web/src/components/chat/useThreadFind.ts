@@ -1,6 +1,6 @@
 import type { InlineSkill } from "@t3tools/shared/inlineSkills";
 import type {
-  OrchestrationV2SearchThreadResult,
+  OrchestrationSearchThreadResult,
   ProviderInstanceId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -301,7 +301,7 @@ function sameTimeline(a: TimelineFields, b: TimelineFields) {
 
 function rebaseLocalSelection(
   selection: ThreadFindLocalSelection | null,
-  data: OrchestrationV2SearchThreadResult | null,
+  data: OrchestrationSearchThreadResult | null,
   navigationId: number,
   theme: ThemeAppearance,
 ) {

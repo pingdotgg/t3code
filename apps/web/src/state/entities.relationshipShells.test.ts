@@ -1,7 +1,4 @@
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import type { OrchestrationThreadProjection, OrchestrationThreadShell } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { selectThreadRelationshipShells } from "./entities";
@@ -11,9 +8,9 @@ const shell = (id: string, parentThreadId: string | null = null) =>
     id,
     forkedFrom: null,
     lineage: { parentThreadId, relationshipToParent: parentThreadId === null ? null : "fork" },
-  }) as unknown as OrchestrationV2ThreadShell;
+  }) as unknown as OrchestrationThreadShell;
 
-const threadId = "current" as OrchestrationV2ThreadShell["id"];
+const threadId = "current" as OrchestrationThreadShell["id"];
 
 describe("selectThreadRelationshipShells", () => {
   it("keeps the thread, its parent, its children and the threads its projection names", () => {
@@ -38,7 +35,7 @@ describe("selectThreadRelationshipShells", () => {
       ],
       contextTransfers: [{ sourceThreadId: "transfer-source", targetThreadId: "current" }],
     } as unknown as Pick<
-      OrchestrationV2ThreadProjection,
+      OrchestrationThreadProjection,
       "thread" | "subagents" | "contextTransfers"
     >;
 

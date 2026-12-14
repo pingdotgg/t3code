@@ -1,7 +1,7 @@
 import type {
   EnvironmentId,
-  OrchestrationV2GetNativeChildWorkResult,
-  OrchestrationV2NativeChildWork,
+  OrchestrationGetNativeChildWorkResult,
+  OrchestrationNativeChildWork,
   ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react-native";
@@ -27,7 +27,7 @@ export function NativeChildWorkSheet(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const query = useEnvironmentQuery<OrchestrationV2GetNativeChildWorkResult, unknown>(
+  const query = useEnvironmentQuery<OrchestrationGetNativeChildWorkResult, unknown>(
     orchestrationEnvironment.nativeChildWork({
       environmentId: props.environmentId,
       input: { threadId: props.threadId },
@@ -76,7 +76,7 @@ export function NativeChildWorkSheet(props: {
   );
 }
 
-function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
+function NativeChild(props: { readonly child: OrchestrationNativeChildWork }) {
   const gt = useGT();
   const { child } = props;
   return (

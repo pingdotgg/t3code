@@ -4,7 +4,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2ShellSnapshot,
+  type OrchestrationShellSnapshot,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -22,7 +22,7 @@ const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
 const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
-const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
+const SHELL_SNAPSHOT: OrchestrationShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
   projects: [

@@ -1,6 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { OrchestrationV2NativeChildWork } from "@t3tools/contracts";
+import type { OrchestrationNativeChildWork } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -75,7 +75,7 @@ export function NativeChildWorkSheet() {
   );
 }
 
-function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
+function NativeChild(props: { readonly child: OrchestrationNativeChildWork }) {
   const theme = useTheme();
   const m = useMessages();
   const { child } = props;

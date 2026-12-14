@@ -27,7 +27,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
+import { orchestrationWorktreePending } from "@t3tools/shared/orchestrationThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -59,7 +59,7 @@ export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: 
     hasThread ? environmentThreadDetails.threadAtom(threadRef) : NO_SHELL,
     (thread) =>
       thread
-        ? orchestrationV2WorktreePending(
+        ? orchestrationWorktreePending(
             thread.projection.thread.worktreePath ?? null,
             thread.projection.runs,
           )

@@ -347,9 +347,9 @@
       "types": "./src/state/threadHistoryMerge.ts",
       "default": "./src/state/threadHistoryMerge.ts"
     },
-    "./state/orchestration-v2-projection": {
-      "types": "./src/state/orchestrationV2Projection.ts",
-      "default": "./src/state/orchestrationV2Projection.ts"
+    "./state/orchestration-projection": {
+      "types": "./src/state/orchestrationProjection.ts",
+      "default": "./src/state/orchestrationProjection.ts"
     },
     "./state/presentation": {
       "types": "./src/state/presentation.ts",

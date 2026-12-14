@@ -3,8 +3,8 @@ import {
   ProjectId,
   ThreadId,
   type OrchestrationSearchThreadsResult,
-  type OrchestrationV2SearchThreadsInput,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationSearchThreadsRpcInput,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -95,8 +95,8 @@ it("merges successful environments, and reports a failure only when none answere
 });
 
 it("asks environments that omit older settled threads for their rows, with the caller's scope", () => {
-  const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
-  const row = { id: ThreadId.make("thread-old") } as OrchestrationV2ThreadShell;
+  const inputs: Array<readonly [EnvironmentId, OrchestrationSearchThreadsRpcInput]> = [];
+  const row = { id: ThreadId.make("thread-old") } as OrchestrationThreadShell;
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);
@@ -260,7 +260,7 @@ it("skips environments outside projectIdsByEnvironment", () => {
   const envC = EnvironmentId.make("env-c");
   const projA = ProjectId.make("proj-a");
   const projB = ProjectId.make("proj-b");
-  const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
+  const inputs: Array<readonly [EnvironmentId, OrchestrationSearchThreadsRpcInput]> = [];
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);

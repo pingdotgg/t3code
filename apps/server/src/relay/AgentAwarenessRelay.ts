@@ -1,9 +1,9 @@
-import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
-import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
+import { makeForegroundWorkTracker } from "../orchestration/foregroundWork.ts";
+import type { AgentAwarenessThread } from "../orchestration/ProjectionStore.ts";
 import {
   isListedThreadLineage,
   type EnvironmentId,
-  type OrchestrationV2DomainEvent,
+  type OrchestrationDomainEvent,
   type Project,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -16,11 +16,11 @@ import {
 } from "@t3tools/contracts/relay";
 import {
   type SubagentRequestAwareness,
-  projectThreadAwarenessV2,
+  projectThreadAwareness,
   subagentUserWait,
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
-import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
@@ -52,8 +52,8 @@ import {
 } from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
+import { isSnoozed } from "../orchestration/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
 
@@ -67,12 +67,12 @@ export class AgentAwarenessRelay extends Context.Service<
   }
 >()("t3/relay/AgentAwarenessRelay") {}
 
-function eventThreadId(event: OrchestrationV2DomainEvent): ThreadId {
+function eventThreadId(event: OrchestrationDomainEvent): ThreadId {
   return event.threadId;
 }
 
 function shouldPublishAgentAwarenessEvent(
-  event: OrchestrationV2DomainEvent,
+  event: OrchestrationDomainEvent,
   foreground: boolean,
 ): boolean {
   if (event.type === "thread.created" && event.payload.historyOrigin === "v1_import") {
@@ -367,13 +367,13 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     project: input.project.value,
     thread: input.thread.value,
   };
-  const state = projectThreadAwarenessV2({
+  const state = projectThreadAwareness({
     ...awarenessInput,
     pendingSubagentRequest: input.pendingSubagentRequest,
   });
   const childDrivesWait =
     input.pendingSubagentRequest !== null &&
-    state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
+    state?.phase !== projectThreadAwareness(awarenessInput)?.phase;
   return {
     projectId: input.thread.value.projectId,
     state: snoozedCompletion(input.thread.value, state)
@@ -419,7 +419,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
       if (!project) {
         return false;
       }
-      const state = projectThreadAwarenessV2({
+      const state = projectThreadAwareness({
         environmentId: input.environmentId,
         project,
         thread,

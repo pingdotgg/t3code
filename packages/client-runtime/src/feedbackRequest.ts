@@ -1,9 +1,9 @@
 import { mFallback, msg, plural, part as gtPart, select } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { AgentFeedbackPreview, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { AgentFeedbackPreview, OrchestrationTurnItem } from "@t3tools/contracts";
 
 export type FeedbackRequestItem = Extract<
-  OrchestrationV2TurnItem,
+  OrchestrationTurnItem,
   { readonly type: "feedback_request" }
 >;
 

@@ -3,8 +3,8 @@ import type {
   CheckpointRef,
   CheckpointScopeId,
   MessageId,
-  OrchestrationV2CheckpointFileTotals,
-  OrchestrationV2ThreadProjection,
+  OrchestrationCheckpointFileTotals,
+  OrchestrationThreadProjection,
   RunId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -17,7 +17,7 @@ import {
 
 export function findRevertCheckpoint(
   projection:
-    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
+    | Pick<OrchestrationThreadProjection, "checkpoints" | "checkpointScopes">
     | null
     | undefined,
   turnCount: number | undefined,
@@ -49,7 +49,7 @@ export interface ThreadCheckpointSummary {
     readonly additions: number;
     readonly deletions: number;
   }>;
-  readonly filesTotal?: OrchestrationV2CheckpointFileTotals;
+  readonly filesTotal?: OrchestrationCheckpointFileTotals;
   /**
    * Tracked repositories this turn changed, by name; set only when there are any. `files` above
    * stays the thread folder's own, so a turn can have repositories while `status` is `missing`.
@@ -60,8 +60,8 @@ export interface ThreadCheckpointSummary {
 }
 
 export function deriveThreadCheckpointSummaries(
-  projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "messages"> &
-    Partial<Pick<OrchestrationV2ThreadProjection, "checkpointScopes">>,
+  projection: Pick<OrchestrationThreadProjection, "checkpoints" | "messages"> &
+    Partial<Pick<OrchestrationThreadProjection, "checkpointScopes">>,
 ): ReadonlyArray<ThreadCheckpointSummary> {
   const repositoriesByRun =
     projection.checkpointScopes === undefined

@@ -2,14 +2,14 @@ import { describe, expect, it } from "@effect/vitest";
 
 import type {
   EnvironmentId,
-  OrchestrationV2ThreadShell,
+  OrchestrationThreadShell,
   Project,
   ThreadId,
 } from "@t3tools/contracts";
 import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
+import { projectThreadAwareness, subagentUserWait } from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
@@ -17,12 +17,12 @@ const project = {
   title: "t3code",
 } satisfies Pick<Project, "title">;
 
-describe("projectThreadAwarenessV2", () => {
+describe("projectThreadAwareness", () => {
   const updatedAt = DateTime.makeUnsafe(NOW);
-  const v2Thread = (
+  const makeThread = (
     overrides: Partial<
       Pick<
-        OrchestrationV2ThreadShell,
+        OrchestrationThreadShell,
         | "activityRunStatus"
         | "latestRunBackgroundWake"
         | "latestRunStopRequested"
@@ -59,10 +59,10 @@ describe("projectThreadAwarenessV2", () => {
     ],
   ] as const)("%s while a monitor wakes the thread", (_, latestRunBackgroundWake, tasks, phase) => {
     expect(
-      projectThreadAwarenessV2({
+      projectThreadAwareness({
         environmentId: "env-1" as EnvironmentId,
         project,
-        thread: v2Thread({
+        thread: makeThread({
           status: "completed",
           latestRunBackgroundWake,
           pendingBackgroundTasks: [...tasks],
@@ -76,10 +76,10 @@ describe("projectThreadAwarenessV2", () => {
     ["running", "side chat"],
   ] as const)("does not publish %s %s activity", (status, kind) => {
     expect(
-      projectThreadAwarenessV2({
+      projectThreadAwareness({
         environmentId: "env-1" as EnvironmentId,
         project,
-        thread: v2Thread({
+        thread: makeThread({
           status,
           lineage: {
             rootThreadId: "parent" as ThreadId,
@@ -94,10 +94,10 @@ describe("projectThreadAwarenessV2", () => {
   });
 
   it("lets a side chat's wait on the user reach its parent, but not its own cards", () => {
-    const sideChat = (overrides: Parameters<typeof v2Thread>[0]) =>
+    const sideChat = (overrides: Parameters<typeof makeThread>[0]) =>
       subagentUserWait({
         creationSource: "web",
-        ...v2Thread({
+        ...makeThread({
           lineage: {
             rootThreadId: "parent" as ThreadId,
             parentThreadId: "parent" as ThreadId,
@@ -132,7 +132,7 @@ describe("projectThreadAwarenessV2", () => {
     const finishedChild = (userOnly: boolean) =>
       subagentUserWait({
         creationSource: "mcp",
-        ...v2Thread({
+        ...makeThread({
           status: "completed",
           activityRunStatus: null,
           lineage: {
@@ -155,11 +155,11 @@ describe("projectThreadAwarenessV2", () => {
 
   it("still reports outcomes for threads stored with a null delegatedFrom", () => {
     expect(
-      projectThreadAwarenessV2({
+      projectThreadAwareness({
         environmentId: "env-1" as EnvironmentId,
         project,
         // MCP-launched threads store `delegatedFrom: null` at runtime.
-        thread: { ...v2Thread({ status: "completed" }), delegatedFrom: null as never },
+        thread: { ...makeThread({ status: "completed" }), delegatedFrom: null as never },
       })?.phase,
     ).toBe("completed");
   });
@@ -169,10 +169,10 @@ describe("projectThreadAwarenessV2", () => {
     ["monitor-held", "completed", true],
   ] as const)("removes settled %s work", (_, status, latestRunBackgroundWake) => {
     expect(
-      projectThreadAwarenessV2({
+      projectThreadAwareness({
         environmentId: "env-1" as EnvironmentId,
         project,
-        thread: v2Thread({
+        thread: makeThread({
           status,
           settledOverride: "settled",
           latestRunBackgroundWake,
@@ -186,10 +186,10 @@ describe("projectThreadAwarenessV2", () => {
     "keeps settled %s work visible",
     (status) => {
       expect(
-        projectThreadAwarenessV2({
+        projectThreadAwareness({
           environmentId: "env-1" as EnvironmentId,
           project,
-          thread: v2Thread({ status, settledOverride: "settled" }),
+          thread: makeThread({ status, settledOverride: "settled" }),
         }),
       ).toMatchObject({ phase: status === "starting" ? "starting" : "running" });
     },
@@ -199,10 +199,10 @@ describe("projectThreadAwarenessV2", () => {
     "keeps a settled terminal thread with a pending %s request",
     (kind) => {
       expect(
-        projectThreadAwarenessV2({
+        projectThreadAwareness({
           environmentId: "env-1" as EnvironmentId,
           project,
-          thread: v2Thread({
+          thread: makeThread({
             status: "completed",
             settledOverride: "settled",
             pendingRuntimeRequest: {
@@ -240,10 +240,10 @@ describe("projectThreadAwarenessV2", () => {
     ],
   ] as const)("reports a completed run waiting on %s as %s", (_case, phase, tasks) => {
     expect(
-      projectThreadAwarenessV2({
+      projectThreadAwareness({
         environmentId: "env-1" as EnvironmentId,
         project,
-        thread: v2Thread({ status: "completed", pendingBackgroundTasks: tasks }),
+        thread: makeThread({ status: "completed", pendingBackgroundTasks: tasks }),
       }),
     ).toMatchObject({ phase });
   });
@@ -252,7 +252,7 @@ describe("projectThreadAwarenessV2", () => {
     const input = {
       environmentId: "env-1" as EnvironmentId,
       project,
-      thread: v2Thread({
+      thread: makeThread({
         pendingRuntimeRequest: {
           id: RuntimeRequestId.make("request-async"),
           kind: "user_input",
@@ -261,7 +261,7 @@ describe("projectThreadAwarenessV2", () => {
         },
       }),
     };
-    expect(projectThreadAwarenessV2(input)).toMatchObject({
+    expect(projectThreadAwareness(input)).toMatchObject({
       phase: "waiting_for_input",
       headline: "Waiting for input",
     });
@@ -269,10 +269,10 @@ describe("projectThreadAwarenessV2", () => {
 
   it("does not present authentication refreshes as user approvals", () => {
     expect(
-      projectThreadAwarenessV2({
+      projectThreadAwareness({
         environmentId: "env-1" as EnvironmentId,
         project,
-        thread: v2Thread({
+        thread: makeThread({
           pendingRuntimeRequest: {
             id: RuntimeRequestId.make("request-auth-refresh"),
             kind: "auth_refresh",

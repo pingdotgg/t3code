@@ -1,12 +1,12 @@
 import type {
   ChatAttachment,
   ModelSelection,
-  OrchestrationV2ThreadProjection,
+  OrchestrationThreadProjection,
   ThreadTokenUsageSnapshot,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2HistoricalMessage,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2TurnItem,
+  OrchestrationContextHandoff,
+  OrchestrationHistoricalMessage,
+  OrchestrationProviderThread,
+  OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import { withMessageSenderNote } from "@t3tools/contracts";
 
@@ -21,8 +21,8 @@ export const handoffTokenCapConfig = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CA
 
 // Only accepted roots with matching native identity count; row reuse must not revive old usage.
 export function latestNativeContextUsage(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
-  providerThread: OrchestrationV2ProviderThread,
+  projection: Pick<OrchestrationThreadProjection, "providerTurns" | "attempts" | "runs">,
+  providerThread: OrchestrationProviderThread,
 ) {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
   if (nativeId === undefined) return undefined;
@@ -115,7 +115,7 @@ export function handoffBudget(input: {
   readonly tokenCap: number;
   readonly userText: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerThread: OrchestrationProviderThread;
   readonly nativeContextEstimate: number;
   readonly modelContextWindow?: number | undefined;
 }): number {
@@ -143,7 +143,7 @@ export function handoffBudget(input: {
 const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
 
 // Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
-export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+export function limitCommandOutput(item: OrchestrationTurnItem): OrchestrationTurnItem {
   if (item.type !== "command_execution" || item.output === undefined) return item;
   if (item.output.length <= HANDOFF_COMMAND_OUTPUT_CHARS) return item;
   const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
@@ -151,8 +151,8 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
 }
 
 export function historicalMessage(
-  item: OrchestrationV2TurnItem,
-): OrchestrationV2HistoricalMessage | null {
+  item: OrchestrationTurnItem,
+): OrchestrationHistoricalMessage | null {
   let text: string;
   switch (item.type) {
     case "user_message":
@@ -196,8 +196,8 @@ export function historicalMessage(
 }
 
 function renderHistoricalMessage(
-  message: OrchestrationV2HistoricalMessage,
-  previous?: OrchestrationV2HistoricalMessage,
+  message: OrchestrationHistoricalMessage,
+  previous?: OrchestrationHistoricalMessage,
 ): string {
   const sameRun =
     message.runId !== null &&
@@ -211,7 +211,7 @@ function renderHistoricalMessage(
 }
 
 export function historyResponseItems(
-  messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
+  messages: ReadonlyArray<OrchestrationHistoricalMessage>,
   context: string,
 ) {
   return [
@@ -230,7 +230,7 @@ export function historyResponseItems(
 }
 
 export function renderHistory(
-  messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
+  messages: ReadonlyArray<OrchestrationHistoricalMessage>,
   context: string,
 ): string {
   return [
@@ -242,7 +242,7 @@ export function renderHistory(
 const jsonByteLength = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 export function historyCost(
-  messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
+  messages: ReadonlyArray<OrchestrationHistoricalMessage>,
   context: string,
 ): number {
   return (
@@ -257,7 +257,7 @@ const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
 export function selectHistory(input: {
-  readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
+  readonly messages: ReadonlyArray<OrchestrationHistoricalMessage>;
   readonly coverage: string;
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
@@ -308,8 +308,7 @@ export function selectHistory(input: {
   };
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
-  const isTurn = (message: OrchestrationV2HistoricalMessage) =>
-    CONVERSATION_KINDS.has(message.kind);
+  const isTurn = (message: OrchestrationHistoricalMessage) => CONVERSATION_KINDS.has(message.kind);
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
@@ -333,7 +332,7 @@ export function selectHistory(input: {
 
 export function handoffCoverage(input: {
   readonly threadId: string;
-  readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+  readonly coveredRunOrdinals: OrchestrationContextHandoff["coveredRunOrdinals"];
   readonly items: ReadonlyArray<{ readonly id: string }>;
 }): string {
   return [

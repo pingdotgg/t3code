@@ -1,17 +1,17 @@
 import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  ORCHESTRATION_WORKSPACE_PREPARATION_FAILURE_CODE,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
+  type OrchestrationRun,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { workspacePreparationRetryRunIds } from "./turnItemPresentation.ts";
 
-function command(input: string): OrchestrationV2TurnItem {
+function command(input: string): OrchestrationTurnItem {
   const now = DateTime.makeUnsafe("2026-08-03T00:00:00.000Z");
   return {
     id: TurnItemId.make("item-command"),
@@ -36,15 +36,15 @@ function command(input: string): OrchestrationV2TurnItem {
 }
 
 function preparationFailure(
-  status: OrchestrationV2TurnItem["status"],
-  code: string | null = ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-): OrchestrationV2TurnItem {
+  status: OrchestrationTurnItem["status"],
+  code: string | null = ORCHESTRATION_WORKSPACE_PREPARATION_FAILURE_CODE,
+): OrchestrationTurnItem {
   const {
     input: _input,
     output: _output,
     exitCode: _exitCode,
     ...base
-  } = command("") as Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
+  } = command("") as Extract<OrchestrationTurnItem, { type: "command_execution" }>;
   return {
     ...base,
     id: TurnItemId.make("item-error"),
@@ -57,9 +57,9 @@ function preparationFailure(
 
 const worktree = { type: "worktree", baseRef: "main" } as const;
 function run(
-  status: OrchestrationV2Run["status"],
+  status: OrchestrationRun["status"],
   workspacePreparation?: typeof worktree,
-): Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation"> {
+): Pick<OrchestrationRun, "id" | "status" | "startedAt" | "workspacePreparation"> {
   return {
     id: RunId.make("run-1"),
     status,

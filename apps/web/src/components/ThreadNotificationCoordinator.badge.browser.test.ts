@@ -153,7 +153,7 @@ let visibility = "visible";
 
 const SHELL_NOW = DateTime.makeUnsafe("2026-09-13T07:00:00.000Z");
 
-function toV2ThreadShell(input: typeof thread) {
+function toThreadShell(input: typeof thread) {
   const latestTurn = input.latestTurn;
   return {
     id: input.id,
@@ -211,9 +211,7 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
   return {
     status: "live",
     snapshot: Option.some({
-      threads: [overrides, ...others].map((override) =>
-        toV2ThreadShell({ ...thread, ...override }),
-      ),
+      threads: [overrides, ...others].map((override) => toThreadShell({ ...thread, ...override })),
     }),
   };
 }
@@ -328,7 +326,7 @@ it.each([false])(
       snapshot: Option.some({
         threads: [
           {
-            ...toV2ThreadShell({
+            ...toThreadShell({
               ...thread,
               latestTurn: { turnId, state: turnState, completedAt },
             }),
@@ -429,7 +427,7 @@ it("closes a completion notification once the thread is read on another client",
     snapshot: Option.some({
       threads: [
         {
-          ...toV2ThreadShell({
+          ...toThreadShell({
             ...thread,
             latestTurn: { turnId: "turn", state: "completed", completedAt },
           }),

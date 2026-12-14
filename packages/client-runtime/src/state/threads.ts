@@ -1,19 +1,19 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
-  isOrchestrationV2WorkActive,
-  ORCHESTRATION_V2_WS_METHODS,
+  isOrchestrationWorkActive,
+  ORCHESTRATION_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
-  type OrchestrationV2ThreadDetailSnapshot,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2ThreadTextDelta,
-  type OrchestrationV2TurnItem,
+  type OrchestrationThreadDetailSnapshot,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadStreamItem,
+  type OrchestrationThreadTextDelta,
+  type OrchestrationTurnItem,
   type ThreadId as ThreadIdType,
 } from "@t3tools/contracts";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
-import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationBoundedSnapshot";
+import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -49,10 +49,10 @@ import {
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
-  applyOrchestrationV2ProjectionEvent,
-  applyOrchestrationV2ThreadTextDelta,
+  applyOrchestrationProjectionEvent,
+  applyOrchestrationThreadTextDelta,
   restoreCachedProjectionVisibility,
-} from "./orchestrationV2Projection.ts";
+} from "./orchestrationProjection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -85,7 +85,7 @@ const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
 const MAX_TEXT_DELTA_RESYNCS = 2;
 
 function statusWithoutLiveData(
-  data: Option.Option<OrchestrationV2ThreadProjection>,
+  data: Option.Option<OrchestrationThreadProjection>,
 ): EnvironmentThreadStatus {
   return Option.isSome(data) ? "cached" : "empty";
 }
@@ -122,7 +122,7 @@ function formatHistoryError(error: unknown): string {
   return HISTORY_LOAD_ERROR;
 }
 
-function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadHistoryMeta {
+function historyMetaFromSnapshot(snapshot: OrchestrationThreadDetailSnapshot): ThreadHistoryMeta {
   const historyCursor = snapshot.historyCursor ?? null;
   const hasMoreHistory = snapshot.hasMoreHistory ?? false;
   const topSeam =
@@ -140,10 +140,10 @@ function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot):
 
 function snapshotToPersist(
   snapshotSequence: number,
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationThreadProjection,
   history: ThreadHistoryMeta,
   acceptsBoundedSnapshots: boolean,
-): OrchestrationV2ThreadDetailSnapshot {
+): OrchestrationThreadDetailSnapshot {
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.
   if (acceptsBoundedSnapshots || history.hasMoreHistory || history.historyCursor !== null) {
@@ -159,7 +159,7 @@ function snapshotToPersist(
 }
 
 function shouldPersistThread(
-  thread: OrchestrationV2ThreadProjection,
+  thread: OrchestrationThreadProjection,
   history: ThreadHistoryMeta,
 ): boolean {
   // After the user loads older pages the in-memory timeline can grow large.
@@ -176,13 +176,13 @@ function shouldPersistThread(
 // and inherited rows belong to another thread.
 function settleTurnItems(
   threadId: ThreadIdType,
-  projection: OrchestrationV2ThreadProjection,
-  settled: ReadonlyMap<string, OrchestrationV2TurnItem>,
-): OrchestrationV2ThreadProjection {
+  projection: OrchestrationThreadProjection,
+  settled: ReadonlyMap<string, OrchestrationTurnItem>,
+): OrchestrationThreadProjection {
   let changed = false;
-  const settle = (item: OrchestrationV2TurnItem, id: string) => {
+  const settle = (item: OrchestrationTurnItem, id: string) => {
     const server = settled.get(id);
-    if (server === undefined || !isOrchestrationV2WorkActive(item.status)) return item;
+    if (server === undefined || !isOrchestrationWorkActive(item.status)) return item;
     changed = true;
     return server;
   };
@@ -209,7 +209,7 @@ interface ThreadResumeCache {
 
 function matchesThreadSnapshot(
   current: ThreadResumeSnapshot,
-  projection: OrchestrationV2ThreadProjection | null,
+  projection: OrchestrationThreadProjection | null,
   sequence: number,
   history: Pick<ThreadHistoryMeta, "historyCursor" | "hasMoreHistory" | "latestLocalTurnOrdinal">,
 ): boolean {
@@ -228,7 +228,7 @@ function matchesThreadSnapshot(
 // and let the next cold resume replay the opens from the saved transcript's own cursor.
 function onlyOpenStatsChanged(
   previous: EnvironmentThreadState,
-  items?: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
+  items?: ReadonlyArray<OrchestrationThreadStreamItem>,
 ): boolean {
   if (items === undefined || Option.isNone(previous.data)) return false;
   const visitedAt = previous.data.value.thread.lastVisitedAt?.epochMilliseconds;
@@ -255,7 +255,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
   };
 }
 
-function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjection): boolean {
+function hasMissingPendingQuestionCard(projection: OrchestrationThreadProjection): boolean {
   const pending = new Set(
     projection.runtimeRequests
       .filter((request) => request.kind === "user_input" && request.status === "pending")
@@ -313,11 +313,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 threadId,
                 error: error.message,
               }),
-              Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+              Effect.as(Option.none<OrchestrationThreadDetailSnapshot>()),
             ),
           ),
         )
-      : Option.none<OrchestrationV2ThreadDetailSnapshot>();
+      : Option.none<OrchestrationThreadDetailSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
   const cached = Option.filter(
     loaded,
@@ -361,7 +361,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
   const resumedFromMemory = retained !== undefined;
   const remember = Effect.fnUntraced(function* (
-    items?: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
+    items?: ReadonlyArray<OrchestrationThreadStreamItem>,
   ) {
     const current = yield* SubscriptionRef.get(state);
     const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -386,17 +386,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
     }
   });
-  const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
+  const persistence = yield* Queue.sliding<OrchestrationThreadDetailSnapshot>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
   let savedSnapshot = queuedSnapshot;
-  const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
+  const queuePersist = (snapshot: OrchestrationThreadDetailSnapshot) =>
     Effect.suspend(() => {
       queuedSnapshot = snapshot;
       return Queue.offer(persistence, snapshot);
     });
 
   const persist = Effect.fn("EnvironmentThreadState.persist")(function* (
-    snapshot: OrchestrationV2ThreadDetailSnapshot,
+    snapshot: OrchestrationThreadDetailSnapshot,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (!(yield* isEnvironmentRegistered)) return;
@@ -522,7 +522,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const deferTurnsDisabled = yield* Ref.make(false);
 
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
-    thread: OrchestrationV2ThreadProjection,
+    thread: OrchestrationThreadProjection,
     options?: {
       readonly resetHistory?: boolean;
       readonly history?: ThreadHistoryMeta;
@@ -609,9 +609,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
-  type EventItem = Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }>;
+  type EventItem = Extract<OrchestrationThreadStreamItem, { kind: "event" }>;
   type SequencedItem = Extract<
-    OrchestrationV2ThreadStreamItem,
+    OrchestrationThreadStreamItem,
     { kind: "event" | "text-delta" | "unknown-event" }
   >;
   // Per-batch streaming spans add trace volume without a useful timing boundary.
@@ -657,12 +657,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       | {
           readonly _tag: "resync";
           readonly sequence: number;
-          readonly mismatch: OrchestrationV2ThreadTextDelta;
+          readonly mismatch: OrchestrationThreadTextDelta;
         }
       | {
           readonly _tag: "applied";
           readonly sequence: number;
-          readonly projection: OrchestrationV2ThreadProjection;
+          readonly projection: OrchestrationThreadProjection;
           readonly history: ThreadHistoryMeta;
         };
 
@@ -695,7 +695,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
       // Expanded can remain true after the last page. Only unloaded history needs partial updates.
       const partial = partialFor(current);
-      const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
+      const next = applyOrchestrationProjectionEvent(current.data.value, item.event, partial);
       if (next === null || next === current.data.value) {
         return [{ _tag: "noop" }, current];
       }
@@ -720,14 +720,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     const applyTextDelta = (
       current: EnvironmentThreadState,
-      item: OrchestrationV2ThreadTextDelta,
+      item: OrchestrationThreadTextDelta,
     ): readonly [boolean, EnvironmentThreadState] => {
       if (Option.isNone(current.data)) return [false, current];
-      const next = applyOrchestrationV2ThreadTextDelta(
-        current.data.value,
-        item,
-        partialFor(current),
-      );
+      const next = applyOrchestrationThreadTextDelta(current.data.value, item, partialFor(current));
       if (next === null) return [false, current];
       return [true, { ...current, data: Option.some(next), error: Option.none() }];
     };
@@ -739,7 +735,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let committedSequence = appliedSequence;
         let applied = false;
         let deleted = false;
-        let mismatch: OrchestrationV2ThreadTextDelta | null = null;
+        let mismatch: OrchestrationThreadTextDelta | null = null;
         for (const item of fresh) {
           if (item.kind === "unknown-event") {
             committedSequence = item.sequence;
@@ -881,7 +877,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked")(function* (
-    item: OrchestrationV2ThreadStreamItem,
+    item: OrchestrationThreadStreamItem,
   ) {
     if (item.kind === "synchronized") {
       yield* Ref.set(awaitingCompletion, false);
@@ -920,7 +916,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
-  let catchUp: OrchestrationV2ThreadStreamItem[] = [];
+  let catchUp: OrchestrationThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
       attempt = undefined;
@@ -929,7 +925,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
   const receiveItems = Effect.fnUntraced(function* (
-    received: ReadonlyArray<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]>,
+    received: ReadonlyArray<readonly [input: unknown, item: OrchestrationThreadStreamItem]>,
   ) {
     yield* applyLock.withPermits(1)(
       Effect.gen(function* () {
@@ -1025,7 +1021,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const jumping = workAnchorId === undefined && throughEntryId !== undefined;
     const throughStart =
       range?.throughStart === true && !jumping && !fromGap && workAnchorId === undefined;
-    const reachesTarget = (item: OrchestrationV2TurnItem) =>
+    const reachesTarget = (item: OrchestrationTurnItem) =>
       item.id === throughEntryId || ("messageId" in item && item.messageId === throughEntryId);
     if (current.status === "deleted" || Option.isNone(current.data)) return { _tag: "noop" };
     const alreadyLoaded =
@@ -1163,7 +1159,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* clearLoadingIfCurrent();
         return { _tag: "noop" } as const;
       }
-      const held: Array<OrchestrationV2ThreadHistoryPage> = [];
+      const held: Array<OrchestrationThreadHistoryPage> = [];
       let activeCursor: string = requestCursor;
       let fetchCursor: string = activeCursor;
       let continuationBudget = EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET;
@@ -1396,7 +1392,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const fetched = yield* Effect.forEach(
         pending,
         (item) =>
-          request(ORCHESTRATION_V2_WS_METHODS.getTurnItem, { threadId, itemId: item.id }).pipe(
+          request(ORCHESTRATION_WS_METHODS.getTurnItem, { threadId, itemId: item.id }).pipe(
             Effect.timeout("10 seconds"),
             Effect.map((result) => result.item),
             Effect.orElseSucceed(() => null),
@@ -1405,7 +1401,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
       const settled = new Map(
         fetched.flatMap((item) =>
-          item === null || isOrchestrationV2WorkActive(item.status) ? [] : [[item.id, item]],
+          item === null || isOrchestrationWorkActive(item.status) ? [] : [[item.id, item]],
         ),
       );
       yield* applyLock.withPermits(1)(
@@ -1425,7 +1421,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           // expanded live state never saves it, whatever the lookup returned.
           const latestItems = new Map(settled);
           for (const item of thread.turnItems) {
-            if (queried.has(item.id) && !isOrchestrationV2WorkActive(item.status)) {
+            if (queried.has(item.id) && !isOrchestrationWorkActive(item.status)) {
               latestItems.set(item.id, item);
             }
           }
@@ -1507,7 +1503,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
   const forceSnapshot = yield* Ref.make(
     Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+      thread.subagents.some((subagent) => isOrchestrationWorkActive(subagent.status)),
     ),
   );
   const deltaResyncs = yield* Ref.make(0);
@@ -1534,7 +1530,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     EnvironmentSupervisor.EnvironmentSupervisor
   > =>
     subscribeDynamicWithInput(
-      ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      ORCHESTRATION_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
         const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);

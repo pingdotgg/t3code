@@ -7,10 +7,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
-import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
-import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { checkpointRefForScopeOrdinal } from "../orchestration/CheckpointService.ts";
+import { OrchestratorProjectionError } from "../orchestration/Orchestrator.ts";
+import type { ProjectionCheckpointContext } from "../orchestration/ProjectionStore.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckpointDiffQuery from "./CheckpointDiffQuery.ts";
@@ -234,10 +234,10 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
     const threadId = ThreadId.make("thread:aggregate-runtime");
     const runId = RunId.make("run:aggregate-runtime");
     const scopeId = CheckpointScopeId.make("scope:aggregate-runtime");
-    const fromCheckpointRef = yield* checkpointRefForScopeOrdinal({
-      scopeId,
-      ordinalWithinScope: 0,
-    });
+    // Existing repos keep this baseline across upgrades. Deriving it here would mask ref format changes.
+    const fromCheckpointRef = CheckpointRef.make(
+      "refs/t3/orchestration-v2/checkpoints/ZTZjNDMyMzBhMDIwNzg3YTZkNjczNmI2MzJkMmMzYzc/ordinal/0",
+    );
     const toCheckpointRef = CheckpointRef.make("refs/t3/test/aggregate-after");
     yield* store.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
     // The old commit models files imported by a pull after the baseline was captured.

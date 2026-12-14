@@ -18,7 +18,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
@@ -48,7 +48,7 @@ const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 /** An agent's ask to move its thread: the user picks the machine and moves it, or declines. */
 export function HandoffRequestCard(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
   readonly iconColor: ColorValue;
 }) {
   const m = useMessages();

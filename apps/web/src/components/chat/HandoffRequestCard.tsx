@@ -15,7 +15,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
@@ -41,7 +41,7 @@ const TITLE = msg("Move this thread");
 export function HandoffRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: HandoffRequestItem;
-  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly visibility: OrchestrationProjectedTurnItem["visibility"];
 }) {
   const m = useMessages();
   const display = handoffRequestDisplay(props.item, props.visibility, m);
@@ -52,7 +52,7 @@ export function HandoffRequestCard(props: {
     display.kind === "pending-elsewhere" ? LockIcon : display.accepted ? CheckIcon : MinusIcon;
   return (
     <WorkLogRow
-      data-v2-item-type={props.item.type}
+      data-item-type={props.item.type}
       icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
       label={
         <>
@@ -191,7 +191,7 @@ function PendingHandoffRequest(props: {
 
   return (
     <section
-      data-v2-item-type={item.type}
+      data-item-type={item.type}
       aria-label={m(TITLE)}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
     >

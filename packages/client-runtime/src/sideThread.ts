@@ -1,4 +1,4 @@
-import type { OrchestrationV2AppThread, SideThreadOpenTarget } from "@t3tools/contracts";
+import type { OrchestrationAppThread, SideThreadOpenTarget } from "@t3tools/contracts";
 
 /**
  * A thread that opens beside the one you are in. `linked` lives on a linked environment this client
@@ -12,8 +12,8 @@ export type SideThreadKind = "side-chat" | "subagent" | "provider-subagent" | "l
  */
 export function sideThreadKindOf(
   thread:
-    | (Pick<OrchestrationV2AppThread, "lineage"> &
-        Partial<Pick<OrchestrationV2AppThread, "creationSource">>)
+    | (Pick<OrchestrationAppThread, "lineage"> &
+        Partial<Pick<OrchestrationAppThread, "creationSource">>)
     | null
     | undefined,
 ): Exclude<SideThreadKind, "linked"> | null {

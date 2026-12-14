@@ -25,7 +25,7 @@ import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
-  OrchestrationV2GetTurnItemResult,
+  OrchestrationGetTurnItemResult,
   ProjectContentMatch,
   ProjectEntry,
   ProjectEntryKind,
@@ -604,7 +604,7 @@ export type TurnItemDetailSource = (input: {
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
   readonly revision: string;
-}) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2GetTurnItemResult, unknown>>;
+}) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationGetTurnItemResult, unknown>>;
 
 export function useTurnItemDetail(
   target: {
@@ -619,7 +619,7 @@ export function useTurnItemDetail(
     target === null
       ? null
       : { threadId: target.threadId, itemId: target.itemId, revision: target.revision };
-  return useEnvironmentQuery<OrchestrationV2GetTurnItemResult, unknown>(
+  return useEnvironmentQuery<OrchestrationGetTurnItemResult, unknown>(
     target === null || input === null
       ? null
       : source

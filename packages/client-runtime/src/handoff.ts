@@ -1,8 +1,8 @@
 import type {
   ModelSelection,
-  OrchestrationV2ModelSwitch,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+  OrchestrationModelSwitch,
+  OrchestrationRun,
+  OrchestrationTurnItem,
   ProviderInstanceId,
   ServerProvider,
   ServerProviderModel,
@@ -18,7 +18,7 @@ import type { ThreadStructure } from "./state/models.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
 export type HandoffTimelineRun = Pick<
-  OrchestrationV2Run,
+  OrchestrationRun,
   "id" | "ordinal" | "providerInstanceId" | "modelSelection"
 >;
 
@@ -71,7 +71,7 @@ export function resolvePendingHandoff(
 
 export function resolveHandoffEndpoints(
   item: Pick<
-    Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
+    Extract<OrchestrationTurnItem, { type: "handoff" }>,
     "runId" | "fromModelSelections" | "fromProviderInstanceIds" | "toModel" | "toProviderInstanceId"
   >,
   runs: ReadonlyArray<HandoffTimelineRun>,
@@ -120,7 +120,7 @@ export interface ModelSwitchChange {
  * effort. The composer omits an untouched effort, so an unset effort reads as the model's default.
  */
 export function resolveModelSwitchChange(
-  { from, to }: OrchestrationV2ModelSwitch,
+  { from, to }: OrchestrationModelSwitch,
   providers: ReadonlyArray<ServerProvider>,
 ): ModelSwitchChange | null {
   const modelsOf = (selection: ModelSelection) =>

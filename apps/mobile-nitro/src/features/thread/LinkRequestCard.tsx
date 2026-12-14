@@ -26,7 +26,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
 } from "@t3tools/contracts";
 import { T3UIKit } from "app-t3uikit";
 import { msg } from "gt-i18n";
@@ -115,7 +115,7 @@ const declineOptions = { reportFailure: false, reportDefect: false } as const;
  */
 export function LinkRequestCard(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;

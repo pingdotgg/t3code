@@ -14,8 +14,8 @@ import {
 import {
   type EnvironmentId,
   type ModelSelection,
-  type OrchestrationV2ModelSwitch,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationModelSwitch,
+  type OrchestrationProjectedTurnItem,
   type ProviderInstanceId,
   resolveEnvironmentMachineKind,
   type ServerProvider,
@@ -44,7 +44,7 @@ type HandoffProvider = ServerProvider & {
 
 function handoffEndpointsAtom(
   environmentId: EnvironmentId,
-  { item, sourceThreadId }: OrchestrationV2ProjectedTurnItem,
+  { item, sourceThreadId }: OrchestrationProjectedTurnItem,
 ) {
   let previous: ReturnType<typeof resolveHandoffEndpoints> | null = null;
   const ref = scopeThreadRef(environmentId, sourceThreadId);
@@ -187,7 +187,7 @@ export function ThreadMovedDivider(props: {
 /** A same-harness model or effort change. Shows only what changed. */
 export function ThreadModelSwitchDivider(props: {
   readonly environmentId: EnvironmentId;
-  readonly modelSwitch: OrchestrationV2ModelSwitch;
+  readonly modelSwitch: OrchestrationModelSwitch;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
@@ -212,7 +212,7 @@ export function ThreadModelSwitchDivider(props: {
 /** A context handoff row in the feed, showing the models handed off between. */
 export function ThreadHandoffRow(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
 }) {
   const m = useMessages();
   const { item } = props.projectedItem;

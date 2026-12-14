@@ -6,10 +6,10 @@
  */
 import type {
   ModelSelection,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RunAttempt,
+  OrchestrationActor,
+  OrchestrationCreationSource,
+  OrchestrationProviderTurn,
+  OrchestrationRunAttempt,
   ProviderInteractionMode,
   RunId,
   RuntimeMode,
@@ -37,15 +37,15 @@ const REPORT_VERSION = 2;
  * reports need this to tell user turns apart.
  */
 export interface ProviderTurnOrigin {
-  readonly createdBy: OrchestrationV2Actor;
-  readonly creationSource: OrchestrationV2CreationSource;
+  readonly createdBy: OrchestrationActor;
+  readonly creationSource: OrchestrationCreationSource;
   readonly scheduled: boolean;
   readonly subagent: boolean;
 }
 
 /** What started this provider turn inside its run. */
 export type ProviderTurnSegment =
-  | OrchestrationV2RunAttempt["reason"]
+  | OrchestrationRunAttempt["reason"]
   | "continuation"
   | "native_child";
 
@@ -61,13 +61,13 @@ export interface ProviderTurnAnalyticsContext {
 
 export interface ProviderTurnReport {
   readonly driver: string;
-  readonly providerTurn: OrchestrationV2ProviderTurn;
+  readonly providerTurn: OrchestrationProviderTurn;
   readonly context?: ProviderTurnAnalyticsContext;
 }
 
 export interface RunSettledReport {
   readonly runId: RunId;
-  readonly status: OrchestrationV2ProviderTurn["status"];
+  readonly status: OrchestrationProviderTurn["status"];
   readonly completedAt: DateTime.Utc;
   // Run-owned children were still open when the run settled; their later turns are not added.
   readonly childrenRunning: boolean;
@@ -77,7 +77,7 @@ type Properties = Readonly<Record<string, unknown>>;
 /** Maps a driver's native model id to the name analytics reports. */
 export type ModelLabeler = (driver: string, model: string) => string;
 
-const TERMINAL_STATUSES: ReadonlySet<OrchestrationV2ProviderTurn["status"]> = new Set([
+const TERMINAL_STATUSES: ReadonlySet<OrchestrationProviderTurn["status"]> = new Set([
   "completed",
   "failed",
   "interrupted",
@@ -246,7 +246,7 @@ function combinedStatus(usages: ReadonlyArray<TurnTokenUsage | undefined>) {
 interface RequestTurn {
   readonly child: boolean;
   readonly segment: ProviderTurnSegment | undefined;
-  readonly providerTurn: OrchestrationV2ProviderTurn;
+  readonly providerTurn: OrchestrationProviderTurn;
 }
 
 interface RequestEntry {

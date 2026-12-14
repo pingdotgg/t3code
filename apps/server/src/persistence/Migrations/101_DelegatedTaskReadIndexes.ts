@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DELEGATED_TASK_MESSAGE_CONDITION } from "../../orchestration-v2/delegatedTaskMessage.ts";
+import { DELEGATED_TASK_MESSAGE_CONDITION } from "../../orchestration/delegatedTaskMessage.ts";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

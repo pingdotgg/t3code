@@ -6,9 +6,9 @@ import {
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
   MessageId,
-  OrchestrationV2DispatchCommandError,
+  OrchestrationDispatchRpcError,
   ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -20,15 +20,15 @@ import {
   type VcsStatusStreamEvent,
   type ModelSelection,
   type OrchestrationProjectShell,
-  type OrchestrationV2Command,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2TurnItem,
+  type OrchestrationCommand,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationProviderThread,
+  type OrchestrationRun,
+  type OrchestrationShellStreamItem,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadShell,
+  type OrchestrationThreadStreamItem,
+  type OrchestrationTurnItem,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
@@ -184,7 +184,7 @@ function userItem(threadId: ThreadId, runId: RunId, id: string, ordinal: number,
     inputIntent: "turn_start",
     createdBy: "user",
     creationSource: "web",
-  } satisfies OrchestrationV2TurnItem;
+  } satisfies OrchestrationTurnItem;
 }
 
 function assistantItem(
@@ -202,7 +202,7 @@ function assistantItem(
     text,
     streaming,
     ...(streaming ? { status: "running" as const, completedAt: null } : {}),
-  } satisfies OrchestrationV2TurnItem;
+  } satisfies OrchestrationTurnItem;
 }
 
 function run(
@@ -228,7 +228,7 @@ function run(
     completedAt: AT,
     checkpointId: null,
     contextHandoffId: null,
-  } satisfies OrchestrationV2Run;
+  } satisfies OrchestrationRun;
 }
 
 export interface FakeThread {
@@ -247,15 +247,15 @@ export interface FakeThread {
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
-  readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
-  readonly issues?: OrchestrationV2ThreadShell["issues"];
-  readonly pullRequests?: OrchestrationV2ThreadShell["pullRequests"];
+  readonly providerThreads?: ReadonlyArray<OrchestrationProviderThread>;
+  readonly issues?: OrchestrationThreadShell["issues"];
+  readonly pullRequests?: OrchestrationThreadShell["pullRequests"];
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
-  readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
-  readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
-  readonly runs: ReadonlyArray<OrchestrationV2Run>;
-  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-  readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  readonly linkOrigin?: OrchestrationThreadShell["linkOrigin"];
+  readonly delegatedFrom?: OrchestrationThreadShell["delegatedFrom"];
+  readonly runs: ReadonlyArray<OrchestrationRun>;
+  readonly items: ReadonlyArray<OrchestrationTurnItem>;
+  readonly runtimeRequests?: OrchestrationThreadProjection["runtimeRequests"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -265,8 +265,8 @@ export function threadWithHistory(
   modelSelection: ModelSelection = MODEL,
 ): FakeThread {
   const id = ThreadId.make(name);
-  const runs: OrchestrationV2Run[] = [];
-  const items: OrchestrationV2TurnItem[] = [];
+  const runs: OrchestrationRun[] = [];
+  const items: OrchestrationTurnItem[] = [];
   for (let turn = 0; turn < turns; turn++) {
     const runId = RunId.make(`${name}-run-${turn}`);
     runs.push(run(id, runId, turn + 1, `${name}-user-${turn}`, modelSelection));
@@ -287,7 +287,7 @@ export function threadWithHistory(
 
 const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
 
-function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
+function shellOf(thread: FakeThread): OrchestrationThreadShell {
   const latest = thread.runs.at(-1);
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
@@ -335,17 +335,15 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   };
 }
 
-function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
+function projectionOf(thread: FakeThread): OrchestrationThreadProjection {
   const shell = shellOf(thread);
-  const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = thread.items.map(
-    (item, position) => ({
-      position,
-      visibility: "local",
-      sourceThreadId: thread.id,
-      sourceItemId: item.id,
-      item,
-    }),
-  );
+  const visibleTurnItems: OrchestrationProjectedTurnItem[] = thread.items.map((item, position) => ({
+    position,
+    visibility: "local",
+    sourceThreadId: thread.id,
+    sourceItemId: item.id,
+    item,
+  }));
   return {
     thread: {
       id: shell.id,
@@ -396,17 +394,17 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
-const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
+const threadSubscribers = new Map<string, Queue.Queue<OrchestrationThreadStreamItem>>();
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
-let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
+let shellSubscriber: Queue.Queue<OrchestrationShellStreamItem> | null = null;
 let threads: ReadonlyArray<FakeThread> = [];
-let dispatched: OrchestrationV2Command[] = [];
+let dispatched: OrchestrationCommand[] = [];
 let acceptCommands = false;
 let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
-let holdCommand: (command: OrchestrationV2Command) => boolean = () => false;
+let holdCommand: (command: OrchestrationCommand) => boolean = () => false;
 let pendingDispatches: Array<{
-  readonly command: OrchestrationV2Command;
-  readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
+  readonly command: OrchestrationCommand;
+  readonly reply: Deferred.Deferred<never, OrchestrationDispatchRpcError>;
 }> = [];
 let sequence = 1;
 const configSnapshot = () => ({
@@ -414,7 +412,7 @@ const configSnapshot = () => ({
   type: "snapshot" as const,
   config: serverConfig(),
 });
-const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
+const shellSnapshot = (): OrchestrationShellStreamItem => ({
   kind: "snapshot",
   snapshot: {
     schemaVersion: 1,
@@ -459,7 +457,7 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
 const handlers: Record<string, (input: never) => unknown> = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread. Accepted commands' events never arrive.
-  [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+  [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
     Effect.suspend(() => {
       dispatched.push(command);
       if (acceptCommands && !holdCommand(command)) {
@@ -481,7 +479,7 @@ const handlers: Record<string, (input: never) => unknown> = {
           thread: shellOf(fork),
         }).pipe(Effect.as({ sequence }));
       }
-      const reply = Deferred.makeUnsafe<never, OrchestrationV2DispatchCommandError>();
+      const reply = Deferred.makeUnsafe<never, OrchestrationDispatchRpcError>();
       pendingDispatches.push({ command, reply });
       return Deferred.await(reply);
     }),
@@ -492,8 +490,8 @@ const handlers: Record<string, (input: never) => unknown> = {
         if (terminalMetadataSubscriber === queue) terminalMetadataSubscriber = null;
       };
     }),
-  [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-    subscribe<OrchestrationV2ShellStreamItem>(
+  [ORCHESTRATION_WS_METHODS.subscribeShell]: () =>
+    subscribe<OrchestrationShellStreamItem>(
       [shellSnapshot(), { kind: "synchronized" }],
       (queue) => {
         shellSubscriber = queue;
@@ -502,10 +500,10 @@ const handlers: Record<string, (input: never) => unknown> = {
         };
       },
     ),
-  [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
+  [ORCHESTRATION_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
-    return subscribe<OrchestrationV2ThreadStreamItem>(
+    return subscribe<OrchestrationThreadStreamItem>(
       [
         { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
         { kind: "synchronized" },
@@ -520,7 +518,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       },
     );
   },
-  [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
+  [ORCHESTRATION_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
     const rootOf = (thread: FakeThread) => parentOf(thread) ?? thread.id;
     const requested = threads.find((candidate) => candidate.id === input.threadId);
     return Effect.succeed({
@@ -608,7 +606,7 @@ export function installFakeEnvironment(
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
-    readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
+    readonly holdCommand?: (command: OrchestrationCommand) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
@@ -676,7 +674,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
   await Effect.runPromise(
     Deferred.fail(
       pending.reply,
-      new OrchestrationV2DispatchCommandError({
+      new OrchestrationDispatchRpcError({
         commandId: pending.command.commandId,
         commandType: pending.command.type,
         message,
@@ -686,7 +684,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
 }
 
 /** Commands the app dispatched to the environment, oldest first. */
-export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
+export function dispatchedCommands(): ReadonlyArray<OrchestrationCommand> {
   return dispatched;
 }
 

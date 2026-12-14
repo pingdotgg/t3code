@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationDomainEvent } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
@@ -24,7 +24,7 @@ import * as Settings from "../serverSettings.ts";
 const RELEASE_GRACE = Duration.seconds(60);
 
 // Events that can change whether any run, background task or checks-pending watch is holding work.
-const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
+const workEvents: ReadonlySet<OrchestrationDomainEvent["type"]> = new Set([
   "run.created",
   "run.updated",
   "provider-thread.updated",

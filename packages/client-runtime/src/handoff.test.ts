@@ -1,7 +1,7 @@
 import {
   ProviderInstanceId,
   RunId,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -35,7 +35,7 @@ const projection = {
     },
   ],
   visibleTurnItems: [{ item: { type: "user_message" } }],
-} as unknown as OrchestrationV2ThreadProjection;
+} as unknown as OrchestrationThreadProjection;
 
 describe("pending context handoff", () => {
   it("appears on selection, updates the destination, and disappears on returning", () => {

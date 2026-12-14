@@ -1,8 +1,8 @@
 import type {
   EnvironmentId,
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderGoal,
-  OrchestrationV2ProviderSession,
+  OrchestrationPendingBackgroundTask,
+  OrchestrationProviderGoal,
+  OrchestrationProviderSession,
   ProviderDriverKind,
   ThreadId,
 } from "@t3tools/contracts";
@@ -45,7 +45,7 @@ import type { ThreadNowItem } from "./ThreadNow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function extensionStatusBannerItem(
-  statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
+  statuses: NonNullable<OrchestrationProviderSession["extensionStatuses"]>,
 ): ComposerBannerStackItem | null {
   if (statuses.length === 0) return null;
   return {
@@ -125,7 +125,7 @@ export function childInputNowItem(
 export function goalNowItem(
   input: {
     readonly threadId: ThreadId;
-    readonly goal: OrchestrationV2ProviderGoal;
+    readonly goal: OrchestrationProviderGoal;
     /** The driver of the thread's provider; it decides which controls the server accepts. */
     readonly driver: ProviderDriverKind | null;
     readonly isWorking: boolean;
@@ -234,7 +234,7 @@ export function backgroundWorkNowItem(
   input: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
-    readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+    readonly tasks: ReadonlyArray<OrchestrationPendingBackgroundTask>;
     readonly turnItems: ThreadStructure["turnItems"];
     readonly stopDisabled: boolean;
     readonly stopping: boolean;

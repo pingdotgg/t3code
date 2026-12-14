@@ -1,12 +1,12 @@
 import {
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   isToolLifecycleItemType,
   type AssetResource,
   type RuntimeItemStatus,
   type ToolActivitySource,
   type ToolActivitySurface,
   type ToolActivityIcon,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -40,7 +40,7 @@ import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
-export function toolItemForDisplay(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+export function toolItemForDisplay(item: OrchestrationTurnItem): OrchestrationTurnItem {
   switch (item.type) {
     case "command_execution":
     case "dynamic_tool": {
@@ -60,7 +60,7 @@ export function toolItemForDisplay(item: OrchestrationV2TurnItem): Orchestration
 }
 
 type CompactionLabelItem = Pick<
-  Extract<OrchestrationV2TurnItem, { type: "compaction" }>,
+  Extract<OrchestrationTurnItem, { type: "compaction" }>,
   "status" | "beforeTokenCount" | "afterTokenCount"
 >;
 
@@ -81,7 +81,7 @@ export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = m
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
   if (item.status === "cancelled" || item.status === "interrupted")
     return resolve(msg("Context compaction stopped"));
-  if (isOrchestrationV2WorkActive(item.status)) return resolve(msg("Compacting context"));
+  if (isOrchestrationWorkActive(item.status)) return resolve(msg("Compacting context"));
   const tokens = contextCompactionTokenCounts(item);
   return tokens
     ? resolve(
@@ -104,9 +104,9 @@ export interface WorkLogPresentationEntry {
   readonly toolTitle?: string;
   readonly toolData?: unknown;
   readonly requestKind?: string;
-  readonly itemType?: OrchestrationV2TurnItem["type"];
+  readonly itemType?: OrchestrationTurnItem["type"];
   readonly toolLifecycleStatus?: WorkLogToolLifecycleStatus;
-  readonly structuredPayload?: OrchestrationV2TurnItem;
+  readonly structuredPayload?: OrchestrationTurnItem;
   readonly toolSource?: ToolActivitySource;
   readonly toolSurface?: ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;

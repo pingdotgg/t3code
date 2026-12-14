@@ -7,7 +7,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -58,7 +58,7 @@ it("highlights JSON scalars inline and keeps structured JSON in blocks", () => {
   ]);
 });
 
-function toolItem(output: unknown): Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }> {
+function toolItem(output: unknown): Extract<OrchestrationTurnItem, { type: "dynamic_tool" }> {
   return {
     id: TurnItemId.make("images"),
     threadId: ThreadId.make("thread"),
@@ -360,15 +360,15 @@ describe("MCP app tool output", () => {
 
 describe("file search output text", () => {
   function searchItem(
-    results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],
-    status: OrchestrationV2TurnItem["status"] = "completed",
-  ): OrchestrationV2TurnItem {
+    results: Extract<OrchestrationTurnItem, { type: "file_search" }>["results"],
+    status: OrchestrationTurnItem["status"] = "completed",
+  ): OrchestrationTurnItem {
     const {
       toolName: _toolName,
       input: _input,
       output: _output,
       ...base
-    } = toolItem(null) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+    } = toolItem(null) as Extract<OrchestrationTurnItem, { type: "dynamic_tool" }>;
     return { ...base, type: "file_search", pattern: "needle", status, results };
   }
 
@@ -409,7 +409,7 @@ describe("compacted item detail fetch predicates", () => {
   };
 
   it("triggers detail fetch for omitted reasoning, subagent, and checkpoint items", () => {
-    const compactedReasoning: OrchestrationV2TurnItem = {
+    const compactedReasoning: OrchestrationTurnItem = {
       ...baseFields,
       id: TurnItemId.make("reasoning-omitted"),
       type: "reasoning",
@@ -417,14 +417,14 @@ describe("compacted item detail fetch predicates", () => {
       textOmitted: true,
       streaming: false,
     };
-    const fullReasoning: OrchestrationV2TurnItem = {
+    const fullReasoning: OrchestrationTurnItem = {
       ...baseFields,
       id: TurnItemId.make("reasoning-full"),
       type: "reasoning",
       text: "Full reasoning",
       streaming: false,
     };
-    const omittedSubagent: OrchestrationV2TurnItem = {
+    const omittedSubagent: OrchestrationTurnItem = {
       ...baseFields,
       id: TurnItemId.make("subagent-omitted"),
       type: "subagent",
@@ -438,7 +438,7 @@ describe("compacted item detail fetch predicates", () => {
       result: "Preview…",
       resultOmitted: true,
     };
-    const fullSubagent: OrchestrationV2TurnItem = {
+    const fullSubagent: OrchestrationTurnItem = {
       ...baseFields,
       id: TurnItemId.make("subagent-full"),
       type: "subagent",
@@ -450,7 +450,7 @@ describe("compacted item detail fetch predicates", () => {
       prompt: "Do the task",
       result: "Done",
     };
-    const omittedCheckpoint: OrchestrationV2TurnItem = {
+    const omittedCheckpoint: OrchestrationTurnItem = {
       ...baseFields,
       id: TurnItemId.make("checkpoint-omitted"),
       type: "checkpoint",
@@ -460,7 +460,7 @@ describe("compacted item detail fetch predicates", () => {
       filesTotal: { count: 40, additions: 100, deletions: 20 },
       filesOmitted: true,
     };
-    const fullCheckpoint: OrchestrationV2TurnItem = {
+    const fullCheckpoint: OrchestrationTurnItem = {
       ...baseFields,
       id: TurnItemId.make("checkpoint-full"),
       type: "checkpoint",
@@ -482,7 +482,7 @@ describe("compacted item detail fetch predicates", () => {
   });
 
   it("marks childless subagents with omitted prompt or result as expandable", () => {
-    const childlessSubagent: Extract<OrchestrationV2TurnItem, { type: "subagent" }> = {
+    const childlessSubagent: Extract<OrchestrationTurnItem, { type: "subagent" }> = {
       ...baseFields,
       id: TurnItemId.make("subagent-childless"),
       type: "subagent",

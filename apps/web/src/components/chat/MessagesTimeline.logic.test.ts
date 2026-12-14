@@ -8,8 +8,8 @@ import {
   RunAttemptId,
   TurnItemId,
   RuntimeRequestId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import {
@@ -53,7 +53,7 @@ describe("deriveMessagesTimelineRows", () => {
         parentItemId: null,
         status,
       };
-      const items: OrchestrationV2ProjectedTurnItem["item"][] = [
+      const items: OrchestrationProjectedTurnItem["item"][] = [
         {
           ...common,
           id: TurnItemId.make("command"),
@@ -154,7 +154,7 @@ describe("deriveMessagesTimelineRows", () => {
       const fixture = makeStreamingTimelineFixture();
       const message =
         "Claude changed its safety mode.\nReview the active permission settings before continuing.";
-      const source: OrchestrationV2ProjectedTurnItem = {
+      const source: OrchestrationProjectedTurnItem = {
         ...fixture.visibleTurnItems[0]!,
         sourceItemId: TurnItemId.make("safety-notice"),
         item: {
@@ -1241,7 +1241,7 @@ describe("deriveMessagesTimelineRows", () => {
   });
 });
 
-describe("v2 run and attempt history", () => {
+describe("run and attempt history", () => {
   it("folds settled-turn commentary and work behind a Worked-for row", () => {
     const timelineEntries = [
       {
@@ -1573,7 +1573,7 @@ describe("v2 run and attempt history", () => {
       "live-activity-row",
     ]);
   });
-  it("collapses only output from a superseded V2 attempt within the active logical run", () => {
+  it("collapses only output from a superseded attempt within the active logical run", () => {
     const runId = "run-steered" as never;
     const supersededAttemptId = "attempt-1" as never;
     const activeAttemptId = "attempt-2" as never;
@@ -2068,7 +2068,7 @@ it.each([
   ).toBe(next);
 });
 
-describe("streaming v2 row projection", () => {
+describe("streaming row projection", () => {
   function fixture(text = "") {
     const source = makeStreamingTimelineFixture(text);
     const timelineInput = { visibleTurnItems: source.visibleTurnItems, optimisticMessages: [] };
@@ -2100,7 +2100,7 @@ describe("streaming v2 row projection", () => {
     return { ...source, timelineInput, timeline, input };
   }
 
-  function updateText(items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>, text: string) {
+  function updateText(items: ReadonlyArray<OrchestrationProjectedTurnItem>, text: string) {
     return items.map((row) =>
       row.item.type === "assistant_message" && row.item.streaming
         ? {
@@ -2165,7 +2165,7 @@ describe("streaming v2 row projection", () => {
   });
 
   it.each(["file", "image", "handoff", "streaming-image"] as const)(
-    "keeps history references with %s previews through the v2 materializer",
+    "keeps history references with %s previews through the materializer",
     (kind) => {
       const initial = fixture("Partial");
       const image = {
@@ -2577,7 +2577,7 @@ describe("linked timeline resources", () => {
     id,
     kind: "event" as const,
     createdAt: "2026-09-08T10:00:02Z",
-    projectedItem: { item: { id, type, runId: eventRunId } } as OrchestrationV2ProjectedTurnItem,
+    projectedItem: { item: { id, type, runId: eventRunId } } as OrchestrationProjectedTurnItem,
   });
   const common = { isWorking: false, turnDiffSummaries: [], supportsConversationRollback: false };
 
@@ -2604,7 +2604,7 @@ describe("linked timeline resources", () => {
                 role === "general" ? id : `Act as the ${role} sub-agent for this task.\n\n${id}`,
               childThreadId: null,
             },
-          } as OrchestrationV2ProjectedTurnItem,
+          } as OrchestrationProjectedTurnItem,
         };
       };
       const delegation = (id: string, taskId: string, failed = false): TimelineEntry => ({
@@ -2642,7 +2642,7 @@ describe("linked timeline resources", () => {
                   }
                 : {}),
             },
-          } as OrchestrationV2ProjectedTurnItem,
+          } as OrchestrationProjectedTurnItem,
         },
       });
       const rows = deriveMessagesTimelineRows({
@@ -2701,7 +2701,7 @@ describe("linked timeline resources", () => {
           prompt: id,
           childThreadId: null,
         },
-      } as OrchestrationV2ProjectedTurnItem,
+      } as OrchestrationProjectedTurnItem,
     });
     const delegation = (id: string, taskId: string): TimelineEntry => ({
       id,
@@ -2725,7 +2725,7 @@ describe("linked timeline resources", () => {
             input: { task: taskId },
             output: { taskId },
           },
-        } as OrchestrationV2ProjectedTurnItem,
+        } as OrchestrationProjectedTurnItem,
       },
     });
     const rows = deriveMessagesTimelineRows({
@@ -3239,7 +3239,7 @@ describe("failed turn transcript", () => {
         completedAt: at,
         updatedAt: at,
       };
-      const items: OrchestrationV2ProjectedTurnItem[] = [
+      const items: OrchestrationProjectedTurnItem[] = [
         {
           position: 0,
           visibility: "local",
@@ -3258,7 +3258,7 @@ describe("failed turn transcript", () => {
             attachments: [],
           },
         },
-        ...commands.map((input, index): OrchestrationV2ProjectedTurnItem => ({
+        ...commands.map((input, index): OrchestrationProjectedTurnItem => ({
           position: index + 1,
           visibility: "local",
           sourceThreadId: threadId,
@@ -3476,16 +3476,16 @@ describe("failed turn transcript", () => {
         updatedAt: at(ordinal),
       });
       const projected = (
-        item: OrchestrationV2TurnItem,
+        item: OrchestrationTurnItem,
         position: number,
-      ): OrchestrationV2ProjectedTurnItem => ({
+      ): OrchestrationProjectedTurnItem => ({
         position,
         visibility: "local",
         sourceThreadId: threadId,
         sourceItemId: item.id,
         item,
       });
-      const trailingItems = statuses.map((status, index): OrchestrationV2TurnItem => ({
+      const trailingItems = statuses.map((status, index): OrchestrationTurnItem => ({
         ...base(`trailing-${index}`, index + 3),
         type: "command_execution",
         status,
@@ -3494,7 +3494,7 @@ describe("failed turn transcript", () => {
         output: status === "failed" ? "exit status 1" : "",
         ...(status === "running" ? {} : { exitCode: status === "failed" ? 1 : 0 }),
       }));
-      const items: OrchestrationV2ProjectedTurnItem[] = [
+      const items: OrchestrationProjectedTurnItem[] = [
         projected(
           {
             ...base("prompt", 0),
@@ -3651,7 +3651,7 @@ describe("live subagents after their parent turn settles", () => {
     completedAt: at(second),
     updatedAt: at(second),
   });
-  const projected = (item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem => ({
+  const projected = (item: OrchestrationTurnItem): OrchestrationProjectedTurnItem => ({
     position: item.ordinal,
     visibility: "local",
     sourceThreadId: threadId,
@@ -3661,9 +3661,9 @@ describe("live subagents after their parent turn settles", () => {
   const child = (
     id: string,
     second: number,
-    status: OrchestrationV2TurnItem["status"],
+    status: OrchestrationTurnItem["status"],
     origin: "app_owned" | "provider_native" = "app_owned",
-  ): OrchestrationV2TurnItem => ({
+  ): OrchestrationTurnItem => ({
     ...base(id, second),
     status,
     completedAt: status === "running" ? null : at(second),
@@ -3676,7 +3676,7 @@ describe("live subagents after their parent turn settles", () => {
     prompt: `Inspect ${id}`,
     result: null,
   });
-  const rowsFor = (children: ReadonlyArray<OrchestrationV2TurnItem>) =>
+  const rowsFor = (children: ReadonlyArray<OrchestrationTurnItem>) =>
     deriveMessagesTimelineRows({
       timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: (
@@ -3716,7 +3716,7 @@ describe("live subagents after their parent turn settles", () => {
               text: "Both children are running.",
               streaming: false,
             },
-          ] satisfies OrchestrationV2TurnItem[]
+          ] satisfies OrchestrationTurnItem[]
         ).map(projected),
         optimisticMessages: [],
       }),
@@ -3756,7 +3756,7 @@ describe("live subagents after their parent turn settles", () => {
 it("keeps compacted reasoning entries visible in work groups when textOmitted is set", () => {
   const threadId = ThreadId.make("thread-reasoning-visible");
   const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
-  const item: OrchestrationV2TurnItem = {
+  const item: OrchestrationTurnItem = {
     id: TurnItemId.make("reasoning-omitted"),
     threadId,
     runId: null,
@@ -3776,7 +3776,7 @@ it("keeps compacted reasoning entries visible in work groups when textOmitted is
     textOmitted: true,
     streaming: false,
   };
-  const projected: OrchestrationV2ProjectedTurnItem = {
+  const projected: OrchestrationProjectedTurnItem = {
     position: 0,
     visibility: "local",
     sourceThreadId: threadId,
@@ -3801,7 +3801,7 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
   const at = (second: number) =>
     DateTime.makeUnsafe(`2026-10-09T10:00:${String(second).padStart(2, "0")}Z`);
   const makeEntries = (deferredTurn: boolean) => {
-    const items: OrchestrationV2TurnItem[] = [
+    const items: OrchestrationTurnItem[] = [
       {
         id: TurnItemId.make("prompt-1"),
         threadId,

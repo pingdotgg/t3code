@@ -9,14 +9,14 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
-  type OrchestrationV2RunStatus,
-  type OrchestrationV2RuntimeRequest,
+  type OrchestrationRunStatus,
+  type OrchestrationRuntimeRequest,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
-import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { fixtureProjection } from "./orchestrationTestFixtures.ts";
 import {
   canResumeThread,
   deriveLatestThreadRun,
@@ -32,8 +32,8 @@ const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
 
 function request(
   id: string,
-  status: OrchestrationV2RuntimeRequest["status"],
-): OrchestrationV2RuntimeRequest {
+  status: OrchestrationRuntimeRequest["status"],
+): OrchestrationRuntimeRequest {
   return {
     id: RuntimeRequestId.make(id),
     nodeId: NodeId.make(`node-${id}`),
@@ -47,13 +47,13 @@ function request(
   };
 }
 
-function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
+function run(id: string, ordinal: number, status: OrchestrationRunStatus) {
   return {
     id: RunId.make(id),
-    threadId: v2Projection.thread.id,
+    threadId: fixtureProjection.thread.id,
     ordinal,
-    providerInstanceId: v2Projection.thread.providerInstanceId,
-    modelSelection: v2Projection.thread.modelSelection,
+    providerInstanceId: fixtureProjection.thread.providerInstanceId,
+    modelSelection: fixtureProjection.thread.modelSelection,
     providerThreadId: null,
     userMessageId: MessageId.make(`message-${id}`),
     rootNodeId: null,
@@ -72,7 +72,7 @@ describe("thread execution presentation", () => {
     const failed = { ...run("limited", 1, "failed"), rootNodeId: NodeId.make("root") };
     const item = {
       id: TurnItemId.make("limit-error"),
-      threadId: v2Projection.thread.id,
+      threadId: fixtureProjection.thread.id,
       runId: failed.id,
       nodeId: failed.rootNodeId,
       providerThreadId: null,
@@ -93,7 +93,7 @@ describe("thread execution presentation", () => {
         retryable: null,
       },
     };
-    const projection = { ...v2Projection, runs: [failed], turnItems: [item] };
+    const projection = { ...fixtureProjection, runs: [failed], turnItems: [item] };
     expect(deriveThreadRuntime(projection)).toMatchObject({
       lastError: "Plan limit reached",
       lastErrorClass: "usage_limit",
@@ -112,7 +112,7 @@ describe("thread execution presentation", () => {
     const session = (lastError: string) => ({
       id: ProviderSessionId.make("failed-session"),
       driver: ProviderDriverKind.make("pi"),
-      providerInstanceId: v2Projection.thread.providerInstanceId,
+      providerInstanceId: fixtureProjection.thread.providerInstanceId,
       status: "error" as const,
       cwd: "/repo",
       model: null,
@@ -176,7 +176,7 @@ describe("thread execution presentation", () => {
     const attemptId = RunAttemptId.make("stopped-attempt");
     const stopped = { ...run("stopped", 1, "interrupted"), providerThreadId };
     const projection = {
-      ...v2Projection,
+      ...fixtureProjection,
       runs: [stopped],
       attempts: [{ id: attemptId, runId: stopped.id, attemptOrdinal: 1, reason: "initial" }],
       providerTurns: delivered ? [{ runAttemptId: attemptId }] : [],
@@ -184,7 +184,7 @@ describe("thread execution presentation", () => {
       providerSessions: [
         { id: sessionId, capabilities: { turns: { supportsNativeResume: nativeResume } } },
       ],
-    } as unknown as typeof v2Projection;
+    } as unknown as typeof fixtureProjection;
     expect(deriveResumableRunId(projection, null)).toBe(resumes ? stopped.id : null);
   });
 
@@ -197,7 +197,7 @@ describe("thread execution presentation", () => {
     const queued = run("queued", 2, "queued");
     const item = {
       id: TurnItemId.make("limit-error"),
-      threadId: v2Projection.thread.id,
+      threadId: fixtureProjection.thread.id,
       runId: failed.id,
       nodeId: failed.rootNodeId,
       providerThreadId: null,
@@ -218,7 +218,7 @@ describe("thread execution presentation", () => {
         retryable: null,
       },
     };
-    const projection = { ...v2Projection, runs: [failed, queued], turnItems: [item] };
+    const projection = { ...fixtureProjection, runs: [failed, queued], turnItems: [item] };
 
     expect(deriveLatestThreadRun(projection)?.runId).toBe(failed.id);
     expect(deriveThreadActivityRun(projection)?.runId).toBe(failed.id);
@@ -253,7 +253,7 @@ describe("thread execution presentation", () => {
   it("keeps live activity attached to an executing run when a newer run is queued", () => {
     const runningRun = run("run-running", 1, "running");
     const queuedRun = run("run-queued", 2, "queued");
-    const projection = { ...v2Projection, runs: [queuedRun, runningRun], updatedAt: now };
+    const projection = { ...fixtureProjection, runs: [queuedRun, runningRun], updatedAt: now };
 
     expect(deriveLatestThreadRun(projection)?.runId).toBe(queuedRun.id);
     expect(deriveThreadActivityRun(projection)).toMatchObject({
@@ -284,7 +284,7 @@ describe("thread execution presentation", () => {
       completedAt: status === "running" ? null : now,
     });
     const projection = (status: "running" | "failed") => ({
-      ...v2Projection,
+      ...fixtureProjection,
       runs: [openRun],
       providerTurns: [providerTurn(status)],
       updatedAt: now,
@@ -300,7 +300,7 @@ describe("thread execution presentation", () => {
   it("presents a held queue as the stopped run instead of queued work", () => {
     const interrupted = { ...run("run-interrupted", 1, "interrupted"), completedAt: now };
     const held = { ...run("run-held", 2, "queued"), queueHeld: true };
-    const projection = { ...v2Projection, runs: [interrupted, held], updatedAt: now };
+    const projection = { ...fixtureProjection, runs: [interrupted, held], updatedAt: now };
 
     expect(deriveLatestThreadRun(projection)?.runId).toBe(interrupted.id);
     expect(deriveThreadActivityRun(projection)?.runId).toBe(interrupted.id);
@@ -357,7 +357,7 @@ describe("thread execution presentation", () => {
 
   it("does not expose a queued-only run as interruptible", () => {
     const queuedRun = run("run-queued", 1, "queued");
-    const projection = { ...v2Projection, runs: [queuedRun], updatedAt: now };
+    const projection = { ...fixtureProjection, runs: [queuedRun], updatedAt: now };
 
     expect(deriveThreadActivityRun(projection)).toMatchObject({
       runId: queuedRun.id,
@@ -374,7 +374,7 @@ describe("thread execution presentation", () => {
 
   it("names a starting provider by its instance display name, falling back to the driver label", () => {
     const startingRun = run("run-starting", 1, "starting");
-    const projection = { ...v2Projection, runs: [startingRun], updatedAt: now };
+    const projection = { ...fixtureProjection, runs: [startingRun], updatedAt: now };
     const instanceId = startingRun.providerInstanceId;
     const driver = ProviderDriverKind.make("acpRegistry");
 
@@ -392,7 +392,7 @@ describe("thread execution presentation", () => {
 describe("presentRunStop", () => {
   const signal = (type: "run_interrupt_request" | "run_interrupt_result", runId: RunId) => ({
     id: TurnItemId.make(`${type}:${runId}`),
-    threadId: v2Projection.thread.id,
+    threadId: fixtureProjection.thread.id,
     runId,
     nodeId: null,
     providerThreadId: null,

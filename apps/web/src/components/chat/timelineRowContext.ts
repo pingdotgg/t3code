@@ -10,7 +10,7 @@ import type {
 import {
   type EnvironmentId,
   type MessageId,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
   type RunAttemptId,
   type ScopedThreadRef,
   type ServerProviderSkill,
@@ -31,7 +31,7 @@ import { type AssistantCitationTarget } from "./AssistantCitationSource";
 import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
-import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import { type HandoffTimelineRun } from "./LifecycleRow";
 
 /**
  * Where an expanded row reads an item's detail and a command's output. The owner's rows read them
@@ -86,7 +86,7 @@ export interface TimelineRowSharedState {
   turnItemSource: TurnItemSource | undefined;
   subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
   onOpenThread: (
-    threadId: OrchestrationV2TurnItem["threadId"],
+    threadId: OrchestrationTurnItem["threadId"],
     environmentId?: EnvironmentId,
     /** How the click asked to open a subagent or side chat; a plain click when absent. */
     intent?: SideThreadOpenIntent,

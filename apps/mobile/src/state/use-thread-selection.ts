@@ -5,8 +5,8 @@ import { useMessages } from "gt-react-native";
 import {
   EnvironmentId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadShell,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -46,8 +46,8 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 function latestUserMessageAt(
-  projection: OrchestrationV2ThreadProjection,
-): OrchestrationV2ThreadShell["latestUserMessageAt"] {
+  projection: OrchestrationThreadProjection,
+): OrchestrationThreadShell["latestUserMessageAt"] {
   for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
     const message = projection.messages[index];
     if (message?.role === "user") {
@@ -60,7 +60,7 @@ function latestUserMessageAt(
 
 function threadDetailToShell(
   environmentId: EnvironmentId,
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationThreadProjection,
 ): EnvironmentThreadShell {
   const thread = projection.thread;
   const latestRun = deriveLatestThreadRun(projection);

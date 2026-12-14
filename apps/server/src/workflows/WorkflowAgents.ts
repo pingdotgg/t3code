@@ -1,6 +1,6 @@
 import type {
   ModelSelection,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestrationThreadLaunchWorkspaceStrategy,
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -31,7 +31,7 @@ export interface AgentModel {
 /** How a new thread starts, as `t3_thread_launch` takes it. Unset fields follow the project. */
 export interface AgentLaunch {
   /** Where its files are: the project's checkout by default, or a worktree of its own. */
-  readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+  readonly workspace?: OrchestrationThreadLaunchWorkspaceStrategy | undefined;
   readonly runtimeMode?: RuntimeMode | undefined;
   readonly interactionMode?: ProviderInteractionMode | undefined;
 }

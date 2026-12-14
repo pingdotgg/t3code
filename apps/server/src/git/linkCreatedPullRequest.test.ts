@@ -4,7 +4,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type GitRunStackedActionResult,
-  type OrchestrationV2ServerCommand as OrchestrationCommand,
+  type OrchestrationServerCommand as OrchestrationCommand,
   type OrchestrationProjectShell,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
@@ -13,11 +13,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import {
   type PullRequestTestThread,
-  v2PullRequestThread,
-} from "../orchestration-v2/testkit/pullRequestFixtures.ts";
+  toPullRequestThreadShell,
+} from "../orchestration/testkit/pullRequestFixtures.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
@@ -71,7 +71,7 @@ function prResult(pr: GitRunStackedActionResult["pr"]): Pick<GitRunStackedAction
 }
 
 const layerDependenciesFor = (
-  dispatch: Orchestrator.OrchestratorV2Shape["dispatch"],
+  dispatch: Orchestrator.OrchestratorShape["dispatch"],
   threadShell: PullRequestTestThread | null = thread,
 ) =>
   Layer.mergeAll(
@@ -97,15 +97,16 @@ const layerDependenciesFor = (
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeedSome(project),
     }),
-    Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: () => Effect.succeed(threadShell ? v2PullRequestThread(threadShell) : null),
+    Layer.mock(Orchestrator.Orchestrator)({
+      getThreadShell: () =>
+        Effect.succeed(threadShell ? toPullRequestThreadShell(threadShell) : null),
       dispatch,
     }),
   );
 
 const recordingDispatch = Effect.fn("recordingDispatch")(function* () {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
-  const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
+  const dispatch: Orchestrator.OrchestratorShape["dispatch"] = (command) =>
     Ref.update(commands, (recorded) => [...recorded, command]).pipe(
       Effect.as({ sequence: 1, storedEvents: [] }),
     );

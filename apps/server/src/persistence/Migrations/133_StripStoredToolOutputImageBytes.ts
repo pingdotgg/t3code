@@ -1,13 +1,13 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationTurnItem } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { stripUnservedToolOutputImageBytes } from "../../orchestration-v2/toolOutputImageBytes.ts";
+import { stripUnservedToolOutputImageBytes } from "../../orchestration/toolOutputImageBytes.ts";
 
 const pageSize = 200;
 
 function strippedPayloadJson(payloadJson: string): string | undefined {
-  const item = JSON.parse(payloadJson) as OrchestrationV2TurnItem;
+  const item = JSON.parse(payloadJson) as OrchestrationTurnItem;
   const stripped = stripUnservedToolOutputImageBytes(item);
   return stripped === item ? undefined : JSON.stringify(stripped);
 }

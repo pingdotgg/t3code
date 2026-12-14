@@ -30,7 +30,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
@@ -46,7 +46,7 @@ const makeProjectShell = (workspaceRoot: string): OrchestrationProjectShell => (
 });
 
 const layerProjectStore = (importedWorkspaceRoots: ReadonlyArray<string>) =>
-  Layer.mock(ProjectStore.ProjectStoreV2)({
+  Layer.mock(ProjectStore.ProjectStore)({
     listShells: () =>
       Effect.succeed(
         importedWorkspaceRoots.map((workspaceRoot) => makeProjectShell(workspaceRoot)),

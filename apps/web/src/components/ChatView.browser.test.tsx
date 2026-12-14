@@ -1,10 +1,10 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   ThreadId,
   WS_METHODS,
-  type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationThreadLaunchInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -146,8 +146,8 @@ it("a first New worktree send reaches launch while Git status is pending", async
   using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
     Effect.succeed({ commands: [] }),
   );
-  using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
-    ORCHESTRATION_V2_WS_METHODS.launchThread,
+  using launch = holdRpc<OrchestrationThreadLaunchInput>(
+    ORCHESTRATION_WS_METHODS.launchThread,
     Effect.fail(new LaunchRefused()),
   );
   __setClientSettingsForTests({
@@ -201,10 +201,7 @@ it.each(["image only", "text with an image"] as const)(
         threadId: ThreadId.make(`thread-${slug}-refused`),
       });
     // A refusal fails at once; an interrupted launch would wait for a reconnect and be resent.
-    using launch = holdRpc(
-      ORCHESTRATION_V2_WS_METHODS.launchThread,
-      Effect.fail(new LaunchRefused()),
-    );
+    using launch = holdRpc(ORCHESTRATION_WS_METHODS.launchThread, Effect.fail(new LaunchRefused()));
     const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
     await router.load();
     await using _app = await render(<AppRoot router={router} />, {
@@ -295,7 +292,7 @@ it.each(["new", "existing"] as const)(
           threadId: thread.id,
         });
     }
-    using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
+    using launch = holdRpc(ORCHESTRATION_WS_METHODS.launchThread, Effect.interrupt);
     const router = getRouter(
       createMemoryHistory({
         initialEntries: [kind === "new" ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${thread.id}`],
@@ -730,7 +727,7 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   using _environment = installFakeEnvironment([thread], {
     settings: { promptSuggestionsEnabled: true },
   });
-  using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
+  using _suggestion = answerRpc(ORCHESTRATION_WS_METHODS.subscribePromptSuggestion, () =>
     Stream.make({ runId, text: "Check the touch composer tests" }).pipe(
       Stream.concat(Stream.never),
     ),

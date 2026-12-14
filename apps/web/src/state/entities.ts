@@ -23,9 +23,9 @@ import {
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import type {
   EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2RemoteTaskChild,
-  OrchestrationV2ThreadShell,
+  OrchestrationProjectedTurnItem,
+  OrchestrationRemoteTaskChild,
+  OrchestrationThreadShell,
   NodeId,
   ThreadId,
   TurnItemId,
@@ -45,7 +45,7 @@ import { waitForAtomValue } from "./waitForAtomValue";
 import { m } from "../i18n/messages";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
-const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
+const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationProjectedTurnItem> = Object.freeze([]);
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
   Atom.withLabel("web-project:empty"),
@@ -246,7 +246,7 @@ export function resolveThreadDetailRef(
 
 export function useThreadVisibleTurnItems(
   ref: ScopedThreadRef | null,
-): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
+): ReadonlyArray<OrchestrationProjectedTurnItem> {
   return useAtomValue(
     ref === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
@@ -257,7 +257,7 @@ export function useThreadVisibleTurnItems(
 /** Visible turn items held through streamed assistant text; see useAssistantMessageText. */
 export function useTimelineVisibleTurnItems(
   ref: ScopedThreadRef | null,
-): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
+): ReadonlyArray<OrchestrationProjectedTurnItem> {
   return useAtomValue(
     ref === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
@@ -440,7 +440,7 @@ export function readDelegatedUnderParent(): ReadonlySet<string> {
 }
 
 function shellParentThreadId(
-  thread: Pick<OrchestrationV2ThreadShell, "forkedFrom" | "lineage">,
+  thread: Pick<OrchestrationThreadShell, "forkedFrom" | "lineage">,
 ): ThreadId | null {
   return thread.forkedFrom?.type === "run"
     ? thread.forkedFrom.threadId
@@ -451,8 +451,8 @@ function shellParentThreadId(
 export function selectThreadRelationshipShells(
   threadId: ThreadId,
   projection: Pick<ThreadStructure, "thread" | "subagents" | "contextTransfers"> | null,
-  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-): ReadonlyArray<OrchestrationV2ThreadShell> {
+  threads: ReadonlyArray<OrchestrationThreadShell>,
+): ReadonlyArray<OrchestrationThreadShell> {
   const named = new Set<string>([threadId]);
   if (projection !== null) {
     const parentThreadId = shellParentThreadId(projection.thread);
@@ -478,7 +478,7 @@ export function selectThreadRelationshipShells(
 
 const relationshipShellsAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
-  let previous: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+  let previous: ReadonlyArray<OrchestrationThreadShell> = [];
   return Atom.make((get) => {
     const next = selectThreadRelationshipShells(
       ref.threadId,
@@ -501,16 +501,16 @@ const relationshipShellsAtomFamily = Atom.family((key: string) => {
 
 export function useThreadRelationshipShells(
   ref: ScopedThreadRef,
-): ReadonlyArray<OrchestrationV2ThreadShell> {
+): ReadonlyArray<OrchestrationThreadShell> {
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
-const EMPTY_SUBAGENT_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+const EMPTY_SUBAGENT_SHELLS: ReadonlyArray<OrchestrationThreadShell> = [];
 const EMPTY_SUBAGENT_SHELLS_ATOM = Atom.make(EMPTY_SUBAGENT_SHELLS);
 
 export function useDescendantSubagentShells(
   ref: ScopedThreadRef | null,
-): ReadonlyArray<OrchestrationV2ThreadShell> {
+): ReadonlyArray<OrchestrationThreadShell> {
   return useAtomValue(
     ref === null
       ? EMPTY_SUBAGENT_SHELLS_ATOM
@@ -584,7 +584,7 @@ export function readResponseSubagents(
   const remember = (
     taskId: NodeId,
     childThreadId: ThreadId | null,
-    remote: OrchestrationV2RemoteTaskChild | undefined,
+    remote: OrchestrationRemoteTaskChild | undefined,
     title: string | null,
   ) => {
     if (childThreadId !== null) {

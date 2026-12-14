@@ -1,8 +1,4 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ThreadShell,
-  ServerProvider,
-} from "@t3tools/contracts";
+import type { ModelSelection, OrchestrationThreadShell, ServerProvider } from "@t3tools/contracts";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
 
@@ -100,7 +96,7 @@ function catalogSlug(providers: ReadonlyArray<ServerProvider>, model: string) {
 
 /** The thread fields agent analytics reads. Ids are used for lookups, never reported. */
 export type AgentThread = Pick<
-  OrchestrationV2ThreadShell,
+  OrchestrationThreadShell,
   "modelSelection" | "runtimeMode" | "interactionMode" | "createdBy" | "creationSource" | "lineage"
 >;
 

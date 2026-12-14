@@ -1,11 +1,11 @@
 import {
   EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2GetShellSnapshotError,
+  ORCHESTRATION_WS_METHODS,
+  OrchestrationGetShellSnapshotError,
   ThreadId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationShellSnapshot,
+  type OrchestrationThreadFamily,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -30,7 +30,7 @@ import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import { createThreadFamilyAtoms, threadFamilyRead } from "./threadFamilies.ts";
 
 const row = (id: string, title = id) =>
-  ({ id: ThreadId.make(id), title }) as unknown as OrchestrationV2ThreadShell;
+  ({ id: ThreadId.make(id), title }) as unknown as OrchestrationThreadShell;
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-family"),
@@ -59,7 +59,7 @@ describe("createThreadFamilyAtoms", () => {
           threads: [row("kept")],
           archivedThreads: [],
           olderSettled: { before: "2026-10-01T00:00:00.000Z", asOfSequence: 4, counts: [] },
-        } as OrchestrationV2ShellSnapshot),
+        } as OrchestrationShellSnapshot),
         removedAt: new Map([[ThreadId.make("removed"), 9]]),
       }),
     );
@@ -68,7 +68,7 @@ describe("createThreadFamilyAtoms", () => {
     const merged = () => registry.get(families.snapshotAtom(TARGET.environmentId))?.threads;
     registry.mount(families.snapshotAtom(TARGET.environmentId));
     // A settled shelf page read at sequence 5: the shell's copy wins, a later removal drops a row.
-    const page = Atom.make<ReadonlyArray<OrchestrationV2ThreadFamily>>([
+    const page = Atom.make<ReadonlyArray<OrchestrationThreadFamily>>([
       { snapshotSequence: 5, threads: [row("kept", "page copy"), row("old"), row("removed")] },
       // Read before the latest authoritative snapshot (sequence 4), whose removals it cleared.
       { snapshotSequence: 3, threads: [row("stale-search-row")] },
@@ -87,10 +87,10 @@ describe("createThreadFamilyAtoms", () => {
     Effect.gen(function* () {
       const replies =
         yield* Queue.unbounded<
-          Effect.Effect<OrchestrationV2ThreadFamily, OrchestrationV2GetShellSnapshotError>
+          Effect.Effect<OrchestrationThreadFamily, OrchestrationGetShellSnapshotError>
         >();
       const client = {
-        [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: () => Effect.flatten(Queue.take(replies)),
+        [ORCHESTRATION_WS_METHODS.getThreadFamily]: () => Effect.flatten(Queue.take(replies)),
       } as unknown as WsRpcProtocolClient;
       const session = {
         client,
@@ -140,7 +140,7 @@ describe("createThreadFamilyAtoms", () => {
         projects: [],
         threads: [parent],
         archivedThreads: [],
-      } as OrchestrationV2ShellSnapshot;
+      } as OrchestrationShellSnapshot;
       const shellAt = (generation: number): EnvironmentShellState => ({
         ...EMPTY_SHELL_STATE,
         status: "live",
@@ -182,7 +182,7 @@ describe("createThreadFamilyAtoms", () => {
       expect(mergedIds()).toEqual(["parent"]);
       yield* Queue.offer(
         replies,
-        Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "read failed" })),
+        Effect.fail(new OrchestrationGetShellSnapshotError({ message: "read failed" })),
       );
       yield* settle;
       expect(threadFamilyRead(registry.get(family))).toBe("failed");

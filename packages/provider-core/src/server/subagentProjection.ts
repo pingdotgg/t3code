@@ -3,27 +3,27 @@ import type {
   MessageId,
   ModelSelection,
   NodeId,
-  OrchestrationV2AppThread,
-  OrchestrationV2Actor,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2CreationSource,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
+  OrchestrationAppThread,
+  OrchestrationActor,
+  OrchestrationConversationMessage,
+  OrchestrationCreationSource,
+  OrchestrationDomainEvent,
+  OrchestrationProviderRef,
+  OrchestrationRun,
+  OrchestrationThreadProjection,
+  OrchestrationTurnItem,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationPendingBackgroundWork";
+import { runRanAfter } from "@t3tools/shared/orchestrationThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { derive } from "./IdAllocator.ts";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
+import { isOrchestrationWorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -52,7 +52,7 @@ export function subagentThreadTitle(input: {
 }
 
 export function makeSubagentChildThread(input: {
-  readonly parentThread: OrchestrationV2AppThread;
+  readonly parentThread: OrchestrationAppThread;
   readonly childThreadId: ThreadId;
   readonly parentNodeId: NodeId;
   readonly activeProviderThreadId: ProviderThreadId | null;
@@ -60,9 +60,9 @@ export function makeSubagentChildThread(input: {
   readonly modelSelection: ModelSelection;
   readonly title: string;
   readonly now: DateTime.Utc;
-  readonly createdBy: OrchestrationV2Actor;
-  readonly creationSource: OrchestrationV2CreationSource;
-}): OrchestrationV2AppThread {
+  readonly createdBy: OrchestrationActor;
+  readonly creationSource: OrchestrationCreationSource;
+}): OrchestrationAppThread {
   // The remote parent delegated the parent thread, not its subagents.
   // Nor does a subagent take part in its parent's move.
   const { delegatedFrom: _delegatedFrom, handoff: _handoff, ...inherited } = input.parentThread;
@@ -114,17 +114,17 @@ export function makeSubagentConversationArtifacts(input: {
   readonly rootNodeId: NodeId;
   readonly providerThreadId: ProviderThreadId | null;
   readonly providerTurnId: ProviderTurnId | null;
-  readonly nativeItemRef: OrchestrationV2ProviderRef | null;
+  readonly nativeItemRef: OrchestrationProviderRef | null;
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly workflowScript?: boolean;
   readonly ordinal: number;
   readonly now: DateTime.Utc;
 }): {
-  readonly message: OrchestrationV2ConversationMessage;
-  readonly turnItem: OrchestrationV2TurnItem;
+  readonly message: OrchestrationConversationMessage;
+  readonly turnItem: OrchestrationTurnItem;
 } {
-  const message: OrchestrationV2ConversationMessage = {
+  const message: OrchestrationConversationMessage = {
     createdBy: "agent",
     creationSource: "provider",
     id: input.messageId,
@@ -162,7 +162,7 @@ export function makeSubagentConversationArtifacts(input: {
     messageId: input.messageId,
     text: input.text,
   };
-  const turnItem: OrchestrationV2TurnItem =
+  const turnItem: OrchestrationTurnItem =
     input.role === "user"
       ? {
           ...base,
@@ -214,12 +214,12 @@ export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
   "error",
   "system_notice",
   "run_interrupt_result",
-] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+] as const satisfies ReadonlyArray<OrchestrationTurnItem["type"]>;
 
 /** The item carrying a provider's stop reason for a run, which its delegated result ends with. */
 export function subagentStopNotice(
-  projection: Pick<OrchestrationV2ThreadProjection, "turnItems">,
-  run: OrchestrationV2Run,
+  projection: Pick<OrchestrationThreadProjection, "turnItems">,
+  run: OrchestrationRun,
 ) {
   // Codex ends a hook-stopped turn as completed or interrupted, depending on its version.
   const ids = [
@@ -230,7 +230,7 @@ export function subagentStopNotice(
     (
       item,
     ): item is Extract<
-      OrchestrationV2TurnItem,
+      OrchestrationTurnItem,
       { readonly type: "system_notice" | "run_interrupt_result" }
     > =>
       ids.includes(item.id) &&
@@ -240,15 +240,15 @@ export function subagentStopNotice(
 }
 
 function withStopNotice(
-  projection: Pick<OrchestrationV2ThreadProjection, "turnItems">,
-  run: OrchestrationV2Run,
+  projection: Pick<OrchestrationThreadProjection, "turnItems">,
+  run: OrchestrationRun,
   text: string,
 ): string {
   const notice = subagentStopNotice(projection, run);
   return notice === undefined ? text : `${text}\n\n${notice.message}`;
 }
 
-type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notification">;
+type MonitorNotice = Pick<OrchestrationConversationMessage, "runId" | "notification">;
 
 /**
  * Monitor-update runs that are never a task's work: queued ones, which can wait on a usage limit
@@ -257,7 +257,7 @@ type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notific
  */
 export function monitorUpdateRunIds(
   messages: ReadonlyArray<MonitorNotice>,
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status">>,
+  runs: ReadonlyArray<Pick<OrchestrationRun, "id" | "status">>,
 ) {
   const updateRunIds = new Set(
     messages
@@ -283,11 +283,11 @@ export function monitorUpdateRunIds(
  */
 export function delegatedTaskReportRuns(
   projection: {
-    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly runs: ReadonlyArray<OrchestrationRun>;
     readonly messages: ReadonlyArray<MonitorNotice>;
   },
-  run: OrchestrationV2Run,
-): ReadonlyArray<OrchestrationV2Run> {
+  run: OrchestrationRun,
+): ReadonlyArray<OrchestrationRun> {
   if (run.status !== "completed") return [];
   const monitorRuns = monitorUpdateRunIds(projection.messages, projection.runs);
   const earlier = projection.runs
@@ -312,10 +312,10 @@ export function delegatedTaskReportRuns(
  * `delegatedTaskReportRuns`. The projection must hold the assistant records of every run given.
  */
 export function subagentResultForRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns"> & {
-    readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+  projection: Pick<OrchestrationThreadProjection, "messages" | "turnItems" | "providerTurns"> & {
+    readonly runs?: ReadonlyArray<OrchestrationRun>;
   },
-  run: OrchestrationV2Run,
+  run: OrchestrationRun,
 ) {
   const result = resultOfRun(projection, run);
   if (
@@ -336,19 +336,19 @@ export function subagentResultForRun(
 }
 
 function resultOfRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
-  run: OrchestrationV2Run,
+  projection: Pick<OrchestrationThreadProjection, "messages" | "turnItems" | "providerTurns">,
+  run: OrchestrationRun,
 ): {
   readonly text: string;
-  readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
-  readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
+  readonly messageId: OrchestrationConversationMessage["id"] | null;
+  readonly turnItemId: OrchestrationTurnItem["id"] | null;
 } {
   const turnItem =
     projection.turnItems
       .filter(
         (
           candidate,
-        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
+        ): candidate is Extract<OrchestrationTurnItem, { readonly type: "assistant_message" }> =>
           candidate.runId === run.id &&
           candidate.type === "assistant_message" &&
           candidate.text.trim().length > 0,
@@ -409,10 +409,10 @@ function resultOfRun(
 }
 
 export function subagentHoldsCompletion(
-  task: Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">,
+  task: Pick<OrchestrationThreadProjection["subagents"][number], "status" | "completionDelivery">,
 ): boolean {
   return (
-    isOrchestrationV2WorkActive(task.status) ||
+    isOrchestrationWorkActive(task.status) ||
     // Publishing a child's result precedes scheduling its parent's wake.
     // The parent still owes that follow-up even between those transactions.
     (task.status !== "idle" &&
@@ -428,15 +428,15 @@ export function subagentHoldsCompletion(
  */
 export function delegatedTaskProgress(
   projection: {
-    readonly runs: OrchestrationV2ThreadProjection["runs"];
+    readonly runs: OrchestrationThreadProjection["runs"];
     readonly messages: ReadonlyArray<
-      Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy">
+      Pick<OrchestrationConversationMessage, "runId" | "notification" | "createdBy">
     >;
     readonly subagents: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">
+      Pick<OrchestrationThreadProjection["subagents"][number], "status" | "completionDelivery">
     >;
     readonly providerThreads: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
+      Pick<OrchestrationThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
   },
   options?: { readonly unsettled?: boolean },
@@ -452,7 +452,7 @@ export function delegatedTaskProgress(
   const workRuns = projection.runs.filter(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
-  const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
+  const held = (run: OrchestrationRun) => run.status === "queued" && run.queueHeld === true;
   const active = workRuns.some((run) => !terminal(run.status) && !held(run));
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
@@ -485,7 +485,7 @@ export function delegatedTaskProgress(
 }
 
 function writtenIds(
-  emitted: ReadonlyArray<OrchestrationV2DomainEvent>,
+  emitted: ReadonlyArray<OrchestrationDomainEvent>,
   type: "subagent.updated" | "node.updated" | "turn-item.updated" | "provider-turn.updated",
 ): ReadonlySet<string> {
   return new Set(emitted.flatMap((event) => (event.type === type ? [event.payload.id] : [])));
@@ -493,13 +493,13 @@ function writtenIds(
 
 export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphanedNativeSubagent")(
   function* <E>(input: {
-    readonly projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "subagents" | "turnItems">;
+    readonly projection: Pick<OrchestrationThreadProjection, "nodes" | "subagents" | "turnItems">;
     readonly subagentId: NodeId;
     readonly status: "completed" | "failed" | "interrupted" | "cancelled";
     readonly completedAt?: DateTime.Utc;
     readonly result?: string | null;
     readonly now: DateTime.Utc;
-    readonly emitted: ReadonlyArray<OrchestrationV2DomainEvent>;
+    readonly emitted: ReadonlyArray<OrchestrationDomainEvent>;
     readonly allocateEventId: () => Effect.Effect<EventId, E>;
   }) {
     const { now, status, subagentId, completedAt = now } = input;
@@ -516,9 +516,9 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
       providerInstanceId: subagent.providerInstanceId,
       occurredAt: now,
     };
-    const events: Array<OrchestrationV2DomainEvent> = [];
+    const events: Array<OrchestrationDomainEvent> = [];
     if (
-      isOrchestrationV2WorkActive(subagent.status) &&
+      isOrchestrationWorkActive(subagent.status) &&
       !writtenIds(input.emitted, "subagent.updated").has(subagentId)
     ) {
       events.push({
@@ -537,7 +537,7 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
     }
     if (
       node !== undefined &&
-      isOrchestrationV2WorkActive(node.status) &&
+      isOrchestrationWorkActive(node.status) &&
       !writtenIds(input.emitted, "node.updated").has(subagentId)
     ) {
       events.push({
@@ -549,7 +549,7 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
     }
     if (
       item !== undefined &&
-      isOrchestrationV2WorkActive(item.status) &&
+      isOrchestrationWorkActive(item.status) &&
       !writtenIds(input.emitted, "turn-item.updated").has(item.id)
     ) {
       events.push({
@@ -574,14 +574,11 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
 >(input: {
   readonly threadId: ThreadId;
   readonly providerInstanceId: ProviderInstanceId;
-  readonly projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "nodes" | "providerTurns" | "turnItems"
-  >;
+  readonly projection: Pick<OrchestrationThreadProjection, "nodes" | "providerTurns" | "turnItems">;
   readonly status: "completed" | "failed" | "interrupted" | "cancelled";
   readonly completedAt?: DateTime.Utc;
   readonly now: DateTime.Utc;
-  readonly emitted: ReadonlyArray<OrchestrationV2DomainEvent>;
+  readonly emitted: ReadonlyArray<OrchestrationDomainEvent>;
   readonly allocateEventId: () => Effect.Effect<EventId, E>;
 }) {
   const { now, status, completedAt = now } = input;
@@ -593,12 +590,12 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
     providerInstanceId: input.providerInstanceId,
     occurredAt: now,
   };
-  const events: Array<OrchestrationV2DomainEvent> = [];
+  const events: Array<OrchestrationDomainEvent> = [];
   for (const node of input.projection.nodes) {
     if (
       node.kind !== "root_turn" ||
       node.runId !== null ||
-      !isOrchestrationV2WorkActive(node.status)
+      !isOrchestrationWorkActive(node.status)
     ) {
       continue;
     }
@@ -615,7 +612,7 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
       if (
         item.nodeId !== node.id ||
         item.runId !== null ||
-        !isOrchestrationV2WorkActive(item.status) ||
+        !isOrchestrationWorkActive(item.status) ||
         endedItemIds.has(item.id)
       ) {
         continue;
@@ -644,7 +641,7 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
       if (
         providerTurn.nodeId !== node.id ||
         providerTurn.runAttemptId !== null ||
-        !isOrchestrationV2WorkActive(providerTurn.status) ||
+        !isOrchestrationWorkActive(providerTurn.status) ||
         endedProviderTurnIds.has(providerTurn.id)
       ) {
         continue;

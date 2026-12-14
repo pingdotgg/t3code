@@ -1,6 +1,6 @@
 import type {
   EnvironmentId,
-  OrchestrationV2ProviderFailureClass,
+  OrchestrationProviderFailureClass,
   ProviderInstanceId,
   ServerProvider,
   ThreadId,
@@ -23,7 +23,7 @@ export function ChatBannerLane(props: {
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   threadId: ThreadId;
   threadError: string | null;
-  threadErrorClass: OrchestrationV2ProviderFailureClass | null;
+  threadErrorClass: OrchestrationProviderFailureClass | null;
   threadErrorCode: string | null;
   threadErrorBannerKey: string | null;
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;

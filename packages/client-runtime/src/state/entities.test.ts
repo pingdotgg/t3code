@@ -17,14 +17,14 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "./models.ts";
-import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { fixtureProjection, fixtureThreadShell } from "./orchestrationTestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 
-describe("V2 client presentation", () => {
+describe("Client presentation", () => {
   it("changes the shown working duration exactly when its label changes", () => {
     let changes = 0;
     for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {
@@ -41,14 +41,14 @@ describe("V2 client presentation", () => {
   it("moves a running thread with any question out of Working", () => {
     for (const capability of [{ blocking: false }, { blocking: true }, {}]) {
       const shell = presentThreadShell(environmentId, {
-        ...v2ThreadShell,
+        ...fixtureThreadShell,
         latestRunId: RunId.make("run-blocking-question"),
         activeRunId: RunId.make("run-blocking-question"),
         status: "running",
         pendingRuntimeRequest: {
           id: RuntimeRequestId.make("request-blocking-question"),
           kind: "user_input",
-          createdAt: v2ThreadShell.updatedAt,
+          createdAt: fixtureThreadShell.updatedAt,
           ...capability,
         },
       });
@@ -66,7 +66,7 @@ describe("V2 client presentation", () => {
       kind,
     }));
     const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
+      ...fixtureThreadShell,
       latestRunId: RunId.make("run-completed"),
       activeRunId: null,
       status: "completed",
@@ -80,7 +80,7 @@ describe("V2 client presentation", () => {
 
   it("keeps a failed latest run failed while background tasks are still pending", () => {
     const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
+      ...fixtureThreadShell,
       latestRunId: RunId.make("run-failed"),
       activeRunId: null,
       status: "failed",
@@ -98,7 +98,7 @@ describe("V2 client presentation", () => {
     const activeRunId = RunId.make("run-active");
     const cancelledRunId = RunId.make("run-cancelled");
     const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
+      ...fixtureThreadShell,
       latestRunId: cancelledRunId,
       latestRunStartedAt: null,
       latestRunCompletedAt: DateTime.makeUnsafe("2026-06-20T01:05:00.000Z"),
@@ -119,14 +119,14 @@ describe("V2 client presentation", () => {
     const runId = RunId.make("run-1");
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
     const projection = {
-      ...v2Projection,
+      ...fixtureProjection,
       runs: [
         {
           id: runId,
-          threadId: v2Projection.thread.id,
+          threadId: fixtureProjection.thread.id,
           ordinal: 1,
-          providerInstanceId: v2Projection.thread.providerInstanceId,
-          modelSelection: v2Projection.thread.modelSelection,
+          providerInstanceId: fixtureProjection.thread.providerInstanceId,
+          modelSelection: fixtureProjection.thread.modelSelection,
           providerThreadId: null,
           userMessageId: MessageId.make("message-user"),
           rootNodeId: null,
@@ -142,7 +142,7 @@ describe("V2 client presentation", () => {
       messages: [
         {
           id: MessageId.make("message-user"),
-          threadId: v2Projection.thread.id,
+          threadId: fixtureProjection.thread.id,
           runId,
           nodeId: null,
           role: "user" as const,
@@ -182,7 +182,7 @@ describe("V2 client presentation", () => {
       };
       const detail = { ...projection, runs: [...projection.runs, latest], updatedAt: later };
       const shell = presentThreadShell(environmentId, {
-        ...v2ThreadShell,
+        ...fixtureThreadShell,
         latestRunId: latest.id,
         latestRunStartedAt: null,
         latestRunRequestedAt: later,
@@ -222,10 +222,10 @@ describe("V2 client presentation", () => {
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
     const run = {
       id: runId,
-      threadId: v2Projection.thread.id,
+      threadId: fixtureProjection.thread.id,
       ordinal: 1,
-      providerInstanceId: v2Projection.thread.providerInstanceId,
-      modelSelection: v2Projection.thread.modelSelection,
+      providerInstanceId: fixtureProjection.thread.providerInstanceId,
+      modelSelection: fixtureProjection.thread.modelSelection,
       providerThreadId: null,
       userMessageId: MessageId.make("message-background-presentation"),
       rootNodeId: null,
@@ -239,7 +239,7 @@ describe("V2 client presentation", () => {
     };
     const backgroundItem = {
       id: TurnItemId.make("item-background-subagent"),
-      threadId: v2Projection.thread.id,
+      threadId: fixtureProjection.thread.id,
       runId,
       nodeId: null,
       providerThreadId: null,
@@ -256,7 +256,7 @@ describe("V2 client presentation", () => {
       subagentId: NodeId.make("subagent-review"),
       origin: "provider_native" as const,
       driver: ProviderDriverKind.make("codex"),
-      providerInstanceId: v2Projection.thread.providerInstanceId,
+      providerInstanceId: fixtureProjection.thread.providerInstanceId,
       childThreadId: null,
       prompt: "Review the changes",
       result: null,
@@ -264,7 +264,7 @@ describe("V2 client presentation", () => {
 
     expect(
       deriveThreadRuntime({
-        ...v2Projection,
+        ...fixtureProjection,
         runs: [run],
         turnItems: [backgroundItem],
       }),
@@ -274,7 +274,7 @@ describe("V2 client presentation", () => {
     });
     expect(
       deriveThreadRuntime({
-        ...v2Projection,
+        ...fixtureProjection,
         runs: [{ ...run, status: "running" as const }],
         turnItems: [backgroundItem],
       }),
@@ -284,7 +284,7 @@ describe("V2 client presentation", () => {
     });
     expect(
       deriveThreadRuntime({
-        ...v2Projection,
+        ...fixtureProjection,
         runs: [{ ...run, status: "failed" as const, completedAt: now }],
         turnItems: [backgroundItem],
       }),
@@ -296,7 +296,7 @@ describe("V2 client presentation", () => {
       input: "npm run dev",
     };
     expect(
-      deriveThreadRuntime({ ...v2Projection, runs: [run], turnItems: [commandItem] }),
+      deriveThreadRuntime({ ...fixtureProjection, runs: [run], turnItems: [commandItem] }),
     ).toMatchObject({ status: "waiting", activeRunId: null });
 
     for (const [turnItems, status] of [
@@ -306,7 +306,7 @@ describe("V2 client presentation", () => {
     ] as const) {
       expect(
         deriveThreadRuntime({
-          ...v2Projection,
+          ...fixtureProjection,
           runs: [{ ...run, status: "completed", completedAt: now }],
           turnItems,
         }),
@@ -317,9 +317,9 @@ describe("V2 client presentation", () => {
       const providerThread = {
         id: ProviderThreadId.make("provider-thread-background"),
         driver: ProviderDriverKind.make("claudeCode"),
-        providerInstanceId: v2Projection.thread.providerInstanceId,
+        providerInstanceId: fixtureProjection.thread.providerInstanceId,
         providerSessionId: null,
-        appThreadId: v2Projection.thread.id,
+        appThreadId: fixtureProjection.thread.id,
         ownerNodeId: null,
         nativeThreadRef: null,
         nativeConversationHeadRef: null,
@@ -335,7 +335,7 @@ describe("V2 client presentation", () => {
       for (const status of ["completed", "failed"] as const) {
         expect(
           deriveThreadRuntime({
-            ...v2Projection,
+            ...fixtureProjection,
             runs: [{ ...run, status, completedAt: now }],
             providerThreads: [providerThread],
           }),
@@ -349,7 +349,7 @@ describe("V2 client presentation", () => {
     const requestId = RuntimeRequestId.make("request-approval");
     const item = {
       id: TurnItemId.make("item-approval"),
-      threadId: v2Projection.thread.id,
+      threadId: fixtureProjection.thread.id,
       runId: null,
       nodeId: NodeId.make("node-root"),
       providerThreadId: null,
@@ -368,7 +368,7 @@ describe("V2 client presentation", () => {
       prompt: "Allow command?",
     };
     const projection = {
-      ...v2Projection,
+      ...fixtureProjection,
       runtimeRequests: [
         {
           id: requestId,

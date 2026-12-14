@@ -24,7 +24,7 @@ seed. A benchmark imports shared code from `core`, never from another benchmark.
 ## Wire and payload budgets
 
 Payload budgets are enforced in
-[`transferBudgetV2.integration.test.ts`](../../apps/server/integration/transferBudgetV2.integration.test.ts)
+[`transferBudget.integration.test.ts`](../../apps/server/integration/transferBudget.integration.test.ts)
 (whose opt-in objects are typed `Required` against contracts so new client opt-ins must be tested)
 and reported on PRs by `TransferBudgetReport.integration.ts`. Broad bidirectional (RX + TX) wire
 transfer across real HTTP, SSE, and WebSocket handlers (in both `remote` compressed and
@@ -53,7 +53,7 @@ Core wire invariants:
   inline file-change bodies are omitted at the wire boundary (diffs and explicit transcript exports
   fetch full data on demand).
 - **Live command output bypasses orchestration events.** Adapters stream raw command output to
-  [`CommandOutputHub`](../../apps/server/src/orchestration-v2/CommandOutputHub.ts) ahead of event
+  [`CommandOutputHub`](../../apps/server/src/orchestration/CommandOutputHub.ts) ahead of event
   ingestion, and clients subscribe only while a command row is expanded. Never route output deltas
   through `turn_item.updated`—a busy command would flood the event store and stall every thread.
 - **Incremental shell sync.** Initial shells send active navigation rows only (omitting archived

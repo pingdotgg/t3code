@@ -8,9 +8,9 @@ import {
   TrimmedNonEmptyString,
   ThreadId,
   RunId,
-  OrchestrationV2DelegatedFrom,
-  OrchestrationV2WorkflowOrigin,
-  OrchestrationV2RunStatus,
+  OrchestrationDelegatedFrom,
+  OrchestrationWorkflowOrigin,
+  OrchestrationRunStatus,
   RuntimeMode,
   ProviderInteractionMode,
   Project,
@@ -31,9 +31,9 @@ import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as ThreadImportService from "../../../orchestration/ThreadImportService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
-import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadLaunchService from "../../../orchestration/ThreadLaunchService.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -41,7 +41,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../../../orchestration/ThreadManagementService.ts";
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -203,9 +203,9 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
-    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    delegatedFrom: Schema.optional(OrchestrationDelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
-    workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    workflowRun: Schema.optional(OrchestrationWorkflowOrigin),
   }),
   success: Schema.Struct({
     threadId: ThreadId,
@@ -213,7 +213,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     projectId: ProjectId,
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
-    status: Schema.NullOr(OrchestrationV2RunStatus),
+    status: Schema.NullOr(OrchestrationRunStatus),
   }),
   dependencies: [
     ...shared.dependencies,

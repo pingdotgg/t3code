@@ -1,7 +1,7 @@
 import type {
   EnvironmentId,
   MessageId,
-  OrchestrationV2ThreadProjection,
+  OrchestrationThreadProjection,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -219,7 +219,7 @@ export function RevertConfirmHost(props: {
   /** The thread's worktree, which may be a task folder. */
   readonly taskFolderPath: string | null;
   readonly projection: Pick<
-    OrchestrationV2ThreadProjection,
+    OrchestrationThreadProjection,
     "checkpoints" | "checkpointScopes"
   > | null;
   readonly worktreePath: string | null;

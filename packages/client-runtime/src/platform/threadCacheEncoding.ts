@@ -1,12 +1,12 @@
 import {
-  OrchestrationV2ProjectedTurnItemJson,
-  OrchestrationV2ThreadProjectionJson,
-  OrchestrationV2TurnItemJson,
+  OrchestrationProjectedTurnItemJson,
+  OrchestrationThreadProjectionJson,
+  OrchestrationTurnItemJson,
 } from "@t3tools/contracts";
 import {
   omitLocalVisibleTurnItems,
   restoreLocalVisibleTurnItems,
-} from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+} from "@t3tools/shared/orchestrationBoundedSnapshot";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -56,7 +56,7 @@ const decodeCompatible = Schema.decodeUnknownEffect(
 );
 
 const EncodedRows = Schema.Array(Schema.Unknown);
-const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
+const ProjectionWithEncodedRows = OrchestrationThreadProjectionJson.mapFields((fields) => ({
   ...fields,
   messages: EncodedRows,
   runs: EncodedRows,
@@ -85,21 +85,19 @@ const encodeCompactEnvelope = Schema.encodeEffect(
     })),
   ),
 );
-const encodeMessageChunk = Schema.encodeEffect(OrchestrationV2ThreadProjectionJson.fields.messages);
-const encodeRunChunk = Schema.encodeEffect(OrchestrationV2ThreadProjectionJson.fields.runs);
+const encodeMessageChunk = Schema.encodeEffect(OrchestrationThreadProjectionJson.fields.messages);
+const encodeRunChunk = Schema.encodeEffect(OrchestrationThreadProjectionJson.fields.runs);
 // Projection array codecs also filter unknown union members on decode; encode known rows directly.
-const encodeTurnItemChunk = Schema.encodeEffect(Schema.Array(OrchestrationV2TurnItemJson));
+const encodeTurnItemChunk = Schema.encodeEffect(Schema.Array(OrchestrationTurnItemJson));
 const encodeVisibleRowHeaders = Schema.encodeEffect(
   Schema.Array(
-    OrchestrationV2ProjectedTurnItemJson.mapFields((fields) => ({
+    OrchestrationProjectedTurnItemJson.mapFields((fields) => ({
       ...fields,
       item: Schema.Unknown,
     })),
   ),
 );
-const encodeVisibleRowChunk = Schema.encodeEffect(
-  Schema.Array(OrchestrationV2ProjectedTurnItemJson),
-);
+const encodeVisibleRowChunk = Schema.encodeEffect(Schema.Array(OrchestrationProjectedTurnItemJson));
 
 type StoredThread = Pick<
   typeof StoredOrchestrationThreadSnapshot.Type,

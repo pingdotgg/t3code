@@ -7,8 +7,8 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationSubagent,
+  type OrchestrationThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -26,9 +26,9 @@ import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 /** apps/mobile's useSubagentStop: Stop for a row, or null when nothing can be stopped by this viewer. */
 export function useSubagentStop(props: {
   readonly environmentId: EnvironmentId;
-  readonly subagent: OrchestrationV2Subagent | null;
+  readonly subagent: OrchestrationSubagent | null;
   readonly childThreadId?: ThreadId | null;
-  readonly childShell?: OrchestrationV2ThreadShell | null;
+  readonly childShell?: OrchestrationThreadShell | null;
   readonly active?: boolean;
   readonly stopTarget?: OverviewSubagentStopTarget | null;
 }): TreeRowStop | null {

@@ -1,12 +1,12 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationShellSnapshot,
+  type OrchestrationShellStreamItem,
+  type OrchestrationThreadShell,
   type ServerConfig,
   type ThreadId,
   type ThreadPullRequestLink,
@@ -56,7 +56,7 @@ import { followStreamInEnvironment } from "./runtime.ts";
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
 
 export interface EnvironmentShellState {
-  readonly snapshot: Option.Option<OrchestrationV2ShellSnapshot>;
+  readonly snapshot: Option.Option<OrchestrationShellSnapshot>;
   readonly status: EnvironmentShellStatus;
   readonly error: Option.Option<string>;
   /**
@@ -117,12 +117,12 @@ export const EMPTY_SHELL_STATE: EnvironmentShellState = {
 };
 
 function shellStatusForSnapshot(
-  snapshot: Option.Option<OrchestrationV2ShellSnapshot>,
+  snapshot: Option.Option<OrchestrationShellSnapshot>,
 ): EnvironmentShellStatus {
   return Option.isSome(snapshot) ? "cached" : "empty";
 }
 
-function withoutDeferredPullRequests(value: DeferredShellSnapshot): OrchestrationV2ShellSnapshot {
+function withoutDeferredPullRequests(value: DeferredShellSnapshot): OrchestrationShellSnapshot {
   if (value.loadPullRequests === undefined) return value;
   const { loadPullRequests: _deferred, ...snapshot } = value;
   return snapshot;
@@ -164,7 +164,7 @@ const pollOpeningVerification = (verification: Deferred.Deferred<OpeningVerifica
     ),
   );
 
-type ShellSubscribeInput = EnvironmentRpcInput<typeof ORCHESTRATION_V2_WS_METHODS.subscribeShell>;
+type ShellSubscribeInput = EnvironmentRpcInput<typeof ORCHESTRATION_WS_METHODS.subscribeShell>;
 
 interface ShellSubscription {
   readonly session: RpcSession;
@@ -239,7 +239,7 @@ interface EarlyShellLoad {
 }
 
 interface LiveShell {
-  readonly snapshot: OrchestrationV2ShellSnapshot;
+  readonly snapshot: OrchestrationShellSnapshot;
   // Read together with the rows, so a save never pairs them with another snapshot's origin.
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
@@ -294,7 +294,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const reloadRequests = yield* Queue.unbounded<void>();
   let defectRetries = 0;
   const latestLive = yield* Ref.make<Option.Option<LiveShell>>(Option.none());
-  const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
+  const persistence = yield* Queue.sliding<OrchestrationShellSnapshot>(1);
 
   const persistenceLock = yield* Semaphore.make(1);
   let lastPersisted: LiveShell | undefined =
@@ -305,7 +305,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       : undefined;
   // Rows still waiting for their deferred pull request links, which must not be saved:
   // the cache would keep them without links until the next server refresh.
-  let pendingLinkRows: ReadonlySet<OrchestrationV2ThreadShell> = new Set();
+  let pendingLinkRows: ReadonlySet<OrchestrationThreadShell> = new Set();
   const persistLatest = Effect.fn("EnvironmentShellState.persistLatest")(function* (
     flush: boolean,
   ) {
@@ -516,7 +516,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   );
 
   const applyLocked = Effect.fnUntraced(function* (
-    items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+    items: ReadonlyArray<OrchestrationShellStreamItem>,
     /** What an authoritative snapshot among the items descends from. */
     identity: ShellOriginIdentity | null,
     /** Set for an HTTP snapshot: the rows that still wait for their pull request links. */
@@ -733,7 +733,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
 
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
-    entries: ReadonlyArray<readonly [ShellSubscribeInput, OrchestrationV2ShellStreamItem]>,
+    entries: ReadonlyArray<readonly [ShellSubscribeInput, OrchestrationShellStreamItem]>,
   ) {
     // Buffer opening-session items until initialConfig validates environmentId and shell flags
     // so an unverified or wrong-environment socket cannot publish or cache rows under environmentId.
@@ -804,7 +804,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
   const fillDeferredPullRequests = Effect.fnUntraced(function* (
     source: DeferredShellSnapshot,
-    applied: OrchestrationV2ShellSnapshot,
+    applied: OrchestrationShellSnapshot,
   ) {
     yield* cancelActiveFill;
     if (source.loadPullRequests === undefined) return;
@@ -821,12 +821,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const writeFilledLinks = Effect.fnUntraced(
     function* (
       linksByThreadId: ReadonlyMap<ThreadId, ReadonlyArray<ThreadPullRequestLink>>,
-      arrivedRows: ReadonlySet<OrchestrationV2ThreadShell>,
+      arrivedRows: ReadonlySet<OrchestrationThreadShell>,
       arrivedIds: ReadonlySet<ThreadId>,
     ) {
       const filled = yield* SubscriptionRef.modify(
         state,
-        (current): [Option.Option<OrchestrationV2ShellSnapshot>, EnvironmentShellState] => {
+        (current): [Option.Option<OrchestrationShellSnapshot>, EnvironmentShellState] => {
           if (Option.isNone(current.snapshot)) return [Option.none(), current];
           const snapshot = current.snapshot.value;
           let changed = false;
@@ -1008,7 +1008,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   yield* setSynchronizing;
   yield* Effect.forkScoped(
     subscribeDynamicWithInput(
-      ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+      ORCHESTRATION_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
         const previousSubscription = yield* Ref.get(activeSubscription);
         if (

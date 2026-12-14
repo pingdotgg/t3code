@@ -2,7 +2,7 @@ import {
   type EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
   WS_METHODS,
@@ -224,7 +224,7 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
   };
 }
 
-type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
+type ThreadHandoff = NonNullable<OrchestrationThreadShell["handoff"]>;
 
 /**
  * Whether a thread was moved here over a link below full access and nobody here has taken it
@@ -232,7 +232,7 @@ type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
  */
 export const threadAwaitsAdoption = (thread: {
   readonly id: string;
-  readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | null;
+  readonly linkOrigin?: OrchestrationThreadShell["linkOrigin"] | null;
 }): boolean =>
   isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 

@@ -21,8 +21,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2PendingRuntimeRequestSummary,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationPendingRuntimeRequestSummary,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -48,7 +48,7 @@ const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 type Status = "running" | "starting" | "preparing" | "queued" | "waiting" | "idle";
 function shell(id: string, status: Status | null) {
   return { id: ThreadId.make(id), status: status ?? "idle" } satisfies Pick<
-    OrchestrationV2ThreadShell,
+    OrchestrationThreadShell,
     "id" | "status"
   >;
 }
@@ -56,8 +56,8 @@ function shell(id: string, status: Status | null) {
 function fullShell(
   id: string,
   status: Status,
-  pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null = null,
-): OrchestrationV2ThreadShell {
+  pendingRuntimeRequest: OrchestrationPendingRuntimeRequestSummary | null = null,
+): OrchestrationThreadShell {
   const threadId = ThreadId.make(id);
   const providerInstanceId = ProviderInstanceId.make("codex");
   return {
@@ -232,7 +232,7 @@ function makeHarness(environmentIdsAtom?: Atom.Atom<ReadonlyArray<EnvironmentId>
     Atom.keepAlive,
   );
   const threads = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "status">>>([]).pipe(
+    Atom.make<ReadonlyArray<Pick<OrchestrationThreadShell, "id" | "status">>>([]).pipe(
       Atom.keepAlive,
     ),
   );

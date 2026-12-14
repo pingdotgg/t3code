@@ -17,8 +17,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Command, Flag } from "effect/cli";
 
-import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
-import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex.ts";
+import * as ProjectionStore from "../src/orchestration/ProjectionStore.ts";
+import { rebuildMessageSearch } from "../src/orchestration/messageSearchIndex.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -349,7 +349,7 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
  */
 export const resumableThreadIds = Effect.fn("resumableDevDbThreadIds")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projections = yield* ProjectionStore.ProjectionStore;
   const recovery = yield* Effect.forEach(RECOVERY_KINDS, (kind) =>
     projections.getRecoveryThreadIds(kind),
   );

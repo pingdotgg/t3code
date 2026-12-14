@@ -22,7 +22,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   WsRpcGroup,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
 } from "@t3tools/contracts";
 
 const { values } = NodeUtil.parseArgs({
@@ -319,7 +319,7 @@ try {
       workspaceStrategy: { type: "root" },
       initialMessage: { text: prompt, attachments: [] },
     });
-    const check = (projection: OrchestrationV2ThreadProjection) => {
+    const check = (projection: OrchestrationThreadProjection) => {
       NodeFS.writeFileSync(
         NodePath.join(evidence, "projection.json"),
         JSON.stringify(projection, null, 2),

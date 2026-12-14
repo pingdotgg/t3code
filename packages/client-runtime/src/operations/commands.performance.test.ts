@@ -2,13 +2,13 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2RpcSchemas,
+  ORCHESTRATION_WS_METHODS,
+  OrchestrationRpcSchemas,
   TurnItemId,
-  type OrchestrationV2Command,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
+  type OrchestrationCommand,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationThreadProjection,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -27,7 +27,11 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import {
+  fixtureNow,
+  fixtureProjection,
+  fixtureThreadId,
+} from "../state/orchestrationTestFixtures.ts";
 import { startThreadTurn } from "./commands.ts";
 
 const ROW_COUNT = 600;
@@ -45,16 +49,16 @@ const RPC_TRACE_CONTEXT = {
 } as const;
 
 const encodeGetThreadProjectionInput = Schema.encodeSync(
-  Schema.toCodecJson(OrchestrationV2RpcSchemas.getThreadProjection.input),
+  Schema.toCodecJson(OrchestrationRpcSchemas.getThreadProjection.input),
 );
 const encodeGetThreadProjectionOutput = Schema.encodeSync(
-  Schema.toCodecJson(OrchestrationV2RpcSchemas.getThreadProjection.output),
+  Schema.toCodecJson(OrchestrationRpcSchemas.getThreadProjection.output),
 );
 const encodeDispatchCommandInput = Schema.encodeSync(
-  Schema.toCodecJson(OrchestrationV2RpcSchemas.dispatchCommand.input),
+  Schema.toCodecJson(OrchestrationRpcSchemas.dispatchCommand.input),
 );
 const encodeDispatchCommandOutput = Schema.encodeSync(
-  Schema.toCodecJson(OrchestrationV2RpcSchemas.dispatchCommand.output),
+  Schema.toCodecJson(OrchestrationRpcSchemas.dispatchCommand.output),
 );
 
 function encodedBytes(value: unknown): number {
@@ -89,14 +93,14 @@ function encodedRpcSuccessBytes(input: {
   return encodedBytes(response);
 }
 
-function makeLargeProjection(): OrchestrationV2ThreadProjection {
-  const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = Array.from(
+function makeLargeProjection(): OrchestrationThreadProjection {
+  const visibleTurnItems: OrchestrationProjectedTurnItem[] = Array.from(
     { length: ROW_COUNT },
     (_, index) => {
-      const item: OrchestrationV2TurnItem = {
+      const item: OrchestrationTurnItem = {
         id: TurnItemId.make(`item-${index}`),
         type: "command_execution",
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: null,
         nodeId: null,
         providerThreadId: null,
@@ -109,14 +113,14 @@ function makeLargeProjection(): OrchestrationV2ThreadProjection {
         input: `cmd-${index}`,
         output: "x".repeat(OUTPUT_BYTES_PER_ROW),
         exitCode: 0,
-        startedAt: v2Now,
-        completedAt: v2Now,
-        updatedAt: v2Now,
+        startedAt: fixtureNow,
+        completedAt: fixtureNow,
+        updatedAt: fixtureNow,
       };
       return {
         position: index,
         visibility: "local",
-        sourceThreadId: v2ThreadId,
+        sourceThreadId: fixtureThreadId,
         sourceItemId: item.id,
         item,
       };
@@ -124,7 +128,7 @@ function makeLargeProjection(): OrchestrationV2ThreadProjection {
   );
 
   return {
-    ...v2Projection,
+    ...fixtureProjection,
     turnItems: visibleTurnItems.map((row) => row.item),
     visibleTurnItems,
   };
@@ -143,19 +147,19 @@ const layerTestRandom = Layer.succeed(
 );
 
 const makeSupervisor = Effect.fn("CommandPerformance.makeSupervisor")(function* (input: {
-  readonly projection: OrchestrationV2ThreadProjection;
+  readonly projection: OrchestrationThreadProjection;
   readonly projectionRequests: Array<unknown>;
   readonly projectionResponseBytes: { value: number };
-  readonly commands: OrchestrationV2Command[];
+  readonly commands: OrchestrationCommand[];
 }) {
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: unknown) =>
+    [ORCHESTRATION_WS_METHODS.getThreadProjection]: (requestInput: unknown) =>
       Effect.sync(() => {
         input.projectionRequests.push(requestInput);
         input.projectionResponseBytes.value += encodedBytes(input.projection);
         return input.projection;
       }),
-    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+    [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
       Effect.sync(() => {
         input.commands.push(command);
         return { sequence: input.commands.length };
@@ -195,7 +199,7 @@ describe("routine command transport budget", () => {
       const projection = makeLargeProjection();
       const projectionRequests: unknown[] = [];
       const projectionResponseBytes = { value: 0 };
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor({
         projection,
         projectionRequests,
@@ -205,7 +209,7 @@ describe("routine command transport budget", () => {
 
       const receipt = yield* startThreadTurn({
         commandId: CommandId.make("perf-send"),
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         message: {
           messageId: MessageId.make("message-perf"),
           role: "user",
@@ -230,8 +234,8 @@ describe("routine command transport budget", () => {
         encodedBytes(projection) + encodedBytes(formerCommand) + encodedBytes(receipt);
       const projectionRequestRpcJsonBytes = encodedRpcRequestBytes({
         requestId: 0,
-        tag: ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
-        payload: encodeGetThreadProjectionInput({ threadId: v2ThreadId }),
+        tag: ORCHESTRATION_WS_METHODS.getThreadProjection,
+        payload: encodeGetThreadProjectionInput({ threadId: fixtureThreadId }),
       });
       const projectionResponseRpcJsonBytes = encodedRpcSuccessBytes({
         requestId: 0,
@@ -239,12 +243,12 @@ describe("routine command transport budget", () => {
       });
       const formerDispatchRequestRpcJsonBytes = encodedRpcRequestBytes({
         requestId: 1,
-        tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+        tag: ORCHESTRATION_WS_METHODS.dispatchCommand,
         payload: encodeDispatchCommandInput(formerCommand),
       });
       const currentDispatchRequestRpcJsonBytes = encodedRpcRequestBytes({
         requestId: 1,
-        tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+        tag: ORCHESTRATION_WS_METHODS.dispatchCommand,
         payload: encodeDispatchCommandInput(command),
       });
       const receiptRpcJsonBytes = encodedRpcSuccessBytes({

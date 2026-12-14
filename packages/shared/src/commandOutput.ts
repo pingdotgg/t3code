@@ -1,9 +1,9 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationTurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-type CommandExecutionItem = Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
+type CommandExecutionItem = Extract<OrchestrationTurnItem, { type: "command_execution" }>;
 
 // Only nightlies 20261003.2610 to 20261004.2644 stored raw Claude Bash envelopes; rows carry no
 // build stamp, so start time is the only discriminator. The cutoff leaves nightly laggards four days.

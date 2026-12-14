@@ -21,7 +21,7 @@ import {
   AuthTerminalOperateScope,
   CommandId,
   MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   RunId,
   WS_METHODS,
   WsRpcGroup,
@@ -859,12 +859,12 @@ it.effect("requires provider management to send /logout through chat", () =>
           tag,
         ): tag is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
-        > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+          typeof ORCHESTRATION_WS_METHODS.dispatchCommand
+        > => tag !== ORCHESTRATION_WS_METHODS.dispatchCommand,
       ),
     );
     const handled: string[] = [];
-    const handler = group.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) =>
+    const handler = group.toLayerHandler(ORCHESTRATION_WS_METHODS.dispatchCommand, (command) =>
       Effect.sync(() => {
         handled.push(command.commandId);
         return { sequence: 1 };
@@ -895,7 +895,7 @@ it.effect("requires provider management to send /logout through chat", () =>
     const operator = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope]))),
     );
-    const dispatch = operator[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
+    const dispatch = operator[ORCHESTRATION_WS_METHODS.dispatchCommand];
     yield* dispatch(message("hello", "hello"));
     yield* dispatch({ ...message("attached", "/logout"), attachments });
     yield* dispatch({ ...edit("attached-edit"), attachments });
@@ -914,7 +914,7 @@ it.effect("requires provider management to send /logout through chat", () =>
         ),
       ),
     );
-    yield* manager[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](message("manager", "/logout"));
+    yield* manager[ORCHESTRATION_WS_METHODS.dispatchCommand](message("manager", "/logout"));
     expect(handled).toEqual([
       "hello",
       "attached",

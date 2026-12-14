@@ -15,8 +15,8 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
+  type OrchestrationProviderThread,
+  type OrchestrationProviderTurn,
   type ProviderOptionSelection,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -49,7 +49,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { OpenCodeSettings } from "../settings.ts";
 import {
   advanceOpenCodePromptAdmission,
-  makeOpenCodeAdapterV2,
+  makeOpenCodeAdapter,
   makeOpenCodeProtocolLogger,
   openCodeBoundaryAfterProviderTurn,
   openCodeChildPermissionRules,
@@ -120,10 +120,10 @@ function asyncEventStream() {
   };
 }
 
-type Policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+type Policy = ProviderAdapter.ProviderAdapterRuntimePolicy;
 type Rules = ReturnType<typeof openCodePermissionRules>;
 const policyOf = (runtimeMode: Policy["runtimeMode"], ov: Partial<Policy> = {}) =>
-  ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: null,
@@ -168,7 +168,7 @@ const pTurn = (
   id: string,
   ordinal: number,
   nativeId: string | null,
-): OrchestrationV2ProviderTurn => ({
+): OrchestrationProviderTurn => ({
   id: ProviderTurnId.make(id),
   providerThreadId: ProviderThreadId.make("provider-thread:opencode-test"),
   nodeId: NodeId.make(`node:${id}`),
@@ -403,7 +403,7 @@ const openHarness = Effect.fn("openHarness")(function* (
     interactionMode: opts.interactionMode ?? "default",
   });
   const baseHost = yield* ProviderHost.ProviderHost;
-  const adapter = yield* makeOpenCodeAdapterV2({
+  const adapter = yield* makeOpenCodeAdapter({
     instanceId,
     settings: TEST_SETTINGS,
     environment: {},
@@ -728,7 +728,7 @@ const openWakeFixture = Effect.fn("openWakeFixture")(function* (
   };
 });
 
-it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
+it.layer(testLayer)("OpenCodeAdapter", (it) => {
   it.effect.each([
     ["empty", "prompt"],
     ["unsupported", "command"],
@@ -2333,8 +2333,8 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
       const original = h.sessions.get(h.sourceId)!;
       h.sessions.set(h.sourceId, [...original, nUser("later", "more work")]);
       const forkFrom = (
-        pt: OrchestrationV2ProviderThread,
-        pts: ReadonlyArray<OrchestrationV2ProviderTurn>,
+        pt: OrchestrationProviderThread,
+        pts: ReadonlyArray<OrchestrationProviderTurn>,
         id: ProviderTurnId,
         target: string,
       ) =>
@@ -2781,7 +2781,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
             write: (e) => Effect.sync(() => void records.push(e)),
             close: () => Effect.void,
           },
-          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          idAllocator: yield* IdAllocator.IdAllocator,
           providerInstanceId: ProviderInstanceId.make("opencode-test"),
           providerSessionId: ProviderSessionId.make("provider-session-opencode-test"),
           threadId: ThreadId.make("thread-opencode-test"),
@@ -2820,7 +2820,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           },
         });
         const now = yield* DateTime.now;
-        const placeholder: OrchestrationV2ProviderThread = {
+        const placeholder: OrchestrationProviderThread = {
           id: ProviderThreadId.make("thread:provider:opencode:native-thread:pending:run:adopt:1"),
           driver: OPENCODE_PROVIDER,
           providerInstanceId: c.modelSelection.instanceId,
@@ -3119,7 +3119,7 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
       Layer.provideMerge(NodeServices.layer),
     );
     const instanceId = ProviderInstanceId.make("opencode-auth");
-    const adapter = yield* makeOpenCodeAdapterV2({
+    const adapter = yield* makeOpenCodeAdapter({
       instanceId,
       settings: yield* decodeSettings({
         serverUrl: external ? url : "",

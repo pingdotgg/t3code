@@ -3,7 +3,7 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
   type EnvironmentMachineKind,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
   type PeerLinkRequestAnswerInput,
   type PeerLinkName,
   type PeerLinkSummary,
@@ -23,7 +23,7 @@ import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-export type LinkRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>;
+export type LinkRequestItem = Extract<OrchestrationTurnItem, { readonly type: "link_request" }>;
 
 /** Whether an environment offers links: it supports them and no managed policy turns them off. */
 export const offersLinkedEnvironments = (

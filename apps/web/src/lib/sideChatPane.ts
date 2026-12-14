@@ -4,7 +4,7 @@ import {
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
 import type {
-  OrchestrationV2ThreadShell,
+  OrchestrationThreadShell,
   ScopedThreadRef,
   SideThreadOpenTarget,
 } from "@t3tools/contracts";
@@ -44,7 +44,7 @@ export interface SideChatParentPanel {
  */
 export function resolveThreadOpenRoute(
   threadRef: ScopedThreadRef,
-  thread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+  thread: Pick<OrchestrationThreadShell, "lineage"> | null,
   fromPopout: boolean,
 ): ScopedThreadRef {
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;

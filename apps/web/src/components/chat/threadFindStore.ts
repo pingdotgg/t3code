@@ -1,6 +1,6 @@
 import type {
   OrchestrationThreadSearchMatch,
-  OrchestrationV2SearchThreadResult,
+  OrchestrationSearchThreadResult,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -21,10 +21,10 @@ import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
   readonly theme: ThemeAppearance;
-  readonly base: OrchestrationV2SearchThreadResult;
+  readonly base: OrchestrationSearchThreadResult;
   readonly baseNavigationId: number;
   readonly activeIndex: number;
-  readonly match: NonNullable<OrchestrationV2SearchThreadResult["match"]>;
+  readonly match: NonNullable<OrchestrationSearchThreadResult["match"]>;
   readonly navigationId: number;
 }
 

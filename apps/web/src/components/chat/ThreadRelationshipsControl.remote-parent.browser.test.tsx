@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type OrchestrationThreadShell } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -23,7 +23,7 @@ const child = {
     threadId: ThreadId.make("parent-thread"),
     title: "Parent",
   },
-} as Partial<OrchestrationV2ThreadShell> as OrchestrationV2ThreadShell;
+} as Partial<OrchestrationThreadShell> as OrchestrationThreadShell;
 
 vi.mock(import("../../state/orchestration"), async (original) => {
   const Effect = await import("effect/Effect");

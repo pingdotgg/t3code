@@ -6,11 +6,11 @@ import {
   ProjectId,
   ThreadId,
   type AuthSessionState,
-  type OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadDetailSnapshot,
-  OrchestrationV2ThreadBoundedSnapshot,
-  OrchestrationV2ThreadTranscript,
-  type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationShellSnapshot,
+  OrchestrationThreadDetailSnapshot,
+  OrchestrationThreadBoundedSnapshot,
+  OrchestrationThreadTranscript,
+  type OrchestrationThreadHistoryPage,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -55,10 +55,10 @@ import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 import { fetchEnvironmentBoundedThreadSnapshot } from "./boundedThreadSnapshotHttp.ts";
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
-import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { fixtureProjection } from "./orchestrationTestFixtures.ts";
 
-const encodeBoundedSnapshot = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
-const encodeThreadTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
+const encodeBoundedSnapshot = Schema.encodeSync(OrchestrationThreadBoundedSnapshot);
+const encodeThreadTranscript = Schema.encodeSync(OrchestrationThreadTranscript);
 
 const TARGET = new RelayConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -99,29 +99,29 @@ const SHELL = {
   projects: [],
   threads: [],
   archivedThreads: [],
-} satisfies OrchestrationV2ShellSnapshot;
+} satisfies OrchestrationShellSnapshot;
 const THREAD = {
   snapshotSequence: 2,
-  projection: v2Projection,
-} satisfies OrchestrationV2ThreadDetailSnapshot;
+  projection: fixtureProjection,
+} satisfies OrchestrationThreadDetailSnapshot;
 const TRANSCRIPT = {
-  threadId: v2Projection.thread.id,
-  title: v2Projection.thread.title,
-  updatedAt: v2Projection.updatedAt,
-  items: v2Projection.visibleTurnItems,
-} satisfies OrchestrationV2ThreadTranscript;
+  threadId: fixtureProjection.thread.id,
+  title: fixtureProjection.thread.title,
+  updatedAt: fixtureProjection.updatedAt,
+  items: fixtureProjection.visibleTurnItems,
+} satisfies OrchestrationThreadTranscript;
 const BOUNDED_THREAD = {
   ...THREAD,
   historyCursor: "older-page",
   hasMoreHistory: true,
   latestLocalTurnOrdinal: 3,
-} satisfies OrchestrationV2ThreadBoundedSnapshot;
+} satisfies OrchestrationThreadBoundedSnapshot;
 const THREAD_HISTORY = {
   snapshotSequence: 2,
   items: [],
   nextCursor: null,
   hasMoreHistory: false,
-} satisfies OrchestrationV2ThreadHistoryPage;
+} satisfies OrchestrationThreadHistoryPage;
 
 function credentialRejectedResponse(reason = "invalid_credential") {
   return Response.json(

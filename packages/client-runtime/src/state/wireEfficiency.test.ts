@@ -12,7 +12,7 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -25,14 +25,14 @@ import {
   type IssueRef,
   type IssueSummariesInput,
   type IssueSummary,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2CheckpointScope,
-  type OrchestrationV2Command,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
+  type OrchestrationCheckpoint,
+  type OrchestrationCheckpointScope,
+  type OrchestrationCommand,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationProviderCapabilities,
+  type OrchestrationProviderSession,
+  type OrchestrationThreadProjection,
+  type OrchestrationTurnItem,
   type PullRequestRef,
   type PullRequestRefreshSignal,
   type PullRequestSubscribeRefreshesInput,
@@ -73,7 +73,7 @@ import {
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { fixtureNow, fixtureProjection, fixtureThreadId } from "./orchestrationTestFixtures.ts";
 import { createIssueEnvironmentAtoms } from "./issues.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "./pullRequests.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
@@ -482,20 +482,20 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
 });
 
 // 3 & 4. Full-projection prefetches issued by stopThreadSession and revertThreadCheckpoint.
-function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
+function makeRichCommandProjection(): OrchestrationThreadProjection {
   const scopeId = CheckpointScopeId.make("scope-root");
   const checkpointId = CheckpointId.make("cp-1");
   const sessionId = ProviderSessionId.make("session-1");
   const providerInstanceId = ProviderInstanceId.make("codex");
   const nodeId = NodeId.make("node-root");
 
-  const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = Array.from(
+  const visibleTurnItems: OrchestrationProjectedTurnItem[] = Array.from(
     { length: 60 },
     (_, index) => {
-      const item: OrchestrationV2TurnItem = {
+      const item: OrchestrationTurnItem = {
         id: TurnItemId.make(`cmd-item-${index}`),
         type: "command_execution",
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         runId: null,
         nodeId,
         providerThreadId: null,
@@ -508,23 +508,23 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
         input: `vp test run suite-${index}.test.ts`,
         output: `output-${index}-`.repeat(512),
         exitCode: 0,
-        startedAt: v2Now,
-        completedAt: v2Now,
-        updatedAt: v2Now,
+        startedAt: fixtureNow,
+        completedAt: fixtureNow,
+        updatedAt: fixtureNow,
       };
       return {
         position: index,
         visibility: "local",
-        sourceThreadId: v2ThreadId,
+        sourceThreadId: fixtureThreadId,
         sourceItemId: item.id,
         item,
       };
     },
   );
 
-  const checkpointScope: OrchestrationV2CheckpointScope = {
+  const checkpointScope: OrchestrationCheckpointScope = {
     id: scopeId,
-    threadId: v2ThreadId,
+    threadId: fixtureThreadId,
     runId: null,
     nodeId,
     parentScopeId: null,
@@ -533,11 +533,11 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
     ordinalWithinParent: 0,
     advancesAppRunCount: true,
     cwd: "/workspace/wire-efficiency",
-    createdAt: v2Now,
+    createdAt: fixtureNow,
   };
-  const checkpoint: OrchestrationV2Checkpoint = {
+  const checkpoint: OrchestrationCheckpoint = {
     id: checkpointId,
-    threadId: v2ThreadId,
+    threadId: fixtureThreadId,
     scopeId,
     runId: null,
     nodeId,
@@ -552,9 +552,9 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
       additions: 12,
       deletions: 4,
     })),
-    capturedAt: v2Now,
+    capturedAt: fixtureNow,
   };
-  const capabilities: OrchestrationV2ProviderCapabilities = {
+  const capabilities: OrchestrationProviderCapabilities = {
     sessions: {
       supportsMultipleProviderThreadsPerSession: false,
       supportsModelSwitchInSession: false,
@@ -645,7 +645,7 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
     },
     runtimePolicy: { enforcement: "native" },
   };
-  const providerSession: OrchestrationV2ProviderSession = {
+  const providerSession: OrchestrationProviderSession = {
     id: sessionId,
     driver: ProviderDriverKind.make("codex"),
     providerInstanceId,
@@ -654,13 +654,13 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
     model: "gpt-5.4",
     capabilities,
     extensionStatuses: [],
-    createdAt: v2Now,
-    updatedAt: v2Now,
+    createdAt: fixtureNow,
+    updatedAt: fixtureNow,
     lastError: null,
   };
 
   return {
-    ...v2Projection,
+    ...fixtureProjection,
     providerSessions: [providerSession],
     checkpointScopes: [checkpointScope],
     checkpoints: [checkpoint],
@@ -674,15 +674,15 @@ const measureCommandProjectionPrefetches = Effect.fn(
 )(function* () {
   const fullProjection = makeRichCommandProjection();
   let projectionPrefetches = 0;
-  const dispatched: OrchestrationV2Command[] = [];
+  const dispatched: OrchestrationCommand[] = [];
 
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: () =>
+    [ORCHESTRATION_WS_METHODS.getThreadProjection]: () =>
       Effect.sync(() => {
         projectionPrefetches += 1;
         return fullProjection;
       }),
-    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+    [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
       Effect.sync(() => {
         dispatched.push(command);
         return { sequence: dispatched.length };
@@ -692,14 +692,14 @@ const measureCommandProjectionPrefetches = Effect.fn(
   const { supervisor } = yield* makeRpcRuntime(client);
   yield* stopThreadSession({
     commandId: CommandId.make("cmd-stop-session"),
-    threadId: v2ThreadId,
+    threadId: fixtureThreadId,
   }).pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provide(layerTestRandom),
   );
   yield* revertThreadCheckpoint({
     commandId: CommandId.make("cmd-revert-checkpoint"),
-    threadId: v2ThreadId,
+    threadId: fixtureThreadId,
     turnCount: 1,
   }).pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
