@@ -197,10 +197,6 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
               total: 1,
             },
           });
-        if (tool === "t3_thread_read")
-          return Effect.succeed({
-            structuredContent: { thread: { ...asking, pendingRequestCount: 1 } },
-          });
         return Effect.die(`unexpected ${tool} call`);
       }),
     );

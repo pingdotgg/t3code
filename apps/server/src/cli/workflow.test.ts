@@ -39,11 +39,7 @@ const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
 });
 
 /** Runs `t3 workflow <args>` against a live-looking server whose t3_workflow is `call`. */
-const runCli = (
-  args: ReadonlyArray<string>,
-  call: McpToolSession["call"] = () => Effect.die("no tool call expected"),
-  env: NodeJS.ProcessEnv = {},
-) =>
+const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -76,7 +72,7 @@ const runCli = (
   }).pipe(
     Effect.scoped,
     // Not this process's own: a test run inside an agent's thread would answer as that thread.
-    Effect.provideService(HostProcess.Environment, env),
+    Effect.provideService(HostProcess.Environment, {}),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,

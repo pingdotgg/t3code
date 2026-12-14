@@ -32,17 +32,6 @@ const runCli = (args: ReadonlyArray<string>) =>
     ),
   );
 
-const runCliIn = (cwd: string, args: ReadonlyArray<string>) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const previous = process.cwd();
-      process.chdir(cwd);
-      return previous;
-    }),
-    () => runCli(args),
-    (previous) => Effect.sync(() => process.chdir(previous)),
-  );
-
 const makeBaseDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-theme-cli-"));
 
 const settingsPathFor = (baseDir: string) => NodePath.join(baseDir, "userdata", "settings.json");
@@ -83,30 +72,22 @@ describe("t3 theme", () => {
     }),
   );
 
-  it.effect.each([{ extension: "json", relativePath: null }])(
-    "publishes a .$extension theme file under its filename and sets it",
-    ({ extension, relativePath }) =>
-      Effect.gen(function* () {
-        const baseDir = makeBaseDir();
-        const themeFile = NodePath.join(baseDir, `nightfall.${extension}`);
-        NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
+  it.effect("publishes a .json theme file under its filename and sets it", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themeFile = NodePath.join(baseDir, "nightfall.json");
+      NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
 
-        yield* runCliIn(baseDir, [
-          "theme",
-          "set",
-          relativePath ?? themeFile,
-          "--base-dir",
-          baseDir,
-        ]);
+      yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]);
 
-        const published = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
-        assert.equal(NodeFS.readFileSync(published, "utf8"), NIGHTFALL_THEME_JSON);
-        assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
-        const residue = NodeFS.readdirSync(NodePath.dirname(published)).filter(
-          (entry) => !entry.endsWith(".json"),
-        );
-        assert.deepEqual(residue, []);
-      }),
+      const published = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
+      assert.equal(NodeFS.readFileSync(published, "utf8"), NIGHTFALL_THEME_JSON);
+      assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
+      const residue = NodeFS.readdirSync(NodePath.dirname(published)).filter(
+        (entry) => !entry.endsWith(".json"),
+      );
+      assert.deepEqual(residue, []);
+    }),
   );
 
   it.effect("rejects a file that is not a theme and sets nothing", () =>

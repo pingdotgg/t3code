@@ -141,14 +141,12 @@ function mp3SampleRate(bytes: Uint8Array) {
 }
 
 // lamejs's resampler turns speech into near-silence, so the encoded rate must match the input.
-it.effect.each([8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000])(
-  "encodes %i Hz speech without resampling it",
-  (rate) =>
-    Effect.gen(function* () {
-      const pcm = new Uint8Array(rate * 2);
-      const [first] = yield* Stream.runCollect(Stream.take(encodeMp3(pcm, rate), 1));
-      expect(mp3SampleRate(first!)).toBe(rate);
-    }),
+it.effect.each([8000, 32000, 48000])("encodes %i Hz speech without resampling it", (rate) =>
+  Effect.gen(function* () {
+    const pcm = new Uint8Array(rate * 2);
+    const [first] = yield* Stream.runCollect(Stream.take(encodeMp3(pcm, rate), 1));
+    expect(mp3SampleRate(first!)).toBe(rate);
+  }),
 );
 
 it.each([

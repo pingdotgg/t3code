@@ -548,53 +548,33 @@ effectIt.effect.each([
     error: new SpeechService.SpeechBusyError({ operation: "transcription" }),
     reason: "speech_busy",
   },
-])(
-  "returns a typed client error for $reason instead of HTTP 500",
-  ({ error, reason, ...options }) =>
-    Effect.gen(function* () {
-      // Only authentication and the native service are replaced; exercise the actual HTTP handlers and codecs.
-      const transcribe = vi.fn(() => Effect.fail(error));
-      const { handler, dispose } = HttpRouter.toWebHandler(
-        makeVoiceRoutes({
-          auth: principal(AuthOrchestrationOperateScope),
-          speech: {
-            unloadModel: () => Effect.fail(error),
-            downloadModel: () => Effect.fail(error),
-            linkModels: () => Effect.fail(error),
-            selectModel: () => Effect.fail(error),
-            cancelDownload: () => Effect.fail(error),
-            updateAcceleration: () => Effect.fail(error),
-            updateModelUnloadTimeout: () => Effect.fail(error),
-            transcribe,
-            startStream: () => Effect.fail(error),
-            removeModel: () => Effect.fail(error),
-          },
-        }).pipe(Layer.provide(HttpServer.layerServices), Layer.provide(NodeServices.layer)),
-        { disableLogger: true },
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const request = new Request("http://localhost/api/voice/transcribe", {
-        method: "POST",
-        headers: { "content-type": "application/octet-stream" },
-        body:
-          "malformedOptions" in options
-            ? new Uint8Array([255, 255, 255, 255])
-            : encodeSpeechPcmRequest(new Uint8Array(3), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
-      });
-      const context = yield* Layer.build(NodeServices.layer);
-      const response = yield* Effect.promise(() => handler(request, context));
-      if ("malformedOptions" in options) {
-        expect(transcribe).not.toHaveBeenCalled();
-      } else {
-        expect(transcribe).toHaveBeenCalledWith(
-          new Uint8Array(3),
-          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        );
-      }
-      expect(response.status).toBe(400);
-      expect(yield* Effect.promise(() => response.json())).toMatchObject({
-        code: "invalid_request",
-        reason,
-      });
-    }),
+])("returns a typed client error for $reason instead of HTTP 500", ({ error, reason }) =>
+  Effect.gen(function* () {
+    // Only authentication and the native service are replaced; exercise the actual HTTP handlers and codecs.
+    const transcribe = vi.fn(() => Effect.fail(error));
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      makeVoiceRoutes({
+        auth: principal(AuthOrchestrationOperateScope),
+        speech: { transcribe },
+      }).pipe(Layer.provide(HttpServer.layerServices), Layer.provide(NodeServices.layer)),
+      { disableLogger: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(dispose));
+    const request = new Request("http://localhost/api/voice/transcribe", {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: encodeSpeechPcmRequest(new Uint8Array(3), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
+    });
+    const context = yield* Layer.build(NodeServices.layer);
+    const response = yield* Effect.promise(() => handler(request, context));
+    expect(transcribe).toHaveBeenCalledWith(
+      new Uint8Array(3),
+      DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    );
+    expect(response.status).toBe(400);
+    expect(yield* Effect.promise(() => response.json())).toMatchObject({
+      code: "invalid_request",
+      reason,
+    });
+  }),
 );

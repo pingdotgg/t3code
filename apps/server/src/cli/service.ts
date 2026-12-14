@@ -2,7 +2,6 @@ import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -21,16 +20,10 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 
-export const BootServiceOverride = Context.Reference<
-  Option.Option<BootService.BootService["Service"]>
->("@t3tools/server/cli/service/BootServiceOverride", {
-  defaultValue: () => Option.none(),
-});
-
 export const layer = (config: ServerConfig.ServerConfig["Service"]) =>
   Layer.unwrap(
-    Effect.map(BootServiceOverride, (override) =>
-      Option.match(override, {
+    Effect.map(Effect.serviceOption(BootService.BootService), (existing) =>
+      Option.match(existing, {
         onSome: (service) => Layer.succeed(BootService.BootService, service),
         onNone: () =>
           BootService.layer({

@@ -1,32 +1,13 @@
-import * as NodeEvents from "node:events";
-
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  attachConsoleStdin,
-  interactiveStdin,
-  type ConsoleStdinIo,
-  type ConsoleStdinStream,
-} from "./consoleStdin.ts";
+import { attachConsoleStdin, interactiveStdin } from "./consoleStdin.ts";
 
-class StubTtyReadStream extends NodeEvents.EventEmitter implements ConsoleStdinStream {
-  readonly isTTY = true;
-  readonly _readableState = { reading: true };
-  readonly readStops: Array<true> = [];
-  readonly _handle: { reading: boolean; readStop: () => void } = {
-    reading: true,
-    readStop: () => {
-      this.readStops.push(true);
-    },
-  };
-}
-
-function makeFixture(overrides?: Partial<ConsoleStdinIo>) {
+function makeFixture(overrides?: Parameters<typeof attachConsoleStdin>[0]) {
   const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_CLI_LAUNCHER: "1" };
   let opened = 0;
-  let attachedStdin: ConsoleStdinStream | undefined;
-  const io: ConsoleStdinIo = {
-    platform: () => "win32",
+  let attachedStdin: { readonly isTTY?: boolean } | undefined;
+  const io: Parameters<typeof attachConsoleStdin>[0] = {
+    platform: "win32",
     env,
     fstatSync: () => ({ isCharacterDevice: () => true }),
     openSync: () => {
@@ -35,7 +16,7 @@ function makeFixture(overrides?: Partial<ConsoleStdinIo>) {
     },
     closeSync: () => {},
     isatty: (fd) => fd !== 0,
-    createReadStream: () => new StubTtyReadStream(),
+    createReadStream: () => ({ isTTY: true, on: () => {} }),
     setStdin: (stdin) => {
       attachedStdin = stdin;
     },
@@ -72,7 +53,7 @@ describe("attachConsoleStdin", () => {
 
   it.each(["console input", "non-Windows"] as const)("leaves %s alone", (scenario) => {
     const fixture = makeFixture(
-      scenario === "console input" ? { isatty: () => true } : { platform: () => "darwin" },
+      scenario === "console input" ? { isatty: () => true } : { platform: "darwin" },
     );
 
     expect(attachConsoleStdin(fixture.io)).toBeUndefined();

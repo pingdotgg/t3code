@@ -18,15 +18,12 @@ import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveCliAuthConfig } from "./config.ts";
-import * as CliService from "./service.ts";
 import { UpConnectHooks, upCommand } from "./up.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 up with T3 Connect",
   (it) => {
-    it.effect.each([
-      { label: "no link", prior: null, events: ["link", "restart", "unlink", "restart"] },
-    ])("a failed restart after --connect undoes it, then restarts: $label before", (input) =>
+    it.effect("a failed restart after --connect undoes it, then restarts", () =>
       Effect.gen(function* () {
         const events: Array<string> = [];
         const fs = yield* FileSystem.FileSystem;
@@ -56,7 +53,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           baseDir,
           "--connect",
         ]).pipe(
-          Effect.provideService(CliService.BootServiceOverride, Option.some(bootService)),
+          Effect.provideService(BootService.BootService, bootService),
           Effect.provideService(UpConnectHooks, {
             hasCloudPublicConfig: true,
             linkEnvironmentForConnect: () =>
@@ -83,7 +80,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
         expect(exit._tag).toBe("Failure");
         // Any unlink comes before the restart on the old settings.
-        expect(events).toEqual(input.events);
+        expect(events).toEqual(["link", "restart", "unlink", "restart"]);
         const config = yield* resolveCliAuthConfig(
           { baseDir: Option.some(baseDir) },
           Option.none(),
@@ -94,11 +91,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         }).pipe(
           Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
         );
-        expect(persistedLink).toEqual(
-          input.prior === null
-            ? { desired: false, mode: "managed" }
-            : { desired: true, mode: input.prior },
-        );
+        expect(persistedLink).toEqual({ desired: false, mode: "managed" });
         expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe("T3CODE_LAN=false\n");
       }),
     );

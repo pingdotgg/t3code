@@ -24,13 +24,13 @@ function needsConsoleStdin(input: {
   );
 }
 
-export interface ConsoleStdinStream {
+interface ConsoleStdinStream {
   readonly isTTY?: boolean;
   on(event: "pause", listener: () => void): unknown;
 }
 
-export interface ConsoleStdinIo {
-  readonly platform: () => NodeJS.Platform;
+interface ConsoleStdinIo {
+  readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;
   readonly fstatSync: (fd: number) => { isCharacterDevice(): boolean };
   readonly openSync: (path: string, flags: string) => number;
@@ -52,7 +52,7 @@ const isMissingInput = (fd: number, io: Pick<ConsoleStdinIo, "fstatSync" | "isat
 export function attachConsoleStdin(overrides?: Partial<ConsoleStdinIo>): number | undefined {
   consoleStdinFd = undefined;
   const io: ConsoleStdinIo = {
-    platform: overrides?.platform ?? (() => HostProcess.Platform.defaultValue()),
+    platform: overrides?.platform ?? HostProcess.Platform.defaultValue(),
     env: overrides?.env ?? process.env,
     fstatSync: overrides?.fstatSync ?? NodeFS.fstatSync,
     openSync: overrides?.openSync ?? NodeFS.openSync,
@@ -70,7 +70,7 @@ export function attachConsoleStdin(overrides?: Partial<ConsoleStdinIo>): number 
       }),
   };
   const needed = needsConsoleStdin({
-    platform: io.platform(),
+    platform: io.platform,
     env: io.env,
     stdinMissing: isMissingInput(0, io),
     stdoutIsConsole: io.isatty(1),

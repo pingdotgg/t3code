@@ -40,7 +40,7 @@ export function ownedAgentSlice(stateDir: string): string {
 
 export const TotalMemoryBytes = Context.Reference<() => number>(
   "t3/process/agentScope/TotalMemoryBytes",
-  { defaultValue: () => () => NodeOS.totalmem() },
+  { defaultValue: () => NodeOS.totalmem },
 );
 
 const GiB = 1024 ** 3;
