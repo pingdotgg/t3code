@@ -14,7 +14,6 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { afterEach, vi } from "vite-plus/test";
 import * as BootService from "../cloud/bootService.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
@@ -48,7 +47,28 @@ const unrelatedLsof = ProcessRunner.ProcessRunner.of({
     }),
 });
 
-afterEach(() => vi.restoreAllMocks());
+const makeBootServiceLayer = (
+  status: Effect.Effect<BootService.BootServiceStatus> = Effect.die(
+    "unexpected boot service status",
+  ),
+) =>
+  Layer.succeed(
+    BootService.BootService,
+    BootService.BootService.of({
+      status,
+      withStopped: (operation) => operation,
+      restart: Effect.die("unexpected boot service restart"),
+      install: () => Effect.die("unexpected boot service install"),
+      uninstall: Effect.die("unexpected boot service uninstall"),
+    }),
+  );
+
+const unusedProcessRunnerLayer = Layer.succeed(
+  ProcessRunner.ProcessRunner,
+  ProcessRunner.ProcessRunner.of({
+    run: () => Effect.die("unexpected process run"),
+  }),
+);
 
 it.effect("authenticates each release page until the requested channel is found", () =>
   Effect.gen(function* () {
@@ -151,8 +171,8 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
             limits: { updates },
           }),
           // Refusals happen before the update touches the network, the service, or a process.
-          Layer.mock(BootService.BootService, {}),
-          Layer.mock(ProcessRunner.ProcessRunner, {}),
+          makeBootServiceLayer(),
+          unusedProcessRunnerLayer,
           Layer.succeed(HttpClient.HttpClient, httpClient),
         ),
       ),
@@ -619,15 +639,15 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
-      const service = Layer.mock(BootService.BootService, {
-        status: Effect.succeed<BootService.BootServiceStatus>({
+      const service = makeBootServiceLayer(
+        Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
           installed: false,
           current: false,
           unitPath: path.join(baseDir, "t3code.service"),
           logPath: path.join(baseDir, "boot-service.log"),
         }),
-      });
+      );
       const preflightArgs: Array<ReadonlyArray<string>> = [];
       const runner = ProcessRunner.ProcessRunner.of({
         run: (input) => {
@@ -690,15 +710,15 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-mirror-401-" });
-      const service = Layer.mock(BootService.BootService, {
-        status: Effect.succeed<BootService.BootServiceStatus>({
+      const service = makeBootServiceLayer(
+        Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
           installed: false,
           current: false,
           unitPath: path.join(baseDir, "t3code.service"),
           logPath: path.join(baseDir, "boot-service.log"),
         }),
-      });
+      );
 
       const error = yield* runUpdate({
         baseDir,
