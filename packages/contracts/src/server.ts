@@ -745,6 +745,10 @@ export const isProviderAvailable = (snapshot: ServerProvider): boolean =>
 export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boolean =>
   snapshot.supportsTextGeneration !== false;
 
+/** Legacy servers omit this field; keep existing behavior until the server reports it. */
+export const isProviderCheckoutInvestigationCapable = (snapshot: ServerProvider): boolean =>
+  snapshot.investigatesCheckout !== false;
+
 export const OtlpEndpointSource = Schema.Literals(["environment", "bootstrap", "settings"]);
 export type OtlpEndpointSource = typeof OtlpEndpointSource.Type;
 
