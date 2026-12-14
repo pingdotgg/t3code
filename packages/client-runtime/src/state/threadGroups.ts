@@ -183,13 +183,17 @@ export function threadGroupRows(
 }
 
 export function threadGroupPullRequestCount(members: readonly GroupMember[]) {
-  let count = 0;
+  // A fork keeps its source's pull requests, so count each one once.
+  const keys = new Set<string>();
   for (const thread of members) {
-    const visible = visibleThreadPullRequests(thread.pullRequests).length;
-    count +=
-      visible || (thread.linkedPullRequest != null || thread.branchPullRequest != null ? 1 : 0);
+    const visible = visibleThreadPullRequests(thread.pullRequests);
+    for (const link of visible) keys.add(threadPullRequestKeyOf(link));
+    const legacy = thread.linkedPullRequest ?? thread.branchPullRequest;
+    if (visible.length === 0 && legacy) {
+      keys.add(threadPullRequestKeyOf(legacyThreadPullRequestKey(legacy)));
+    }
   }
-  return count;
+  return keys.size;
 }
 
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
