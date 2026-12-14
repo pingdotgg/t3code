@@ -14,6 +14,7 @@ import {
   remarkAssistantInsights,
   remarkEnableOrderedListNumbers,
 } from "./markdownPipeline.ts";
+import { markdownImageSizeKey } from "./markdownLinks.ts";
 
 it.each([
   ["default", CHAT_MARKDOWN_REMARK_PLUGINS],
@@ -1156,4 +1157,22 @@ it("links each of two absolute paths joined by punctuation without a space", () 
     "file:///D:/work/b.md",
   ]);
   expect(links("/tmp/notes,a:/x.md")).toEqual(["/tmp/notes,a:/x.md"]);
+});
+
+// Stored media sizes are keyed on the server from this parse and read back by each client's renderer.
+it("keys image sources by the host path the renderer loads", () => {
+  const markdown = [
+    "![one](./shots/one.png)",
+    '![two](</tmp/my shot.png> "Title")',
+    "![three](./shots/screen\\(1\\).png)",
+    "![four](/tmp/a&amp;b.png)",
+    '<img src="/abs/five&amp;six.webp" width="10">',
+  ].join("\n\n");
+  expect(chatMarkdownImageSources(markdown).map(markdownImageSizeKey)).toEqual([
+    "./shots/one.png",
+    "/tmp/my shot.png",
+    "./shots/screen(1).png",
+    "/tmp/a&b.png",
+    "/abs/five&six.webp",
+  ]);
 });

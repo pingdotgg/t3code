@@ -299,6 +299,8 @@ export function ThreadMarkdownImage(props: {
     { readonly _tag: "attachment" | "media-file" | "draft-workspace-file" | "tool-output-image" }
   >;
   readonly alt: string | null;
+  /** The size its message recorded, used until the asset URL brings the file's own. */
+  readonly storedSize?: { readonly width: number; readonly height: number } | undefined;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -344,7 +346,9 @@ export function ThreadMarkdownImage(props: {
           ? gt("This connection cannot read host files. Pair again with a new link to view it.")
           : undefined
       }
-      knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}
+      knownSize={
+        (assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined) ?? props.storedSize
+      }
       format={
         (props.resource._tag === "media-file" || props.resource._tag === "draft-workspace-file") &&
         /\.svg$/i.test(props.resource.path)

@@ -302,6 +302,7 @@ function messageFromHistoryTurnItem(
       role: "assistant",
       text: item.text,
       attachments: item.attachments ?? [],
+      ...(item.mediaSizes === undefined ? {} : { mediaSizes: item.mediaSizes }),
       streaming: item.streaming,
       createdBy: "agent",
       creationSource: "provider",
