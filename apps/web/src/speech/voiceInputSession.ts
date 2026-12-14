@@ -549,17 +549,19 @@ export function useVoiceInputSessionSnapshot(
   );
 }
 
-export function useVoiceInputSessionActivity(
+export function useVoiceInputSessionActivity<T>(
   session: VoiceInputSession | null,
   ownerKey: string | null,
-): VoiceInputSessionActivity {
-  // Activity changes many times a second, so only the owning editor reads it.
+  select: (activity: VoiceInputSessionActivity) => T,
+): T {
+  // Activity changes many times a second, so only the owning editor reads it, and only the part
+  // it shows: a reader of the live text does not re-render for each level.
   const owns = useSyncExternalStore(
     session?.subscribe ?? noSubscription,
     () => session !== null && ownerKey !== null && session.ownerKey === ownerKey,
   );
   return useSyncExternalStore(owns && session ? session.subscribeActivity : noSubscription, () =>
-    owns && session ? session.getActivity() : SILENT_ACTIVITY,
+    select(owns && session ? session.getActivity() : SILENT_ACTIVITY),
   );
 }
 
