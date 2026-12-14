@@ -1,3 +1,4 @@
+import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
@@ -858,15 +859,7 @@ function rankByTierThenRecency<Entry extends PullRequestListEntry>(
 function rankPullRequestsBlockedOnAuthor<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<Entry> {
-  return rankByTierThenRecency(entries, (entry) => {
-    if (entry.state !== "open") return 6;
-    if (entry.mergeability === "conflicting") return 0;
-    if (entry.reviewDecision === "changes-requested") return 1;
-    if (entry.checksState === "failing") return 2;
-    if (entry.isDraft) return 3;
-    if (entry.checksState === "passing" && entry.reviewDecision === "approved") return 5;
-    return 4;
-  });
+  return rankByTierThenRecency(entries, pullRequestAuthorPriority);
 }
 
 function rankPullRequestsBlockedOnReviewer<Entry extends PullRequestListEntry>(
