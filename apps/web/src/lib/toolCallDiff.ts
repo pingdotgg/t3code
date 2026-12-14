@@ -67,6 +67,10 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
   const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
   while (segments?.at(-1) === "") segments.pop();
   if (!patch || !segments?.some(Boolean)) return patch;
+  // A matching POSIX header must contain the last workspace segment, raw or Git-quoted.
+  const leaf = segments.at(-1)!;
+  if (!windows && !patch.includes(leaf) && !patch.includes(JSON.stringify(leaf).slice(1, -1)))
+    return patch;
   const separator = windows ? String.raw`[\\/]+` : "/+";
   const headerPrefix = (quoted: boolean) => {
     const root = segments
@@ -87,8 +91,10 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
         inHeader = true;
         // Split the names as Pierre's parser does, so a name containing a space stays whole.
         const names =
-          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)$/.exec(line);
-        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}` : line;
+          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)(\r?)$/.exec(
+            line,
+          );
+        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}${names[3]}` : line;
       }
       if (line.startsWith("Index: ")) {
         inHeader = true;
@@ -96,12 +102,12 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
       }
       if (line.startsWith("@@")) inHeader = false;
       else if (
-        lines[index - 1] === "" &&
+        (lines[index - 1] === "" || lines[index - 1] === "\r") &&
         line.startsWith("--- ") &&
         lines[index + 1]?.startsWith("+++ ")
       )
         inHeader = true;
-      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(line) : null;
+      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/s.exec(line) : null;
       return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
     })
     .join("\n");
@@ -145,17 +151,15 @@ export function toolCallDiff(
         )
       : undefined;
   // A cut inside a later file's header leaves a section without a hunk, which parses as a nameless file.
-  const lastHeader = Math.max(
-    diff.text?.lastIndexOf("\ndiff --git ") ?? -1,
-    diff.text?.lastIndexOf("\nIndex: ") ?? -1,
-  );
-  const diffText =
-    diff.truncated &&
-    (item.changes?.length ?? 0) > 1 &&
-    lastHeader >= 0 &&
-    !diff.text?.includes("\n@@", lastHeader)
-      ? diff.text?.slice(0, lastHeader + 1)
-      : diff.text;
+  let diffText = diff.text;
+  if (diff.truncated && diffText && (item.changes?.length ?? 0) > 1) {
+    const lastHeader = Math.max(
+      diffText.lastIndexOf("\ndiff --git "),
+      diffText.lastIndexOf("\nIndex: "),
+    );
+    if (lastHeader >= 0 && !diffText.includes("\n@@", lastHeader))
+      diffText = diffText.slice(0, lastHeader + 1);
+  }
   const patch =
     recordedPatch && recordedPatch.hunks.length > 0
       ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)

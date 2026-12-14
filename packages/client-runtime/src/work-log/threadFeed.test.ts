@@ -1,6 +1,7 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  EnvironmentId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -16,6 +17,8 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
+import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
@@ -183,6 +186,25 @@ it("shows a compact command as one mobile divider before, during, and after comp
       rows[0]?.type === "activity-group" ? rows[0].activities[0]?.projectedItem.item : null,
     ).toMatchObject({ type: "compaction", status });
   }
+});
+
+it("formats compaction token counts in the feed locale", () => {
+  const compaction = projected(
+    {
+      ...base("compaction", "2026-06-20T00:00:02.000Z", 1),
+      type: "compaction",
+      driver: ProviderDriverKind.make("claude"),
+      status: "completed",
+      beforeTokenCount: 45_600,
+      afterTokenCount: 12_500,
+    },
+    0,
+  );
+  const [entry] = buildThreadFeed([compaction], { locale: "de" });
+
+  expect(entry?.type === "activity-group" ? entry.activities[0]?.summary : null).toBe(
+    "Context compacted 45,6K → 12,5K tokens",
+  );
 });
 
 it("shows a skipped compaction as one stopped row, without a separate interrupted row", () => {
@@ -1422,7 +1444,7 @@ describe("buildThreadFeed", () => {
       updatedAt: string,
       ordinal: number,
       status: OrchestrationV2TurnItem["status"],
-    ): OrchestrationV2TurnItem => ({
+    ): Extract<OrchestrationV2TurnItem, { type: "subagent" }> => ({
       ...base(id, updatedAt, ordinal),
       providerTurnId: ProviderTurnId.make("provider-turn-1"),
       status,
@@ -1481,6 +1503,44 @@ describe("buildThreadFeed", () => {
 
     const finished = present([subagent("item-done", "2026-06-20T00:00:03.000Z", 2, "completed")]);
     expect(finished.map((entry) => entry.type)).toEqual(["message", "run-fold", "message"]);
+
+    const here = EnvironmentId.make("here");
+    const there = EnvironmentId.make("there");
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(subagent("local", "2026-06-20T00:00:03.000Z", 1, "running"), 1),
+      projected(
+        {
+          ...subagent("remote", "2026-06-20T00:00:04.000Z", 2, "running"),
+          childThreadId: null,
+          remoteChild: { environmentId: there, threadId: sourceThreadId, label: "Remote" },
+        },
+        2,
+      ),
+      projected(assistantMessage("2026-06-20T00:00:05.000Z"), 3),
+    ]);
+    for (const [environmentId, expected] of [
+      [here, "local"],
+      [there, "remote"],
+    ] as const) {
+      const collapsed = deriveThreadFeedPresentation(
+        feed,
+        latestRun,
+        new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        {
+          hasSubagents: true,
+          environmentId: here,
+          childThreadInputs: [{ environmentId, id: sourceThreadId }],
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+        },
+      );
+      expect(visibleSubagentIds(collapsed)).toEqual([expected]);
+    }
   });
 
   it("folds each run of a provider-native subagent thread like a normal turn", () => {
@@ -1675,6 +1735,47 @@ describe("buildThreadFeed", () => {
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
     const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
+    const anchor = {
+      ...command(),
+      input: "Preparing workspace",
+      deferredWork: { cursor: "earlier", itemCount: 2, lastOrdinal: 3 },
+    };
+    const visibleTurnItems = [
+      projected(userMessage(), 0),
+      projected(anchor, 1),
+      projected(assistantMessage(), 2),
+      projected({ ...command(), id: TurnItemId.make("live"), ordinal: 4 }, 3),
+      projected(child("review", 5, "running"), 4),
+    ];
+    const earlier = deriveThreadFeedPresentation(
+      buildThreadFeed(visibleTurnItems),
+      latestRun,
+      new Set(),
+    ).find((entry) => entry.type === "run-fold");
+    const loaded = mergeOlderHistoryIntoProjection(
+      { ...v2Projection, visibleTurnItems },
+      [projected({ ...command(), id: TurnItemId.make("loaded"), ordinal: 3 }, 0)],
+      { anchorId: anchor.id, nextCursor: null },
+    );
+    const opened = deriveThreadFeedPresentation(
+      buildThreadFeed(loaded.visibleTurnItems),
+      latestRun,
+      new Set([earlier!.runId]),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    expect(opened.filter((entry) => entry.type === "run-fold")).toMatchObject([
+      { runId, expanded: false, agents: { active: 1 } },
+      { runId: earlier!.runId, expanded: true },
+    ]);
+    expect(
+      opened.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities.map((a) => a.projectedItem.item.id) : [],
+      ),
+    ).toEqual(["loaded"]);
     const present = (
       tail: ReadonlyArray<OrchestrationV2TurnItem>,
       toolCallVisibility: "showAll" | "zen" = "showAll",

@@ -10,6 +10,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import androidx.activity.ComponentDialog
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentContainerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -209,7 +210,12 @@ class FullScreenModalFragment : DialogFragment() {
   private lateinit var contentContainer: FragmentContainerView
 
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-    return Dialog(requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
+    // A navigation stack inside the modal takes Back from the dialog's dispatcher, which a plain
+    // Dialog does not have.
+    return ComponentDialog(
+      requireContext(),
+      android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen,
+    )
   }
 
   override fun onCreateView(

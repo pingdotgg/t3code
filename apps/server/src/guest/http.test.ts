@@ -74,32 +74,46 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
         ],
       };
       const seenStreamOptions: Array<Parameters<GuestShareService["Service"]["stream"]>[1]> = [];
+      const unused = (method: string) =>
+        Effect.die(`GuestShareService.${method} is not used in guest HTTP wire test`);
       const layerApp = GuestHttp.layer.pipe(
         Layer.provideMerge(
-          Layer.mock(GuestShareService)({
-            stream: (_session, options) => {
-              seenStreamOptions.push(options);
-              return Effect.succeed(
-                Stream.succeed<GuestStreamEvent>({
-                  type: "thread",
-                  item: buildBoundedThreadStreamSnapshot({
-                    snapshotSequence: 4,
-                    projection,
-                    ...(options?.compactTurnItems === true ? { compactTurnItems: true } : {}),
-                    ...(options?.dedupeBodies === true ? { dedupeBodies: true } : {}),
-                    ...(options?.compactIds === true ? { compactIds: true } : {}),
+          Layer.succeed(
+            GuestShareService,
+            GuestShareService.of({
+              create: () => unused("create"),
+              redeem: () => unused("redeem"),
+              check: () => unused("check"),
+              submit: () => unused("submit"),
+              stream: (_session, options) => {
+                seenStreamOptions.push(options);
+                return Effect.succeed(
+                  Stream.succeed<GuestStreamEvent>({
+                    type: "thread",
+                    item: buildBoundedThreadStreamSnapshot({
+                      snapshotSequence: 4,
+                      projection,
+                      ...(options?.compactTurnItems === true ? { compactTurnItems: true } : {}),
+                      ...(options?.dedupeBodies === true ? { dedupeBodies: true } : {}),
+                      ...(options?.compactIds === true ? { compactIds: true } : {}),
+                    }),
                   }),
+                );
+              },
+              render: () => unused("render"),
+              item: () => unused("item"),
+              history: () =>
+                Effect.succeed({
+                  snapshotSequence: 4,
+                  items: projection.visibleTurnItems,
+                  nextCursor: null,
+                  hasMoreHistory: false,
                 }),
-              );
-            },
-            history: () =>
-              Effect.succeed({
-                snapshotSequence: 4,
-                items: projection.visibleTurnItems,
-                nextCursor: null,
-                hasMoreHistory: false,
-              }),
-          }),
+              commandOutput: () => unused("commandOutput"),
+              attachment: () => unused("attachment"),
+              media: () => unused("media"),
+            }),
+          ),
         ),
         Layer.provideMerge(
           Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer, NodeCrypto.layerDigest),
@@ -131,11 +145,11 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
       };
       assert.isUndefined(defaultRawEvent.item.ids);
       const defaultDecodedEvent = decodeGuestStreamEvent(defaultDataLine!.slice("data: ".length));
-      assert.strictEqual(defaultDecodedEvent.type, "thread");
-      if (defaultDecodedEvent.type === "thread" && defaultDecodedEvent.item.kind === "snapshot") {
-        assert.isUndefined(defaultDecodedEvent.item.turnItemsOmitLocalVisible);
-        assert.strictEqual(defaultDecodedEvent.item.projection.turnItems.length, 1);
+      if (defaultDecodedEvent.type !== "thread" || defaultDecodedEvent.item.kind !== "snapshot") {
+        return assert.fail("Expected a thread snapshot event.");
       }
+      assert.isUndefined(defaultDecodedEvent.item.turnItemsOmitLocalVisible);
+      assert.strictEqual(defaultDecodedEvent.item.projection.turnItems.length, 1);
 
       const streamResponse = yield* Effect.promise(() =>
         handler(
@@ -158,12 +172,12 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
       };
       assert.isArray(rawEvent.item.ids);
       const decodedEvent = decodeGuestStreamEvent(rawEventJson);
-      assert.strictEqual(decodedEvent.type, "thread");
-      if (decodedEvent.type === "thread" && decodedEvent.item.kind === "snapshot") {
-        assert.strictEqual(decodedEvent.item.turnItemsOmitLocalVisible, true);
-        assert.strictEqual(decodedEvent.item.projection.turnItems.length, 0);
-        assert.strictEqual(decodedEvent.item.projection.visibleTurnItems[0]?.item.id, turnItem.id);
+      if (decodedEvent.type !== "thread" || decodedEvent.item.kind !== "snapshot") {
+        return assert.fail("Expected a thread snapshot event.");
       }
+      assert.strictEqual(decodedEvent.item.turnItemsOmitLocalVisible, true);
+      assert.strictEqual(decodedEvent.item.projection.turnItems.length, 0);
+      assert.strictEqual(decodedEvent.item.projection.visibleTurnItems[0]?.item.id, turnItem.id);
       assert.deepStrictEqual(seenStreamOptions, [
         { compactTurnItems: false, dedupeBodies: false, compactIds: false },
         { compactTurnItems: true, dedupeBodies: true, compactIds: true },
