@@ -201,7 +201,8 @@ interface RightPanelStoreState {
     request:
       | Extract<RightPanelSurface, { kind: "pull-request" }>
       | (Extract<RightPanelSurface, { kind: "pull-requests" }> & { key?: string })
-      | { kind: "subagents"; key: string }
+      // conversationsHidden: this window does not show conversation tabs (a thread pop-out).
+      | { kind: "subagents"; key: string; conversationsHidden?: boolean }
       | { kind: "diff"; turnId: RunId },
     expectedUserActionRevision: number,
     activateExisting?: boolean,
@@ -1053,7 +1054,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const activeSurface = selectActiveRightPanelSurface(state.byThreadKey, ref);
             // Activating over a side chat unmounts its composer and moves typing to the main thread.
             const conversationActive =
-              activeSurface !== null && isConversationSurface(activeSurface);
+              request.conversationsHidden !== true &&
+              activeSurface !== null &&
+              isConversationSurface(activeSurface);
             opened =
               (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
                 expectedUserActionRevision &&

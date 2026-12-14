@@ -2487,6 +2487,7 @@ export default function ChatView(props: ChatViewProps) {
     subagentsKey: proactiveSubagents.key,
     activeSubagentsKey: proactiveSubagents.activeKey,
     hasActiveSubagents,
+    conversationsHidden: poppedOut,
     onDiffPanelOpen,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize

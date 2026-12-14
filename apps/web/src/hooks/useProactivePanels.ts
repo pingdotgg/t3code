@@ -49,6 +49,7 @@ export function useProactivePanels(input: {
   readonly subagentsKey: string | null;
   readonly activeSubagentsKey: string | null;
   readonly hasActiveSubagents: boolean;
+  readonly conversationsHidden: boolean;
   readonly onDiffPanelOpen: (() => void) | undefined;
 }) {
   const {
@@ -71,6 +72,7 @@ export function useProactivePanels(input: {
     subagentsKey: proactiveSubagentsKey,
     activeSubagentsKey: proactiveActiveSubagentsKey,
     hasActiveSubagents,
+    conversationsHidden,
     onDiffPanelOpen,
   } = input;
   const proactivePanelObservationRef = useRef<ReturnType<
@@ -164,7 +166,7 @@ export function useProactivePanels(input: {
       });
       openedProactive = panels.openProactive(
         threadRef,
-        { kind: "subagents", key: proactiveSubagentsKey },
+        { kind: "subagents", key: proactiveSubagentsKey, conversationsHidden },
         subagentsOfferRevision,
       );
     }
@@ -250,6 +252,7 @@ export function useProactivePanels(input: {
     activeLatestRun?.status,
     activeRunningTurnId,
     clientSettingsHydrated,
+    conversationsHidden,
     hasActiveSubagents,
     hasLinkedPullRequestDetail,
     isGitRepo,

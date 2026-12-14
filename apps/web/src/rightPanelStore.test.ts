@@ -311,6 +311,22 @@ describe("rightPanelStore", () => {
     );
   });
 
+  it("opens subagents over a side chat tab that a pop-out does not show", () => {
+    const store = useRightPanelStore.getState();
+    store.openThread(refA, ThreadId.make("side-chat-1"));
+    const revision = store.getUserActionRevision(refA);
+
+    store.openProactive(
+      refA,
+      { kind: "subagents", key: "c1", conversationsHidden: true },
+      revision,
+    );
+
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "subagents",
+    );
+  });
+
   it("opens subagents proactively once per key, preserves dismissal across reload, and allows proactive diff after settle", async () => {
     const store = useRightPanelStore.getState();
     const activePanel = () =>
