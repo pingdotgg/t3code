@@ -143,20 +143,36 @@ describe("persistClientSettingsPatch", () => {
   });
 
   // regression: #35010 a save in one tab reverted settings another tab saved after it loaded
-  it("keeps a setting another tab saved after this tab loaded", async () => {
+  it("keeps another tab's unrelated change without reverting a newer math preference", async () => {
     vi.stubGlobal("window", new EventTarget());
     try {
       await ensureClientSettingsHydrated();
-      const otherTabSettings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" as const };
-      persistenceMocks.getClientSettings.mockResolvedValue(otherTabSettings);
-      window.dispatchEvent(
-        Object.assign(new Event("storage"), { key: "t3code:client-settings:v1" }),
-      );
+      const newerMath = { mathRenderingEnabled: true, mathRenderingUpdatedAt: 200 };
+      await persistClientSettingsPatch(newerMath);
+      let stored: ClientSettings = {
+        ...DEFAULT_CLIENT_SETTINGS,
+        timestampFormat: "12-hour",
+        mathRenderingUpdatedAt: 100,
+      };
+      const reconciled = { ...stored, ...newerMath };
+      persistenceMocks.getClientSettings.mockImplementation(async () => stored);
+      persistenceMocks.setClientSettings.mockClear().mockImplementation(async (settings) => {
+        stored = settings;
+      });
+      const notify = () =>
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: "t3code:client-settings:v1" }),
+        );
+      notify();
+      notify();
 
       await persistClientSettingsPatch({ wordWrap: false });
 
+      // Repair storage before the next user edit, but don't echo a matching snapshot.
+      expect(persistenceMocks.setClientSettings).toHaveBeenCalledTimes(2);
+      expect(persistenceMocks.setClientSettings).toHaveBeenNthCalledWith(1, reconciled);
       expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
-        ...otherTabSettings,
+        ...reconciled,
         wordWrap: false,
       });
     } finally {

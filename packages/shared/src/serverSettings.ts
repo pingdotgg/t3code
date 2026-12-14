@@ -6,6 +6,7 @@ import {
   defaultInstanceIdForDriver,
   globalIdleCompaction,
   type IdleCompactionMode,
+  type MathRenderingPreference,
   isProviderAvailable,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
@@ -375,6 +376,18 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+// Two servers can receive the same edits in opposite orders. Break timestamp ties consistently.
+export function isNewerMathRendering(
+  incoming: MathRenderingPreference,
+  current: MathRenderingPreference | undefined,
+): boolean {
+  return (
+    !current ||
+    incoming.updatedAt > current.updatedAt ||
+    (incoming.updatedAt === current.updatedAt && current.enabled && !incoming.enabled)
+  );
+}
+
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
 export function setProjectMcpServer(
   settings: ServerSettings,
@@ -405,6 +418,7 @@ export function applyServerSettingsPatch(
   const selectionPatch = patch.textGenerationModelSelection;
   const {
     migrateModelPreferences,
+    mathRendering,
     setModelFavorites,
     setModelsHidden,
     setProviderModelOrder,
@@ -522,6 +536,9 @@ export function applyServerSettingsPatch(
   const disabled = next.disabledAgentMcpServers;
   const nextWithReplacementsBase = {
     ...next,
+    ...(mathRendering && isNewerMathRendering(mathRendering, current.mathRendering)
+      ? { mathRendering }
+      : {}),
     disabledAgentMcpServers:
       !setAgentMcpServerOff ||
       disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off

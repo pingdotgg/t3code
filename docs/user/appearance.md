@@ -1,6 +1,6 @@
 # Appearance and themes
 
-Customize T3 Code's theme, light/dark appearance, math rendering, motion, and custom CSS. Appearance settings are saved per device or browser.
+Customize T3 Code's theme, light/dark appearance, math rendering, motion, and custom CSS. Most appearance settings are saved per device or browser.
 
 ## Switch themes and appearance
 
@@ -18,7 +18,9 @@ Git-backed projects show branch and worktree controls below the composer before 
 
 ## Math
 
-Turn on **Settings → Appearance → Render math** (per device) to render LaTeX in agent replies and Markdown previews on web, desktop, and mobile.
+Turn on **Settings → Appearance → Render math** to render LaTeX in agent replies and Markdown previews on web, desktop, and mobile.
+
+Changing this switch saves your choice on this device and on every connected server where you can edit settings. Other devices pick it up when they connect to one of those servers. If servers disagree, the most recent change wins. Until someone changes the switch, each device keeps its existing preference.
 
 - Supports `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and fenced `math` blocks outside of code.
 - Currency like `$5 and $10` stays plain text; use `\$` to escape other literal dollar signs.
