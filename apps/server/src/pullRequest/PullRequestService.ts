@@ -506,6 +506,18 @@ function unavailableRequirement(
   return error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated;
 }
 
+function repositoryReadError(
+  repository: string,
+  error: PullRequestProviderError | null | undefined,
+): string {
+  if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
+    return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
+  }
+  return error?.accessHint === undefined
+    ? `${repository} could not be read.`
+    : `${repository} could not be read. ${error.accessHint}`;
+}
+
 function providerDetail(
   requirementOf: UnavailableRequirementOf,
   error: PullRequestProviderError,
@@ -1722,10 +1734,13 @@ const make = Effect.gen(function* () {
     const readable = selected.filter(({ host }) => viewers[host] !== undefined);
     const unreadable = selected
       .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository }) => ({
+      .map(({ project, repository, host }) => ({
         projectId: project.id,
         projectTitle: project.title,
-        message: `${repository} could not be read.`,
+        message: repositoryReadError(
+          repository,
+          viewerResults.find((result) => result.host === host)?.error,
+        ),
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
@@ -1826,12 +1841,7 @@ const make = Effect.gen(function* () {
                   {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
-                    message:
-                      error.reason === "rate-limited" && error.retryAt !== undefined
-                        ? `Reads of ${project.repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`
-                        : error.accessHint === undefined
-                          ? `${project.repository} could not be read.`
-                          : `${project.repository} could not be read. ${error.accessHint}`,
+                    message: repositoryReadError(project.repository, error),
                     ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
