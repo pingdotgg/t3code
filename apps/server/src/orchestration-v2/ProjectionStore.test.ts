@@ -1979,10 +1979,7 @@ const addOrphanedRecoveryCandidate = Effect.fn("addOrphanedRecoveryCandidate")(f
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
-  const create = (
-    id: string,
-    input: { worktreePath: string | null; archived?: boolean; sideChat?: boolean },
-  ) => {
+  const create = (id: string, input: { worktreePath: string | null; archived?: boolean }) => {
     const threadId = ThreadId.make(id);
     const thread = {
       createdBy: "user" as const,
@@ -1997,15 +1994,7 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       branch: input.worktreePath === null ? null : id,
       worktreePath: input.worktreePath,
       activeProviderThreadId: null,
-      lineage:
-        input.sideChat === true
-          ? {
-              parentThreadId: ThreadId.make("thread:active"),
-              relationshipToParent: "fork" as const,
-              rootThreadId: ThreadId.make("thread:active"),
-              sideChat: true as const,
-            }
-          : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
       forkedFrom: null,
       createdAt: now,
       updatedAt: now,
@@ -2027,8 +2016,6 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   };
   yield* create("thread:active", { worktreePath: "/worktrees/active" });
   yield* create("thread:archived", { worktreePath: "/worktrees/archived", archived: true });
-  yield* create("thread:side-active", { worktreePath: null, sideChat: true });
-  yield* create("thread:side-archived", { worktreePath: null, archived: true, sideChat: true });
   yield* create("thread:local", { worktreePath: null });
   const deleted = yield* create("thread:deleted", { worktreePath: "/worktrees/deleted" });
   yield* store.apply({
@@ -2069,13 +2056,10 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       deleted.id,
       ThreadId.make("thread:active"),
       ThreadId.make("thread:archived"),
-      ThreadId.make("thread:side-active"),
-      ThreadId.make("thread:side-archived"),
     ]),
     {
       [ThreadId.make("thread:active")]: "Title for thread:active",
       [ThreadId.make("thread:archived")]: "Title for thread:archived",
-      [ThreadId.make("thread:side-active")]: "Title for thread:side-active",
     },
   );
 });

@@ -326,7 +326,7 @@ it("hides archived side chats while keeping active ones", async () => {
   const activeSideChatId = ThreadId.make("side-chat-active");
   const archivedSideChatId = ThreadId.make("side-chat-archived");
   state.projection = projection;
-  // A server without the title filter still names the archived side chat.
+  // The title lookup names archived threads too.
   state.threadTitles = { [archivedSideChatId]: "Archived side chat" };
   state.relatedShells = [
     {
