@@ -1325,6 +1325,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           hasT3Mcp,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
+          mcpSession?.linkedEnvironmentsAvailable !== false,
         );
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>

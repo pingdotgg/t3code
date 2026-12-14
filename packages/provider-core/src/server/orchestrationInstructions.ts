@@ -6,10 +6,16 @@ import type { McpToolExposureMode } from "./mcpSession.ts";
 const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
 `;
 
+const LINKED_ENVIRONMENT_ROUTING = `- Another T3 machine (to message agents, use communication/board tools): \`t3_environment_links\` lists linked ones; pass \`environmentId\` and \`threadId\`. Continuing this thread there: \`t3_thread_handoff\`, not a delegate. Unlinked ("delegate this to my vps"): \`t3_environment_link\` with \`hint\`, never a pairing code in chat.
+`;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
-  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
+  {
+    themeRouting = false,
+    linkedEnvironments = true,
+  }: { readonly themeRouting?: boolean; readonly linkedEnvironments?: boolean } = {},
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
@@ -26,9 +32,7 @@ Ordinary coding tasks need no T3 tools.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
   `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle or delete a thread, this one too: \`t3_thread_organize\`.
-- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
-- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
+${linkedEnvironments ? LINKED_ENVIRONMENT_ROUTING : ""}- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once before you call it absent.`,
@@ -38,10 +42,14 @@ ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once 
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
-export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
+export const t3CodeOrchestrationInstructions = (
+  options: { readonly linkedEnvironments?: boolean } = {},
+): string => `
 
-${t3CodeOrchestrationSections().join("\n\n")}
+${t3CodeOrchestrationSections(true, options).join("\n\n")}
 `;
+
+export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3CodeOrchestrationInstructions();
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
@@ -89,6 +97,7 @@ export interface T3AcpInstructionState {
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  readonly hasLinkedEnvironments?: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
@@ -105,6 +114,8 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
+    (input.previousState.hasLinkedEnvironments ?? true) ===
+      (input.state.hasLinkedEnvironments ?? true) &&
     input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
@@ -117,7 +128,9 @@ export function t3AcpPromptWithInstructions(input: {
       ? [
           ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          t3CodeOrchestrationInstructions({
+            linkedEnvironments: input.state.hasLinkedEnvironments !== false,
+          }).trim(),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -128,8 +141,12 @@ export function t3AcpPromptWithInstructions(input: {
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  hasLinkedEnvironments = true,
+) =>
+  t3CodeOrchestrationInstructions({ linkedEnvironments: hasLinkedEnvironments }) +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
   (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
@@ -143,6 +160,7 @@ export function t3OrchestrationPrompt(input: {
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  readonly hasLinkedEnvironments?: boolean;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
@@ -161,7 +179,13 @@ export function t3OrchestrationPrompt(input: {
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [
+          orchestrationInstructions(
+            input.hasDeviceTools,
+            input.hasBrowserTools,
+            input.hasLinkedEnvironments !== false,
+          ),
+        ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -173,6 +197,9 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  hasLinkedEnvironments = true,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasT3Mcp
+    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, hasLinkedEnvironments)
+    : undefined;
 }

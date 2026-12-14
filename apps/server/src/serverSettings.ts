@@ -635,6 +635,7 @@ function decodeSettingsFile(
           requireConnectDeviceApproval: true,
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
+          enableAgentLinkedEnvironments: false,
           defaultRuntimeMode: "approval-required",
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,

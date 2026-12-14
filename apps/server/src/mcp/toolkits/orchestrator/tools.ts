@@ -357,7 +357,7 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
 
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
-    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
+    "List the user's linked T3 machines (not other agents; use communication/board tools to message agents) and status. Pass `environmentId` to act there (`target.environmentId` for `delegate_task`). Expired: re-link via `t3_environment_link`.",
   success: OrchestratorMcpEnvironmentLinksResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -371,7 +371,7 @@ const EnvironmentLinksTool = Tool.make("t3_environment_links", {
 
 const EnvironmentLinkTool = Tool.make("t3_environment_link", {
   description:
-    "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked`), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
+    "Ask to link another of the user's T3 machines in a card, only to run or move T3 work there, not to message other agents. Pass `hint` from their words, `environmentId` if known (already linked: `linked`), `url` only if given. Returns `pending`; outcome arrives in this thread. Never wait, poll, retry, or ask for a pairing code in chat.",
   parameters: OrchestratorMcpEnvironmentLinkInput,
   success: OrchestratorMcpEnvironmentLinkResult,
   failure: OrchestratorMcpFailure,

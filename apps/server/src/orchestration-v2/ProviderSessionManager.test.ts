@@ -908,6 +908,7 @@ const unreadableSettings =
 
 function runBrowserAccessScenario(input: {
   readonly enableAgentBrowserAccess: boolean;
+  readonly enableAgentLinkedEnvironments?: boolean;
   readonly projectOverride: boolean;
   readonly deviceOverride?: boolean;
   readonly enableAgentDeviceAccess?: boolean;
@@ -971,6 +972,9 @@ function runBrowserAccessScenario(input: {
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
             ServerSettings.layerTest({
               enableAgentBrowserAccess: input.enableAgentBrowserAccess,
+              ...(input.enableAgentLinkedEnvironments === undefined
+                ? {}
+                : { enableAgentLinkedEnvironments: input.enableAgentLinkedEnvironments }),
               ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
               ...(input.disabledAgentMcpServers === undefined
                 ? {}
@@ -2316,6 +2320,23 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
       missingProject?.capabilities?.has("device"),
       "agent device access granted device tools with device support off for a missing project",
     );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 propagates enableAgentLinkedEnvironments to MCP sessions", () =>
+  Effect.gen(function* () {
+    const enabled = yield* runBrowserAccessScenario({
+      enableAgentBrowserAccess: true,
+      projectOverride: true,
+      enableAgentLinkedEnvironments: true,
+    });
+    assert.isTrue(enabled?.linkedEnvironmentsAvailable);
+    const disabled = yield* runBrowserAccessScenario({
+      enableAgentBrowserAccess: true,
+      projectOverride: true,
+      enableAgentLinkedEnvironments: false,
+    });
+    assert.isFalse(disabled?.linkedEnvironmentsAvailable);
   }),
 );
 

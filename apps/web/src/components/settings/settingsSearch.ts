@@ -978,6 +978,15 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "agent-linked-environments",
+    title: msg("Agent linked environments"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("linked environments peer link handoff agent tools prompts board communication disable"),
+    ],
+  },
+  {
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",

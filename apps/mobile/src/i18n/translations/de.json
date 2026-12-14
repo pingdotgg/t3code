@@ -3083,6 +3083,9 @@
   "080216bcb7953282": "Vorschau-Browser",
   "cc274ca68179cb42": "Browserzugriff für Agenten",
   "f10b70ce3d236ea6": "Agenten den In-App-Vorschau-Browser nutzen lassen.",
+  "1c1929d5704758d3": "Verknüpfte Umgebungen",
+  "04ac74672bc8c770": "Verknüpfte Umgebungen für Agenten",
+  "85b59b7cd5279a42": "Agenten erlauben, verknüpfte Umgebungen aufzulisten, zu verknüpfen und darüber zu arbeiten. Ausschalten, wenn andere Tools (z. B. ein Board) für die Agentenkommunikation genutzt werden.",
   "053874d81eaeaa89": "Nutzungslimits",
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
@@ -4894,6 +4897,11 @@
     "Die Richtlinie von ",
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
+  ],
+  "8c98e3bc48894bde": [
+    "Die Richtlinie von ",
+    ["organization"],
+    " erlaubt keine verknüpften Umgebungen."
   ],
   "7f077a6f7a5a8548": [
     "Kontext vorbereiten, während der Agent mit ",

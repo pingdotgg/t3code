@@ -3130,6 +3130,9 @@
   "080216bcb7953282": "Navigateur d’aperçu",
   "cc274ca68179cb42": "Accès des agents au navigateur",
   "f10b70ce3d236ea6": "Autorise les agents à utiliser le navigateur d’aperçu intégré.",
+  "1c1929d5704758d3": "Environnements associés",
+  "04ac74672bc8c770": "Environnements associés pour les agents",
+  "85b59b7cd5279a42": "Autorise les agents à lister, associer et travailler sur des environnements associés. Désactivez si vous utilisez d’autres outils (comme un tableau) pour la communication entre agents.",
   "053874d81eaeaa89": "Limites d’utilisation",
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
@@ -4935,6 +4938,11 @@
     "La politique de ",
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
+  ],
+  "8c98e3bc48894bde": [
+    "La politique de ",
+    ["organization"],
+    " n’autorise pas les environnements associés."
   ],
   "7f077a6f7a5a8548": [
     "Prépare le contexte pendant que l’agent travaille avec ",

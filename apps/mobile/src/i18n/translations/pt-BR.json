@@ -3110,6 +3110,9 @@
   "080216bcb7953282": "Navegador de pré-visualização",
   "cc274ca68179cb42": "Acesso dos agentes ao navegador",
   "f10b70ce3d236ea6": "Permite que os agentes usem o navegador de pré-visualização do app.",
+  "1c1929d5704758d3": "Ambientes vinculados",
+  "04ac74672bc8c770": "Ambientes vinculados para agentes",
+  "85b59b7cd5279a42": "Permite que agentes listem, vinculem e trabalhem entre ambientes vinculados. Desative se você usa outras ferramentas (como um quadro) para comunicação entre agentes.",
   "053874d81eaeaa89": "Limites de uso",
   "0b9bf3c26e587da8": "Retomar após limites de uso",
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
@@ -4905,6 +4908,7 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
+  "8c98e3bc48894bde": ["A política de ", ["organization"], " não permite ambientes vinculados."],
   "7f077a6f7a5a8548": [
     "Prepara o contexto enquanto o agente trabalha com ",
     ["providers"],

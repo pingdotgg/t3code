@@ -870,6 +870,19 @@ export function ServerSettingsScreen() {
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
             </GroupedSection>
+            {!projectSelected ? (
+              <GroupedSection title={m(msg("Linked environments"))}>
+                {toggle(
+                  "enableAgentLinkedEnvironments",
+                  m(msg("Agent linked environments")),
+                  m(
+                    msg(
+                      "Allow agents to list, link, and work across linked environments. Turn off if you use other tools (such as a board) for agent communication.",
+                    ),
+                  ),
+                )}
+              </GroupedSection>
+            ) : null}
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(

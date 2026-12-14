@@ -592,12 +592,17 @@ export const layerWithOptions = (
               mcpProject: undefined,
               browser: true,
               device: false,
+              linkedEnvironments: true,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
+          const linkedEnvironmentsAllowedByPolicy =
+            serverSettings.value.managedPolicy?.limits?.linkedEnvironments !== false;
           let settingsRead: ServerSettingsValue | undefined;
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
+            const linkedEnvironments =
+              linkedEnvironmentsAllowedByPolicy && settings.enableAgentLinkedEnvironments;
             const thread = yield* projectionStore.getThread(threadId);
             const mcpProject = {
               id: thread.projectId,
@@ -626,6 +631,7 @@ export const layerWithOptions = (
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
+                  linkedEnvironments,
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
@@ -638,6 +644,7 @@ export const layerWithOptions = (
               mcpProject,
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
+              linkedEnvironments,
               tools: yield* withEnvironmentReferences(
                 threadId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
@@ -670,6 +677,7 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
+                  linkedEnvironments: false,
                   mcpProject: undefined,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
@@ -795,6 +803,7 @@ export const layerWithOptions = (
               mcpProject,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
+              linkedEnvironments: linkedEnvironmentsAvailable,
               tools,
             } = yield* agentAccessSettings(threadId);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
@@ -851,6 +860,7 @@ export const layerWithOptions = (
                 yield* Effect.gen(function* () {
                   yield* mcpSessions.set({
                     ...existing,
+                    linkedEnvironmentsAvailable,
                     mcpProject,
                     ...gatewaySignInRequiredFor(threadId),
                     tools: yield* routeThroughGateway(
@@ -890,6 +900,7 @@ export const layerWithOptions = (
             });
             yield* mcpSessions.set({
               ...credential.config,
+              linkedEnvironmentsAvailable,
               mcpProject,
               ...gatewaySignInRequiredFor(threadId),
               tools: yield* routeThroughGateway(

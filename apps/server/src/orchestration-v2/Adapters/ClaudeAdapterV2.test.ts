@@ -1004,6 +1004,32 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     );
   });
 
+  it("omits linked-environment instructions when linkedEnvironmentsAvailable is false", () => {
+    const appendFor = (linkedEnvironmentsAvailable: boolean) => {
+      const opts = ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: {
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "claude-opus-5-5",
+        },
+        nativeThreadId: "native-thread-claude-links",
+        resume: false,
+        cwd: "/workspace",
+        mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } },
+        linkedEnvironmentsAvailable,
+        environment: {},
+      });
+      return typeof opts.systemPrompt === "object" && "append" in opts.systemPrompt
+        ? opts.systemPrompt.append
+        : "";
+    };
+    const enabled = appendFor(true);
+    const disabled = appendFor(false);
+    for (const tool of ["t3_environment_links", "t3_environment_link", "t3_thread_handoff"]) {
+      assert.include(enabled, tool);
+      assert.notInclude(disabled, tool);
+    }
+  });
+
   it.effect(
     "sends append launch arguments after T3 instructions and merges --settings with user tools",
     () =>

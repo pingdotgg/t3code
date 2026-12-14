@@ -78,7 +78,12 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
-import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import {
+  firstManagedDenial,
+  managedTelemetryOffMessage,
+  usePrimaryManagedPolicy,
+} from "../../state/managedPolicy";
+import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -699,6 +704,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess
       ? [gt`Agent browser access`]
       : []),
+    ...(settings.enableAgentLinkedEnvironments !==
+    DEFAULT_UNIFIED_SETTINGS.enableAgentLinkedEnvironments
+      ? [gt`Agent linked environments`]
+      : []),
   ];
 
   const restoreDefaults = async () => {
@@ -840,6 +849,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       browserAutoShowFloatingPreview: DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
+      enableAgentLinkedEnvironments: DEFAULT_UNIFIED_SETTINGS.enableAgentLinkedEnvironments,
     });
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
@@ -1989,6 +1999,58 @@ export function DiffsSettingsPanel() {
   );
 }
 
+function AgentLinkedEnvironmentsRow() {
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["enableAgentLinkedEnvironments"]);
+  const { connectedEnvironments } = useSettingsScope();
+  const gt = useGT();
+  const messages = useMessages();
+  const denied = firstManagedDenial(
+    connectedEnvironments.map((target) => target.serverConfig?.managedPolicy),
+    (policy) => managedCapabilityDenial(policy, "linkedEnvironments", messages),
+  );
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("agent-linked-environments")}
+      settingKeys={["enableAgentLinkedEnvironments"]}
+      description={
+        denied ??
+        gt`Allow agents to list, link, and work across linked environments. Turn off if you use other tools (such as a board) for agent communication.`
+      }
+      resetAction={
+        denied === undefined &&
+        (mixed ||
+          settings.enableAgentLinkedEnvironments !==
+            DEFAULT_UNIFIED_SETTINGS.enableAgentLinkedEnvironments) ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset agent linked environments to default`}
+            onClick={() =>
+              updateSettings({
+                enableAgentLinkedEnvironments:
+                  DEFAULT_UNIFIED_SETTINGS.enableAgentLinkedEnvironments,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["enableAgentLinkedEnvironments"]}
+          checked={denied === undefined && settings.enableAgentLinkedEnvironments}
+          disabled={denied !== undefined}
+          onCheckedChange={(checked) =>
+            updateSettings({ enableAgentLinkedEnvironments: Boolean(checked) })
+          }
+          aria-label={gt`Agent linked environments`}
+        />
+      }
+    />
+  );
+}
+
 function PromptSuggestionsRow() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -2267,6 +2329,12 @@ export function ThreadsSettingsPanel() {
       </SettingsSection>
 
       <ProjectDefaultsSettings category="general" />
+
+      {!isProjectScope && hasServerTargets ? (
+        <SettingsSection id="agent-linked-environments-section" title={gt`Linked environments`}>
+          <AgentLinkedEnvironmentsRow />
+        </SettingsSection>
+      ) : null}
 
       {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt`Snooze`}>

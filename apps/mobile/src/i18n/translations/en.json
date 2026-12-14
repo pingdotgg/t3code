@@ -3067,6 +3067,9 @@
   "080216bcb7953282": "Preview browser",
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
+  "1c1929d5704758d3": "Linked environments",
+  "04ac74672bc8c770": "Agent linked environments",
+  "85b59b7cd5279a42": "Allow agents to list, link, and work across linked environments. Turn off if you use other tools (such as a board) for agent communication.",
   "053874d81eaeaa89": "Usage limits",
   "0b9bf3c26e587da8": "Resume after usage limits",
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
@@ -4831,6 +4834,7 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "8c98e3bc48894bde": [["organization"], "'s policy does not allow linked environments."],
   "7f077a6f7a5a8548": [
     "Prepare context while the agent works with ",
     ["providers"],

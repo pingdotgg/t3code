@@ -26,5 +26,21 @@ describe("buildCodexAdditionalContext", () => {
         }
       },
     );
+
+    it("omits linked-environment instructions when linkedEnvironments is false", () => {
+      const disabled = Object.values(
+        buildCodexAdditionalContext(runtime, {
+          browser: false,
+          device: false,
+          linkedEnvironments: false,
+        }),
+      )
+        .map((entry) => entry.value)
+        .join("\n");
+
+      NodeAssert.equal(disabled.includes("t3_environment_links"), false);
+      NodeAssert.equal(disabled.includes("t3_environment_link"), false);
+      NodeAssert.equal(disabled.includes("t3_thread_handoff"), false);
+    });
   });
 });

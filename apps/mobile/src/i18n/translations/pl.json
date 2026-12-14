@@ -3246,6 +3246,9 @@
   "080216bcb7953282": "Przeglądarka podglądu",
   "cc274ca68179cb42": "Dostęp agenta do przeglądarki",
   "f10b70ce3d236ea6": "Pozwalaj agentom używać przeglądarki podglądu w aplikacji.",
+  "1c1929d5704758d3": "Powiązane środowiska",
+  "04ac74672bc8c770": "Powiązane środowiska dla agentów",
+  "85b59b7cd5279a42": "Pozwala agentom wyświetlać, wiązać i pracować na powiązanych środowiskach. Wyłącz, jeśli używasz innych narzędzi (np. tablicy) do komunikacji między agentami.",
   "053874d81eaeaa89": "Limity użycia",
   "0b9bf3c26e587da8": "Wznawiaj po limitach użycia",
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki, gdy ich limity użycia się resetują. Możesz anulować automatyczne wznawianie w każdym wątku.",
@@ -5080,6 +5083,7 @@
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
   ],
+  "8c98e3bc48894bde": ["Zasady ", ["organization"], " nie zezwalają na powiązane środowiska."],
   "7f077a6f7a5a8548": [
     "Przygotowuj kontekst, gdy agent pracuje z ",
     ["providers"],

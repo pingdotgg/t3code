@@ -2094,3 +2094,81 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "hides linked-environment tools when ServerSettings.enableAgentLinkedEnvironments is false",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const token = "links-off-token";
+        const scope = {
+          ...invocation,
+          capabilities: new Set(["orchestration"] as const),
+        };
+        const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
+        const linksToolkit = Toolkit.make(
+          Tool.make("t3_environment_links", {
+            description: "Lists linked environments.",
+            success: Schema.Struct({ ok: Schema.Boolean }),
+          }).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff),
+          Tool.make("delegate_task", {
+            description: "Starts a delegated task.",
+            success: Schema.Struct({ ok: Schema.Boolean }),
+          }),
+        );
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          McpHttpServer.toolkitRegistration(
+            linksToolkit,
+            McpToolAccess.toLayer(linksToolkit, {
+              t3_environment_links: reads,
+              delegate_task: reads,
+            }),
+          ),
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest({ enableAgentLinkedEnvironments: false })),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-links-off-" })),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (raw) => Effect.succeed(raw === token ? scope : undefined),
+            }),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${token}`,
+        };
+        const init = yield* httpClient.post("/mcp", {
+          headers,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+            "application/json",
+          ),
+        });
+        const listResponse = yield* httpClient
+          .post("/mcp", {
+            headers: {
+              ...headers,
+              "mcp-session-id": init.headers["mcp-session-id"]!,
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: HttpBody.text(
+              JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+              "application/json",
+            ),
+          })
+          .pipe(Effect.flatMap((response) => response.text));
+        const dataLine = listResponse.split("\n").find((line) => line.startsWith("data: "));
+        const payload = decodeJsonText(
+          dataLine ? dataLine.slice("data: ".length) : listResponse,
+        ) as {
+          readonly result?: { readonly tools?: ReadonlyArray<{ readonly name: string }> };
+        };
+        expect((payload.result?.tools ?? []).map((tool) => tool.name)).toEqual(["delegate_task"]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

@@ -5,6 +5,8 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -124,5 +126,45 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("omits linked-environment instructions when linked environments are disabled", () => {
+    const linkTools = ["t3_environment_links", "t3_environment_link", "t3_thread_handoff"] as const;
+    const enabled = t3CodeOrchestrationInstructions({ linkedEnvironments: true });
+    const disabled = t3CodeOrchestrationInstructions({ linkedEnvironments: false });
+    const disabledSections = t3CodeOrchestrationSections(true, {
+      linkedEnvironments: false,
+    }).join("\n");
+    const acpDisabled = t3AcpPromptWithInstructions({
+      prompt: "Talk to the other agent.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+        hasLinkedEnvironments: false,
+      },
+    });
+    const promptDisabled = t3OrchestrationPrompt({
+      prompt: "Talk to the other agent.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      hasLinkedEnvironments: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+    });
+    const systemDisabled = t3OrchestrationSystemPrompt(true, false, false, false) ?? "";
+
+    assert.include(enabled, "communication/board tools");
+    for (const tool of linkTools) {
+      assert.include(enabled, tool);
+      assert.notInclude(disabled, tool);
+      assert.notInclude(disabledSections, tool);
+      assert.notInclude(acpDisabled, tool);
+      assert.notInclude(promptDisabled, tool);
+      assert.notInclude(systemDisabled, tool);
+    }
   });
 });

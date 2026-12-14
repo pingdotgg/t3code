@@ -238,6 +238,9 @@ const handlers = {
     (input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.linkedEnvironments === false) {
+          return yield* PeerForwarding.linkedEnvironmentsOff;
+        }
         const handoff = yield* ThreadHandoff.ThreadHandoff;
         // An agent only asks: the user confirms in the thread and picks the machine.
         const proposed = yield* handoff
@@ -273,6 +276,9 @@ const handlers = {
   t3_environment_links: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.linkedEnvironments === false) {
+        return yield* PeerForwarding.linkedEnvironmentsOff;
+      }
       const forwarding = yield* PeerForwarding.PeerForwarding;
       return yield* forwarding.links(scope);
     }),
@@ -282,12 +288,19 @@ const handlers = {
   t3_environment_link: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.linkedEnvironments === false) {
+        return yield* PeerForwarding.linkedEnvironmentsOff;
+      }
       const requests = yield* PeerLinkRequests.PeerLinkRequests;
       return yield* requests.request(scope, input);
     }),
   ),
   t3_environment_unlink: McpToolAccess.writesEnvironment(({ environmentId }) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.linkedEnvironments === false) {
+        return yield* PeerForwarding.linkedEnvironmentsOff;
+      }
       const links = yield* PeerLinks.PeerLinks;
       const result = yield* links
         .unlink(environmentId)

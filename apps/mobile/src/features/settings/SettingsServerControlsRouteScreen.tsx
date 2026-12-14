@@ -466,6 +466,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
+                {!projectSelected ? (
+                  <SettingsSection title={gt`Linked environments`}>
+                    <SettingsSwitchRow
+                      icon="server.rack"
+                      label={gt`Agent linked environments`}
+                      subtitle={managedSubtitle(
+                        "enableAgentLinkedEnvironments",
+                        gt`Allow agents to list, link, and work across linked environments. Turn off if you use other tools (such as a board) for agent communication.`,
+                      )}
+                      value={uniform("enableAgentLinkedEnvironments")}
+                      disabled={disabledFor("enableAgentLinkedEnvironments")}
+                      onValueChange={(value) => write({ enableAgentLinkedEnvironments: value })}
+                    />
+                  </SettingsSection>
+                ) : null}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {!projectSelected &&
                 selectedTargets.every(
