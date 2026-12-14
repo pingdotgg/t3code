@@ -477,7 +477,7 @@ const makeUnusedOrchestrationAdapter = (
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
 ) =>
-  ProviderAdapter.ProviderAdapterV2.of({
+  ProviderAdapter.ProviderAdapter.of({
     instanceId,
     driver,
     getCapabilities: () => Effect.die("unused"),
