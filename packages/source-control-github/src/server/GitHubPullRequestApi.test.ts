@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -14,6 +15,7 @@ import * as Redacted from "effect/Redacted";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as GitHubRest from "./GitHubRest.ts";
+import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
@@ -2209,6 +2211,100 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(error._tag).toBe("GitHubBranchDeletionRefusedError");
       expect(variablesOf("updateRefs(")).toEqual([]);
     }),
+  );
+
+  it.effect.each(["lookup", "upload", "edit"] as const)(
+    "keeps retry timing and upload progress when GitHub throttles the PR %s",
+    (stage) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const image = yield* fs.makeTempFileScoped({ suffix: ".png" });
+        yield* fs.writeFile(image, Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+        const url = "https://github.com/user-attachments/assets/abc";
+        const second = yield* fs.makeTempFileScoped({ suffix: ".png" });
+        yield* fs.copyFile(image, second);
+        let uploads = 0;
+        const throttled = new GitHubRequestPolicy.GitHubApiRateLimitError({
+          host: "github.com",
+          operation: stage === "lookup" ? "getRepository" : "uploadUserAttachment",
+          retryAt: 60000,
+        });
+        mockedExecute.mockImplementation((call) => {
+          const reply = (value: unknown) => Effect.succeed(output(encodeJson(value)));
+          if (matches(call, NODE_ID_QUERY)) return reply(nodeIdAnswer("PR_7"));
+          if (matches(call, "user-attachments/assets")) {
+            uploads++;
+            if (stage === "upload" && uploads === 2) return Effect.fail(throttled);
+            return reply({ url });
+          }
+          if (stage === "lookup" && matches(call, "repos/acme/web")) return Effect.fail(throttled);
+          if (call.kind === "graphql" && matches(call, "updatePullRequest(")) {
+            return Effect.succeed(
+              output("{}", false, false, { "retry-after": "Thu, 01 Jan 1970 00:01:00 GMT" }, 429),
+            );
+          }
+          return reply({ id: 123, permissions: { push: true } });
+        });
+        const provider = yield* GitHubPullRequestProvider.make;
+        const error = yield* Effect.flip(
+          provider.updateChangeRequest!({
+            ...pullRequestInput,
+            body: "Example",
+            attachments: stage === "upload" ? [image, second] : [image],
+          }),
+        );
+        expect(error).toMatchObject({ reason: "rate-limited", retryAt: 60000 });
+        if (stage === "lookup") expect(uploads).toBe(0);
+        else expect(error.detail).toContain(url);
+        if (stage === "edit") expect(error.detail).toContain("Check the PR before retrying");
+        else {
+          expect(error.cause).toMatchObject({ cause: throttled });
+          expect(error.detail).toContain("00:01:00 UTC");
+        }
+      }).pipe(
+        Effect.provide(NodeServices.layer),
+        Effect.provideService(SourceControlRateLimit.CredentialScope, `image-${stage}-rate-limit`),
+      ),
+  );
+
+  it.effect("preserves the description across concurrent image appends", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const image = yield* fs.makeTempFileScoped({ suffix: ".png" });
+      yield* fs.writeFile(image, Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+      const url = "https://github.com/user-attachments/assets/abc";
+      let body = "Existing description\n~~~js\ncode";
+      const bothUploaded = yield* Deferred.make<void>();
+      let uploads = 0;
+      mockedExecute.mockImplementation((call) => {
+        const reply = (value: unknown) => Effect.succeed(output(encodeJson(value)));
+        if (matches(call, NODE_ID_QUERY)) return reply(nodeIdAnswer("PR_7"));
+        if (matches(call, "user-attachments/assets")) {
+          const uploaded = reply({ url: url + ++uploads });
+          return Effect.andThen(
+            uploads === 2
+              ? Deferred.succeed(bothUploaded, undefined)
+              : Deferred.await(bothUploaded),
+            uploaded,
+          );
+        }
+        if (matches(call, "PullRequestBody")) {
+          const snapshot = reply({ data: { node: { __typename: "PullRequest", body } } });
+          return Effect.andThen(Effect.yieldNow, snapshot);
+        }
+        if (call.kind === "graphql" && matches(call, "updatePullRequest(")) {
+          body = String(call.variables?.["body"]);
+          return reply({ data: { updatePullRequest: { pullRequest: { id: "PR_7" } } } });
+        }
+        return reply({ id: 123, permissions: { push: true } });
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const append = cli.updatePullRequest({ ...pullRequestInput, attachments: [image] });
+      yield* Effect.all([append, append], { concurrency: 2 });
+      const [description, ...images] = body.split("\n\n");
+      expect(description).toBe("Existing description\n~~~js\ncode\n~~~");
+      expect(images.sort()).toEqual(["![Screenshot](" + url + "1)", "![Screenshot](" + url + "2)"]);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("arms and cancels auto-merge for a stack through the pinned layer", () =>

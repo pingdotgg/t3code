@@ -35,6 +35,7 @@ import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
 import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import { preparePullRequestImages, uploadProgress } from "./gitHubPullRequestImages.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
@@ -348,8 +349,13 @@ export const makeDiscovery = Effect.gen(function* () {
 class GitHubFailure extends Schema.TaggedError<GitHubFailure>()("GitHubFailure", {
   detail: Schema.String,
   reason: Schema.optional(SourceControlFailureReason),
+  uploaded: Schema.optionalKey(Schema.Array(Schema.String)),
   cause: Schema.Defect(),
-}) {}
+}) {
+  override get message(): string {
+    return this.uploaded ? uploadProgress(this.uploaded) + " " + this.detail : this.detail;
+  }
+}
 
 class GitHubRepositoryLookupError extends Schema.TaggedError<GitHubRepositoryLookupError>()(
   "GitHubRepositoryLookupError",
@@ -393,13 +399,6 @@ const repositoryUnreadable = (locator: GitHubRepositoryLocator) =>
   `GitHub could not find the repository ${locator.owner}/${locator.name} on ${locator.host}, or the credential cannot see it.`;
 const isGitHubApiNotFoundError = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
 
-function rateLimitReset(retryAt: number | undefined): string {
-  return Option.match(Option.flatMap(Option.fromNullishOr(retryAt), DateTime.make), {
-    onNone: () => "when the limit resets",
-    onSome: (reset) => `at ${DateTime.formatIso(reset).slice(0, 19).replace("T", " ")} UTC`,
-  });
-}
-
 function fromGitHubApiError(
   error: GitHubRequestPolicy.GitHubApiError,
   notFound = PULL_REQUEST_NOT_FOUND,
@@ -424,7 +423,7 @@ function fromGitHubApiError(
     case "GitHubApiRateLimitError":
     case "SourceControlRateLimitPausedError":
       return failure(
-        `GitHub API rate limit exceeded. Requests resume ${rateLimitReset(error.retryAt)}.`,
+        `GitHub API rate limit exceeded. Requests resume ${GitHubRequestPolicy.rateLimitReset(error.retryAt)}.`,
         error,
         "rate-limited",
       );
@@ -1038,8 +1037,12 @@ export const make = Effect.gen(function* () {
       cwd: string,
       context?: { readonly reference?: string; readonly repository?: string },
     ) =>
-    (error: GitHubFailure) =>
-      new SourceControlProviderError({
+    (error: GitHubFailure | Effect.Error<ReturnType<typeof preparePullRequestImages>>) => {
+      const reason =
+        error._tag === "GitHubFailure" || error._tag === "GitHubImageUploadError"
+          ? error.reason
+          : undefined;
+      return new SourceControlProviderError({
         provider: SourceControlProviderKind.make("github"),
         operation,
         cwd,
@@ -1057,10 +1060,11 @@ export const make = Effect.gen(function* () {
                 context.repository,
               ),
             }),
-        ...(error.reason === undefined ? {} : { reason: error.reason }),
-        detail: error.detail,
-        cause: error.cause,
+        ...(reason === undefined ? {} : { reason }),
+        detail: error.message,
+        cause: error._tag === "GitHubFailure" ? error.cause : error,
       });
+    };
 
   const readLinkSubject = Effect.fn("GitHubSourceControlProvider.readLinkSubject")(function* (
     input: { readonly cwd: string; readonly url: URL },
@@ -1210,6 +1214,14 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+    supportsChangeRequestAttachments: Effect.fn(
+      "GitHubSourceControlProvider.supportsChangeRequestAttachments",
+    )((input) =>
+      resolveRepository(input).pipe(
+        Effect.map(({ host }) => host === "github.com"),
+        Effect.mapError(providerError("supportsChangeRequestAttachments", input.cwd)),
+      ),
+    ),
     createsDraftChangeRequests: true,
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
@@ -1221,6 +1233,15 @@ export const make = Effect.gen(function* () {
               failure("The pull request description could not be read.", cause),
             ),
           );
+        const images =
+          input.attachments === undefined
+            ? undefined
+            : yield* preparePullRequestImages(api, {
+                host: locator.host,
+                repository: locator.owner + "/" + locator.name,
+                body,
+                attachments: input.attachments,
+              });
         yield* rest(
           {
             host: locator.host,
@@ -1233,12 +1254,16 @@ export const make = Effect.gen(function* () {
               base: input.baseRefName,
               head: input.headSelector,
               title: input.title,
-              body,
+              body: images?.body ?? body,
               maintainer_can_modify: true,
               ...(input.draft === true ? { draft: true } : {}),
             },
           },
           repositoryUnreadable(locator),
+        ).pipe(
+          Effect.mapError((cause) =>
+            images ? new GitHubFailure({ ...cause, uploaded: images.urls, cause }) : cause,
+          ),
         );
       },
       (effect, input) =>

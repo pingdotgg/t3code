@@ -3767,6 +3767,56 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect(
+    "createPullRequest checks the image destination before pushing and never uploads twice",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(cwd);
+        const remote = yield* createBareRemote();
+        yield* runGit(cwd, ["remote", "add", "origin", remote]);
+        yield* runGit(cwd, ["checkout", "-b", "feature/images"]);
+        yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Feature"]);
+        const open = {
+          number: 7,
+          title: "Feature",
+          url: "https://github.com/acme/web/pull/7",
+          baseRefName: "main",
+          headRefName: "feature/images",
+        };
+        const { service } = createFakeSourceControlProvider({
+          prListSequence: [[], [open], [open]],
+        });
+        let supported = false;
+        const uploads: string[] = [];
+        const { manager } = yield* makeManager({
+          sourceControlProvider: {
+            ...service,
+            supportsChangeRequestAttachments: () => Effect.succeed(supported),
+            createChangeRequest: ({ attachments }) =>
+              Effect.sync(() => void uploads.push(...(attachments ?? []))),
+          },
+        });
+        const request = {
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          attachments: ["before.png", "after.png"],
+        };
+        const refused = yield* Effect.flip(manager.createPullRequest(request));
+        expect(refused.message).toContain("github.com");
+        expect((yield* runGit(cwd, ["ls-remote", "--heads", "origin"])).stdout).toBe("");
+        supported = true;
+        expect(yield* manager.createPullRequest(request)).toMatchObject({ status: "created" });
+        yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Follow-up"]);
+        const retry = yield* Effect.flip(manager.createPullRequest(request));
+        expect(retry.message).toContain("Pushed feature/images");
+        expect(retry.message).toContain("pull_request_update");
+        expect(uploads).toEqual(request.attachments);
+      }),
+  );
+
   it.effect("createPullRequest pushes the branch before opening its PR", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -4076,13 +4126,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 .toSorted(),
             ),
           );
-        const createPrivate = (manager: GitManager.GitManager["Service"]) =>
+        const createPrivate = (
+          manager: GitManager.GitManager["Service"],
+          attachments?: readonly string[],
+        ) =>
           manager.createPullRequest({
             cwd: repoDir,
             projectId: ProjectId.make("project-1"),
             title: "Fix",
             body: "Body",
             private: true,
+            attachments,
           });
 
         // A host without private pull requests refuses before anything is pushed.
@@ -4093,6 +4147,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(created(unsupported.providerCalls)).toEqual([]);
 
         const privateRemote = { url: companionDir, repository: "pingdotgg/codething-mvp.private" };
+        const otherHost = yield* makeManager({
+          providerScenario: {
+            kind: "tanstack-source",
+            privateRemote,
+            onPrivateRemote: () => {
+              throw new Error("Unexpected companion creation");
+            },
+          },
+        });
+        const imagesRefused = yield* Effect.flip(createPrivate(otherHost.manager, ["fix.png"]));
+        expect(imagesRefused.message).toContain("private: true");
+        expect(yield* heads(companionDir)).toEqual([]);
         const open = {
           number: 9,
           title: "Fix",

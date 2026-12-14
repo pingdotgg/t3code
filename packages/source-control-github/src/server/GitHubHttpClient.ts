@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 
 import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 
@@ -37,6 +37,7 @@ export const layer = Layer.effect(
     );
     return HttpClient.make((initialRequest, initialUrl) =>
       Effect.gen(function* () {
+        const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
         let request = initialRequest;
         let originalUrl = initialUrl;
         for (let redirects = 0; ; redirects++) {
@@ -51,6 +52,7 @@ export const layer = Layer.effect(
           );
           const location = response.headers.location;
           if (
+            (init._tag === "Some" && init.value.redirect === "manual") ||
             ![301, 302, 303, 307, 308].includes(response.status) ||
             !location ||
             redirects >= 10

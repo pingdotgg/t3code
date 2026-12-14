@@ -149,6 +149,40 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
+it.effect("accepts images without a replacement body only on github.com", () =>
+  Effect.gen(function* () {
+    const updates: Array<
+      Parameters<NonNullable<PullRequestProviderApi["updateChangeRequest"]>>[0]
+    > = [];
+    const base = { title: "web", workspaceRoot: "/w", repository: "acme/web" };
+    const service = yield* makeService({
+      projects: [
+        project({ ...base, id: "public" }),
+        project({ ...base, id: "enterprise", host: "github.example.com" }),
+        project({ ...base, id: "other", provider: "gitlab" }),
+      ],
+      providers: ["github", "gitlab"].map((kind) =>
+        fakePullRequestProvider(kind, {
+          updateChangeRequest: (input) => Effect.sync(() => void updates.push(input)),
+        }),
+      ),
+    });
+    const ref = { projectId: ProjectId.make("public"), repository: base.repository, number: 1 };
+    const attachments = ["screen.png"];
+    yield* service.update({ ...ref, attachments });
+    const empty = yield* Effect.flip(service.update({ ...ref, attachments: [] }));
+    expect(empty.message).toContain("Nothing was changed");
+    for (const id of ["enterprise", "other"]) {
+      const refused = yield* Effect.flip(
+        service.update({ ...ref, projectId: ProjectId.make(id), title: "New", attachments }),
+      );
+      expect(refused.message).toContain("github.com");
+    }
+    expect(updates).toMatchObject([{ host: "github.com", attachments }]);
+    expect(updates[0]).not.toHaveProperty("body");
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,

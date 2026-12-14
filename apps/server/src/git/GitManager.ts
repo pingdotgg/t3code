@@ -143,6 +143,11 @@ interface SourceControlTextGenerationSettings {
   readonly style: SourceControlWritingStyleSettings;
 }
 
+interface PullRequestAttachmentTarget {
+  readonly provider: SourceControlProvider.SourceControlProvider["Service"];
+  readonly attachments: readonly string[];
+}
+
 /** A push would run hooks nobody approved as they are now. Nothing was pushed. */
 export class GitPushHooksUnapprovedError extends Schema.TaggedError<GitPushHooksUnapprovedError>()(
   "GitPushHooksUnapprovedError",
@@ -282,6 +287,7 @@ export class GitManager extends Context.Service<
       readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
+      readonly attachments?: readonly string[] | undefined;
       readonly baseBranch?: string | undefined;
       readonly draft?: boolean | undefined;
       /**
@@ -3114,8 +3120,9 @@ export const make = Effect.gen(function* () {
       readonly headBranch: string;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
     expectedBranch?: string,
+    attachmentTarget?: PullRequestAttachmentTarget,
   ) {
-    const provider = yield* sourceControlProvider(cwd);
+    const provider = attachmentTarget?.provider ?? (yield* sourceControlProvider(cwd));
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
     const details = yield* gitCore.statusDetails(cwd);
     yield* requireHeadBranch({ cwd, headBranch: expectedBranch }, details.branch);
@@ -3220,6 +3227,7 @@ export const make = Effect.gen(function* () {
           : {}),
         title: generated.title,
         bodyFile,
+        ...(attachmentTarget ? { attachments: attachmentTarget.attachments } : {}),
         ...(draft ? { draft: true } : {}),
       })
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
@@ -3488,6 +3496,7 @@ export const make = Effect.gen(function* () {
 
   const pushAndOpenPullRequest = Effect.fn("GitManager.pushAndOpenPullRequest")(function* (
     input: Parameters<GitManager["Service"]["createPullRequest"]>[0],
+    attachmentTarget?: PullRequestAttachmentTarget,
   ) {
     const status = yield* gitCore.statusDetails(input.cwd);
     yield* requireHeadBranch(input, status.branch);
@@ -3536,6 +3545,7 @@ export const make = Effect.gen(function* () {
         input.draft === true,
         () => Effect.succeed({ title: input.title, body: input.body }),
         input.headBranch,
+        attachmentTarget,
       );
       if (!status.branch || (push === null && !status.hasUpstream)) return yield* opened;
       return yield* opened.pipe(
@@ -3556,6 +3566,15 @@ export const make = Effect.gen(function* () {
           : Effect.void,
       ),
     );
+    if (result.status === "opened_existing" && attachmentTarget) {
+      const published =
+        push?.status === "pushed" ? `Pushed ${result.headBranch}.` : "No new push was needed.";
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd: input.cwd,
+        detail: `${published} PR #${result.number} is already open. No images were uploaded. Use pull_request_update to add them.`,
+      });
+    }
     return result;
   });
 
@@ -3623,8 +3642,33 @@ export const make = Effect.gen(function* () {
       request.headBranch === undefined
         ? request
         : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
+    let attachmentTarget: PullRequestAttachmentTarget | undefined;
+    if (input.attachments?.length) {
+      const { provider, context } = yield* sourceControlProviders.resolveHandle({ cwd: input.cwd });
+      if (
+        input.private === true ||
+        provider.kind !== "github" ||
+        provider.supportsChangeRequestAttachments === undefined ||
+        !(yield* provider.supportsChangeRequestAttachments({
+          cwd: input.cwd,
+          ...(context === null ? {} : { context }),
+        }))
+      ) {
+        return yield* new GitManagerError({
+          operation: "createPullRequest",
+          cwd: input.cwd,
+          detail:
+            input.private === true
+              ? "Image attachments are unavailable with private: true. Nothing was pushed."
+              : "Pull request image attachments are only supported on github.com. Nothing was pushed.",
+        });
+      }
+      attachmentTarget = { provider, attachments: input.attachments };
+    }
     const opening =
-      input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
+      input.private === true
+        ? openPrivatePullRequest(input)
+        : pushAndOpenPullRequest(input, attachmentTarget);
     const opened = yield* input.pushHooks === undefined
       ? opening
       : opening.pipe(

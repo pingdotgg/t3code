@@ -1358,6 +1358,19 @@ describe("source control tools", () => {
       Effect.gen(function* () {
         const git = hooked(() => "digest-1");
         const harness = yield* makeHarness({ ...options, git });
+        const attachments = ["/tmp/after.png"];
+        for (const tool of ["pull_request_create", "pull_request_update"] as const) {
+          const error = yield* harness
+            .call(
+              tool,
+              tool === "pull_request_update"
+                ? { ...args, attachments, number: 42 }
+                : { ...args, attachments },
+            )
+            .pipe(Effect.flip);
+          expect(error.message).toContain("Full access");
+        }
+        expect(git.attempts).toEqual([]);
         const client = asClient(true);
         yield* harness.call("pull_request_create", args).pipe(client.provide, Effect.flip);
         // The only attempt approved no hook, so it pushed nothing.
@@ -1801,6 +1814,7 @@ describe("source control tools", () => {
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
+          update: (input) => Effect.sync(() => void calls.push(["update", input.attachments])),
           setLabels: (input) =>
             Effect.sync(() => void calls.push(["labels", input.labels, input.applied])),
           reviewerCandidates: (input) =>
@@ -1851,6 +1865,15 @@ describe("source control tools", () => {
         .call("pull_request_update", { requestReviewers: ["nobody"] })
         .pipe(Effect.flip);
       expect(unknown.message).toContain("No reviewer named nobody");
+      const partial = yield* harness
+        .call("pull_request_update", {
+          attachments: ["/tmp/after.png"],
+          requestReviewers: ["nobody"],
+        })
+        .pipe(Effect.flip);
+      expect(calls.at(-1)).toEqual(["update", ["/tmp/after.png"]]);
+      expect(partial.message).toContain("Images were attached, but requestReviewers failed");
+      expect(partial.message).toContain("No reviewer named nobody");
     }),
   );
 });

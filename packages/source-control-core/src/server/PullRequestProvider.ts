@@ -606,6 +606,7 @@ export interface PullRequestProviderApi {
       readonly number: number;
       readonly title?: string | undefined;
       readonly body?: string | undefined;
+      readonly attachments?: readonly string[] | undefined;
     },
   ) => Effect.Effect<void, PullRequestProviderError>;
 

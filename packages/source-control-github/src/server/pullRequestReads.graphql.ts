@@ -1252,6 +1252,47 @@ export declare namespace PullRequestHeads {
 }
 
 /** A repository pull request. */
+export const NodePullRequest = Schema.Struct({
+  __typename: Schema.Literal("PullRequest"),
+  /** The body as Markdown. */
+  body: Schema.String
+})
+export interface NodePullRequest extends Schema.Struct.Type<typeof NodePullRequest.fields> {}
+
+/** An object with an ID. */
+export const PullRequestBodyNodeNodeOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["PullRequest"])
+})
+export interface PullRequestBodyNodeNodeOther extends Schema.Struct.Type<typeof PullRequestBodyNodeNodeOther.fields> {}
+
+/** `query PullRequestBody` */
+export const PullRequestBody = GraphQL.query("PullRequestBody", {
+  document: {
+    variables: [
+      { name: "id", body: "ID!" }
+    ],
+    selections: [
+      { name: "node", body: ["(id:$", "id", "){__typename...on PullRequest{body}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Shared.ID
+  },
+  result: Schema.Struct({
+    /** Fetches an object given its ID. */
+    node: Schema.NullOr(Schema.Union([
+      NodePullRequest,
+      PullRequestBodyNodeNodeOther
+    ]))
+  })
+})
+export declare namespace PullRequestBody {
+  export type Variables = typeof PullRequestBody.variables.Type
+  export type Result = typeof PullRequestBody.result.Type
+}
+
+/** A repository pull request. */
 export const PullRequestNodeIdRepositoryPullRequestPullRequest = Schema.Struct({
   /** The Node ID of the PullRequest object */
   id: Shared.ID
@@ -2171,4 +2212,4 @@ export declare namespace PullRequestSourceBranch {
 }
 
 /** Every operation in pullRequestReads.graphql. */
-export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, PullRequestCore, PullRequestCoreEnterprise, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestPreview, PullRequestActivity, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestBranchToDelete, PullRequestSourceBranch)
+export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, PullRequestCore, PullRequestCoreEnterprise, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestPreview, PullRequestActivity, PullRequestCommitStats, PullRequestHeads, PullRequestBody, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestBranchToDelete, PullRequestSourceBranch)

@@ -4,9 +4,10 @@ import * as Schema from "effect/Schema";
 import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
-import { unified, type Processor } from "unified";
+import { unified } from "unified";
 
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { destinationRanges, parseMarkdown, resourceStarts } from "./markdownDestinations.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
@@ -393,36 +394,6 @@ export function threadLinkRefs(
   return [...refs.values()];
 }
 
-const resourceStarts = new WeakMap<Nodes, number>();
-const destinationRanges = new WeakMap<Nodes, { start: number; end: number }>();
-
-function recordLinkPositions(this: Processor) {
-  (this.data().fromMarkdownExtensions ??= []).push({
-    enter: {
-      resourceDestination(token) {
-        const node = this.stack.at(-1);
-        const { start, end } = token;
-        if (
-          (node?.type === "link" || node?.type === "image") &&
-          start.offset !== undefined &&
-          end.offset !== undefined
-        ) {
-          destinationRanges.set(node, { start: start.offset, end: end.offset });
-        }
-      },
-      resource(token) {
-        const node = this.stack.at(-1);
-        if ((node?.type === "link" || node?.type === "image") && token.start.offset !== undefined) {
-          resourceStarts.set(node, token.start.offset);
-        }
-      },
-    },
-  });
-}
-
-// GFM like the chat renderer, so footnotes and other GFM containers hold prose, not code.
-const markdownParser = unified().use(remarkParse).use(remarkGfm).use(recordLinkPositions);
-const commonMarkParser = unified().use(remarkParse).use(recordLinkPositions);
 const INDENTED_CODE_LINE = /^[ \t>*+\-\d.)]*(?: {4}|\t)/m;
 const FENCE_LIKE_LINE = /^[ \t>*+\-\d.)]*(?:`{3}|~{3})/m;
 const LIST_ITEM_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/m;
@@ -449,18 +420,6 @@ function mayHaveComplexLabel(markdown: string) {
     }
   }
   return false;
-}
-
-function parseMarkdown(markdown: string) {
-  // GFM walks the tree recursively. Plain CommonMark can still parse deeply nested input.
-  for (const parser of [markdownParser, commonMarkParser]) {
-    try {
-      return parser.parse(markdown);
-    } catch (error) {
-      if (!(error instanceof RangeError)) throw error;
-    }
-  }
-  return undefined;
 }
 
 // An HTML tag's attribute may hold a backtick, which must not open a code span, or a thread URL,

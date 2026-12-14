@@ -449,6 +449,14 @@ query PullRequestHeads($owner: String!, $name: String!, $head: String!, $after: 
   }
 }
 
+query PullRequestBody($id: ID!) {
+  node(id: $id) {
+    ... on PullRequest {
+      body
+    }
+  }
+}
+
 # The pull request's own node id, which is what a mutation against the pull request itself is
 # addressed by. Read only when one is being written: the conversation carries an id for every
 # remark in it, and the pull request is the one subject nothing in it names.
