@@ -7971,6 +7971,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
   "8d8b53f61fcb4f53": [
     [
@@ -13468,7 +13469,6 @@
   "5de57696f3ecc2e5": "Döljer gruppens trådar.",
   "1055bdbfa8f7525f": "Trådar i en grupp listas tillsammans, även över projekt och datorer.",
   "1d712cbfb1c36bc6": "Gruppnamn",
-  "45fa5f7cada5d246": "På webben eller i skrivbordsappen väljer du ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "d8869422c5aa73ba": "enkelt sidofält",
   "389e6062b31e2e28": "gruppera per projekt",
@@ -13908,6 +13908,11 @@
       }
     ]
   ],
+  "bbf04c5214fca9bb": "Leverans",
+  "cb6e80b32c4159b4": "Köa",
+  "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
+  "db00c929f2ff47c0": "Styr om eller starta",
+  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
@@ -13967,6 +13972,7 @@
   "2e7e31ce49484ffa": ["Öppnar tråden. Svep åt vänster för att visa ", ["actions"], "."],
   "21b356f469c39669": "Oläst",
   "32f0cde520fa2f89": "Öppna automatisering",
+  "280f5129804c69ed": [["label"], " (valfritt)"],
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
   "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet."

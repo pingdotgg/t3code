@@ -3500,6 +3500,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
   "9549028c19657d3b": "Arbetsflöde",
   "8d8b53f61fcb4f53": [
@@ -23223,6 +23224,12 @@
   "a045b52b2f442f74": "Commit-SHA kopierat",
   "04e228d8ab05eeb2": "Kunde inte kopiera commit-SHA",
   "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
+  "cb6e80b32c4159b4": "Köa",
+  "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
+  "db00c929f2ff47c0": "Styr om eller starta",
+  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
+  "7434809c62781474": "I kö",
+  "bbf04c5214fca9bb": "Leverans",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
   "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
   "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
@@ -23304,6 +23311,7 @@
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
   "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
+  "280f5129804c69ed": [["label"], " (valfritt)"],
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
   "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",

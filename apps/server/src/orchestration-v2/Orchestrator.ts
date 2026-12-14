@@ -155,6 +155,7 @@ import {
   providerTurnCapabilities,
   resolveMessageDispatch,
   resolveMessageDispatchIntent,
+  unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import {
@@ -566,7 +567,15 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
-  readonly awaitActiveSteerDelivery: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly hasUnreadSteer: (
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  /** Wait for all in-flight steers, or one message and the checkpoint blocking its requeue. */
+  readonly awaitActiveSteerDelivery: (
+    threadId: ThreadId,
+    delivery?: { readonly messageId: MessageId; readonly runId: RunId },
+  ) => Effect.Effect<void>;
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -621,6 +630,7 @@ export interface OrchestratorV2Shape {
   >;
   readonly listActiveThreads: (
     projectId?: ProjectId,
+    liveCandidatesOnly?: boolean,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
@@ -3912,9 +3922,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const awaitActiveSteerDelivery = Effect.fn("Orchestrator.awaitActiveSteerDelivery")(
-    function* (threadId: ThreadId) {
-      const effectIds = yield* effectOutbox.listUnsettledSteerEffectIds(threadId);
+    function* (
+      threadId: ThreadId,
+      delivery?: { readonly messageId: MessageId; readonly runId: RunId },
+    ) {
+      const effectIds = yield* effectOutbox.listUnsettledSteerEffectIds(
+        threadId,
+        delivery?.messageId,
+      );
       yield* Effect.forEach(effectIds, effectOutbox.awaitSettled, { discard: true });
+      // requeueUnreadSteers cannot move an unread prompt until its host checkpoint settles.
+      if (delivery !== undefined) {
+        yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${delivery.runId}`);
+      }
     },
     (effect) => Effect.ignore(effect),
   );
@@ -8566,6 +8586,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "start_immediately" };
     }
+    // A scheduled steer-or-start send never stops, restarts or skips the turn it would join.
+    // Decided under the thread lock, so a request or model switch since the scheduler's read counts.
+    const unattended = command.scheduledTaskId !== undefined && command.deliveryIntent === "auto";
+    if (
+      unattended &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
+      !unattendedSteerAllowed(
+        projection,
+        dispatchMode.targetRunId,
+        modelSelection,
+        command.attachments.length > 0,
+      )
+    ) {
+      dispatchMode = { type: "queue_after_active" };
+    }
     const freshContext = command.freshContext === true;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
@@ -8619,6 +8654,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (message) => message.id === target.userMessageId,
         );
         if (
+          !unattended &&
           isLiveRun(target) &&
           goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
           (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
@@ -13512,6 +13548,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
     );
+    const unattendedRefusal = new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: "The current turn can't take this message as is, so it stays queued.",
+    });
+    // Unlike Send now, a scheduled task's promotion never skips, stops, reorders or restarts.
+    if (
+      command.unattended === true &&
+      (parsedGoalCommand !== null ||
+        isSlashCommand(queuedMessage) ||
+        !unattendedSteerAllowed(
+          projection,
+          command.targetRunId,
+          modelSelection,
+          queuedMessage.attachments.length > 0,
+        ))
+    ) {
+      return yield* unattendedRefusal;
+    }
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
     if (
       target !== undefined &&
@@ -13578,6 +13633,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         : false;
     if (isCommand || needsOwnTurn) {
+      if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
       }
@@ -19859,6 +19915,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
+    hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
+      function* (threadId: ThreadId, messageId: MessageId) {
+        // The item starts completed. A provider that buffers the steer marks it pending during delivery.
+        if ((yield* effectOutbox.listUnsettledSteerEffectIds(threadId, messageId)).length > 0) {
+          return true;
+        }
+        const item = yield* projectionStore.getTurnItem({
+          threadId,
+          itemId: idAllocator.derive.userTurnItem({ messageId }),
+        });
+        return item !== null && isUnreadSteer(item);
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        ),
+    ),
     awaitActiveSteerDelivery,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
@@ -19924,11 +19997,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     listActiveShellIndex: Effect.fn("OrchestratorV2.listActiveShellIndex")(function () {
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
     }),
-    listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(function (projectId) {
-      return projectionStore
-        .listActiveThreads(projectId)
-        .pipe(Effect.mapError(shellProjectionError));
-    }),
+    listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(
+      function (projectId, liveCandidatesOnly) {
+        return projectionStore
+          .listActiveThreads(projectId, liveCandidatesOnly)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     listOlderSettledThreads: Effect.fn("OrchestratorV2.listOlderSettledThreads")(function (query) {
       return projectionStore
         .listOlderSettledThreads(query)

@@ -3444,6 +3444,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cached",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -23082,6 +23083,12 @@
   "a045b52b2f442f74": "Commit SHA copied",
   "04e228d8ab05eeb2": "Failed to copy commit SHA",
   "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
+  "cb6e80b32c4159b4": "Queue",
+  "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
+  "db00c929f2ff47c0": "Steer or start",
+  "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
+  "7434809c62781474": "Queued",
+  "bbf04c5214fca9bb": "Delivery",
   "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
   "375a5129f8602c27": [["target"], " is turned off in this app."],
   "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
@@ -23163,6 +23170,7 @@
   "c38ec1ad5100c82e": "Manual update required",
   "bfd4ecb7c3b3287e": "Open downloads",
   "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."],
+  "280f5129804c69ed": [["label"], " (optional)"],
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",

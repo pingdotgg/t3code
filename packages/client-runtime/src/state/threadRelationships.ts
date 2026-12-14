@@ -1,5 +1,6 @@
 import {
   isOrchestrationV2WorkActive,
+  orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -144,7 +145,7 @@ export function deriveThreadRelationshipGraph(input: {
           child?.activityRunStatus ??
           (child?.latestRunId != null && !isOrchestrationV2WorkActive(subagent.status)
             ? child.status
-            : subagent.status),
+            : orchestrationV2SubagentDisplayStatus(subagent)),
       });
     }
     for (const transfer of input.projection.contextTransfers) {
