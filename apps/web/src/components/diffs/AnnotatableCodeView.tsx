@@ -16,6 +16,7 @@ import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
   buildDiffReviewComment,
+  diffSelectionBottom,
   relocateDiffReviewComment,
   resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
@@ -169,17 +170,14 @@ export function AnnotatableCodeView({
   const [draftText, setDraftText] = useState("");
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
-  if (selectedLines && !draft && options.diffStyle === "unified") {
-    // Pierre pins the + to the selection. Stacked context rows have no left-side gutter.
-    const { range, id } = selectedLines;
-    const file = filesByKey.get(id);
-    const missingLeftGutter = (line: number, side: SelectedLineRange["side"]) =>
-      side === "deletions" &&
-      file &&
-      resolveDiffReviewPosition(file.fileDiff, line, side)?.kind !== "deleted";
+  const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
+  if (selectedLines && selectedFileDiff && !draft && options.diffStyle === "unified") {
+    // Pierre pins the + to the lower endpoint. Stacked context rows have no left-side gutter.
+    const bottom = diffSelectionBottom(selectedFileDiff, selectedLines.range);
     if (
-      missingLeftGutter(range.start, range.side) ||
-      missingLeftGutter(range.end, range.endSide ?? range.side)
+      bottom.side === "deletions" &&
+      resolveDiffReviewPosition(selectedFileDiff, bottom.lineNumber, bottom.side)?.kind !==
+        "deleted"
     ) {
       setSelectedLines(null);
     }
