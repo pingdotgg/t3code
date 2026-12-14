@@ -702,7 +702,7 @@ class Terminal {
   }
 
   private feedPlainLines(input: string): boolean {
-    const lines = input.split("\n", MAX_PLAIN_LINES);
+    const lines = input.split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES);
     if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > this.maxChars)) {
       return false;
     }
@@ -717,7 +717,7 @@ class Terminal {
       else this.lines.push(text === "" ? [] : [{ pen: "", text }]);
     }
     this.row = this.lines.length - 1;
-    this.col = lines.at(-1)!.length;
+    this.col = lineWidth(this.lines[this.row]!);
     return true;
   }
 
@@ -728,7 +728,8 @@ class Terminal {
       this.saved === null &&
       this.row === this.lines.length - 1 &&
       input.includes("\n") &&
-      !/[^\t\n -~]/u.test(input) &&
+      // CR before LF is redundant. Leave lone CR and a pending high surrogate to the parser.
+      !/[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
       this.feedPlainLines(input)
     ) {
       return "";
