@@ -1508,7 +1508,8 @@ function itemContentColumn(
 }
 
 // Shift by columns, not characters, and give each level its own item's content-column change:
-// a tab after a moved marker can absorb or widen the shift its children need.
+// a tab after a moved marker can absorb or widen the shift its children need. Recurse even at
+// zero shift: the draft loader nests by literal indent prefix, so the whole subtree goes to spaces.
 function shiftNestedItems(
   tr: Transaction,
   item: ProseMirrorNode,
@@ -1523,7 +1524,7 @@ function shiftNestedItems(
       const indent = " ".repeat(indentWidth(before) + shift);
       tr.setNodeMarkup(pos, undefined, { ...child.attrs, indent });
       const next = itemContentColumn(child, indent) - itemContentColumn(child, before);
-      if (next > 0) shiftNestedItems(tr, child, pos, next);
+      shiftNestedItems(tr, child, pos, next);
     });
   });
 }
