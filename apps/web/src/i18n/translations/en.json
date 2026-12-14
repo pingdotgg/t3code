@@ -3444,6 +3444,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cached",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -9502,9 +9503,6 @@
   "a8175464e9a87042": "More approval options",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
-  "4664bc74668eba7f": "Question",
-  "495fcf43280549d1": [["provider"], " needs an answer"],
-  "f2491d1cd8ba6272": "The agent needs an answer",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
   "22fd06b218d9da8a": "Submitting...",
   "90fb00d7799dd2a1": "Submit",
@@ -13035,6 +13033,7 @@
   ],
   "e91952ce5869d80c": "now",
   "216ab7514aea1d61": "Start without an agent",
+  "3ea437f214bc0c1d": "Back",
   "b089e0792d542bed": [
     "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the",
     " ",
@@ -17299,7 +17298,7 @@
   "a8db80235fa5f820": "Reset skipped runs kept to default",
   "b02798098387a77e": "Skipped runs kept",
   "bb45f1f3e73b1a88": "Mixed",
-  "1fdf38562bbcf86e": "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
+  "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
   "bfe8496c33b2169d": "Background compaction",
   "4674823505f89562": "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
@@ -18075,6 +18074,7 @@
   "f3d22b20bb1626fd": "The provider update command could not be started.",
   "bf8dc75bfb03ff52": "Could not update provider instance",
   "1e152e52e1854268": "This environment does not support this setting. Update T3 Code on it.",
+  "16cd2351d95d9dbc": "This setting no longer exists in the T3 Code version this environment runs.",
   "169deb753849aaea": ["Remove the ", ["provider"], " provider instance?"],
   "c7cbf68c5346e288": "Could not delete provider instance",
   "e2b388715f77b641": "Provider deleted, but managed files remain",

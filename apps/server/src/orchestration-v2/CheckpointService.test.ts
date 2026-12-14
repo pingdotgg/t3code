@@ -113,6 +113,74 @@ it.effect(
     }),
 );
 
+it.effect("a failed background preparation can retry only after a checkpoint succeeds", () =>
+  Effect.gen(function* () {
+    const cwd = "/repo/slow";
+    const timeout = new VcsProcessTimeoutError({
+      operation: "test.capture",
+      command: "git",
+      cwd,
+      timeoutMs: 30_000,
+    });
+    const attempts = yield* Ref.make(0);
+    const prepare = Ref.update(attempts, (n) => n + 1).pipe(Effect.andThen(Effect.fail(timeout)));
+    let canStage = false;
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            captureCheckpoint: ({ onStagingTimeout }) => {
+              if (canStage) return Effect.succeed(null);
+              onStagingTimeout?.(prepare);
+              return Effect.fail(timeout);
+            },
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const rootNodeId = NodeId.make("node:slow");
+      const scope = yield* checkpoints.prepareRootRunScope({
+        threadId: ThreadId.make("thread:slow"),
+        runId: RunId.make("run:slow"),
+        rootNodeId,
+        providerThreadId: ProviderThreadId.make("provider-thread:slow"),
+        cwd,
+        createdAt: yield* DateTime.now,
+      });
+      const capture = (ordinal: number) =>
+        checkpoints.capture({
+          scope,
+          runId: scope.runId,
+          nodeId: rootNodeId,
+          ordinalWithinScope: ordinal,
+          appRunOrdinal: ordinal,
+          capturedAt: scope.createdAt,
+        });
+
+      assert.strictEqual((yield* capture(1)).status, "error");
+      yield* TestClock.adjust("1 hour");
+      assert.strictEqual(yield* Ref.get(attempts), 1);
+      assert.strictEqual((yield* capture(2)).status, "error");
+      yield* TestClock.adjust(0);
+      assert.strictEqual(yield* Ref.get(attempts), 1);
+
+      canStage = true;
+      assert.strictEqual((yield* capture(3)).status, "ready");
+      canStage = false;
+      assert.strictEqual((yield* capture(4)).status, "error");
+      yield* TestClock.adjust(0);
+      assert.strictEqual(yield* Ref.get(attempts), 2);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect(
   "bounds a slow baseline snapshot but waits for an in-flight capture of the same ref",
   () =>
