@@ -10,9 +10,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ProviderInfo
 import android.net.Uri
+import android.view.ActionMode
 import android.view.DragEvent
 import android.view.View
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import org.json.JSONObject
@@ -23,6 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.DragEventBuilder
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.RobolectricTestRunner
@@ -456,6 +460,35 @@ class ComposerPasteTest {
     assertEquals(listOf("content://images/ScreenRecording.mp4"), received.last())
     assertEquals(3, received.size)
     assertEquals("before", target.text.toString())
+  }
+
+  @Test
+  fun videoPasteReachesTheEditorBeforeAnImageOnlyPasteWrapper() {
+    val target = dropEditor()
+    val received = mutableListOf<List<String>>()
+    target.pasteImagesListener = { received.add(it) }
+    // Like expo-paste-input, which reports a clip it cannot read as unsupported and consumes Paste.
+    val consumingWrapper = object : ActionMode.Callback {
+      override fun onCreateActionMode(mode: ActionMode?, menu: Menu?) = true
+
+      override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?) = false
+
+      override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?) = true
+
+      override fun onDestroyActionMode(mode: ActionMode?) = Unit
+    }
+    target.customInsertionActionModeCallback = consumingWrapper
+    target.customSelectionActionModeCallback = consumingWrapper
+    val paste = RoboMenuItem(android.R.id.paste)
+
+    clipboard.setPrimaryClip(videoClip("ScreenRecording.mp4"))
+    assertTrue(target.customInsertionActionModeCallback.onActionItemClicked(null, paste))
+    assertTrue(target.customSelectionActionModeCallback.onActionItemClicked(null, paste))
+    assertEquals(List(2) { listOf("content://images/ScreenRecording.mp4") }, received)
+
+    clipboard.setPrimaryClip(imageClip("screenshot.png"))
+    assertTrue(target.customInsertionActionModeCallback.onActionItemClicked(null, paste))
+    assertEquals(2, received.size)
   }
 
   @Test

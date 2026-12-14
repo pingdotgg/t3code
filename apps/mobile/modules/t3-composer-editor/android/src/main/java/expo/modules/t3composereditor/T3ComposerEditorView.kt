@@ -24,12 +24,14 @@ import android.text.TextWatcher
 import android.text.method.Touch
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
+import android.view.ActionMode
 import android.view.DragEvent
 import android.view.Gravity
 import android.view.GestureDetector
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.KeyEvent
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
@@ -896,6 +898,38 @@ internal class SelectionAwareEditText(
 
   private fun isMediaMimeType(mimeType: String?): Boolean =
     mimeType?.startsWith("image/") == true || mimeType?.startsWith("video/") == true
+
+  // expo-paste-input installs these callbacks and consumes Paste for any clip it can read as
+  // neither image nor text, so a clip with a video reaches this editor's paste first.
+  override fun setCustomSelectionActionModeCallback(callback: ActionMode.Callback?) {
+    super.setCustomSelectionActionModeCallback(callback?.let(::pasteVideosFirst))
+  }
+
+  override fun setCustomInsertionActionModeCallback(callback: ActionMode.Callback?) {
+    super.setCustomInsertionActionModeCallback(callback?.let(::pasteVideosFirst))
+  }
+
+  private fun pasteVideosFirst(callback: ActionMode.Callback): ActionMode.Callback =
+    object : ActionMode.Callback by callback {
+      override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
+        if (item?.itemId != android.R.id.paste || !clipboardHasVideo()) {
+          return callback.onActionItemClicked(mode, item)
+        }
+        onTextContextMenuItem(android.R.id.paste)
+        mode?.finish()
+        return true
+      }
+    }
+
+  private fun clipboardHasVideo(): Boolean {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    val clip = clipboard?.primaryClip ?: return false
+    return (0 until clip.itemCount).any { index ->
+      clip.getItemAt(index).uri?.let { uri ->
+        runCatching { context.contentResolver.getType(uri) }.getOrNull()?.startsWith("video/")
+      } == true
+    }
+  }
 
   override fun onDragEvent(event: DragEvent): Boolean = when {
     readOnly || !isEnabled -> false

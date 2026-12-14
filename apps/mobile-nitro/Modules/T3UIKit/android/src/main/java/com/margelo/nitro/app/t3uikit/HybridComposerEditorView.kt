@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.InputType
@@ -20,6 +21,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -639,6 +641,30 @@ class ComposerEditText(context: Context) : EditText(context) {
     return super.onTextContextMenuItem(id)
   }
 
+  // Before Android 12 a plain EditText never sends drops to the OnReceiveContentListener above.
+  override fun onDragEvent(event: DragEvent): Boolean {
+    if (
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+      event.action == DragEvent.ACTION_DROP &&
+      isEnabled &&
+      hasImagePasteHandler &&
+      (event.clipDescription?.hasMimeType("image/*") == true ||
+        event.clipDescription?.hasMimeType("video/*") == true)
+    ) {
+      val clip = event.clipData
+      if (clip != null) {
+        val permissions = runCatching { AndroidHost.activity.requestDragAndDropPermissions(event) }
+          .getOrNull()
+        val mediaItems = runCatching { extractMediaItems(clip) }.getOrDefault(emptyList())
+        if (mediaItems.isNotEmpty()) {
+          dispatchPastedMedia(mediaItems, permissions)
+          return true
+        }
+      }
+    }
+    return super.onDragEvent(event)
+  }
+
   private fun extractMediaItems(clip: android.content.ClipData): List<Pair<Uri, String>> {
     val items = ArrayList<Pair<Uri, String>>()
     for (i in 0 until clip.itemCount) {
@@ -657,7 +683,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       val urls = try {
         items.mapNotNull { (uri, mime) -> copyMediaUriToTempFile(appContext, uri, mime) }
       } finally {
-        // Referencing the keyboard's payload keeps its URI read grant alive until the copy ends.
+        // Referencing the payload or drop grant keeps its URI read access alive until the copy ends.
         retainedPayload?.hashCode()
       }
       if (urls.isNotEmpty()) {
