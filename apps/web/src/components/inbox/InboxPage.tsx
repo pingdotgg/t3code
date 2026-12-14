@@ -59,7 +59,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import type { InboxItem } from "./inbox";
-import { useInbox } from "./useInbox";
+import { useInbox, type InboxTab } from "./useInbox";
 import { InboxSyncStatus } from "./InboxSyncStatus";
 import { InboxOfflinePreview, useInboxPriority } from "./InboxOffline";
 
@@ -71,11 +71,18 @@ const tracker = IssueTrackerKind.make("github");
 
 function detailTarget(item: InboxItem) {
   const { projectId, host, repository, number } = item;
-  if (projectId === null) return null;
+  if (item.type === "notification" || projectId === null) return { type: "summary" } as const;
   return item.type === "issue"
     ? ({
         type: item.type,
-        reference: { projectId, tracker, host, scope: repository, key: String(number) },
+        reference: {
+          projectId,
+          tracker,
+          host,
+          scope: repository,
+          key: String(number),
+          expectedAccountId: item.accountId,
+        },
       } as const)
     : ({
         type: item.type,
@@ -124,7 +131,7 @@ function InboxActions({
 }) {
   const gt = useGT();
   const laterLabel = item.later ? gt`Undo later` : gt`Mark for later`;
-  const doneLabel = item.threadId === null ? gt`Mark as done` : gt`Mark as done on GitHub`;
+  const doneLabel = gt`Mark as done in T3 Code`;
   return (
     <div className="flex items-center gap-1 pointer-coarse:gap-3">
       <InboxButton
@@ -180,7 +187,12 @@ function InboxRow({
     item.lastCommitAt &&
     Date.parse(item.lastCommitAt) > since &&
     (!item.doneHead || item.headOid !== item.doneHead);
-  const Icon = issue ? IssueGlyph.issue : PullRequestGlyph.pullRequest;
+  const Icon =
+    item.type === "notification"
+      ? InboxIcon
+      : issue
+        ? IssueGlyph.issue
+        : PullRequestGlyph.pullRequest;
   return (
     <li
       data-inbox-row={item.id}
@@ -199,12 +211,22 @@ function InboxRow({
         onClick={() => select(item)}
       >
         <Icon
-          aria-label={issue ? gt`Issue` : gt`Pull request`}
+          aria-label={
+            item.type === "notification"
+              ? (item.subjectType ?? gt`Other notifications`)
+              : issue
+                ? gt`Issue`
+                : gt`Pull request`
+          }
           className="size-4 shrink-0 text-muted-foreground"
         />
         <PullRequestRowLines
           title={item.title}
-          number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>#{item.number}</span>}
+          number={
+            <span className={PULL_REQUEST_ROW_NUMBER_CLASS}>
+              {item.number ? `#${item.number}` : item.subjectType}
+            </span>
+          }
           signals={
             <>
               {newComment ? (
@@ -227,12 +249,6 @@ function InboxRow({
                     aria-label={gt`Review request`}
                   />
                 </SharedTooltipTrigger>
-              ) : null}
-              {item.projectId === null ? (
-                <ExternalLinkIcon
-                  className="size-3 text-muted-foreground"
-                  aria-label={gt`Open on GitHub`}
-                />
               ) : null}
             </>
           }
@@ -283,10 +299,12 @@ export function InboxPage() {
     offline,
     cachedIds,
     previewIds,
+    tabs,
+    setTabs,
+    activeId,
+    setActiveId,
+    ensureProject,
   } = useInbox();
-  type Tab = { id: string; view: "timeline" | "code" | "changes" };
-  const [tabs, setTabs] = useState<Tab[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [cursor, setCursor] = useState<{ id: string; index: number } | null>(null);
   const [preview, setPreview] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -294,8 +312,8 @@ export function InboxPage() {
   const index = items.findIndex((item) => item.id === cursor?.id);
   const current = index === -1 ? Math.min(cursor?.index ?? 0, items.length - 1) : index;
   const byId = new Map(items.map((item) => [item.id, item]));
-  const openTabs = tabs.filter((tab) => byId.get(tab.id)?.projectId != null);
-  if (!loading && !error && tabs.length !== openTabs.length) {
+  const openTabs = tabs.filter((tab) => byId.has(tab.id));
+  if (!loading && !error && !loadMore && !partial && tabs.length !== openTabs.length) {
     setTabs(openTabs);
     if (!openTabs.some((tab) => tab.id === activeId)) setActiveId(null);
   }
@@ -304,30 +322,28 @@ export function InboxPage() {
   useInboxPriority(selected?.id);
   const target = (active || preview) && selected ? detailTarget(selected) : null;
   const labels = new Map(environments.map((env) => [env.environmentId, env.label]));
-  const open = (item: InboxItem, view: Tab["view"] = "timeline") => {
-    if (item.projectId === null) {
-      void openLink(view === "timeline" ? item.url : item.url + "/files").catch(console.error);
-      return;
-    }
+  const open = (item: InboxItem, view: InboxTab["view"] = "timeline") => {
+    void ensureProject(item);
     const tab = { id: item.id, view };
     setTabs(
-      openTabs.some((other) => other.id === tab.id)
-        ? openTabs.map((other) => (other.id === tab.id ? tab : other))
-        : [...openTabs, tab],
+      tabs.some((other) => other.id === tab.id)
+        ? tabs.map((other) => (other.id === tab.id ? tab : other))
+        : [...tabs, tab],
     );
     setActiveId(item.id);
   };
   const close = (id: string) => {
-    setTabs(openTabs.filter((tab) => tab.id !== id));
+    setTabs(tabs.filter((tab) => tab.id !== id));
     if (id === activeId) setActiveId(null);
   };
   const select = (item: InboxItem) => {
     setCursor({ id: item.id, index: items.indexOf(item) });
-    setPreview(item.projectId !== null);
-    if (item.projectId === null) open(item);
+    void ensureProject(item);
+    setPreview(true);
   };
   const showPreview = () => {
-    if (!selected || selected.projectId === null) return;
+    if (!selected) return;
+    if (!preview) void ensureProject(selected);
     setCursor({ id: selected.id, index: current });
     setPreview(!preview);
   };
@@ -382,7 +398,7 @@ export function InboxPage() {
       );
       button?.focus({ preventScroll: true });
       button?.scrollIntoView({ block: "nearest" });
-    } else if (key === "s" && !event.repeat && row.projectId !== null) {
+    } else if (key === "s" && !event.repeat) {
       if (row === selected) showPreview();
       else select(row);
     } else if (key === "escape" && target) {
@@ -461,7 +477,7 @@ export function InboxPage() {
             label={gt`Toggle preview`}
             aria-pressed={target !== null}
             aria-keyshortcuts="S"
-            disabled={!!active || selected?.projectId == null}
+            disabled={!!active || !selected}
             onClick={showPreview}
           >
             <PanelRightIcon />
@@ -499,7 +515,7 @@ export function InboxPage() {
                   onClick={() => setActiveId(id)}
                 >
                   <span className="max-w-48 truncate">
-                    {item.repository} #{item.number}
+                    {item.repository} {item.number ? `#${item.number}` : item.subjectType}
                   </span>
                 </Button>
                 <InboxButton label={gt`Close`} onClick={() => close(id)}>
@@ -564,7 +580,12 @@ export function InboxPage() {
                         active={item === selected && cursor !== null}
                         environment={labels.size > 1 ? labels.get(item.environmentId) : undefined}
                         select={select}
-                        changes={() => open(item, item.edits ? "changes" : "code")}
+                        changes={() =>
+                          open(
+                            item,
+                            item.edits && item.baseOid && item.headOid ? "changes" : "code",
+                          )
+                        }
                         actions={actions(item)}
                       />
                     ))}
@@ -591,11 +612,22 @@ export function InboxPage() {
                 <XIcon />
               </InboxButton>
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                {selected.repository} #{selected.number}
+                {selected.repository}{" "}
+                {selected.number ? `#${selected.number}` : selected.subjectType}
               </span>
               {active?.view === "changes" ? (
                 <Button size="sm" variant="outline" onClick={() => open(selected, "code")}>
                   <T>Code</T>
+                </Button>
+              ) : null}
+              {selected.threadId && !previewIds.has(selected.environmentId) ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={pending.has(selected.id) || !canMarkDone(selected)}
+                  onClick={() => void done(selected, true)}
+                >
+                  <T>Mark as done on GitHub</T>
                 </Button>
               ) : null}
               {actions(selected)}
@@ -623,9 +655,26 @@ export function InboxPage() {
                       selected.environmentId,
                       selected.projectId,
                       selected.updatedAt,
+                      selected.baseOid,
+                      selected.headOid,
                     ])}
                     item={selected}
                   />
+                ) : target.type === "summary" ? (
+                  <article className="flex flex-col items-start gap-3 p-4">
+                    <h2 className="text-sm font-medium">{selected.title}</h2>
+                    <span className="text-xs text-muted-foreground">
+                      {selected.repository} · {selected.subjectType ?? selected.type}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void openLink(selected.url).catch(console.error)}
+                    >
+                      <ExternalLinkIcon />
+                      <T>Open on GitHub</T>
+                    </Button>
+                  </article>
                 ) : target.type === "issue" ? (
                   <IssueDetailPanel
                     key={selected.id}

@@ -13,6 +13,11 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -45,7 +50,12 @@ const page = {
   pollAfterSeconds: 75,
 };
 
-const projects = RuntimeLayer.layerProjectService.pipe(
+const projects = ManagedProjectFolders.layer.pipe(
+  Layer.provideMerge(RuntimeLayer.layerProjectService),
+  Layer.provide(GitWorkflow.layerGitOnly),
+  Layer.provide(VcsDriverRegistry.layer),
+  Layer.provide(GitVcsDriver.layer),
+  Layer.provide(VcsProcess.layer),
   Layer.provide(ProjectEnrichmentService.layer),
   Layer.provide(RepositoryIdentityResolver.layer),
   Layer.provide(ProjectFaviconResolver.layer),
@@ -82,6 +92,7 @@ const subscribe = Effect.fn("test.subscribe")(function* (
 it.effect("one scheduled read serves both clients until the final reader leaves", () => {
   let polls = 0;
   const layer = serviceLayer({
+    getCredentialFingerprint: () => Effect.succeed(identity.credentialFingerprint),
     getIdentity: () => Effect.succeed(identity),
     list: () =>
       Effect.sync(() => {
@@ -121,6 +132,7 @@ it.effect(
     let offline = false;
     const layer = () =>
       serviceLayer({
+        getCredentialFingerprint: () => Effect.succeed(active.credentialFingerprint),
         getIdentity: () => Effect.succeed(active),
         list: () =>
           offline ? Effect.fail(new InboxError({ reason: "failed" })) : Effect.succeed(page),
@@ -168,6 +180,7 @@ it.effect("Done updates both watches before the next poll and permits newer acti
     let polls = 0;
     let updatedAt: string = issue.updatedAt;
     const layer = serviceLayer({
+      getCredentialFingerprint: () => Effect.succeed(identity.credentialFingerprint),
       getIdentity: () => Effect.succeed(identity),
       list: () =>
         Effect.sync(() => {
@@ -193,8 +206,11 @@ it.effect("Done updates both watches before the next poll and permits newer acti
         updatedAt,
       };
       yield* service.done(action);
-      for (const client of [a, b])
-        assert.equal((yield* Queue.take(client.events)).outbox?.[0]?.threadId, action.threadId);
+      for (const client of [a, b]) {
+        const pending = yield* Queue.take(client.events);
+        assert.equal(pending.outbox?.[0]?.threadId, action.threadId);
+        assert.deepEqual(pending.entries, []);
+      }
       yield* Deferred.succeed(release, undefined);
       for (const client of [a, b]) {
         const cleared = yield* Queue.take(client.events);
@@ -206,8 +222,154 @@ it.effect("Done updates both watches before the next poll and permits newer acti
       updatedAt = "2026-06-01T12:12:00Z";
       yield* TestClock.adjust("75 seconds");
       assert.equal(polls, 2);
-      for (const client of [a, b])
-        assert.equal((yield* Queue.take(client.events)).entries[0]?.updatedAt, updatedAt);
+      for (const client of [a, b]) {
+        const current = (yield* Queue.take(client.events)).entries[0];
+        assert.equal(current?.updatedAt, updatedAt);
+        assert.equal(current?.doneAt, action.updatedAt);
+      }
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "offline identity recovery reuses only the current credential's pages and retries the watch",
+  () => {
+    let failure: InboxError["reason"] | undefined;
+    let fingerprint = identity.credentialFingerprint;
+    let reads = 0;
+    const layer = () =>
+      serviceLayer({
+        getCredentialFingerprint: () => Effect.succeed(fingerprint),
+        getIdentity: () =>
+          failure ? Effect.fail(new InboxError({ reason: failure })) : Effect.succeed(identity),
+        list: ({ page: index }) =>
+          Effect.sync(() => {
+            reads++;
+            return { ...page, hasMore: index !== 2, entries: index === 2 ? [issue] : [] };
+          }),
+        done: () => Effect.die("A legacy Done requires live verification"),
+      });
+    const second = { ...input, page: 2 };
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const service = yield* SourceControlInbox.SourceControlInbox;
+        yield* service.list(input);
+        yield* service.list(second);
+      }).pipe(Effect.provide(layer()));
+      failure = "failed";
+      yield* Effect.gen(function* () {
+        const service = yield* SourceControlInbox.SourceControlInbox;
+        const stale = yield* service.list(second);
+        assert.equal(stale.stale, "failed");
+        assert.deepEqual(stale.entries, [issue]);
+        const legacy = { threadId: issue.threadId, expectedAccountId: identity.accountId };
+        assert.equal((yield* Effect.flip(service.done(legacy))).reason, "failed");
+        fingerprint = "replacement";
+        assert.equal((yield* Effect.flip(service.list(second))).reason, "failed");
+        fingerprint = identity.credentialFingerprint;
+        failure = "rate-limited";
+        const watcher = yield* subscribe(service);
+        const first = yield* Queue.take(watcher.events);
+        assert.equal(first.stale, "rate-limited");
+        assert.isTrue(first.hasMore);
+        assert.equal(reads, 2);
+        failure = undefined;
+        yield* TestClock.adjust("75 seconds");
+        assert.isUndefined((yield* Queue.take(watcher.events)).stale);
+        assert.equal(reads, 3);
+        assert.equal(
+          (yield* Effect.flip(service.done({ ...legacy, updatedAt: "" }))).reason,
+          "failed",
+        );
+        failure = "denied";
+        assert.equal((yield* Effect.flip(service.list(second))).reason, "denied");
+        failure = "failed";
+        assert.equal((yield* Effect.flip(service.list(second))).reason, "failed");
+      }).pipe(Effect.provide(layer()));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+  },
+);
+
+it.effect(
+  "generic Done survives restart, tracks each thread, and restores its prior receipt on discard",
+  () => {
+    let offline = false;
+    const notification = { ...issue, type: "notification", number: 0 } as const;
+    const other = { ...notification, threadId: "126" };
+    let updatedAt: string = issue.updatedAt;
+    const layer = () =>
+      serviceLayer({
+        getCredentialFingerprint: () => Effect.succeed(identity.credentialFingerprint),
+        getIdentity: () =>
+          offline ? Effect.fail(new InboxError({ reason: "failed" })) : Effect.succeed(identity),
+        list: () => Effect.succeed({ ...page, entries: [{ ...notification, updatedAt }, other] }),
+        done: () => (offline ? Effect.fail(new InboxError({ reason: "failed" })) : Effect.void),
+      });
+    const action = {
+      threadId: notification.threadId,
+      repository: notification.repository,
+      number: 0,
+      updatedAt,
+      expectedAccountId: identity.accountId,
+    };
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const service = yield* SourceControlInbox.SourceControlInbox;
+        yield* service.done(action);
+        yield* TestClock.adjust(0);
+        const cleared = yield* service.list(input);
+        assert.deepEqual(cleared.outbox, []);
+        assert.deepEqual(cleared.entries, [other]);
+        updatedAt = "2026-06-01T12:13:00Z";
+        const fresh = yield* service.list(input);
+        assert.equal(fresh.entries[0]?.doneAt, action.updatedAt);
+        offline = true;
+        yield* service.done({ ...action, updatedAt });
+        yield* TestClock.adjust("1 second");
+        const pending = yield* service.list(input);
+        assert.equal(pending.outbox?.[0]?.reason, "failed");
+        assert.deepEqual(pending.entries, [other]);
+      }).pipe(Effect.provide(layer()));
+      yield* Effect.gen(function* () {
+        const service = yield* SourceControlInbox.SourceControlInbox;
+        const a = yield* subscribe(service);
+        const b = yield* subscribe(service);
+        for (const client of [a, b])
+          assert.deepEqual((yield* Queue.take(client.events)).entries, [other]);
+        yield* service.outbox({ ...action, updatedAt, action: "discard" });
+        for (const client of [a, b]) {
+          const restored = yield* Queue.take(client.events);
+          assert.deepEqual(restored.entries, [
+            { ...notification, updatedAt, doneAt: action.updatedAt },
+            other,
+          ]);
+          assert.deepEqual(restored.outbox, []);
+        }
+      }).pipe(Effect.provide(layer()));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+  },
+);
+
+it.effect("an explicit open creates a scratch project only for the active account", () =>
+  Effect.gen(function* () {
+    const service = yield* SourceControlInbox.SourceControlInbox;
+    assert.isNull((yield* service.list(input)).projectId);
+    assert.equal(
+      (yield* Effect.flip(service.open({ expectedAccountId: "other" }))).reason,
+      "account-changed",
+    );
+    assert.isNull((yield* service.list(input)).projectId);
+    const projectId = yield* service.open({ expectedAccountId: identity.accountId });
+    assert.equal((yield* service.list(input)).projectId, projectId);
+    assert.equal(yield* service.open({ expectedAccountId: identity.accountId }), projectId);
+  }).pipe(
+    Effect.provide(
+      serviceLayer({
+        getCredentialFingerprint: () => Effect.succeed(identity.credentialFingerprint),
+        getIdentity: () => Effect.succeed(identity),
+        list: () => Effect.succeed(page),
+        done: () => Effect.void,
+      }).pipe(Layer.provide(SqlitePersistence.layerMemory)),
+    ),
+  ),
 );

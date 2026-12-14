@@ -906,6 +906,11 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/inbox",
   },
   {
+    id: "inbox-save-previews",
+    title: msg("Save offline previews"),
+    to: "/settings/inbox",
+  },
+  {
     id: "inbox-own-pull-requests",
     title: msg("My own pull requests"),
     to: "/settings/inbox",

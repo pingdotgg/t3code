@@ -1,5 +1,6 @@
 import {
   InboxOutboxAction,
+  InboxPatchInput,
   InboxDoneInput,
   InboxError,
   InboxListInput,
@@ -743,6 +744,8 @@ export const WS_METHODS = {
   cloudInstallRelayClient: "cloud.installRelayClient",
 
   inboxList: "inbox.list",
+  inboxPatch: "inbox.patch",
+  inboxOpen: "inbox.open",
   inboxWatch: "inbox.watch",
   inboxOutbox: "inbox.outbox",
   inboxDone: "inbox.done",
@@ -1460,6 +1463,17 @@ const PullRequestRpcError = Schema.Union([
   PullRequestOperationError,
   EnvironmentAuthorizationError,
 ]);
+
+const WsInboxPatchRpc = Rpc.make(WS_METHODS.inboxPatch, {
+  payload: InboxPatchInput,
+  success: Schema.Struct({ patch: Schema.String, truncated: Schema.Boolean }),
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
+const WsInboxOpenRpc = Rpc.make(WS_METHODS.inboxOpen, {
+  payload: Schema.Struct({ expectedAccountId: TrimmedNonEmptyString }),
+  success: ProjectId,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
 
 const WsInboxListRpc = Rpc.make(WS_METHODS.inboxList, {
   payload: InboxListInput,
@@ -2980,6 +2994,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
+  WsInboxPatchRpc,
+  WsInboxOpenRpc,
   WsInboxListRpc,
   WsInboxWatchRpc,
   WsInboxOutboxRpc,

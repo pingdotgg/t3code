@@ -3,6 +3,59 @@ import { GraphQL, GraphQLGroup } from "effect/graphql"
 import * as Schema from "effect/Schema"
 import * as Shared from "../../schema/github.graphql.ts"
 
+/**
+ * `fragment InboxMessage on Comment`
+ *
+ * Represents a comment.
+ */
+export const InboxMessage = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Comment>()([]),
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean,
+  /** The body rendered to text. */
+  bodyText: Schema.String
+})
+export type InboxMessage = typeof InboxMessage.Type
+
+/**
+ * `fragment InboxPageInfo on PageInfo`
+ *
+ * Information about pagination in a connection.
+ */
+export const InboxPageInfo = Schema.Struct({
+  /** When paginating backwards, are there more items? */
+  hasPreviousPage: Schema.Boolean,
+  /** When paginating backwards, the cursor to continue. */
+  startCursor: Schema.NullOr(Schema.String)
+})
+export interface InboxPageInfo extends Schema.Struct.Type<typeof InboxPageInfo.fields> {}
+
+/** A review comment associated with a given repository pull request. */
+export const PullRequestReviewComment = Schema.Struct({
+  /** Identifies when the comment was created. */
+  createdAt: Shared.DateTime,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean,
+  /** The comment body of this review comment rendered as plain text. */
+  bodyText: Schema.String
+})
+export interface PullRequestReviewComment extends Schema.Struct.Type<typeof PullRequestReviewComment.fields> {}
+
+/**
+ * `fragment InboxInlineComments on PullRequestReviewCommentConnection`
+ *
+ * The connection type for PullRequestReviewComment.
+ */
+export const InboxInlineComments = Schema.Struct({
+  /** Information to aid in pagination. */
+  pageInfo: InboxPageInfo,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestReviewComment)))
+})
+export interface InboxInlineComments extends Schema.Struct.Type<typeof InboxInlineComments.fields> {}
+
 /** Represents an object which can take actions on GitHub. Typically a User or Bot. */
 export const Actor = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Actor>()([]),
@@ -15,41 +68,112 @@ export interface Actor extends Schema.Struct.Type<typeof Actor.fields> {}
 
 /** Represents a comment on an Issue. */
 export const IssueComment = Schema.Struct({
+  __typename: Schema.Literal("IssueComment"),
   /** Identifies the date and time when the object was created. */
   createdAt: Shared.DateTime,
   /** Did the viewer author this comment. */
-  viewerDidAuthor: Schema.Boolean
+  viewerDidAuthor: Schema.Boolean,
+  /** The body rendered to text. */
+  bodyText: Schema.String
 })
 export interface IssueComment extends Schema.Struct.Type<typeof IssueComment.fields> {}
 
-/** The connection type for IssueComment. */
-export const IssueCommentConnection = Schema.Struct({
-  /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(IssueComment)))
+/** An item in an issue timeline */
+export const IssueTimelineItemsOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.IssueTimelineItems>()(["IssueComment"])
 })
-export interface IssueCommentConnection extends Schema.Struct.Type<typeof IssueCommentConnection.fields> {}
+export interface IssueTimelineItemsOther extends Schema.Struct.Type<typeof IssueTimelineItemsOther.fields> {}
+
+/** The connection type for IssueTimelineItems. */
+export const IssueTimelineItemsConnection = Schema.Struct({
+  /** Information to aid in pagination. */
+  pageInfo: InboxPageInfo,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
+    IssueComment,
+    IssueTimelineItemsOther
+  ]))))
+})
+export interface IssueTimelineItemsConnection extends Schema.Struct.Type<typeof IssueTimelineItemsConnection.fields> {}
 
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
 export const Issue = Schema.Struct({
   __typename: Schema.Literal("Issue"),
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean,
+  /** Identifies the body of the issue rendered to text. */
+  bodyText: Schema.String,
   /** The actor who authored the comment. */
   author: Schema.NullOr(Actor),
-  /** A list of comments associated with the Issue. */
-  comments: IssueCommentConnection
+  /** A list of events, comments, commits, etc. associated with the issue. */
+  issueActivity: IssueTimelineItemsConnection
 })
 export interface Issue extends Schema.Struct.Type<typeof Issue.fields> {}
 
+/** A review object for a given pull request. */
+export const PullRequestReview = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReview"),
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean,
+  /** The body of this review rendered as plain text. */
+  bodyText: Schema.String,
+  /** Identifies when the Pull Request Review was submitted */
+  submittedAt: Schema.NullOr(Shared.DateTime)
+})
+export interface PullRequestReview extends Schema.Struct.Type<typeof PullRequestReview.fields> {}
+
+/** A threaded list of comments for a given pull request. */
+export const NodesPullRequestReviewThread = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReviewThread"),
+  /** The Node ID of the PullRequestReviewThread object */
+  id: Shared.ID,
+  /** A list of pull request comments associated with the thread. */
+  comments: InboxInlineComments
+})
+export interface NodesPullRequestReviewThread extends Schema.Struct.Type<typeof NodesPullRequestReviewThread.fields> {}
+
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
-export const User = Schema.Struct({
+export const RequestedReviewerUser = Schema.Struct({
+  __typename: Schema.Literal("User"),
   /** The username used to login. */
   login: Schema.String
 })
-export interface User extends Schema.Struct.Type<typeof User.fields> {}
+export interface RequestedReviewerUser extends Schema.Struct.Type<typeof RequestedReviewerUser.fields> {}
+
+/** Types that can be requested reviewers. */
+export const RequestedReviewerOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.RequestedReviewer>()(["User"])
+})
+export interface RequestedReviewerOther extends Schema.Struct.Type<typeof RequestedReviewerOther.fields> {}
+
+/** Represents an 'review_requested' event on a given pull request. */
+export const ReviewRequestedEvent = Schema.Struct({
+  __typename: Schema.Literal("ReviewRequestedEvent"),
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** Identifies the reviewer whose review was requested. */
+  requestedReviewer: Schema.NullOr(Schema.Union([
+    RequestedReviewerUser,
+    RequestedReviewerOther
+  ]))
+})
+export interface ReviewRequestedEvent extends Schema.Struct.Type<typeof ReviewRequestedEvent.fields> {}
+
+/** A user is an individual's account on GitHub that owns repositories and can make new content. */
+export const UserUser = Schema.Struct({
+  /** The username used to login. */
+  login: Schema.String
+})
+export interface UserUser extends Schema.Struct.Type<typeof UserUser.fields> {}
 
 /** Represents an actor in a Git commit (ie. an author or committer). */
 export const GitActor = Schema.Struct({
   /** The GitHub user corresponding to the email field. Null if no such user exists. */
-  user: Schema.NullOr(User)
+  user: Schema.NullOr(UserUser)
 })
 export interface GitActor extends Schema.Struct.Type<typeof GitActor.fields> {}
 
@@ -64,29 +188,51 @@ export interface Commit extends Schema.Struct.Type<typeof Commit.fields> {}
 
 /** Represents a Git commit part of a pull request. */
 export const PullRequestCommit = Schema.Struct({
+  __typename: Schema.Literal("PullRequestCommit"),
   /** The Git commit object */
   commit: Commit
 })
 export interface PullRequestCommit extends Schema.Struct.Type<typeof PullRequestCommit.fields> {}
 
-/** The connection type for PullRequestCommit. */
-export const PullRequestCommitConnection = Schema.Struct({
-  /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestCommit)))
+/** An item in a pull request timeline */
+export const PullRequestTimelineItemsOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.PullRequestTimelineItems>()(["IssueComment", "PullRequestReview", "PullRequestReviewThread", "ReviewRequestedEvent", "PullRequestCommit"])
 })
-export interface PullRequestCommitConnection extends Schema.Struct.Type<typeof PullRequestCommitConnection.fields> {}
+export interface PullRequestTimelineItemsOther extends Schema.Struct.Type<typeof PullRequestTimelineItemsOther.fields> {}
+
+/** The connection type for PullRequestTimelineItems. */
+export const PullRequestTimelineItemsConnection = Schema.Struct({
+  /** Information to aid in pagination. */
+  pageInfo: InboxPageInfo,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
+    IssueComment,
+    PullRequestReview,
+    NodesPullRequestReviewThread,
+    ReviewRequestedEvent,
+    PullRequestCommit,
+    PullRequestTimelineItemsOther
+  ]))))
+})
+export interface PullRequestTimelineItemsConnection extends Schema.Struct.Type<typeof PullRequestTimelineItemsConnection.fields> {}
 
 /** A repository pull request. */
 export const PullRequest = Schema.Struct({
   __typename: Schema.Literal("PullRequest"),
-  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
-  headRefOid: Shared.GitObjectID,
-  /** A list of commits present in this pull request's head branch not present in the base branch. */
-  commits: PullRequestCommitConnection,
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean,
+  /** The body rendered to text. */
+  bodyText: Schema.String,
   /** The actor who authored the comment. */
   author: Schema.NullOr(Actor),
-  /** A list of comments associated with the pull request. */
-  comments: IssueCommentConnection
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** Identifies the oid of the base ref associated with the pull request, even if the ref has been deleted. */
+  baseRefOid: Shared.GitObjectID,
+  /** A list of events, comments, commits, etc. associated with the pull request. */
+  pullActivity: PullRequestTimelineItemsConnection
 })
 export interface PullRequest extends Schema.Struct.Type<typeof PullRequest.fields> {}
 
@@ -113,17 +259,23 @@ export const InboxActivity = GraphQL.query("InboxActivity", {
     variables: [
       { name: "owner", body: "String!" },
       { name: "name", body: "String!" },
-      { name: "number", body: "Int!" }
+      { name: "number", body: "Int!" },
+      { name: "before", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{author{__typename login avatarUrl}comments(last:10){nodes{createdAt viewerDidAuthor}}}...on PullRequest{headRefOid commits(last:10){nodes{commit{committedDate author{user{login}}}}}author{__typename login avatarUrl}comments(last:10){nodes{createdAt viewerDidAuthor}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{...InboxMessage author{__typename login avatarUrl}issueActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}}}}...on PullRequest{...InboxMessage author{__typename login avatarUrl}headRefOid baseRefOid pullActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW PULL_REQUEST_REVIEW_THREAD REVIEW_REQUESTED_EVENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}...on PullRequestReview{...InboxMessage submittedAt}...on PullRequestReviewThread{id comments(last:20){...InboxInlineComments}}...on ReviewRequestedEvent{createdAt requestedReviewer{__typename...on User{login}}}...on PullRequestCommit{commit{committedDate author{user{login}}}}}}}}}"] }
     ],
-    fragments: []
+    fragments: [
+      { name: "InboxMessage", body: ["on Comment{__typename createdAt viewerDidAuthor bodyText}"] },
+      { name: "InboxPageInfo", body: ["on PageInfo{hasPreviousPage startCursor}"] },
+      { name: "InboxInlineComments", body: ["on PullRequestReviewCommentConnection{pageInfo{...InboxPageInfo}nodes{...InboxMessage}}"] }
+    ]
   },
   variables: {
     owner: Schema.String,
     name: Schema.String,
-    number: Shared.Int
+    number: Shared.Int,
+    before: Schema.optional(Schema.NullOr(Schema.String))
   },
   result: Schema.Struct({
     /** Lookup a given repository by the owner and repository name. */
@@ -135,5 +287,52 @@ export declare namespace InboxActivity {
   export type Result = typeof InboxActivity.result.Type
 }
 
+/** A threaded list of comments for a given pull request. */
+export const NodePullRequestReviewThread = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReviewThread"),
+  /** A list of pull request comments associated with the thread. */
+  comments: InboxInlineComments
+})
+export interface NodePullRequestReviewThread extends Schema.Struct.Type<typeof NodePullRequestReviewThread.fields> {}
+
+/** An object with an ID. */
+export const NodeOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["PullRequestReviewThread"])
+})
+export interface NodeOther extends Schema.Struct.Type<typeof NodeOther.fields> {}
+
+/** `query InboxThreadActivity` */
+export const InboxThreadActivity = GraphQL.query("InboxThreadActivity", {
+  document: {
+    variables: [
+      { name: "id", body: "ID!" },
+      { name: "before", body: "String!" }
+    ],
+    selections: [
+      { name: "node", body: ["(id:$", "id", "){__typename...on PullRequestReviewThread{comments(last:100 before:$", "before", "){...InboxInlineComments}}}"] }
+    ],
+    fragments: [
+      { name: "InboxInlineComments", body: ["on PullRequestReviewCommentConnection{pageInfo{...InboxPageInfo}nodes{...InboxMessage}}"] },
+      { name: "InboxPageInfo", body: ["on PageInfo{hasPreviousPage startCursor}"] },
+      { name: "InboxMessage", body: ["on Comment{__typename createdAt viewerDidAuthor bodyText}"] }
+    ]
+  },
+  variables: {
+    id: Shared.ID,
+    before: Schema.String
+  },
+  result: Schema.Struct({
+    /** Fetches an object given its ID. */
+    node: Schema.NullOr(Schema.Union([
+      NodePullRequestReviewThread,
+      NodeOther
+    ]))
+  })
+})
+export declare namespace InboxThreadActivity {
+  export type Variables = typeof InboxThreadActivity.variables.Type
+  export type Result = typeof InboxThreadActivity.result.Type
+}
+
 /** Every operation in inbox.graphql. */
-export const InboxGraphQLGroup = GraphQLGroup.make(InboxActivity)
+export const InboxGraphQLGroup = GraphQLGroup.make(InboxActivity, InboxThreadActivity)

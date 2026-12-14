@@ -27,12 +27,13 @@ export const InboxSettingsSchema = Schema.Struct({
   ownPullRequests: Schema.Boolean,
   ownIssues: Schema.Boolean,
   backgroundSync: Schema.Boolean,
+  savePreviews: Schema.optional(Schema.Boolean),
 });
 export type InboxSettings = typeof InboxSettingsSchema.Type;
 
 const Ping = Schema.Literals(["mention", "reviewRequest"]);
 type Ping = typeof Ping.Type;
-const ItemState = Schema.Struct({
+const PriorState = Schema.Struct({
   doneAt: Schema.optional(Schema.String),
   doneHead: Schema.optional(Schema.String),
   edits: Schema.optional(Schema.Array(Schema.Number)),
@@ -40,10 +41,15 @@ const ItemState = Schema.Struct({
   pings: Schema.Array(Ping),
   unhandled: Schema.optional(Schema.Array(Ping)),
 });
+const ItemState = Schema.Struct({
+  ...PriorState.fields,
+  previous: Schema.optional(PriorState),
+  server: Schema.optional(Schema.String),
+});
 export const InboxHistory = Schema.Record(Schema.String, ItemState);
 export type InboxHistory = typeof InboxHistory.Type;
 
-export interface InboxItem extends Omit<InboxEntry, "projectId"> {
+export interface InboxItem extends Omit<InboxEntry, "projectId" | "doneAt"> {
   readonly id: string;
   readonly accountId: string;
   readonly viewer: string;
@@ -101,6 +107,25 @@ function notificationPings(reason: string | null): readonly Ping[] {
   return [];
 }
 
+export function inboxItemId(
+  accountId: string,
+  repository: string,
+  number: number,
+  threadId: string | null,
+) {
+  return JSON.stringify(
+    number === 0
+      ? [accountId, "notification", threadId]
+      : [accountId, repository.toLowerCase(), number],
+  );
+}
+
+export function undoInboxDone(history: InboxHistory, id: string, updatedAt: string): InboxHistory {
+  const state = history[id];
+  if (!state?.previous || state.doneAt !== updatedAt) return history;
+  return { ...history, [id]: state.previous };
+}
+
 export function inboxItems(
   pages: ReadonlyArray<readonly [EnvironmentId, InboxListResult]>,
   history: InboxHistory,
@@ -109,8 +134,17 @@ export function inboxItems(
   for (const [environmentId, { accountId, viewer, projectId, entries }] of pages) {
     for (const entry of entries) {
       // A GitHub account can be connected to more than one T3 environment.
-      const id = JSON.stringify([accountId, entry.repository.toLowerCase(), entry.number]);
-      const previous = history[id];
+      const id = inboxItemId(accountId, entry.repository, entry.number, entry.threadId);
+      const state = history[id];
+      // A matching row reappears after Discard on another client. The server suppresses all pending and completed versions.
+      const local =
+        state?.server === environmentId && state.previous && state.doneAt !== entry.doneAt
+          ? state.previous
+          : state;
+      const previous =
+        entry.doneAt && (!local?.doneAt || Date.parse(entry.doneAt) > Date.parse(local.doneAt))
+          ? { doneAt: entry.doneAt, pings: local?.pings ?? [] }
+          : local;
       if (previous?.doneAt && Date.parse(previous.doneAt) >= Date.parse(entry.updatedAt)) continue;
       const current = items.get(id);
       const newer = !current || Date.parse(entry.updatedAt) > Date.parse(current.updatedAt);
@@ -123,11 +157,18 @@ export function inboxItems(
       const source = preferEntry
         ? { ...entry, environmentId, projectId: entry.projectId ?? projectId }
         : current;
+      const since = previous?.doneAt ? Date.parse(previous.doneAt) : 0;
+      const known: Ping[] = [];
+      const recent: Ping[] = [];
+      const observe = (kind: Ping, at: string | undefined) => {
+        if (at) known.push(kind);
+        if (at ? Date.parse(at) > since : notificationPings(entry.reason).includes(kind))
+          recent.push(kind);
+      };
+      observe("mention", entry.mentionedAt);
+      observe("reviewRequest", entry.reviewRequestedAt);
       const newPings = [
-        ...new Set([
-          ...(current?.newPings ?? previous?.unhandled ?? []),
-          ...notificationPings(entry.reason),
-        ]),
+        ...new Set([...(current?.newPings ?? previous?.unhandled ?? []), ...recent]),
       ];
       items.set(id, {
         ...source,
@@ -141,7 +182,7 @@ export function inboxItems(
         host: "github.com",
         author: source.author ?? entry.author ?? current?.author ?? null,
         later: previous?.laterAt === updatedAt,
-        pings: [...new Set([...(previous?.pings ?? []), ...newPings])],
+        pings: [...new Set([...(current?.pings ?? previous?.pings ?? []), ...known, ...newPings])],
         newPings,
       });
     }
@@ -172,13 +213,27 @@ export function updateInboxHistory(
   history: InboxHistory,
   item: InboxItem,
   action: "done" | "later",
+  server?: string,
 ): InboxHistory {
   const state = history[item.id];
   const next = { ...history };
   delete next[item.id];
   next[item.id] =
     action === "done"
-      ? { doneAt: item.updatedAt, doneHead: item.headOid, pings: item.pings }
+      ? {
+          server,
+          doneAt: item.updatedAt,
+          doneHead: item.headOid,
+          pings: item.pings,
+          previous: {
+            doneAt: item.doneAt,
+            doneHead: item.doneHead,
+            edits: item.edits,
+            laterAt: state?.laterAt,
+            pings: item.pings,
+            unhandled: item.newPings,
+          },
+        }
       : { ...state, pings: item.pings, laterAt: item.later ? undefined : item.updatedAt };
   return Object.fromEntries(Object.entries(next).slice(-5000));
 }
@@ -196,9 +251,14 @@ export function rememberInboxEdits(
   let remaining = 16_384;
   for (const key of Object.keys(next).reverse()) {
     const state = next[key];
+    if (state?.previous?.edits) {
+      remaining -= state.previous.edits.length;
+      if (remaining < 0)
+        next[key] = { ...state, previous: { ...state.previous, edits: undefined } };
+    }
     if (!state?.edits) continue;
     remaining -= state.edits.length;
-    if (remaining < 0) next[key] = { ...state, edits: undefined };
+    if (remaining < 0) next[key] = { ...next[key]!, edits: undefined };
   }
   return next;
 }

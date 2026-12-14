@@ -52,6 +52,7 @@ function useValueLabels(kind: InboxConditionKind) {
       return new Map([
         ["pullRequest", gt`Pull request`],
         ["issue", gt`Issue`],
+        ["notification", gt`Other notifications`],
       ]);
     case "ping":
     case "newPing":

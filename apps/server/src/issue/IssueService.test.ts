@@ -230,6 +230,12 @@ describe("IssueService", () => {
         failure: { _tag: "IssueOperationError", reason: "read-only" },
       });
       expect(writes).toEqual(["acme/web#1"]);
+      const inboxRef = { ...external, host: "github.com", expectedAccountId: "101" };
+      expect((yield* service.detail(inboxRef)).writable).toBe(false);
+      yield* service
+        .comment({ ...inboxRef, body: "follow up" })
+        .pipe(Effect.provideService(IssueService.inboxAccount, "101"));
+      expect(writes).toEqual(["acme/web#1", "other/backend#7"]);
 
       // A link's port picks the server: the project bound with it, not a default-port namesake.
       const ported = yield* makeService({
@@ -314,7 +320,7 @@ describe("IssueService", () => {
         scope: "me/web",
         body: "ok",
       });
-      expect(writes).toEqual(["acme/web#1", "me/web#1"]);
+      expect(writes).toEqual(["acme/web#1", "other/backend#7", "me/web#1"]);
 
       // Another host is not reachable through this project's credentials at all.
       const elsewhere = yield* Effect.flip(service.detail({ ...own, host: "ghe.example.test" }));

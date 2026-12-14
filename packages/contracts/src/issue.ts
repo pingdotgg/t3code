@@ -86,6 +86,7 @@ export type IssueReaction = typeof IssueReaction.Type;
  * names the project whose credentials serve the read, which need not own the issue.
  */
 export const IssueRef = Schema.Struct({
+  expectedAccountId: Schema.optional(TrimmedNonEmptyString),
   projectId: ProjectId,
   tracker: IssueTrackerKind,
   host: Schema.optional(TrimmedNonEmptyString),

@@ -11,6 +11,7 @@ import {
   type InboxSettings,
   rememberInboxPings,
   updateInboxHistory,
+  undoInboxDone,
 } from "./inbox";
 
 const settings: InboxSettings = {
@@ -79,6 +80,57 @@ describe("GitHub inbox", () => {
     ]);
     expect(result.count).toBe(2);
     expect(result.counts.get("other")).toBe(2);
+  });
+
+  it("keeps different notification subjects on the same repository distinct by thread", () => {
+    const release = { ...entry, type: "notification" as const, number: 0, subjectType: "Release" };
+    const pages = [page([release, { ...release, threadId: "82", subjectType: "Discussion" }])];
+    const items = inboxItems(pages, {});
+    expect(items).toHaveLength(2);
+    expect(
+      inboxItems(pages, updateInboxHistory({}, items[0]!, "done")).map((i) => i.threadId),
+    ).toEqual(["82"]);
+  });
+
+  it("restores the last handled revision on discard without turning old mentions into new pings", () => {
+    const pages = [
+      page([
+        {
+          ...entry,
+          doneAt: entry.updatedAt,
+          updatedAt: newer,
+          mentionedAt: entry.updatedAt,
+          reviewRequestedAt: newer,
+        },
+      ]),
+    ];
+    const [row] = inboxItems(pages, {});
+    expect(row?.pings.toSorted()).toEqual(["mention", "reviewRequest"]);
+    expect(row?.newPings).toEqual(["reviewRequest"]);
+    const recorded = updateInboxHistory({}, row!, "done", "local");
+    const restored = undoInboxDone(recorded, row!.id, newer);
+    expect(undoInboxDone(recorded, row!.id, entry.updatedAt)).toBe(recorded);
+    for (const history of [restored, recorded]) {
+      expect(inboxItems(pages, history)[0]).toMatchObject({
+        doneAt: entry.updatedAt,
+        newPings: ["reviewRequest"],
+      });
+    }
+    const returned = inboxItems(
+      [
+        page([
+          {
+            ...entry,
+            updatedAt: "2026-01-03T00:00:00Z",
+            doneAt: newer,
+            mentionedAt: entry.updatedAt,
+            reviewRequestedAt: newer,
+          },
+        ]),
+      ],
+      recorded,
+    );
+    expect(returned[0]?.newPings).toEqual([]);
   });
 
   it("keeps Later inside its group and clears it on fresh activity", () => {

@@ -1,9 +1,15 @@
 import {
   AuthSourceControlWriteScope,
-  type EnvironmentId,
+  type ProjectId,
+  EnvironmentId,
+  EnvironmentAuthInvalidError,
+  EnvironmentOperationForbiddenError,
+  EnvironmentScopeRequiredError,
+  InboxError,
   type InboxListResult,
-  type InboxOutboxEntry,
+  InboxOutboxEntry,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -28,6 +34,8 @@ import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotificat
 import {
   groupInboxItems,
   inboxItems,
+  inboxItemId,
+  undoInboxDone,
   InboxHistory,
   type InboxItem,
   InboxSettingsSchema,
@@ -39,6 +47,27 @@ import { useInboxPrefetch, useSavedInboxPages } from "./InboxOffline";
 
 const loadChanges = () => import("./InboxChanges");
 
+const accessError = Schema.is(
+  Schema.Union([
+    EnvironmentAuthInvalidError,
+    EnvironmentOperationForbiddenError,
+    EnvironmentScopeRequiredError,
+  ]),
+);
+const isInboxError = Schema.is(InboxError);
+const deviceAction = Schema.Struct({
+  environmentId: EnvironmentId,
+  accountId: Schema.String,
+  entry: InboxOutboxEntry,
+});
+const deviceQueue = Schema.Array(deviceAction);
+const queueTime = () => Date.now();
+function actionKey(environmentId: EnvironmentId, accountId: string, entry: InboxOutboxEntry) {
+  return JSON.stringify([environmentId, accountId, entry.threadId, entry.updatedAt]);
+}
+const queuedKey = (action: typeof deviceAction.Type) =>
+  actionKey(action.environmentId, action.accountId, action.entry);
+
 function usePreferences() {
   const gt = useGT();
   return useLocalStorage(
@@ -49,7 +78,8 @@ function usePreferences() {
       rules: [],
       ownPullRequests: false,
       ownIssues: false,
-      backgroundSync: false,
+      backgroundSync: true,
+      savePreviews: false,
     },
     InboxSettingsSchema,
   );
@@ -78,10 +108,18 @@ function inboxSuggestions(results: ReadonlyArray<readonly [EnvironmentId, InboxL
   };
 }
 
+export type InboxTab = { id: string; view: "timeline" | "code" | "changes" };
 function useInboxData(active: boolean, inSettings: boolean) {
+  const [tabs, setTabs] = useState<InboxTab[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [openedProjects, setOpenedProjects] = useState<ReadonlyMap<EnvironmentId, ProjectId>>(
+    new Map(),
+  );
+  const openProject = useAtomCommand(pullRequestEnvironment.inboxOpen);
   const gt = useGT();
   const [settings, updateSettings] = usePreferences();
   const [history, updateHistory] = useLocalStorage("t3.inbox.history", {}, InboxHistory);
+  const [queued, setQueued] = useLocalStorage("t3.inbox.deferred", [], deviceQueue);
   const { environments, networkStatus } = useEnvironments();
   const connected = useConnectedEnvironmentIds();
   const supported = environments.filter(
@@ -91,7 +129,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const allowed = useEnvironmentsWithScope(supported, AuthSourceControlWriteScope);
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, number>>(new Map());
   const { ownPullRequests, ownIssues, backgroundSync } = settings;
-  const pagingKey = JSON.stringify([active, ownPullRequests, ownIssues, ...allowed]);
+  const pagingKey = JSON.stringify([ownPullRequests, ownIssues, ...allowed]);
   const [previousKey, setPreviousKey] = useState(pagingKey);
   if (pagingKey !== previousKey) {
     setPreviousKey(pagingKey);
@@ -102,20 +140,25 @@ function useInboxData(active: boolean, inSettings: boolean) {
       .filter(({ serverConfig }) => serverConfig?.environment.capabilities.githubInboxSync)
       .map((env) => env.environmentId),
   );
+  const versioned = new Set(
+    supported
+      .filter(({ serverConfig }) => serverConfig?.environment.capabilities.githubInboxVersionedDone)
+      .map((env) => env.environmentId),
+  );
   const enabled = active || backgroundSync;
-  const targets = enabled
-    ? [...allowed].flatMap((environmentId) =>
-        Array.from({ length: active ? (pages.get(environmentId) ?? 1) : 1 }, (_, index) => ({
-          environmentId,
-          input: {
-            ownPullRequests,
-            ownIssues,
-            page: index + 1,
-            watch: streaming.has(environmentId),
-          },
-        })),
-      )
-    : [];
+  const targets = [...allowed]
+    .filter((id) => enabled || queued.some((action) => action.environmentId === id))
+    .flatMap((environmentId) =>
+      Array.from({ length: enabled ? (pages.get(environmentId) ?? 1) : 1 }, (_, index) => ({
+        environmentId,
+        input: {
+          ownPullRequests,
+          ownIssues,
+          page: index + 1,
+          watch: streaming.has(environmentId),
+        },
+      })),
+    );
   const query = useInboxLists(targets);
   const failed = new Set(query.failed.map((target) => target.environmentId));
   // A later page may still belong to the previous account while its refresh is pending.
@@ -128,14 +171,25 @@ function useInboxData(active: boolean, inSettings: boolean) {
     if (!result.hasMore) exhausted.add(id);
     return true;
   });
+  const accessLost = new Set<EnvironmentId>();
+  for (const [id, cause] of query.failures ?? []) {
+    if (
+      accessError(cause) ||
+      (isInboxError(cause) && ["unavailable", "denied", "account-changed"].includes(cause.reason))
+    )
+      accessLost.add(id);
+  }
   const saved = useSavedInboxPages(live, {
     enabled: backgroundSync,
     ownPullRequests,
     ownIssues,
     pending: query.isPending,
-    failed,
+    accessLost,
+    savePreviews: settings.savePreviews === true,
   });
-  const cached = saved.filter(([id]) => !connected.includes(id));
+  const cached = saved.filter(
+    ([id]) => !connected.includes(id) || (allowed.has(id) && failed.has(id) && !accessLost.has(id)),
+  );
   const cachedIds = new Set(cached.map(([id]) => id));
   const offline = !live.length && (cached.length > 0 || networkStatus === "offline");
   const results = [...live, ...cached];
@@ -145,6 +199,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
   if (backgroundSync) {
     for (const [id] of saved) if (firstPages.get(id)?.stale) previewIds.add(id);
   }
+  const localKeys = new Set(queued.map(queuedKey));
   const sync = [...firstPages].map(([environmentId, page]) => ({
     environmentId,
     label: environments.find((env) => env.environmentId === environmentId)?.label ?? page.viewer,
@@ -154,7 +209,14 @@ function useInboxData(active: boolean, inSettings: boolean) {
     stale:
       page.stale ?? page.partial?.notifications ?? page.partial?.authored ?? page.partial?.authors,
     offline: cachedIds.has(environmentId),
-    outbox: page.outbox ?? [],
+    outbox: [
+      ...queued
+        .filter((row) => row.environmentId === environmentId && row.accountId === page.accountId)
+        .map((row) => row.entry),
+      ...(page.outbox ?? []).filter(
+        (entry) => !localKeys.has(actionKey(environmentId, page.accountId, entry)),
+      ),
+    ],
   }));
   const lastPages = new Map(results);
   const missingNotifications = new Set<string>();
@@ -165,7 +227,22 @@ function useInboxData(active: boolean, inSettings: boolean) {
     if (result.partial?.notifications) missingNotifications.add(result.accountId);
   }
   const partial = incompleteAccounts.size > 0 || (failed.size > 0 && results.length > 0);
-  const items = inboxItems(results, history);
+  const waiting = new Map(
+    queued.map(({ accountId, entry }) => [
+      inboxItemId(accountId, entry.repository ?? "", entry.number ?? 0, entry.threadId),
+      entry.updatedAt,
+    ]),
+  );
+  const items = inboxItems(results, history)
+    .filter((item) => {
+      const pendingAt = waiting.get(item.id);
+      return !pendingAt || Date.parse(pendingAt) < Date.parse(item.updatedAt);
+    })
+    .map((item) =>
+      item.projectId || !openedProjects.has(item.environmentId)
+        ? item
+        : { ...item, projectId: openedProjects.get(item.environmentId)! },
+    );
   const rememberPings = useEffectEvent(() => {
     if (rememberInboxPings(history, items) !== history) {
       updateHistory((current) => rememberInboxPings(current, items));
@@ -185,15 +262,88 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const sections = groupInboxItems(settings, items);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState<string | null>(null);
+  async function ensureProject(item: InboxItem) {
+    if (
+      item.type === "notification" ||
+      item.projectId ||
+      !versioned.has(item.environmentId) ||
+      previewIds.has(item.environmentId)
+    )
+      return;
+    const result = await openProject({
+      environmentId: item.environmentId,
+      input: { expectedAccountId: item.accountId },
+    });
+    if (result._tag === "Success")
+      setOpenedProjects((old) => new Map(old).set(item.environmentId, result.value));
+    else setFailure(formatEnvironmentQueryError(result.cause));
+  }
   const markDone = useAtomCommand(pullRequestEnvironment.inboxDone);
   const manageOutbox = useAtomCommand(pullRequestEnvironment.inboxOutbox);
   const [acting, setActing] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
+  const nextAction = queued.find(
+    ({ environmentId, accountId, entry }) =>
+      versioned.has(environmentId) && accounts.get(environmentId) === accountId && !entry.reason,
+  );
+  const nextKey = nextAction ? queuedKey(nextAction) : null;
+  const flush = useEffectEvent(async () => {
+    if (!nextAction || !nextKey) return;
+    setSending(nextKey);
+    const { environmentId, accountId, entry } = nextAction;
+    const result = await markDone({
+      environmentId,
+      input: {
+        threadId: entry.threadId,
+        expectedAccountId: accountId,
+        updatedAt: entry.updatedAt,
+        ...(entry.repository !== undefined && { repository: entry.repository }),
+        ...(entry.number !== undefined && { number: entry.number }),
+      },
+    });
+    setQueued((current) =>
+      current.flatMap((row): readonly (typeof deviceAction.Type)[] => {
+        if (queuedKey(row) !== nextKey) return [row];
+        return result._tag === "Success"
+          ? []
+          : [{ ...row, entry: { ...row.entry, reason: "failed", retryAt: null } }];
+      }),
+    );
+    setSending(null);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Replay device actions only on a verified connection that supports versioned Done.
+  useEffect(() => {
+    if (sending || !nextKey) return;
+    const timer = setTimeout(flush, 250);
+    return () => clearTimeout(timer);
+  }, [sending, nextKey]);
+  function restore(expectedAccountId: string, entry: InboxOutboxEntry) {
+    if (entry.repository && entry.number !== undefined) {
+      const id = inboxItemId(expectedAccountId, entry.repository, entry.number, entry.threadId);
+      updateHistory((current) => undoInboxDone(current, id, entry.updatedAt));
+    }
+  }
   async function outboxAction(
     environmentId: EnvironmentId,
     expectedAccountId: string,
     entry: InboxOutboxEntry,
     action: "retry" | "discard",
   ) {
+    const key = actionKey(environmentId, expectedAccountId, entry);
+    if (localKeys.has(key)) {
+      if (key === sending) return;
+      setQueued((current) =>
+        current.flatMap((row) => {
+          if (queuedKey(row) !== key) return [row];
+          const { reason: _reason, ...pendingEntry } = row.entry;
+          return action === "discard"
+            ? []
+            : [{ ...row, entry: { ...pendingEntry, retryAt: queueTime() } }];
+        }),
+      );
+      if (action === "discard") restore(expectedAccountId, entry);
+      return;
+    }
     if (acting || !streaming.has(environmentId)) return;
     setActing(true);
     setFailure(null);
@@ -206,17 +356,11 @@ function useInboxData(active: boolean, inSettings: boolean) {
       setFailure(formatEnvironmentQueryError(result.cause));
       return;
     }
-    if (action === "discard" && entry.repository && entry.number) {
-      const id = JSON.stringify([expectedAccountId, entry.repository.toLowerCase(), entry.number]);
-      updateHistory((current) => {
-        const state = current[id];
-        if (state?.doneAt !== entry.updatedAt) return current;
-        return { ...current, [id]: { pings: state.pings, unhandled: state.pings } };
-      });
-    }
+    if (action === "discard") restore(expectedAccountId, entry);
   }
   function canMarkDone(item: InboxItem) {
-    if (offline || cachedIds.has(item.environmentId)) return false;
+    if (cachedIds.has(item.environmentId))
+      return !!item.threadId || !lastPages.get(item.environmentId)?.hasMore;
     if (
       firstPages
         .get(item.environmentId)
@@ -236,17 +380,36 @@ function useInboxData(active: boolean, inSettings: boolean) {
       !(last.notificationsHaveMore ?? last.hasMore)
     );
   }
-  async function done(item: InboxItem) {
+  async function done(item: InboxItem, github = false) {
     if (pending.has(item.id) || !canMarkDone(item)) return;
     setFailure(null);
-    if (item.threadId !== null) {
+    const local = cachedIds.has(item.environmentId);
+    const track = !!item.threadId && !github && (local || versioned.has(item.environmentId));
+    if (item.threadId !== null && local) {
+      if (github) return;
+      const now = queueTime();
+      const row = {
+        environmentId: item.environmentId,
+        accountId: item.accountId,
+        entry: {
+          threadId: item.threadId,
+          repository: item.repository,
+          number: item.number,
+          updatedAt: item.updatedAt,
+          createdAt: now,
+          attempts: 0,
+          retryAt: now,
+        },
+      };
+      setQueued((current) => [...current.filter((old) => queuedKey(old) !== queuedKey(row)), row]);
+    } else if (item.threadId !== null && (github || track)) {
       setPending((ids) => new Set(ids).add(item.id));
       const result = await markDone({
         environmentId: item.environmentId,
         input: {
           threadId: item.threadId,
           expectedAccountId: item.accountId,
-          ...(streaming.has(item.environmentId) && {
+          ...(track && {
             updatedAt: item.updatedAt,
             repository: item.repository,
             number: item.number,
@@ -263,8 +426,10 @@ function useInboxData(active: boolean, inSettings: boolean) {
         return;
       }
     }
-    updateHistory((current) => updateInboxHistory(current, item, "done"));
-    if (item.type === "pullRequest" && item.projectId && item.headOid) {
+    updateHistory((current) =>
+      updateInboxHistory(current, item, "done", track ? item.environmentId : undefined),
+    );
+    if (!local && item.type === "pullRequest" && item.baseOid && item.headOid) {
       const edits = await loadChanges()
         .then(({ readInboxEdits }) => readInboxEdits(item))
         .catch(() => null);
@@ -277,12 +442,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
   function refresh() {
     if (query.isPending) return false;
     setFailure(null);
-    if (inSettings && pages.size > 0) {
-      setPages(new Map());
-      query.refresh(targets.filter(({ input }) => input.page === 1));
-    } else {
-      query.refresh();
-    }
+    query.refresh();
     return true;
   }
 
@@ -312,7 +472,8 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const more = offline
     ? []
     : [...lastPages].filter(
-        ([id, page]) => !cachedIds.has(id) && page.hasMore && (pages.get(id) ?? 1) < 1000,
+        ([id, page]) =>
+          !cachedIds.has(id) && !page.stale && page.hasMore && (pages.get(id) ?? 1) < 1000,
       );
   function loadMore() {
     if (query.isPending) return;
@@ -324,15 +485,16 @@ function useInboxData(active: boolean, inSettings: boolean) {
   }
   const advance = useEffectEvent(loadMore);
   const nextCountPage =
-    inSettings &&
+    (active || backgroundSync) &&
     more.length > 0 &&
     !query.isPending &&
-    !partial &&
-    query.values.length === targets.length &&
-    query.values.every(([id, page]) => exhausted.has(id) || accounts.get(id) === page.accountId)
+    query.values.length + query.failed.length >= targets.length &&
+    query.values.every(
+      ([id, page]) => failed.has(id) || exhausted.has(id) || accounts.get(id) === page.accountId,
+    )
       ? targets.length
       : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drain GitHub pages sequentially for settings totals, never for background polling.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load one page at a time so badges and alerts include every group outside Settings.
   useEffect(() => {
     if (nextCountPage === null) return;
     const timer = setTimeout(advance, ownIssues || ownPullRequests ? 2_000 : 250);
@@ -354,15 +516,26 @@ function useInboxData(active: boolean, inSettings: boolean) {
         : null));
   return {
     ...sections,
+    tabs,
+    setTabs,
+    activeId,
+    setActiveId,
+    ensureProject,
     sync,
-    acting,
+    acting: acting || !!sending,
+    onDevice: (id: EnvironmentId, accountId: string, entry: InboxOutboxEntry) =>
+      localKeys.has(actionKey(id, accountId, entry)),
     outboxAction,
     cachedIds,
     previewIds,
     accounts: [...new Set(accounts.values())],
     hasFailedSources: failed.size > 0 || partial,
     partial:
-      partial || results.some(([, result]) => result.truncated || (offline && result.hasMore)),
+      partial ||
+      results.some(([, result]) => result.truncated) ||
+      [...lastPages].some(
+        ([id, result]) => result.hasMore && (offline || (pages.get(id) ?? 1) >= 1000),
+      ),
     incompleteAccounts,
     canMarkDone,
     suggestions: inboxSuggestions(inSettings ? results : []),

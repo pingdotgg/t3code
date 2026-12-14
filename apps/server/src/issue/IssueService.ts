@@ -61,6 +61,11 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
+// Provided only within a verified GitHub inbox operation with source-control write access.
+export const inboxAccount = Context.Reference<string | undefined>("t3/issue/InboxAccount", {
+  defaultValue: () => undefined,
+});
+
 const DEFAULT_LIST_LIMIT = 50;
 const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
@@ -421,6 +426,31 @@ const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* ({ supported }) {
           const host = ref.host?.trim().toLowerCase();
+          const viewer = yield* inboxAccount;
+          if (viewer && ref.tracker === "github" && host === "github.com") {
+            const trackerApi = yield* registry.get(ref.tracker);
+            const selected = yield* projects.getShell(ref.projectId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new IssueOperationError({
+                    operation: "listProjects",
+                    detail: "The project could not be read.",
+                    cause,
+                  }),
+              ),
+            );
+            if (!trackerApi || Option.isNone(selected))
+              return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+            return {
+              project: selected.value,
+              api: trackerApi,
+              tracker: ref.tracker,
+              host,
+              scope: ref.scope,
+              accountId: null,
+              writable: true,
+            };
+          }
           const onTracker = supported.filter((candidate) => candidate.tracker === ref.tracker);
           const api = yield* registry.get(ref.tracker);
           if (onTracker.length === 0 && api !== null && isStandaloneIssueTracker(api)) {
@@ -647,25 +677,25 @@ const make = Effect.gen(function* () {
 
   const detail: IssueService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
-      Effect.tap((project) =>
-        input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
-      ),
-      Effect.flatMap((project) =>
-        Cache.get(
-          details,
-          new DetailRead(
-            detailCacheKey(project, input.key),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
-          ),
-        ).pipe(Effect.map((issue) => toDetail(project, issue))),
-      ),
+      Effect.flatMap((project) => {
+        const read = project.api
+          .getIssue({
+            cwd: project.project.workspaceRoot,
+            host: project.host,
+            scope: project.scope,
+            key: input.key,
+          })
+          .pipe(Effect.mapError(toIssueError("detail")));
+        const result =
+          input.expectedAccountId !== undefined
+            ? read
+            : (input.refresh === true ? invalidateDetail(project, input.key) : Effect.void).pipe(
+                Effect.andThen(
+                  Cache.get(details, new DetailRead(detailCacheKey(project, input.key), read)),
+                ),
+              );
+        return result.pipe(Effect.map((issue) => toDetail(project, issue)));
+      }),
     );
 
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>

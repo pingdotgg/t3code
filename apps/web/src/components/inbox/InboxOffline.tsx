@@ -14,6 +14,7 @@ import {
   EnvironmentAuthInvalidError,
   EnvironmentOperationForbiddenError,
   EnvironmentScopeRequiredError,
+  InboxError,
   IssueOperationError,
   IssueUnavailableError,
   PullRequestOperationError,
@@ -30,19 +31,20 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { T } from "gt-react";
-import { useContext, useEffect, useEffectEvent } from "react";
+import { useContext, useEffect, useEffectEvent, useRef } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { PREVIEW_BYTES, type Preview } from "./inboxPreviewStorage";
 import type { InboxItem } from "./inbox";
 import {
-  PREVIEW_LIMIT,
+  previewKeyOf,
   pages,
   previewVersion,
   savedPreview,
   savePreview,
   snapshots,
-  type Preview,
 } from "./inboxCache";
 export { useSavedInboxPages } from "./inboxCache";
 
@@ -57,7 +59,7 @@ const activity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   tag: WS_METHODS.pullRequestsActivity,
   idleTtlMs: 0,
 });
-export const inboxDiff = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
+const inboxDiff = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:inbox:diff",
   idleTtlMs: 0,
   execute: Effect.fnUntraced(function* (input: PullRequestDiffInput) {
@@ -85,6 +87,7 @@ function keyOf(item: InboxItem) {
     item.updatedAt,
     item.lastCommentAt,
     item.lastCommitAt,
+    item.baseOid,
     item.headOid,
   ]);
 }
@@ -132,12 +135,18 @@ const permanent = Schema.is(
   ]),
 );
 
+const isInboxError = Schema.is(InboxError);
 const isIssueError = Schema.is(IssueOperationError);
 const isPullRequestError = Schema.is(PullRequestOperationError);
 
 function retryable(failure: Parameters<typeof squashAtomCommandFailure>[0]) {
   const error = squashAtomCommandFailure(failure);
   if (permanent(error)) return false;
+  if ((isInboxError(error) || isIssueError(error)) && error.reason === "rate-limited") {
+    const reset = isIssueError(error) ? error.retryAt : undefined;
+    return Math.max(reset ?? 0, Date.now() + 60_000);
+  }
+  if (isInboxError(error)) return error.reason === "failed";
   if (isIssueError(error)) return !error.reason;
   if (isPullRequestError(error)) return !error.reason && error.operation !== "routeIdentity";
   return true;
@@ -147,11 +156,12 @@ async function readPreview(
   registry: AtomRegistry.AtomRegistry,
   item: InboxItem,
   signal: AbortSignal,
+  protectedEntries: ReadonlySet<string>,
 ) {
   const { environmentId, projectId, repository, number, host } = item;
   const cached = savedPreview(registry.get(snapshots).get(environmentId), item);
   const current = cached?.version === previewVersion(item) ? cached.preview : null;
-  if (!projectId) return false;
+  if (!projectId || item.type === "notification") return false;
   const options = {
     refresh: true,
     reportFailure: false,
@@ -162,6 +172,7 @@ async function readPreview(
       projectId,
       host,
       tracker: IssueTrackerKind.make("github"),
+      expectedAccountId: item.accountId,
       scope: repository,
       key: String(number),
       refresh: true,
@@ -172,14 +183,19 @@ async function readPreview(
       return false;
     const detail = result.value;
     if (detail.commentsUnavailable) return true;
-    savePreview(registry, item, {
-      body: excerpt(detail.body, 4096),
-      comments: discussion(detail.comments),
-      partial:
-        detail.body.length > 4096 ||
-        !!detail.commentsCursor ||
-        detail.comments.length > MAX_COMMENTS,
-    });
+    savePreview(
+      registry,
+      item,
+      {
+        body: excerpt(detail.body, 4096),
+        comments: discussion(detail.comments),
+        partial:
+          detail.body.length > 4096 ||
+          !!detail.commentsCursor ||
+          detail.comments.length > MAX_COMMENTS,
+      },
+      protectedEntries,
+    );
     return false;
   }
 
@@ -218,53 +234,106 @@ async function readPreview(
         threads.some((thread) => !!thread.nextCommentsCursor),
     };
   }
-  const changes = await executeAtomQuery(registry, inboxDiff({ environmentId, input }), options);
+  const { baseOid, headOid } = item;
+  const changes =
+    baseOid && headOid
+      ? await executeAtomQuery(
+          registry,
+          pullRequestEnvironment.inboxPatch({
+            environmentId,
+            input: { expectedAccountId: item.accountId, baseOid, headOid, repository },
+          }),
+          options,
+        )
+      : await executeAtomQuery(registry, inboxDiff({ environmentId, input }), options);
   if (signal.aborted) return false;
   if (changes._tag === "Failure" || !changes.value) {
-    if (!cached) savePreview(registry, item, discussionPreview);
+    if (!cached) savePreview(registry, item, discussionPreview, protectedEntries);
     return changes._tag === "Failure" ? retryable(changes) : true;
   }
-  const { patch, truncated, nextCursor, omittedFileStats } = changes.value;
+  const { patch, truncated } = changes.value;
   const savedPatch = excerpt(patch, MAX_PATCH).split("\n", MAX_LINES).join("\n");
-  savePreview(registry, item, {
-    comments: discussionPreview.comments,
-    patch: savedPatch,
-    partial:
-      discussionPreview.partial ||
-      truncated ||
-      !!nextCursor ||
-      !!omittedFileStats?.length ||
-      savedPatch !== patch,
-  });
+  savePreview(
+    registry,
+    item,
+    {
+      comments: discussionPreview.comments,
+      patch: savedPatch,
+      partial:
+        discussionPreview.partial ||
+        truncated ||
+        ("nextCursor" in changes.value && !!changes.value.nextCursor) ||
+        ("omittedFileStats" in changes.value && !!changes.value.omittedFileStats?.length) ||
+        savedPatch !== patch,
+    },
+    protectedEntries,
+  );
   return false;
 }
 
-function schedule(registry: AtomRegistry.AtomRegistry, items: readonly InboxItem[]) {
+function schedule(
+  registry: AtomRegistry.AtomRegistry,
+  items: readonly InboxItem[],
+  exhausted: Set<string>,
+  pausedUntil: Map<string, number>,
+) {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
-  const queue = items.filter((item) => {
-    const saved = savedPreview(registry.get(snapshots).get(item.environmentId), item);
-    return (
-      saved?.version !== previewVersion(item) ||
-      (item.type === "pullRequest" && saved.preview.patch === undefined)
-    );
-  });
-  if (!queue.length) return;
-  let retries: InboxItem[] = [];
-  const delays = [5000, 30_000];
+  const remaining = new Map<string, number>();
+  const protectedEntries = new Set<string>();
+  const active = new Set(items.map(keyOf));
+  for (const key of exhausted) if (!active.has(key)) exhausted.delete(key);
+  const queue = [...items].reverse();
+  const deferred: InboxItem[] = [];
+  const retries = new Map<string, number>();
   const advance = async () => {
-    const item = queue.shift();
-    if (controller.signal.aborted || !item) return;
-    const retry = await readPreview(registry, item, controller.signal);
-    if (controller.signal.aborted) return;
-    if (retry) retries.push(item);
-    if (queue.length) timer = setTimeout(advance, 1000);
-    else {
-      const delay = delays.shift();
-      if (delay === undefined || !retries.length) return;
-      queue.push(...retries);
-      retries = [];
-      timer = setTimeout(advance, delay);
+    while (queue.length && !controller.signal.aborted) {
+      const item = queue.pop()!;
+      const key = keyOf(item);
+      const id = item.environmentId;
+      const available = remaining.get(id) ?? PREVIEW_BYTES;
+      const cached = savedPreview(registry.get(snapshots).get(id), item);
+      const ready =
+        cached?.version === previewVersion(item) &&
+        (item.type === "issue" || cached.preview.patch !== undefined);
+      if (cached) protectedEntries.add(previewKeyOf(item));
+      if (ready || exhausted.has(key) || available < 128_000) {
+        remaining.set(id, available - (cached?.bytes ?? 0));
+        continue;
+      }
+      if ((pausedUntil.get(item.accountId) ?? 0) > Date.now()) {
+        deferred.push(item);
+        continue;
+      }
+      const retry = await readPreview(registry, item, controller.signal, protectedEntries);
+      if (controller.signal.aborted) return;
+      const attempts = retries.get(key) ?? 0;
+      if (typeof retry === "number") pausedUntil.set(item.accountId, retry);
+      if (retry && attempts < 2) {
+        retries.set(key, attempts + 1);
+        queue.push(item);
+        timer = setTimeout(advance, attempts === 0 ? 5000 : 30_000);
+        return;
+      }
+      const entry = savedPreview(registry.get(snapshots).get(id), item);
+      remaining.set(id, available - (entry?.bytes ?? 0));
+      if (entry) protectedEntries.add(previewKeyOf(item));
+      if (
+        entry?.version !== previewVersion(item) ||
+        retry ||
+        (item.type === "pullRequest" && entry.preview.patch === undefined)
+      )
+        exhausted.add(key);
+      if (queue.length) {
+        timer = setTimeout(advance, 3000);
+        return;
+      }
+    }
+    if (deferred.length && !controller.signal.aborted) {
+      let next = Infinity;
+      for (const item of deferred) next = Math.min(next, pausedUntil.get(item.accountId) ?? 0);
+      while (deferred.length) queue.push(deferred.pop()!);
+      timer = setTimeout(advance, Math.max(3000, Math.min(86_400_000, next - Date.now())));
     }
   };
   timer = setTimeout(advance, 150);
@@ -277,6 +346,8 @@ function schedule(registry: AtomRegistry.AtomRegistry, items: readonly InboxItem
 export function useInboxPrefetch(items: readonly InboxItem[], enabled: boolean, offline: boolean) {
   const registry = useContext(RegistryContext);
   const selected = useAtomValue(priority);
+  const exhausted = useRef(new Set<string>());
+  const pausedUntil = useRef(new Map<string, number>());
   const saved = useAtomValue(pages);
   const targets =
     enabled && !offline
@@ -285,9 +356,10 @@ export function useInboxPrefetch(items: readonly InboxItem[], enabled: boolean, 
             const snapshot = saved.get(item.environmentId);
             return (
               item.projectId &&
+              item.type !== "notification" &&
               snapshot &&
-              snapshot.page.accountId === item.accountId &&
-              snapshot.page.viewer === item.viewer
+              snapshot.pages[0].accountId === item.accountId &&
+              snapshot.pages[0].viewer === item.viewer
             );
           })
           .sort(
@@ -295,14 +367,16 @@ export function useInboxPrefetch(items: readonly InboxItem[], enabled: boolean, 
               Number(b.id === selected) - Number(a.id === selected) ||
               Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
           )
-          .slice(0, PREVIEW_LIMIT)
       : [];
   const windowKey = targets.length ? JSON.stringify(targets.map(keyOf)) : null;
   const currentTargets = useEffectEvent(() => targets);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel outstanding reads on disconnect, account changes or opt-out.
   useEffect(() => {
-    if (windowKey === null) return;
-    return schedule(registry, currentTargets());
+    if (windowKey === null) {
+      exhausted.current.clear();
+      return;
+    }
+    return schedule(registry, currentTargets(), exhausted.current, pausedUntil.current);
   }, [registry, windowKey]);
 }
 
@@ -353,7 +427,11 @@ export function InboxOfflinePreview({ item }: { item: InboxItem }) {
         <h2 className="text-base font-semibold">{item.title}</h2>
         {item.author ? <p className="text-xs text-muted-foreground">{item.author}</p> : null}
       </header>
-      {!preview ? (
+      {item.type === "notification" ? (
+        <p className="text-muted-foreground">
+          {[item.repository, item.subjectType].filter(Boolean).join(" · ")}
+        </p>
+      ) : !preview ? (
         <p className="text-muted-foreground">
           <T>This item was not saved for offline reading.</T>
         </p>

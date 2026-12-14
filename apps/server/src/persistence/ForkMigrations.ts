@@ -139,6 +139,15 @@ const forkMigrationEntries = [
       ) STRICT`;
     }),
   ],
+  [
+    8,
+    "GitHubInboxIndexes",
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE INDEX github_inbox_pages_scope ON github_inbox_pages (credential_scope, synced_at DESC)`;
+      yield* sql`CREATE INDEX github_inbox_done_item ON github_inbox_done (account_id, repository, number)`;
+    }),
+  ],
 ] as const;
 
 interface ForkLedgerRow {

@@ -9,7 +9,7 @@ import { useInbox } from "./useInbox";
 export function InboxSyncStatus() {
   const gt = useGT();
   const messages = useMessages();
-  const { sync, loading, offline, error, acting, outboxAction, refresh } = useInbox();
+  const { sync, loading, offline, error, acting, outboxAction, onDevice, refresh } = useInbox();
   const count = sync.reduce((total, source) => total + source.outbox.length, 0);
   const failed = sync.some((source) => source.stale || source.outbox.some((entry) => entry.reason));
   const Icon = offline
@@ -97,7 +97,7 @@ export function InboxSyncStatus() {
               >
                 <p className="truncate font-medium">
                   <T>Mark as done</T> · {entry.repository ?? source.viewer} #
-                  {entry.number ?? entry.threadId}
+                  {entry.number || entry.threadId}
                 </p>
                 {entry.reason ? (
                   <p className="text-muted-foreground">
@@ -112,11 +112,13 @@ export function InboxSyncStatus() {
                 ) : null}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">
-                    {entry.retryAt === null
-                      ? gt`Failed`
-                      : entry.reason
-                        ? gt`Retry scheduled`
-                        : gt`Pending`}
+                    {onDevice(source.environmentId, source.accountId, entry) && source.offline
+                      ? gt`Waiting for connection`
+                      : entry.retryAt === null
+                        ? gt`Failed`
+                        : entry.reason
+                          ? gt`Retry scheduled`
+                          : gt`Pending`}
                   </span>
                   <div className="flex items-center gap-1">
                     {entry.reason ? (
@@ -135,7 +137,11 @@ export function InboxSyncStatus() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={source.offline || acting}
+                        disabled={
+                          (source.offline &&
+                            !onDevice(source.environmentId, source.accountId, entry)) ||
+                          acting
+                        }
                         onClick={() =>
                           void outboxAction(
                             source.environmentId,

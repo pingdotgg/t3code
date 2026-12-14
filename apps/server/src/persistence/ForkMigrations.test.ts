@@ -36,6 +36,7 @@ const forkLedger: Array<readonly [number, string]> = [
   [5, "BrokerSandboxConversations"],
   [6, "SharedBrokerSandboxConversations"],
   [7, "GitHubInbox"],
+  [8, "GitHubInboxIndexes"],
 ];
 
 describe("fork migrations", () => {
@@ -241,7 +242,7 @@ it.effect.each(["unknown-name", "missing-row", "old-plus-extra", "future-row"] a
         if (kind === "missing-row")
           yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 4`;
         if (kind === "future-row")
-          yield* sql`INSERT INTO fork_sql_migrations (migration_id,name) VALUES (8,'FutureMigration')`;
+          yield* sql`INSERT INTO fork_sql_migrations (migration_id,name) VALUES (${forkLedger.length + 1},'FutureMigration')`;
       }
       const before = yield* sql`SELECT * FROM fork_sql_migrations ORDER BY migration_id`;
       assert.isTrue(yield* hasPendingAnyMigrations());

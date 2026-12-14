@@ -420,7 +420,6 @@ export function InboxSettingsPanel() {
                     <Switch
                       size="sm"
                       checked={group.notify}
-                      disabled={!notificationsEnabled}
                       aria-label={gt`Notify for ${{ name: group.name }}`}
                       onCheckedChange={(notify) => changeGroup(group.id, { notify })}
                     />
@@ -570,13 +569,27 @@ export function InboxSettingsPanel() {
       <SettingsSection title={gt`Background activity`} hideTitle>
         <SettingsRow
           {...searchable("inbox-background-sync")}
-          description={gt`Sync in the background and save recent discussions and diffs on this device. Turn this off to clear offline previews.`}
+          description={gt`Keep counts and alerts up to date outside the inbox. Turn this off to clear saved items.`}
           control={
             <Switch
               checked={settings.backgroundSync}
               aria-label={searchable("inbox-background-sync").title}
               onCheckedChange={(backgroundSync) =>
                 updateSettings((current) => ({ ...current, backgroundSync }))
+              }
+            />
+          }
+        />
+        <SettingsRow
+          {...searchable("inbox-save-previews")}
+          description={gt`Keep encrypted copies of discussions and diffs on this device for offline reading after restart.`}
+          control={
+            <Switch
+              checked={settings.backgroundSync && settings.savePreviews === true}
+              disabled={!settings.backgroundSync}
+              aria-label={searchable("inbox-save-previews").title}
+              onCheckedChange={(savePreviews) =>
+                updateSettings((current) => ({ ...current, savePreviews }))
               }
             />
           }

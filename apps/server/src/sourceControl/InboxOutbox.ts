@@ -88,7 +88,8 @@ export const make = Effect.fn("InboxOutbox.make")(function* (
         updated_at = excluded.updated_at, repository = excluded.repository,
         number = excluded.number, created_at = excluded.created_at,
         attempts = 0, retry_at = excluded.retry_at, reason = NULL
-      WHERE julianday(excluded.updated_at) > julianday(github_inbox_outbox.updated_at)
+      WHERE julianday(github_inbox_outbox.updated_at) IS NULL
+         OR julianday(excluded.updated_at) > julianday(github_inbox_outbox.updated_at)
     `.pipe(Effect.mapError((cause) => new InboxError({ reason: "failed", cause })));
     yield* changed(input.expectedAccountId);
   }, Effect.uninterruptible);
@@ -110,7 +111,7 @@ export const make = Effect.fn("InboxOutbox.make")(function* (
         AND updated_at = ${input.updatedAt} AND (attempts = 0 OR reason IS NOT NULL)
       RETURNING thread_id
     `.pipe(Effect.mapError((cause) => new InboxError({ reason: "failed", cause })));
-    // Once delivery starts, Discard cannot retract the request or erase its receipt.
+    // Only an unclaimed action can be discarded without racing its completion receipt.
     if (!removed.length) return yield* new InboxError({ reason: "failed" });
     yield* changed(input.expectedAccountId);
   }, Effect.uninterruptible);
@@ -136,13 +137,17 @@ export const make = Effect.fn("InboxOutbox.make")(function* (
       return;
     }
     const input = { ...target(row), expectedAccountId: row.account_id };
-    const result = yield* deliver(input).pipe(Effect.result);
+    // A missing version selects the legacy GitHub mutation. Never replay an unversioned row.
+    const validVersion = Number.isFinite(Date.parse(row.updated_at));
+    const result = validVersion
+      ? yield* deliver(input).pipe(Effect.result)
+      : Result.fail(new InboxError({ reason: "failed" }));
     // A later Done for the same thread may have replaced this version during the request.
     const claim = sql`account_id = ${row.account_id} AND thread_id = ${row.thread_id}
                      AND updated_at = ${row.updated_at} AND retry_at = ${lease}`;
     if (Result.isFailure(result)) {
       const { reason } = result.failure;
-      const delay = retryDelay(reason, row.attempts);
+      const delay = validVersion ? retryDelay(reason, row.attempts) : null;
       const next = delay === null ? null : (yield* Clock.currentTimeMillis) + delay;
       yield* sql`
         UPDATE github_inbox_outbox SET retry_at = ${next}, reason = ${reason} WHERE ${claim}

@@ -163,3 +163,28 @@ it.effect(
       assert.deepEqual(yield* queue.list("42"), []);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("never replays a row missing its activity version as a legacy mutation", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO github_inbox_outbox
+      (account_id, thread_id, updated_at, created_at, retry_at)
+      VALUES (${action.expectedAccountId}, ${action.threadId}, '', 0, 0)`;
+    let sent = false;
+    const queue = yield* InboxOutbox.make(
+      () =>
+        Effect.sync(() => {
+          sent = true;
+        }),
+      () => Effect.void,
+    );
+    yield* TestClock.adjust(0);
+    assert.isFalse(sent);
+    const [failed] = yield* queue.list(action.expectedAccountId);
+    assert.equal(failed?.reason, "failed");
+    assert.isNull(failed?.retryAt);
+    yield* queue.done(action);
+    yield* TestClock.adjust("1 second");
+    assert.isTrue(sent);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

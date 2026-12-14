@@ -3,6 +3,8 @@ import type {
   InboxError,
   InboxListInput,
   InboxListResult,
+  InboxPatchInput,
+  PullRequestDiffResult,
   SourceControlAppAccess,
   SourceControlProviderKind,
   SourceControlSignInError,
@@ -73,6 +75,7 @@ export interface SourceControlDriverInstance {
     Scope.Scope
   >;
   readonly inbox?: {
+    readonly getCredentialFingerprint: () => Effect.Effect<string, InboxError>;
     readonly getIdentity: () => Effect.Effect<
       {
         readonly accountId: string;
@@ -85,6 +88,7 @@ export interface SourceControlDriverInstance {
       input: InboxListInput,
       expectedCredential?: string,
     ) => Effect.Effect<Omit<InboxListResult, "projectId">, InboxError>;
+    readonly patch?: (input: InboxPatchInput) => Effect.Effect<PullRequestDiffResult, InboxError>;
     readonly done: (input: InboxDoneInput) => Effect.Effect<void, InboxError>;
   };
   readonly signIn?: SourceControlSignIn;

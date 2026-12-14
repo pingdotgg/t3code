@@ -4,7 +4,8 @@ import { useEffect, useEffectEvent, useState } from "react";
 
 import { fnv1a32 } from "~/lib/diffRendering";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { inboxDiff, InboxPatch } from "./InboxOffline";
+import { pullRequestEnvironment } from "~/state/pullRequests";
+import { InboxPatch } from "./InboxOffline";
 import { Spinner } from "../ui/spinner";
 import type { InboxItem } from "./inbox";
 
@@ -45,34 +46,19 @@ function inboxChanges(patch: string, baseline: readonly number[]) {
 }
 
 async function readPatch(item: InboxItem, signal: AbortSignal) {
-  const { environmentId, projectId, number, host, repository, accountId } = item;
-  if (!projectId) return null;
-  let patch = "";
-  let cursor: string | null = null;
-  let partial = false;
-  for (let page = 0; page < 5; page++) {
-    const input = {
-      projectId,
-      number,
-      host,
-      repository,
-      expectedAccountId: accountId,
-      ...(cursor ? { cursor } : {}),
-    };
-    const query = inboxDiff({ environmentId, input });
-    const result = await executeAtomQuery(appAtomRegistry, query, {
-      refresh: true,
-      reportFailure: false,
-      signal,
-    });
-    if (result._tag !== "Success" || !result.value) return null;
-    const data = result.value;
-    partial ||= data.truncated || !!data.omittedFileStats?.length;
-    patch += data.patch + "\n";
-    cursor = data.nextCursor;
-    if (!cursor || patch.length >= 2_000_000) break;
-  }
-  return { patch, partial: partial || !!cursor };
+  const { environmentId, baseOid, headOid, repository, accountId } = item;
+  if (!baseOid || !headOid) return null;
+  const query = pullRequestEnvironment.inboxPatch({
+    environmentId,
+    input: { repository, expectedAccountId: accountId, baseOid, headOid },
+  });
+  const result = await executeAtomQuery(appAtomRegistry, query, {
+    refresh: true,
+    reportFailure: false,
+    signal,
+  });
+  if (result._tag !== "Success") return null;
+  return { patch: result.value.patch, partial: result.value.truncated };
 }
 
 export async function readInboxEdits(item: InboxItem) {

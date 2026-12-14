@@ -836,6 +836,7 @@ interface MergedEnvironmentQueryView<Input, A> {
   readonly error: EnvironmentQueryError | null;
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
+  readonly failures: ReadonlyMap<EnvironmentId, unknown>;
   readonly isPending: boolean;
 }
 
@@ -876,6 +877,7 @@ function createMergedEnvironmentQuery<Input, A>(
       const observations: Array<readonly [EnvironmentId, A, number]> = [];
       const pendingEnvironments = new Set<EnvironmentId>();
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
+      const failures = new Map<EnvironmentId, unknown>();
       let error: EnvironmentQueryError | null = null;
       let isPending = false;
       for (const target of targets) {
@@ -890,7 +892,10 @@ function createMergedEnvironmentQuery<Input, A>(
         }
         const value = AsyncResult.getOrElse(result, () => null);
         if (value !== null) values.push([target.environmentId, value]);
-        if (result._tag === "Failure") failed.push(target);
+        if (result._tag === "Failure") {
+          failed.push(target);
+          failures.set(target.environmentId, Cause.squash(result.cause));
+        }
         if (result._tag === "Success") {
           observations.push([target.environmentId, result.value, result.timestamp]);
         } else if (result._tag === "Failure") {
@@ -904,6 +909,7 @@ function createMergedEnvironmentQuery<Input, A>(
         values,
         error,
         failed,
+        failures,
         isPending,
         // Another batch can still find a readable checkout on this environment.
         observations: observations.filter(
@@ -917,6 +923,7 @@ function createMergedEnvironmentQuery<Input, A>(
     values: [],
     error: null,
     failed: [],
+    failures: new Map(),
     isPending: false,
   }).pipe(Atom.withLabel(`${label}:empty`));
   return function useMergedQuery(targets: ReadonlyArray<EnvironmentQueryTarget<Input>>) {

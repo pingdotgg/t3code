@@ -343,6 +343,10 @@ export declare namespace Typename {
   export type Actor = "Bot" | "EnterpriseUserAccount" | "Mannequin" | "Organization" | "User"
   /** Every possible `__typename` of union `Assignee`. */
   export type Assignee = "Bot" | "Mannequin" | "Organization" | "User"
+  /** Every possible `__typename` of interface `Comment`. */
+  export type Comment =
+    | "CommitComment" | "Discussion" | "DiscussionComment" | "GistComment" | "Issue" | "IssueComment" | "PullRequest"
+    | "PullRequestReview" | "PullRequestReviewComment"
   /** Every possible `__typename` of interface `GitObject`. */
   export type GitObject = "Blob" | "Commit" | "Tag" | "Tree"
   /** Every possible `__typename` of union `IssueOrPullRequest`. */

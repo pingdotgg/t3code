@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 const NotificationThreadId = Schema.String.check(Schema.isPattern(/^[1-9]\d{0,19}$/));
 
@@ -13,15 +19,19 @@ export type InboxListInput = typeof InboxListInput.Type;
 export const InboxEntry = Schema.Struct({
   projectId: Schema.optionalKey(ProjectId),
   repository: TrimmedNonEmptyString,
-  number: PositiveInt,
-  type: Schema.Literals(["pullRequest", "issue"]),
+  number: NonNegativeInt,
+  type: Schema.Literals(["pullRequest", "issue", "notification"]),
+  subjectType: Schema.optionalKey(TrimmedNonEmptyString),
+  mentionedAt: Schema.optionalKey(IsoDateTime),
+  reviewRequestedAt: Schema.optionalKey(IsoDateTime),
+  doneAt: Schema.optionalKey(IsoDateTime),
   title: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
   updatedAt: IsoDateTime,
-  /** Recent activity by people other than the viewer, sampled from the last ten of each kind. */
   lastCommentAt: Schema.optionalKey(IsoDateTime),
   lastCommitAt: Schema.optionalKey(IsoDateTime),
   headOid: Schema.optionalKey(TrimmedNonEmptyString),
+  baseOid: Schema.optionalKey(TrimmedNonEmptyString),
   author: Schema.NullOr(TrimmedNonEmptyString),
   authorAvatarUrl: Schema.optionalKey(TrimmedNonEmptyString),
   reason: Schema.NullOr(TrimmedNonEmptyString),
@@ -30,12 +40,21 @@ export const InboxEntry = Schema.Struct({
 });
 export type InboxEntry = typeof InboxEntry.Type;
 
+const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/i));
+export const InboxPatchInput = Schema.Struct({
+  expectedAccountId: TrimmedNonEmptyString,
+  repository: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i)),
+  baseOid: Revision,
+  headOid: Revision,
+});
+export type InboxPatchInput = typeof InboxPatchInput.Type;
+
 export const InboxDoneInput = Schema.Struct({
   expectedAccountId: TrimmedNonEmptyString,
   threadId: NotificationThreadId,
   updatedAt: Schema.optionalKey(IsoDateTime),
   repository: Schema.optionalKey(TrimmedNonEmptyString),
-  number: Schema.optionalKey(PositiveInt),
+  number: Schema.optionalKey(NonNegativeInt),
 });
 export type InboxDoneInput = typeof InboxDoneInput.Type;
 
@@ -63,7 +82,7 @@ export const InboxOutboxEntry = Schema.Struct({
   threadId: NotificationThreadId,
   updatedAt: IsoDateTime,
   repository: Schema.optionalKey(TrimmedNonEmptyString),
-  number: Schema.optionalKey(PositiveInt),
+  number: Schema.optionalKey(NonNegativeInt),
   createdAt: Schema.Number,
   attempts: Schema.Number,
   retryAt: Schema.NullOr(Schema.Number),

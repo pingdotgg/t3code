@@ -4,6 +4,8 @@ import {
   type InboxDoneInput,
   type InboxListInput,
   type InboxOutboxAction,
+  type InboxPatchInput,
+  type PullRequestDiffResult,
   type ProjectId,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
@@ -21,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import * as InboxOutbox from "./InboxOutbox.ts";
@@ -31,6 +34,10 @@ export class SourceControlInbox extends Context.Service<
     readonly list: (input: InboxListInput) => Effect.Effect<InboxListResult, InboxError>;
     readonly watch: (input: InboxListInput) => Stream.Stream<InboxListResult, InboxError>;
     readonly done: (input: InboxDoneInput) => Effect.Effect<void, InboxError>;
+    readonly open: (input: {
+      readonly expectedAccountId: string;
+    }) => Effect.Effect<ProjectId, InboxError>;
+    readonly patch: (input: InboxPatchInput) => Effect.Effect<PullRequestDiffResult, InboxError>;
     readonly outbox: (input: InboxOutboxAction) => Effect.Effect<void, InboxError>;
   }
 >()("t3/sourceControl/SourceControlInbox") {}
@@ -49,32 +56,49 @@ class PageKey extends Data.Class<{
 const encodePage = Schema.encodeEffect(Schema.fromJsonString(InboxListResult));
 const encodeKeys = Schema.encodeEffect(
   Schema.fromJsonString(
-    Schema.Array(Schema.Struct({ repository: Schema.String, number: Schema.Number })),
+    Schema.Array(
+      Schema.Struct({
+        repository: Schema.String,
+        number: Schema.Number,
+        threadId: Schema.NullOr(Schema.String),
+      }),
+    ),
   ),
 );
 const retryable = (reason: InboxError["reason"] | undefined) =>
   reason === "failed" || reason === "rate-limited";
 
+function itemKey(item: {
+  readonly repository: string;
+  readonly number: number;
+  readonly threadId: string | null;
+}) {
+  return item.number === 0
+    ? "thread/" + item.threadId
+    : item.repository.toLowerCase() + "/" + item.number;
+}
+
 function retainMissing(fresh: InboxListResult, saved: InboxListResult | undefined) {
   if (!fresh.partial || !saved) return fresh;
-  const keys = new Set(
-    fresh.entries.map((item) => item.repository.toLowerCase() + "/" + item.number),
-  );
+  const keys = new Set(fresh.entries.map(itemKey));
   const retained = saved.entries.filter(
     (item) =>
       retryable(item.threadId ? fresh.partial?.notifications : fresh.partial?.authored) &&
-      !keys.has(item.repository.toLowerCase() + "/" + item.number),
+      !keys.has(itemKey(item)),
   );
   return {
     ...fresh,
     entries: [...fresh.entries, ...retained],
     hasMore: fresh.hasMore || saved.hasMore,
+    ...(retryable(fresh.partial.notifications) &&
+      saved.notificationsHaveMore && { notificationsHaveMore: true }),
   };
 }
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const projects = yield* ProjectService.ProjectService;
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const sql = yield* SqlClient.SqlClient;
   const wake = yield* PubSub.sliding<string>(1);
   const getInbox = Effect.fn("SourceControlInbox.getInbox")(function* () {
@@ -83,40 +107,77 @@ const make = Effect.gen(function* () {
     return driver.inbox;
   });
 
-  const verify = Effect.fn("SourceControlInbox.verify")(function* (
-    accountId: string,
-    credentialFingerprint?: string,
+  const forgetPages = (credential: string) =>
+    sql`DELETE FROM github_inbox_pages WHERE credential_scope = ${credential}`.pipe(
+      Effect.mapError(storageError),
+    );
+
+  const resolveIdentity = Effect.fn("SourceControlInbox.resolveIdentity")(function* (
+    expected: {
+      readonly accountId?: string;
+      readonly credentialFingerprint?: string;
+      readonly requireLive?: boolean;
+    } = {},
   ) {
     const inbox = yield* getInbox();
-    const account = yield* inbox.getIdentity();
+    const identity = yield* inbox.getIdentity().pipe(Effect.result);
+    if (Result.isSuccess(identity)) {
+      const account = identity.success;
+      if (
+        (expected.accountId !== undefined && account.accountId !== expected.accountId) ||
+        (expected.credentialFingerprint !== undefined &&
+          account.credentialFingerprint !== expected.credentialFingerprint)
+      ) {
+        return yield* new InboxError({ reason: "account-changed" });
+      }
+      return { inbox, account, stale: undefined };
+    }
+    if (identity.failure.reason === "denied" || identity.failure.reason === "unavailable") {
+      const credential = yield* inbox.getCredentialFingerprint().pipe(Effect.option);
+      if (Option.isSome(credential)) yield* forgetPages(credential.value);
+    }
+    if (expected.requireLive || !retryable(identity.failure.reason)) return yield* identity.failure;
+    // A restart loses the verified identity cache. Only this exact credential may reuse its saved pages.
+    const credentialFingerprint = yield* inbox.getCredentialFingerprint();
     if (
-      account.accountId !== accountId ||
-      (credentialFingerprint !== undefined &&
-        account.credentialFingerprint !== credentialFingerprint)
-    )
+      expected.credentialFingerprint !== undefined &&
+      credentialFingerprint !== expected.credentialFingerprint
+    ) {
       return yield* new InboxError({ reason: "account-changed" });
-    return { inbox, account };
+    }
+    const [row] = yield* sql<{ account_id: string; payload: string }>`
+      SELECT account_id,payload FROM github_inbox_pages
+      WHERE credential_scope = ${credentialFingerprint} ORDER BY synced_at DESC LIMIT 1
+    `.pipe(Effect.mapError(storageError));
+    if (!row) return yield* identity.failure;
+    if (expected.accountId !== undefined && row.account_id !== expected.accountId) {
+      return yield* new InboxError({ reason: "account-changed" });
+    }
+    const saved = Option.getOrUndefined(decodePage(row.payload));
+    if (saved?.accountId !== row.account_id) return yield* identity.failure;
+    return {
+      inbox,
+      account: { accountId: row.account_id, viewer: saved.viewer, credentialFingerprint },
+      stale: identity.failure,
+    };
   });
 
   const changed = Effect.fn("SourceControlInbox.changed")(function* (
     accountId: string,
     completed?: InboxDoneInput,
   ) {
-    if (completed?.repository && completed.number && completed.updatedAt) {
+    if (completed?.repository && completed.number !== undefined && completed.updatedAt) {
       const now = yield* Clock.currentTimeMillis;
       yield* sql`INSERT INTO github_inbox_done
         (account_id, thread_id, repository, number, updated_at, completed_at)
         VALUES (${accountId}, ${completed.threadId}, ${completed.repository.toLowerCase()},
           ${completed.number}, ${completed.updatedAt}, ${now})
         ON CONFLICT(account_id,thread_id) DO UPDATE SET
+          repository=excluded.repository,number=excluded.number,
           updated_at=excluded.updated_at, completed_at=excluded.completed_at
           WHERE julianday(excluded.updated_at) > julianday(github_inbox_done.updated_at)`.pipe(
         Effect.mapError(storageError),
       );
-      yield* sql`DELETE FROM github_inbox_done WHERE rowid IN (
-        SELECT rowid FROM github_inbox_done WHERE account_id = ${accountId}
-        ORDER BY completed_at DESC LIMIT -1 OFFSET 5000
-      )`.pipe(Effect.mapError(storageError));
     }
     yield* PubSub.publish(wake, accountId);
   });
@@ -141,13 +202,18 @@ const make = Effect.gen(function* () {
 
   const read = Effect.fn("SourceControlInbox.read")(function* (
     input: InboxListInput,
-    accountId: string,
-    credentialFingerprint: string,
+    identity: Effect.Success<ReturnType<typeof resolveIdentity>>,
     watching = false,
   ) {
-    const { inbox, account } = yield* verify(accountId, credentialFingerprint);
-    const fetched = yield* inbox.list(input, credentialFingerprint).pipe(Effect.result);
+    const { inbox, account, stale } = identity;
+    const { accountId, credentialFingerprint } = account;
+    const fetched = stale
+      ? Result.fail(stale)
+      : yield* inbox.list(input, credentialFingerprint).pipe(Effect.result);
     if (Result.isFailure(fetched)) {
+      if (fetched.failure.reason === "denied" || fetched.failure.reason === "unavailable") {
+        yield* forgetPages(credentialFingerprint);
+      }
       if (!retryable(fetched.failure.reason)) return yield* fetched.failure;
       const saved = yield* savedPage(accountId, credentialFingerprint, input);
       if (saved) return { ...saved, stale: fetched.failure.reason };
@@ -166,6 +232,14 @@ const make = Effect.gen(function* () {
       return yield* new InboxError({ reason: "account-changed" });
     const result = { ...fetched.success, projectId: null };
     if (result.partial) {
+      if (
+        Object.values(result.partial).some(
+          (reason) => reason === "denied" || reason === "unavailable",
+        )
+      ) {
+        yield* forgetPages(credentialFingerprint);
+        return result;
+      }
       const saved = yield* savedPage(accountId, credentialFingerprint, input);
       return retainMissing({ ...result, ...(saved && { syncedAt: saved.syncedAt }) }, saved);
     }
@@ -194,36 +268,66 @@ const make = Effect.gen(function* () {
       const key = shell.repositoryIdentity?.canonicalKey.toLowerCase();
       if (key?.startsWith("github.com/") && !byRepository.has(key)) byRepository.set(key, shell.id);
     }
-    const receipts = yield* sql<{ repository: string; number: number; updated_at: string }>`
-      SELECT repository,number,updated_at FROM github_inbox_done
-      WHERE account_id=${result.accountId} AND (repository,number) IN (
-        SELECT lower(json_extract(value,'$.repository')),json_extract(value,'$.number')
+    const outbox = yield* queue.list(result.accountId);
+    const receipts = yield* sql<{
+      repository: string;
+      number: number;
+      thread_id: string;
+      updated_at: string;
+    }>`
+      WITH visible AS (
+        SELECT lower(json_extract(value,'$.repository')) AS repository,
+               json_extract(value,'$.number') AS number,json_extract(value,'$.threadId') AS thread_id
         FROM json_each(${yield* encodeKeys(result.entries).pipe(Effect.mapError(storageError))})
+      )
+      SELECT repository,number,thread_id,updated_at FROM github_inbox_done
+      WHERE account_id=${result.accountId} AND (repository,number) IN (
+        SELECT repository,number FROM visible WHERE number > 0
+      )
+      UNION ALL
+      SELECT repository,number,thread_id,updated_at FROM github_inbox_done
+      WHERE account_id=${result.accountId} AND thread_id IN (
+        SELECT thread_id FROM visible WHERE number = 0
       )`.pipe(Effect.mapError(storageError));
-    const done = new Map(
-      receipts.map((row) => [row.repository + "/" + row.number, Date.parse(row.updated_at)]),
-    );
+    const done = new Map<string, string>();
+    for (const row of receipts) {
+      const key = itemKey({ ...row, threadId: row.thread_id });
+      const prior = done.get(key);
+      if (!prior || Date.parse(row.updated_at) > Date.parse(prior)) done.set(key, row.updated_at);
+    }
+    const pending = new Map<string, number>();
+    for (const entry of outbox) {
+      if (entry.repository && entry.number !== undefined) {
+        pending.set(
+          itemKey({ repository: entry.repository, number: entry.number, threadId: entry.threadId }),
+          Date.parse(entry.updatedAt),
+        );
+      }
+    }
     const entries = result.entries.flatMap((entry) => {
-      const repository = entry.repository.toLowerCase();
-      if ((done.get(repository + "/" + entry.number) ?? 0) >= Date.parse(entry.updatedAt))
+      const key = itemKey(entry);
+      const doneAt = done.get(key);
+      const updated = Date.parse(entry.updatedAt);
+      if ((doneAt && Date.parse(doneAt) >= updated) || (pending.get(key) ?? 0) >= updated)
         return [];
-      const projectId = byRepository.get("github.com/" + repository);
-      return [projectId === undefined ? entry : { ...entry, projectId }];
+      const projectId = byRepository.get("github.com/" + entry.repository.toLowerCase());
+      return [{ ...entry, ...(doneAt && { doneAt }), ...(projectId && { projectId }) }];
     });
+    let projectId = byRepository.values().next().value;
+    if (!projectId && shells.length) {
+      const scratch = Option.getOrUndefined(yield* folders.scratchRoot);
+      projectId = (shells.find((shell) => shell.workspaceRoot === scratch) ?? shells[0])?.id;
+    }
     return {
       ...result,
       entries,
-      projectId: byRepository.values().next().value ?? null,
-      ...(page === 1 && { outbox: yield* queue.list(result.accountId) }),
+      projectId: projectId ?? null,
+      ...(page === 1 && { outbox }),
     };
   });
 
   const list = Effect.fn("SourceControlInbox.list")(function* (input: InboxListInput) {
-    const account = yield* (yield* getInbox()).getIdentity();
-    return yield* present(
-      yield* read(input, account.accountId, account.credentialFingerprint),
-      input.page ?? 1,
-    );
+    return yield* present(yield* read(input, yield* resolveIdentity()), input.page ?? 1);
   });
 
   // Every mounted page has one scheduler across all sockets. RcMap drops it when the last reader leaves.
@@ -244,14 +348,19 @@ const make = Effect.gen(function* () {
         const wait = due - (yield* Clock.currentTimeMillis);
         if (wait > 0) yield* PubSub.take(updates).pipe(Effect.timeoutOption(wait));
         if (!current || (yield* Clock.currentTimeMillis) >= due) {
-          current = yield* read(input, accountId, credentialFingerprint, true);
+          current = yield* read(
+            input,
+            yield* resolveIdentity({ accountId, credentialFingerprint }),
+            true,
+          );
           failures = current.stale || current.partial ? failures + 1 : 0;
           const backoff = failures ? Math.min(900, 30 * 2 ** failures) : 0;
           due =
             (yield* Clock.currentTimeMillis) +
             1000 * Math.max(current.pollAfterSeconds ?? 60, backoff);
         } else {
-          yield* verify(accountId, credentialFingerprint);
+          const { stale } = yield* resolveIdentity({ accountId, credentialFingerprint });
+          if (stale) current = { ...current, stale: stale.reason };
         }
         return yield* present(current, page);
       });
@@ -275,7 +384,7 @@ const make = Effect.gen(function* () {
     watch: (input) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const account = yield* (yield* getInbox()).getIdentity();
+          const { account } = yield* resolveIdentity();
           return yield* RcMap.get(
             watches,
             new PageKey({
@@ -288,14 +397,31 @@ const make = Effect.gen(function* () {
           );
         }),
       ),
+    open: Effect.fn("SourceControlInbox.open")(function* (input) {
+      yield* resolveIdentity({ accountId: input.expectedAccountId, requireLive: true });
+      const { projectId } = yield* folders.ensureScratchProject.pipe(Effect.mapError(storageError));
+      return projectId;
+    }),
+    patch: Effect.fn("SourceControlInbox.patch")(function* (input) {
+      const { inbox } = yield* resolveIdentity({
+        accountId: input.expectedAccountId,
+        requireLive: true,
+      });
+      if (!inbox.patch) return yield* new InboxError({ reason: "unavailable" });
+      return yield* inbox.patch(input);
+    }),
     done: Effect.fn("SourceControlInbox.done")(function* (input) {
-      const { inbox } = yield* verify(input.expectedAccountId);
-      if (!input.updatedAt) return yield* inbox.done(input);
-      if (!input.repository || !input.number) return yield* new InboxError({ reason: "failed" });
+      const { inbox } = yield* resolveIdentity({
+        accountId: input.expectedAccountId,
+        requireLive: input.updatedAt === undefined,
+      });
+      if (input.updatedAt === undefined) return yield* inbox.done(input);
+      if (!input.repository || input.number === undefined)
+        return yield* new InboxError({ reason: "failed" });
       yield* queue.done(input);
     }),
     outbox: Effect.fn("SourceControlInbox.outbox")(function* (input) {
-      yield* verify(input.expectedAccountId);
+      yield* resolveIdentity({ accountId: input.expectedAccountId });
       if (input.action === "retry") yield* queue.retry(input);
       else yield* queue.discard(input);
     }),

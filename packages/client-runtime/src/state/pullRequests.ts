@@ -1963,6 +1963,15 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    inboxOpen: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:inbox:open",
+      tag: WS_METHODS.inboxOpen,
+    }),
+    inboxPatch: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:inbox:patch",
+      tag: WS_METHODS.inboxPatch,
+      idleTtlMs: 0,
+    }),
     inboxList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:inbox:list",
       tag: WS_METHODS.inboxList,

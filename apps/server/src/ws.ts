@@ -47,6 +47,10 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  IssueOperationError,
+  type IssueRef,
+  type IssueError,
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -2228,6 +2232,37 @@ export const layerWsRpc = (
       const sourceControlInbox = yield* SourceControlInbox.SourceControlInbox;
       const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;
       const withPullRequestViewer = pullRequests.withRoutingCredential;
+      const withIssueViewer = <A>(input: IssueRef, operation: Effect.Effect<A, IssueError>) => {
+        if (input.expectedAccountId === undefined) return operation;
+        const denied = () =>
+          new IssueOperationError({
+            operation: "detail",
+            detail: "The inbox account could not be verified.",
+          });
+        if (
+          !currentSession.scopes.includes(AuthSourceControlWriteScope) ||
+          input.host !== "github.com" ||
+          input.tracker !== "github" ||
+          !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(input.scope) ||
+          /\/\.{1,2}$/.test(input.scope) ||
+          !/^[1-9]\d*$/.test(input.key) ||
+          !Number.isSafeInteger(Number(input.key))
+        )
+          return Effect.fail(denied());
+        return withPullRequestViewer(
+          {
+            projectId: input.projectId,
+            host: input.host,
+            repository: input.scope,
+            number: Number(input.key),
+            expectedAccountId: input.expectedAccountId,
+          },
+          operation.pipe(
+            Effect.provideService(IssueService.inboxAccount, input.expectedAccountId),
+            Effect.result,
+          ),
+        ).pipe(Effect.mapError(denied), Effect.flatMap(Effect.fromResult));
+      };
       // The panel's reads for a pull request the user opened go out during a rate-limit pause.
       const openedPullRequestRead = Effect.provideService(SourceControlRateLimit.Interactive, true);
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
@@ -2727,16 +2762,16 @@ export const layerWsRpc = (
 
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
-        [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
-        [WS_METHODS.issuesComments]: (input) => issues.comments(input),
+        [WS_METHODS.issuesDetail]: (input) => withIssueViewer(input, issues.detail(input)),
+        [WS_METHODS.issuesComments]: (input) => withIssueViewer(input, issues.comments(input)),
         [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
         [WS_METHODS.issuesCandidates]: (input) => issues.candidates(input),
         [WS_METHODS.issuesLinkedThreads]: (input) => threadIssues.linkedThreads(input),
         [WS_METHODS.issuesCreate]: (input) => issues.create(input),
-        [WS_METHODS.issuesComment]: (input) => issues.comment(input),
-        [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
-        [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
-        [WS_METHODS.issuesReact]: (input) => issues.react(input),
+        [WS_METHODS.issuesComment]: (input) => withIssueViewer(input, issues.comment(input)),
+        [WS_METHODS.issuesUpdate]: (input) => withIssueViewer(input, issues.update(input)),
+        [WS_METHODS.issuesSetState]: (input) => withIssueViewer(input, issues.setState(input)),
+        [WS_METHODS.issuesReact]: (input) => withIssueViewer(input, issues.react(input)),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
@@ -3970,6 +4005,8 @@ export const layerWsRpc = (
           sourceControlRepositories.lookupRepository(input),
         [WS_METHODS.sourceControlCloneRepository]: (input) =>
           sourceControlRepositories.cloneRepository(input),
+        [WS_METHODS.inboxOpen]: (input) => sourceControlInbox.open(input),
+        [WS_METHODS.inboxPatch]: (input) => sourceControlInbox.patch(input),
         [WS_METHODS.inboxList]: (input) => sourceControlInbox.list(input),
         [WS_METHODS.inboxWatch]: (input) => sourceControlInbox.watch(input),
         [WS_METHODS.inboxOutbox]: (input) => sourceControlInbox.outbox(input),
