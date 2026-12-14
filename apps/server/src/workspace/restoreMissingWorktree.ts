@@ -306,13 +306,13 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
             ),
         })
         .pipe(
-          Effect.andThen(
+          Effect.flatMap((restored) =>
             Effect.forEach(
               [
-                ...(taskFolder.projectIsWorktree
-                  ? [{ cwd: taskFolder.projectRoot, worktreePath: taskFolder.projectPath }]
+                ...(restored.projectIsWorktree
+                  ? [{ cwd: restored.projectRoot, worktreePath: restored.projectPath }]
                   : []),
-                ...taskFolder.repositories.map((repository) => ({
+                ...restored.repositories.map((repository) => ({
                   cwd: repository.repositoryPath,
                   worktreePath: repository.worktreePath,
                 })),

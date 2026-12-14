@@ -1561,3 +1561,205 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       }),
     ),
 );
+
+it.live("restores a worktree, never a link, for a repository the project stopped discovering", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, isLink } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      const web = yield* repository("shop/web");
+      state.workspaceRoot = shop;
+      const { taskFolder } = yield* create("feature");
+      assert.lengthOf(taskFolder.repositories, 2);
+      const apiWorktree = path.join(taskFolder.projectPath, "api");
+
+      // Storage cleanup removes the thread's folder; the record and branches stay.
+      yield* fileSystem.remove(taskFolder.root, { recursive: true });
+      for (const source of [api, web]) yield* run(source, "worktree", "prune");
+      yield* fileSystem.writeFileString(
+        path.join(shop, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["api"] }),
+      );
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      yield* taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: (checkout) =>
+          run(checkout.repositoryPath, "worktree", "add", "-q", checkout.worktreePath, "feature"),
+      });
+
+      assert.isFalse(yield* isLink(apiWorktree));
+      assert.equal(yield* run(apiWorktree, "symbolic-ref", "--short", "HEAD"), "feature");
+      assert.equal(yield* run(api, "symbolic-ref", "--short", "HEAD"), "main");
+    }),
+  ),
+);
+
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "keeps refusing a clone of a repository a partial scan cannot see",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, run, repository } = yield* fixture;
+        const project = yield* repository("app");
+        const lib = yield* repository("app/packages/lib");
+        state.workspaceRoot = project;
+        const { taskFolder } = yield* create("feature");
+        const libWorktree = path.join(taskFolder.projectPath, "packages", "lib");
+        yield* fileSystem.remove(libWorktree, { recursive: true });
+        yield* run(project, "clone", "-q", lib, libWorktree);
+
+        // Searchable but unreadable: the scan lists nothing under it, yet `lib/.git` still stats.
+        const packages = path.join(project, "packages");
+        yield* fileSystem.chmod(packages, 0o111);
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const refused = yield* taskFolders
+          .restore({
+            taskFolder,
+            branch: "feature",
+            projectCommands: "permitted",
+            recreate: () => Effect.die("an existing checkout is never recreated"),
+          })
+          .pipe(
+            Effect.flip,
+            Effect.ensuring(fileSystem.chmod(packages, 0o755).pipe(Effect.ignore)),
+          );
+        assert.include(refused.message, "holds a separate checkout");
+        assert.deepEqual(
+          (yield* taskFolders.find(taskFolder.root))!.repositories.map(
+            (entry) => entry.repositoryPath,
+          ),
+          [lib],
+        );
+      }),
+    ),
+);
+
+it.live(
+  "drops stale auto-discovered repositories on restore without weakening explicit tracking",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, run, repository } = yield* fixture;
+        const project = yield* repository("app");
+        const depClone = yield* repository("app/deps/fake_dep");
+        const laneDangling = yield* repository("app/code-wt/lane-dangling");
+        const laneDeleted = yield* repository("app/code-wt/lane-deleted");
+        const liveSub = yield* repository("app/live-sub");
+        const explicitSub = yield* repository("app/explicit-sub");
+        state.workspaceRoot = project;
+        state.trackedFolders = tracked(explicitSub);
+
+        const { taskFolder } = yield* create("feature");
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const recreated: string[] = [];
+        const restore = (current = taskFolder) =>
+          taskFolders.restore({
+            taskFolder: current,
+            branch: "feature",
+            projectCommands: "permitted",
+            recreate: (checkout) =>
+              Effect.sync(() => {
+                recreated.push(checkout.worktreePath);
+              }).pipe(
+                Effect.andThen(
+                  run(
+                    checkout.repositoryPath,
+                    "worktree",
+                    "add",
+                    "-q",
+                    checkout.worktreePath,
+                    "feature",
+                  ),
+                ),
+              ),
+          });
+
+        // 1. A dependency directory gitignored after creation, its worktree replaced by the
+        // package manager's own clone.
+        yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "/deps/\n");
+        const depWorktree = path.join(taskFolder.projectPath, "deps", "fake_dep");
+        yield* fileSystem.remove(depWorktree, { recursive: true });
+        yield* run(project, "clone", "-q", depClone, depWorktree);
+        yield* fileSystem.writeFileString(path.join(depWorktree, "local.txt"), "keep\n");
+        yield* run(depWorktree, "config", "user.email", "task-folders@example.test");
+        yield* run(depWorktree, "config", "user.name", "Task folders");
+        yield* run(depWorktree, "add", "local.txt");
+        yield* run(depWorktree, "commit", "-m", "local clone commit");
+        const localHead = yield* run(depWorktree, "rev-parse", "HEAD");
+
+        // 2. Auto-discovered nested repo whose source was deleted while its linked .git file stays.
+        const danglingWorktree = path.join(taskFolder.projectPath, "code-wt", "lane-dangling");
+        yield* fileSystem.writeFileString(path.join(danglingWorktree, "notes.txt"), "untouched\n");
+        yield* fileSystem.remove(laneDangling, { recursive: true });
+
+        // 3. Auto-discovered nested repo deleted from both the project root and the worktree.
+        const deletedWorktree = path.join(taskFolder.projectPath, "code-wt", "lane-deleted");
+        yield* fileSystem.remove(laneDeleted, { recursive: true });
+        yield* fileSystem.remove(deletedWorktree, { recursive: true });
+
+        const afterPrune = yield* restore();
+
+        assert.deepEqual(
+          afterPrune.repositories.map((entry) => entry.repositoryPath).toSorted(),
+          [explicitSub, liveSub].toSorted(),
+        );
+        assert.deepEqual(
+          (yield* taskFolders.find(taskFolder.root))!.repositories
+            .map((entry) => entry.repositoryPath)
+            .toSorted(),
+          [explicitSub, liveSub].toSorted(),
+        );
+        assert.deepEqual(recreated, []);
+        // The replacement clone and dangling checkout files stay untouched on disk.
+        assert.equal(yield* run(depWorktree, "rev-parse", "HEAD"), localHead);
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(danglingWorktree, "notes.txt")),
+          "untouched\n",
+        );
+
+        // 4. A repository discovery still lists, replaced by a separate clone, still refuses.
+        const liveWorktree = path.join(taskFolder.projectPath, "live-sub");
+        yield* fileSystem.remove(liveWorktree, { recursive: true });
+        yield* run(project, "clone", "-q", liveSub, liveWorktree);
+        const blocked = yield* restore(afterPrune).pipe(Effect.flip);
+        assert.equal(
+          blocked.message,
+          "The live-sub folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
+        );
+        yield* fileSystem.remove(liveWorktree, { recursive: true });
+        yield* run(liveSub, "worktree", "prune");
+
+        // 5. A hand-tracked repository whose source is gone never advises moving the checkout away.
+        const explicitWorktree = path.join(taskFolder.projectPath, "explicit-sub");
+        yield* fileSystem.remove(explicitWorktree, { recursive: true });
+        yield* run(project, "clone", "-q", explicitSub, explicitWorktree);
+        yield* fileSystem.remove(explicitSub, { recursive: true });
+        const missingSource = yield* restore(afterPrune).pipe(Effect.flip);
+        assert.equal(missingSource._tag, "TaskFolderCheckoutBlockedError");
+        assert.include(missingSource.message, explicitSub);
+        assert.notInclude(missingSource.message, "Move it away");
+
+        // 6. A project root that cannot be scanned, or is gone, never wipes recorded entries.
+        if (!(yield* HostProcess.isWindows)) {
+          yield* fileSystem.chmod(project, 0o000);
+          const keptOnScanError = yield* taskFolders
+            .pruneStale(taskFolder.root)
+            .pipe(Effect.ensuring(fileSystem.chmod(project, 0o755).pipe(Effect.ignore)));
+          assert.deepEqual(
+            keptOnScanError?.repositories.map((entry) => entry.repositoryPath).toSorted(),
+            [explicitSub, liveSub].toSorted(),
+          );
+        }
+        yield* fileSystem.remove(project, { recursive: true });
+        const keptWhileUnmounted = yield* taskFolders.pruneStale(taskFolder.root);
+        assert.deepEqual(
+          keptWhileUnmounted?.repositories.map((entry) => entry.repositoryPath).toSorted(),
+          [explicitSub, liveSub].toSorted(),
+        );
+      }),
+    ),
+);

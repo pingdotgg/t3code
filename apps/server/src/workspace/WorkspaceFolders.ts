@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { parseIgnoreFile } from "./IgnorePatterns.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 
@@ -98,6 +99,8 @@ const boundedName = (name: string) => {
   return trimmed.slice(0, end).trimEnd();
 };
 const CODE_WORKSPACE_EXTENSION = ".code-workspace";
+// Package-manager and build output directories whose gitignored clones belong to tooling, not the project.
+const PACKAGE_MANAGER_DIRS = new Set(["deps", "vendor", "_build", "target"]);
 
 const decodeCodeWorkspace = Schema.decodeUnknownEffect(
   fromLenientJson(
@@ -278,19 +281,36 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   }
   // A worktree of another repository is that repository's, so only folders with their own
   // history are offered. A plain child is looked into once: wrappers keep repositories under
-  // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
+  // folders such as `src` or `packages`. Mix clones git dependencies into `deps` and builds
+  // into `_build`; other gitignored package-manager/build directories are skipped too.
+  const rootIsGitRepository = yield* exists(path.join(root, ".git"));
+  const rootIgnore = rootIsGitRepository
+    ? yield* readRegularFile(path.join(root, ".gitignore")).pipe(
+        Effect.map(parseIgnoreFile),
+        Effect.orElseSucceed(() => null),
+      )
+    : null;
   const isMixProject = names.includes("mix.exs");
+  const isSkippedDependencyDir = (name: string) =>
+    (isMixProject && (name === "deps" || name === "_build")) ||
+    (PACKAGE_MANAGER_DIRS.has(name) && rootIgnore?.decide(name, true) === "ignored");
   const children = yield* Effect.forEach(
     names.filter(
-      (name) =>
-        !name.startsWith(".") && name !== "node_modules" && !(isMixProject && name === "deps"),
+      (name) => !name.startsWith(".") && name !== "node_modules" && !isSkippedDependencyDir(name),
     ),
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
         if (yield* ownsHistory(folderPath)) return [{ path: folderPath, name: boundedName(name) }];
         if (yield* exists(path.join(folderPath, ".git"))) return [];
-        const nested = yield* Effect.filter(yield* childFolders(folderPath), ownsHistory, {
+        const nestedCandidates = (yield* childFolders(folderPath)).filter(
+          (nestedPath) =>
+            !(
+              PACKAGE_MANAGER_DIRS.has(name) &&
+              rootIgnore?.decide(`${name}/${path.basename(nestedPath)}`, true) === "ignored"
+            ),
+        );
+        const nested = yield* Effect.filter(nestedCandidates, ownsHistory, {
           concurrency: DETECTION_CONCURRENCY,
         });
         return nested.map((nestedPath) => ({
@@ -340,7 +360,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   );
   return {
     workspaceRoot: root,
-    isGitRepository: yield* exists(path.join(root, ".git")),
+    isGitRepository: rootIsGitRepository,
     codeWorkspaceFile: codeWorkspaceFile === null ? null : path.join(root, codeWorkspaceFile),
     folders: folders.flat().slice(0, limit),
   };
@@ -387,6 +407,41 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
     { concurrency: DETECTION_CONCURRENCY },
   );
   return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
+});
+
+/**
+ * Whether the project itself leaves `repositoryPath` out of discovery: `t3.json`'s
+ * `ignoreRepositories`, or a dependency folder the scan skips. A file it cannot read says no.
+ */
+export const excludedFromDiscovery = Effect.fn("WorkspaceFolders.excludedFromDiscovery")(function* (
+  root: string,
+  repositoryPath: string,
+) {
+  const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const ignored = (
+    parseT3ProjectFile(
+      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
+        Effect.orElseSucceed(() => ""),
+      ),
+    )?.ignoreRepositories ?? []
+  ).map((entry) => path.resolve(root, entry));
+  if (ignored.some((entry) => isWithinRoot(path, repositoryPath, entry))) return true;
+  const [top, child] = path.relative(root, repositoryPath).split(path.sep);
+  if (top === undefined || !PACKAGE_MANAGER_DIRS.has(top)) return false;
+  const has = (name: string) =>
+    fileSystem.exists(path.join(root, name)).pipe(Effect.orElseSucceed(() => false));
+  if ((top === "deps" || top === "_build") && (yield* has("mix.exs"))) return true;
+  if (!(yield* has(".git"))) return false;
+  const rootIgnore = yield* readRegularFile(path.join(root, ".gitignore")).pipe(
+    Effect.map(parseIgnoreFile),
+    Effect.option,
+  );
+  return (
+    Option.isSome(rootIgnore) &&
+    (rootIgnore.value.decide(top, true) === "ignored" ||
+      (child !== undefined && rootIgnore.value.decide(`${top}/${child}`, true) === "ignored"))
+  );
 });
 
 /**
@@ -561,7 +616,37 @@ const make = Effect.gen(function* () {
   // and checkpoints only those, never the checkouts they were made from.
   const forTaskFolder = Effect.fnUntraced(function* (worktreePath: string, taskFolder: TaskFolder) {
     const cwd = yield* realPath(worktreePath);
-    const recorded = taskFolder.repositories.map((repository) => ({
+    let activeRepositories = taskFolder.repositories;
+    if (activeRepositories.length > 0 && (yield* exists(taskFolder.projectRoot))) {
+      const project = yield* readProject(taskFolder.projectId).pipe(Effect.option);
+      const explicit = new Set(
+        Option.isSome(project)
+          ? project.value.trackedFolders
+              .filter((folder) => !folder.discovered)
+              .map((folder) => path.resolve(folder.path))
+          : [],
+      );
+      activeRepositories = yield* Effect.filter(
+        activeRepositories,
+        (repository) => {
+          const isNested =
+            repository.repositoryPath !== taskFolder.projectRoot &&
+            isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
+            isWithinRoot(path, repository.worktreePath, taskFolder.projectPath);
+          if (!isNested || explicit.has(path.resolve(repository.repositoryPath))) {
+            return Effect.succeed(true);
+          }
+          // Only a definite NotFound hides it: an access error may pass.
+          return fileSystem.stat(path.join(repository.repositoryPath, ".git")).pipe(
+            Effect.as(true),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+            Effect.orElseSucceed(() => true),
+          );
+        },
+        { concurrency: DETECTION_CONCURRENCY },
+      );
+    }
+    const recorded = activeRepositories.map((repository) => ({
       name: repository.name,
       path: repository.worktreePath,
       isGitRepository: true,
