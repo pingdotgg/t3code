@@ -78,6 +78,7 @@
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
         "@effect/platform-node-shared",
+        "@t3tools/browser-extension",
         "@t3tools/web",
         "ffi-rs",
         "koffi",

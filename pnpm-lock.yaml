@@ -1288,6 +1288,9 @@ importers:
       '@t3tools/audio-cpp':
         specifier: workspace:*
         version: link:../../packages/audio-cpp
+      '@t3tools/browser-extension':
+        specifier: workspace:*
+        version: link:../browser-extension
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
