@@ -65,12 +65,25 @@ vi.mock(import("../state/server"), async (original) => {
       },
     ],
   });
+  const hostConfig = (os: string, windowsDrivePaths: boolean) =>
+    Atom.make({
+      environment: { platform: { os }, capabilities: { windowsDrivePaths } },
+      availableEditors: [],
+      settings: { providerInstances: {} },
+      providers: [],
+    });
+  const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
+    "host-linux": hostConfig("linux", false),
+    "host-windows": hostConfig("windows", true),
+  };
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
       configValueAtom: ((environmentId: string) =>
-        environmentId === "models" ? modelsConfig : noConfig) as never,
+        environmentId === "models"
+          ? modelsConfig
+          : (hostConfigs[environmentId] ?? noConfig)) as never,
     },
   };
 });
@@ -1460,6 +1473,38 @@ describe("ChatMarkdown Windows file links", () => {
       expect(container.innerHTML).not.toContain("javascript:");
       expect(container.innerHTML).not.toContain("d:alert");
       expect(fileHrefs(container)).toEqual([]);
+    }
+  });
+});
+
+describe("ChatMarkdown inline code paths of another OS", () => {
+  const windowsPath = String.raw`C:\Users\alice\Downloads\report.pdf`;
+  const posixPath = "/home/alice/notes/plan.md";
+
+  it.each([
+    // A Linux host cannot reach `C:\…`; the reply names a file on another machine.
+    { host: "host-linux", chips: [posixPath] },
+    // Windows reads root paths on its current drive.
+    { host: "host-windows", chips: [windowsPath, posixPath] },
+    // Older servers do not say, so their chips stay.
+    { host: "host-older", chips: [windowsPath, posixPath] },
+  ])("links on $host: $chips", async ({ host, chips }) => {
+    setup();
+    await using screen = await renderText(`See \`${windowsPath}\` and \`${posixPath}\`.`, {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    const { container } = screen;
+    await vi.waitFor(() =>
+      expect(
+        [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
+          chip.getAttribute("href"),
+        ),
+      ).toEqual(chips),
+    );
+    // An unlinked path still reads as code.
+    if (!chips.includes(windowsPath)) {
+      expect(container.querySelector("code")?.textContent).toBe(windowsPath);
     }
   });
 });
