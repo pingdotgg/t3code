@@ -91,6 +91,7 @@ import {
   toolArgumentLanguage,
   toolCallLines,
   turnItemOutputImages,
+  isToolOutputExpired,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useTurnItemDetail } from "../../state/queries";
@@ -1244,22 +1245,24 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const fetchedOutput =
     !expanded || streamsOutput || reasoning !== null
       ? null
-      : shownItem.type === "file_search" || shownItem.type === "web_search"
-        ? turnItemOutputText(shownItem)
-        : fetchedItem
-          ? (turnItemOutputText(fetchedItem) ??
-            (fetchedItem.type === "notification"
-              ? fetchedItem.summary
-              : fullDetail || outputImages.length > 0 || viewedImagePath
-                ? null
-                : gt`No output.`))
-          : fetchedDetail.error
-            ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
-            : row.fetchesDetail
-              ? fetchedDetail.data
-                ? gt`Output is no longer available.`
-                : gt`Loading output…`
-              : null;
+      : isToolOutputExpired(shownItem)
+        ? gt`Output is no longer available.`
+        : shownItem.type === "file_search" || shownItem.type === "web_search"
+          ? turnItemOutputText(shownItem)
+          : fetchedItem
+            ? (turnItemOutputText(fetchedItem) ??
+              (fetchedItem.type === "notification"
+                ? fetchedItem.summary
+                : fullDetail || outputImages.length > 0 || viewedImagePath
+                  ? null
+                  : gt`No output.`))
+            : fetchedDetail.error
+              ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
+              : row.fetchesDetail
+                ? fetchedDetail.data
+                  ? gt`Output is no longer available.`
+                  : gt`Loading output…`
+                : null;
   const exitLine =
     failedExitCode === null ? null : (
       <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">

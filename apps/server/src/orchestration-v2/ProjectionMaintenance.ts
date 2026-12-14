@@ -14,6 +14,8 @@ import {
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
+import { expireToolOutputs } from "./toolOutputRetention.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -33,6 +35,7 @@ export interface ProjectionMaintenanceV2Shape {
       readonly deletedEventCount: number;
       readonly deletedReceiptCount: number;
       readonly purgedRowCount: number;
+      readonly expiredOutputCount: number;
       readonly reclaimableBytes: number;
     },
     ProjectionMaintenanceError
@@ -59,6 +62,7 @@ const REFERENCE_SCAN_WINDOW = 1000;
 // Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
 // turn items took about 400 ms, index and count-trigger work included.
 const PURGE_BATCH_SIZE = 50;
+const OUTPUT_CURSOR = "tool-output-thread-rowid";
 // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
 // holds the newest legacy thread receipt a pass left, and later passes read no further.
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
@@ -94,6 +98,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const viewers = yield* ThreadViewers.ThreadViewers;
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -553,13 +558,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            ${LEGACY_RECEIPTS_THROUGH}, ${OUTPUT_CURSOR}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
         const projected = read("thread-projections")?.last_sequence ?? 0;
         const mark = read(EVENT_LOG_PRUNE_MARK);
-        const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
+        let prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
         // Fixed bounds: foreground commits during the pass wait for the next one.
         const bounds = yield* sql<{ readonly sequence: number; readonly receipt_row_id: number }>`
           SELECT
@@ -580,6 +585,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
           deletedEventCount += yield* pruneEvents(throughSequence, head, betweenPages);
+          prunedThrough = throughSequence;
         }
         if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
 
@@ -599,6 +605,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           yield* writeMetadata(LEGACY_RECEIPTS_THROUGH, legacy.legacyReceiptsThrough, now);
         }
 
+        const cursor = read(OUTPUT_CURSOR)?.last_sequence ?? 0;
+        const outputs = yield* expireToolOutputs(now, prunedThrough, cursor, betweenPages).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.provideService(ThreadViewers.ThreadViewers, viewers),
+        );
+        if (cursor !== outputs.cursor) yield* writeMetadata(OUTPUT_CURSOR, outputs.cursor, now);
+
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
         const reclaimableBytes =
@@ -608,6 +621,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           deletedEventCount,
           deletedReceiptCount: legacy.deletedReceiptCount,
           purgedRowCount,
+          expiredOutputCount: outputs.expired,
           reclaimableBytes,
         };
       },
@@ -618,4 +632,4 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
     return ProjectionMaintenanceV2.of({ pruneEventStore, purgeDeletedThread });
   }),
-);
+).pipe(Layer.provide(ThreadViewers.layer));

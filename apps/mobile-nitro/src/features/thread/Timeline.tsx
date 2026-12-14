@@ -21,6 +21,7 @@ import {
   threadReadTarget,
   toolCallLines,
   turnItemDetailRevision,
+  isToolOutputExpired,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
@@ -1041,8 +1042,9 @@ function WorkRowDetail(props: {
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
       : null;
-  const output =
-    shown.type === "file_search" || shown.type === "web_search"
+  const output = isToolOutputExpired(shown)
+    ? m(msg("Output is no longer available."))
+    : shown.type === "file_search" || shown.type === "web_search"
       ? turnItemOutputText(shown)
       : fetchedItem
         ? (turnItemOutputText(fetchedItem) ??

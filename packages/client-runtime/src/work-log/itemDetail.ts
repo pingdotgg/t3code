@@ -312,7 +312,12 @@ const LIVE_TURN_ITEM_STATUSES: ReadonlySet<OrchestrationV2TurnItem["status"]> = 
  * again when it finishes, not on every update.
  */
 export function turnItemDetailRevision(item: OrchestrationV2TurnItem): string {
+  if (isToolOutputExpired(item)) return `expired:${DateTime.formatIso(item.updatedAt)}`;
   return LIVE_TURN_ITEM_STATUSES.has(item.status) ? "live" : DateTime.formatIso(item.updatedAt);
+}
+
+export function isToolOutputExpired(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "dynamic_tool" && item.outputExpired === true;
 }
 
 export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean {
@@ -647,6 +652,7 @@ export function turnItemOutputImages(
 }
 
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
+  if (isToolOutputExpired(item)) return true;
   switch (item.type) {
     case "reasoning":
       return item.text.trim().length > 0 || item.textOmitted === true;

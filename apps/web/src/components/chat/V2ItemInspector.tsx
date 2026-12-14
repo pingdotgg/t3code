@@ -15,6 +15,7 @@ import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
   turnItemOutputImages,
+  isToolOutputExpired,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
@@ -158,7 +159,9 @@ function useFetchedTurnItem(
   return {
     item,
     output: {
-      output: turnItemOutputText(item),
+      output: isToolOutputExpired(item)
+        ? gt`Output is no longer available.`
+        : turnItemOutputText(item),
       images: turnItemOutputImages(item),
       environmentId,
       pending: item === wireItem && detail.isPending,

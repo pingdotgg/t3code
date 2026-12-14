@@ -20,6 +20,7 @@ import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
   turnItemDetailRevision,
+  isToolOutputExpired,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
@@ -1162,7 +1163,7 @@ function toFeedActivity(
     canExpand:
       !(item.type === "error" && item.status === "failed") &&
       (readPaths
-        ? readPaths.length > 0 || turnItemNeedsDetailFetch(item)
+        ? readPaths.length > 0 || isToolOutputExpired(item) || turnItemNeedsDetailFetch(item)
         : turnItemHasDetail(item) || workEntry.questionAnswer !== undefined),
     fetchesDetail: turnItemNeedsDetailFetch(item),
     getFullDetail,

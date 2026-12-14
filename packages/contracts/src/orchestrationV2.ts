@@ -2371,6 +2371,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
       outputOmitted: Schema.optional(Schema.Boolean),
+      /** Permanently removed from history. Only outputOmitted can be fetched. */
+      outputExpired: Schema.optional(Schema.Literal(true)),
     }),
   ]);
 }

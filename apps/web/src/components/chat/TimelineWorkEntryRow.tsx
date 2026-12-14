@@ -24,6 +24,7 @@ import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSumm
 import {
   threadReadTarget,
   turnItemDetailRevision,
+  isToolOutputExpired,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
@@ -646,7 +647,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const showsPlainToolOutput =
     plainOutput !== undefined &&
     item !== undefined &&
-    (turnItemNeedsDetailFetch(item) ||
+    (isToolOutputExpired(item) ||
+      turnItemNeedsDetailFetch(item) ||
       (fileRead && item.type === "dynamic_tool" && item.output != null));
   const canExpandProjectedItem = labelOnly
     ? expanded || labelCutOff

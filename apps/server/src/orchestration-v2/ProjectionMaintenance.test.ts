@@ -14,6 +14,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -563,4 +564,84 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
     const stream = yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect);
     assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "preserves handoff text, failures and artifacts when expiring tool output 30 days after an open",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:retention");
+      const thread = makeThread(threadId, now);
+      const command = itemEvent(threadId, now, itemSpecs[0], 69);
+      if (command.type !== "turn-item.updated" || command.payload.type !== "command_execution") {
+        return assert.fail("Expected command fixture");
+      }
+      const { output, ...metadata } = command.payload;
+      const read = {
+        ...metadata,
+        type: "dynamic_tool" as const,
+        toolName: "Read",
+        input: { path: "src/index.ts" },
+      };
+      const items: OrchestrationV2TurnItem[] = [
+        { ...metadata, exitCode: 0, output },
+        { ...read, output: [{ type: "text", text: "export const value = 1;" }] },
+        { ...metadata, output: "passed" },
+        { ...metadata, output: "a".repeat(401) + "😃" + "b".repeat(1999) },
+        { ...metadata, exitCode: 1, output },
+        { ...metadata, output: "exited with exit code 2" },
+        { ...read, output: { isError: true, content: "permission denied" } },
+        { ...read, output: [{ type: "image", mimeType: "image/png", data: "aGVsbG8=" }] },
+        { ...read, toolName: "send_to_user", output: { sentMessage: "Please keep this message" } },
+      ];
+      const events = items.map((item, i) => ({
+        ...command,
+        id: EventId.make(`event:tool:${i}`),
+        payload: { ...item, id: TurnItemId.make(`tool:${i}`), ordinal: i + 1 },
+      }));
+      yield* sink.write({ events: [threadCreated(thread, now), ...events] });
+      yield* TestClock.adjust("1 day");
+      const opened = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:visit"),
+            type: "thread.visit-recorded",
+            threadId,
+            occurredAt: opened,
+            payload: {
+              lastVisitedAt: now,
+              opens: { openedAt: DateTime.toEpochMillis(opened), score: 1, picks: [] },
+            },
+          },
+        ],
+      });
+      yield* maintenance.pruneEventStore();
+      yield* TestClock.adjust(30 * 86_400_000 - 1);
+      assert.equal((yield* maintenance.pruneEventStore()).expiredOutputCount, 0);
+      yield* TestClock.adjust("1 millis");
+      assert.equal((yield* maintenance.pruneEventStore()).expiredOutputCount, 2);
+      const projection = yield* store.getThreadProjection(threadId);
+      const handoff = (item: OrchestrationV2TurnItem) =>
+        historicalMessage(limitCommandOutput(item));
+      assert.deepEqual(
+        projection.turnItems.map(handoff),
+        events.map(({ payload }) => handoff(payload)),
+      );
+      assert.deepEqual(
+        projection.turnItems,
+        events.map(({ payload }, i) => {
+          if (i === 0) return limitCommandOutput(payload);
+          if (i >= 2) return payload;
+          if (payload.type !== "dynamic_tool") return assert.fail("Expected file read");
+          const { output: _output, ...kept } = payload;
+          return { ...kept, outputExpired: true };
+        }),
+      );
+      assert.equal((yield* maintenance.pruneEventStore()).expiredOutputCount, 0);
+    }).pipe(Effect.provide(layerTest)),
 );

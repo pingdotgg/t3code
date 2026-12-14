@@ -176,7 +176,8 @@ const make = Effect.gen(function* () {
     if (
       result.deletedEventCount > 0 ||
       result.deletedReceiptCount > 0 ||
-      result.purgedRowCount > 0
+      result.purgedRowCount > 0 ||
+      result.expiredOutputCount > 0
     ) {
       yield* Effect.logInfo("Compacted orchestration history", result);
     }

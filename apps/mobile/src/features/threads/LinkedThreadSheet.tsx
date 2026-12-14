@@ -13,6 +13,7 @@ import {
 import {
   toolCallLines,
   turnItemDetailRevision,
+  isToolOutputExpired,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
@@ -102,15 +103,17 @@ function ActivityRow(props: {
           : (activity.getFullDetail() ?? activity.detail);
   const output = !open
     ? null
-    : !activity.fetchesDetail
-      ? turnItemOutputText(row.item)
-      : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ?? gt`No output.`)
-        : fetched.error
-          ? gt`Couldn't load output: ${{ error: fetched.error }}`
-          : fetched.data
-            ? gt`Output is no longer available.`
-            : gt`Loading output…`;
+    : isToolOutputExpired(shownItem)
+      ? gt`Output is no longer available.`
+      : !activity.fetchesDetail
+        ? turnItemOutputText(row.item)
+        : fetchedItem
+          ? (turnItemOutputText(fetchedItem) ?? gt`No output.`)
+          : fetched.error
+            ? gt`Couldn't load output: ${{ error: fetched.error }}`
+            : fetched.data
+              ? gt`Output is no longer available.`
+              : gt`Loading output…`;
   return (
     <Pressable
       accessibilityRole="button"
