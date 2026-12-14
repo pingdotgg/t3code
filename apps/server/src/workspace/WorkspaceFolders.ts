@@ -366,16 +366,14 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   };
 });
 
-// Untraced: callers (`discoverFolders` and `TaskFolders.pruneStaleRepositories`) own the span.
-// Returns `null` when scanning the workspace root fails, so callers can distinguish a transient
-// read failure from an authoritative empty result.
-export const tryDiscoverFolders = Effect.fnUntraced(function* (
+/**
+ * The repositories inside a project folder, read from disk: the ones a scan finds there, less
+ * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
+ * tracking one grants agents a place they could not reach before.
+ */
+export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
   workspaceRoot: string,
-): Effect.fn.Return<
-  ReadonlyArray<ProjectTrackedFolder> | null,
-  never,
-  FileSystem.FileSystem | Path.Path
-> {
+): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
   const path = yield* Path.Path;
   const { realPath, ownsHistory } = yield* folderProbes;
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
@@ -390,7 +388,7 @@ export const tryDiscoverFolders = Effect.fnUntraced(function* (
   if (ignored.some((entry) => isWithinRoot(path, root, entry))) return [];
   // Uncapped: the folders outside the project are dropped below, and must not use up the room.
   const scan = yield* scanFolders({ workspaceRoot }, Number.POSITIVE_INFINITY).pipe(Effect.option);
-  if (Option.isNone(scan)) return null;
+  if (Option.isNone(scan)) return [];
   const realRoot = yield* realPath(root);
   const inside = yield* Effect.filter(
     scan.value.folders.filter(
@@ -412,14 +410,38 @@ export const tryDiscoverFolders = Effect.fnUntraced(function* (
 });
 
 /**
- * The repositories inside a project folder, read from disk: the ones a scan finds there, less
- * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
- * tracking one grants agents a place they could not reach before.
+ * Whether the project itself leaves `repositoryPath` out of discovery: `t3.json`'s
+ * `ignoreRepositories`, or a dependency folder the scan skips. A file it cannot read says no.
  */
-export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
-  workspaceRoot: string,
-): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
-  return (yield* tryDiscoverFolders(workspaceRoot)) ?? [];
+export const excludedFromDiscovery = Effect.fn("WorkspaceFolders.excludedFromDiscovery")(function* (
+  root: string,
+  repositoryPath: string,
+) {
+  const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const ignored = (
+    parseT3ProjectFile(
+      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
+        Effect.orElseSucceed(() => ""),
+      ),
+    )?.ignoreRepositories ?? []
+  ).map((entry) => path.resolve(root, entry));
+  if (ignored.some((entry) => isWithinRoot(path, repositoryPath, entry))) return true;
+  const [top, child] = path.relative(root, repositoryPath).split(path.sep);
+  if (top === undefined || !PACKAGE_MANAGER_DIRS.has(top)) return false;
+  const has = (name: string) =>
+    fileSystem.exists(path.join(root, name)).pipe(Effect.orElseSucceed(() => false));
+  if ((top === "deps" || top === "_build") && (yield* has("mix.exs"))) return true;
+  if (!(yield* has(".git"))) return false;
+  const rootIgnore = yield* readRegularFile(path.join(root, ".gitignore")).pipe(
+    Effect.map(parseIgnoreFile),
+    Effect.option,
+  );
+  return (
+    Option.isSome(rootIgnore) &&
+    (rootIgnore.value.decide(top, true) === "ignored" ||
+      (child !== undefined && rootIgnore.value.decide(`${top}/${child}`, true) === "ignored"))
+  );
 });
 
 /**
@@ -614,7 +636,12 @@ const make = Effect.gen(function* () {
           if (!isNested || explicit.has(path.resolve(repository.repositoryPath))) {
             return Effect.succeed(true);
           }
-          return exists(path.join(repository.repositoryPath, ".git"));
+          // Only a definite NotFound hides it: an access error may pass.
+          return fileSystem.stat(path.join(repository.repositoryPath, ".git")).pipe(
+            Effect.as(true),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+            Effect.orElseSucceed(() => true),
+          );
         },
         { concurrency: DETECTION_CONCURRENCY },
       );

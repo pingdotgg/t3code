@@ -56,7 +56,7 @@ import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
-import { tryDiscoverFolders, projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
+import { excludedFromDiscovery, projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
@@ -1920,8 +1920,8 @@ const make = Effect.gen(function* () {
     return { branch };
   });
 
-  // Drops auto-discovered nested repositories whose source was deleted, or that discovery no
-  // longer finds (a gitignored dependency directory, `ignoreRepositories`) and whose checkout was
+  // Drops auto-discovered nested repositories whose source was deleted, or that the project now
+  // excludes (a gitignored dependency directory, `ignoreRepositories`) and whose checkout was
   // replaced by a separate clone. A missing checkout of a live source is recreated, never linked.
   const pruneStaleRepositories = Effect.fn("TaskFolders.pruneStaleRepositories")(function* (
     taskFolder: TaskFolder,
@@ -1944,13 +1944,6 @@ const make = Effect.gen(function* () {
         !explicit.has(path.resolve(repository.repositoryPath)),
     );
     if (candidates.length === 0) return taskFolder;
-    const found = yield* tryDiscoverFolders(taskFolder.projectRoot).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-    // A scan that failed says nothing about which repositories the project still has.
-    if (found === null) return taskFolder;
-    const discovered = new Set(found.map((folder) => path.resolve(folder.path)));
     // Only a definite NotFound means gone: an access error may pass.
     const isGone = (target: string) =>
       fileSystem.stat(target).pipe(
@@ -1965,16 +1958,19 @@ const make = Effect.gen(function* () {
       );
     const dropped: Array<{
       readonly repository: TaskFolderRepository;
-      readonly reason: "source-missing" | "undiscovered";
+      readonly reason: "source-missing" | "excluded";
     }> = [];
     for (const repository of candidates) {
       if (yield* isGone(path.join(repository.repositoryPath, ".git"))) {
         dropped.push({ repository, reason: "source-missing" });
       } else if (
-        !discovered.has(path.resolve(repository.repositoryPath)) &&
-        (yield* isSeparateClone(repository.worktreePath))
+        (yield* isSeparateClone(repository.worktreePath)) &&
+        (yield* excludedFromDiscovery(taskFolder.projectRoot, repository.repositoryPath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ))
       ) {
-        dropped.push({ repository, reason: "undiscovered" });
+        dropped.push({ repository, reason: "excluded" });
       }
     }
     if (dropped.length === 0) return taskFolder;

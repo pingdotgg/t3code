@@ -1598,6 +1598,46 @@ it.live("restores a worktree, never a link, for a repository the project stopped
   ),
 );
 
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "keeps refusing a clone of a repository a partial scan cannot see",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, run, repository } = yield* fixture;
+        const project = yield* repository("app");
+        const lib = yield* repository("app/packages/lib");
+        state.workspaceRoot = project;
+        const { taskFolder } = yield* create("feature");
+        const libWorktree = path.join(taskFolder.projectPath, "packages", "lib");
+        yield* fileSystem.remove(libWorktree, { recursive: true });
+        yield* run(project, "clone", "-q", lib, libWorktree);
+
+        // Searchable but unreadable: the scan lists nothing under it, yet `lib/.git` still stats.
+        const packages = path.join(project, "packages");
+        yield* fileSystem.chmod(packages, 0o111);
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const refused = yield* taskFolders
+          .restore({
+            taskFolder,
+            branch: "feature",
+            projectCommands: "permitted",
+            recreate: () => Effect.die("an existing checkout is never recreated"),
+          })
+          .pipe(
+            Effect.flip,
+            Effect.ensuring(fileSystem.chmod(packages, 0o755).pipe(Effect.ignore)),
+          );
+        assert.include(refused.message, "holds a separate checkout");
+        assert.deepEqual(
+          (yield* taskFolders.find(taskFolder.root))!.repositories.map(
+            (entry) => entry.repositoryPath,
+          ),
+          [lib],
+        );
+      }),
+    ),
+);
+
 it.live(
   "drops stale auto-discovered repositories on restore without weakening explicit tracking",
   () =>
