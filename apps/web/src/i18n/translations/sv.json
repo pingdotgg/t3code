@@ -10779,7 +10779,7 @@
   ],
   "31c8f30f37ec949b": "Delegerad från en länkad miljö. Anslut till den för att öppna den överordnade tråden.",
   "a11ac76703e592b9": ["Öppna den överordnade agenten på ", ["label"]],
-  "2f1833ad03b2c8e2": "Tidigare agenter",
+  "e78db3111b7fa760": "Inaktiva agenter",
   "a5e8accd9ab1ecdd": "Kunde inte merga tillbaka",
   "23d9cb78e50a71b5": "Kunde inte koppla från agentsessionen",
   "4366cec76d6e7174": "Kunde inte stoppa subagenten",

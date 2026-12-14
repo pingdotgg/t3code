@@ -10810,7 +10810,7 @@
   "d31763024acacb68": ["Delegado desde ", ["label"], ". Conéctate para abrir el hilo principal."],
   "31c8f30f37ec949b": "Delegado desde un entorno vinculado. Conéctate a él para abrir el hilo principal.",
   "a11ac76703e592b9": ["Abrir el agente principal en ", ["label"]],
-  "2f1833ad03b2c8e2": "Agentes anteriores",
+  "e78db3111b7fa760": "Agentes inactivos",
   "a5e8accd9ab1ecdd": "No se pudo fusionar de vuelta",
   "23d9cb78e50a71b5": "No se pudo desconectar la sesión del agente",
   "4366cec76d6e7174": "No se pudo detener el subagente",

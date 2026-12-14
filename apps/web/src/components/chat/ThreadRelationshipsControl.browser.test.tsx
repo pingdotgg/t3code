@@ -260,7 +260,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
       showSideChats
     />,
   );
-  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await screen.getByRole("button", { name: /Idle agents/ }).click();
   const child = screen.getByRole("button", { name: /Idle child/ });
   await expect.element(child).toBeEnabled();
   const panelRef = scopeThreadRef(environmentId, projection.thread.id);

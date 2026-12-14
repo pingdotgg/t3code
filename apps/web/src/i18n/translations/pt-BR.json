@@ -10854,7 +10854,7 @@
   ],
   "31c8f30f37ec949b": "Delegada de um ambiente vinculado. Conecte-se a ele para abrir a thread principal.",
   "a11ac76703e592b9": ["Abrir o agente principal em ", ["label"]],
-  "2f1833ad03b2c8e2": "Agentes anteriores",
+  "e78db3111b7fa760": "Agentes ociosos",
   "a5e8accd9ab1ecdd": "Não foi possível mesclar de volta",
   "23d9cb78e50a71b5": "Não foi possível desconectar a sessão do agente",
   "4366cec76d6e7174": "Não foi possível parar o subagente",

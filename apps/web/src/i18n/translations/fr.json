@@ -10891,7 +10891,7 @@
   ],
   "31c8f30f37ec949b": "Délégué depuis un environnement associé. Connectez-vous-y pour ouvrir le fil parent.",
   "a11ac76703e592b9": ["Ouvrir l’agent parent sur ", ["label"]],
-  "2f1833ad03b2c8e2": "Agents précédents",
+  "e78db3111b7fa760": "Agents inactifs",
   "a5e8accd9ab1ecdd": "Impossible de fusionner en retour",
   "23d9cb78e50a71b5": "Impossible de déconnecter la session de l’agent",
   "4366cec76d6e7174": "Impossible d’arrêter le sous-agent",

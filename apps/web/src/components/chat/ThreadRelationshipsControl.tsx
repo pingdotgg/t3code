@@ -592,9 +592,9 @@ export function ThreadRelationshipsPanel(props: {
   const mergeErrorToastId = useRef<string | null>(null);
   const detachErrorToastId = useRef<string | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
-  const [expandedPreviousKey, setExpandedPreviousKey] = useState<string | null>(null);
+  const [expandedIdleKey, setExpandedIdleKey] = useState<string | null>(null);
   const threadScopeKey = scopedThreadKey(ref);
-  const previousExpanded = expandedPreviousKey === threadScopeKey;
+  const idleExpanded = expandedIdleKey === threadScopeKey;
   // Derive graphs after hooks to preserve their compiler cache.
   const providers = providersByEnvironment.get(props.environmentId);
   const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
@@ -701,14 +701,14 @@ export function ThreadRelationshipsPanel(props: {
   const {
     related = [],
     active = [],
-    previous = [],
+    idle = [],
     sideChats = [],
   } = groupBy(visibleRelationships, ({ threadId, edge }) => {
     const isParent = isParentThreadRelationship(edge, props.threadId);
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
     if (edge.kind !== "subagent" || isParent) return "related";
-    return isFinishedAgentStatus(edge.status) ? "previous" : "active";
+    return isFinishedAgentStatus(edge.status) ? "idle" : "active";
   });
   const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
@@ -720,10 +720,10 @@ export function ThreadRelationshipsPanel(props: {
       return subagent?.origin === "app_owned" && !liveShellIds.has(threadId);
     });
   // Idle children are omitted from the shell. Load the family once an omitted child row is visible
-  // (typically when Previous agents is expanded).
+  // (typically when Idle agents is expanded).
   const family = useEnvironmentQuery(
     props.showLineage &&
-      (hasOmittedAppOwnedChild(active) || (previousExpanded && hasOmittedAppOwnedChild(previous)))
+      (hasOmittedAppOwnedChild(active) || (idleExpanded && hasOmittedAppOwnedChild(idle)))
       ? orchestrationEnvironment.threadFamily({
           environmentId: props.environmentId,
           input: { threadId: props.threadId },
@@ -734,7 +734,7 @@ export function ThreadRelationshipsPanel(props: {
     (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
   );
   const reopened = useReopenedRemoteTasks(ref);
-  const { remoteActive = [], remotePrevious = [] } = groupBy(
+  const { remoteActive = [], remoteIdle = [] } = groupBy(
     (projection?.subagents ?? [])
       .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
       // A reopened task runs again; its recorded times belong to the earlier run.
@@ -743,7 +743,7 @@ export function ThreadRelationshipsPanel(props: {
           ? { ...remote, status: "running" as const, startedAt: null }
           : remote,
       })),
-    ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
+    ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remoteIdle" : "remoteActive"),
   );
   const groups: ReadonlyArray<{
     id: string;
@@ -754,10 +754,10 @@ export function ThreadRelationshipsPanel(props: {
     { id: "related", label: null, rows: related, expanded: true },
     { id: "active", label: null, rows: [...active, ...remoteActive], expanded: true },
     {
-      id: "previous",
-      label: gt`Previous agents`,
-      rows: [...previous, ...remotePrevious],
-      expanded: previousExpanded,
+      id: "idle",
+      label: gt`Idle agents`,
+      rows: [...idle, ...remoteIdle],
+      expanded: idleExpanded,
     },
   ];
   const runningCount =
@@ -775,10 +775,10 @@ export function ThreadRelationshipsPanel(props: {
     props.showLineage &&
     (related.length > 0 ||
       active.length > 0 ||
-      previous.length > 0 ||
+      idle.length > 0 ||
       runningCount > 0 ||
       remoteActive.length > 0 ||
-      remotePrevious.length > 0 ||
+      remoteIdle.length > 0 ||
       hasProjectionSubagents ||
       delegatedFrom !== undefined ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
@@ -1166,9 +1166,9 @@ export function ThreadRelationshipsPanel(props: {
 
   const hasSubagents =
     active.length > 0 ||
-    previous.length > 0 ||
+    idle.length > 0 ||
     remoteActive.length > 0 ||
-    remotePrevious.length > 0 ||
+    remoteIdle.length > 0 ||
     hasProjectionSubagents;
   const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
 
@@ -1182,7 +1182,7 @@ export function ThreadRelationshipsPanel(props: {
               ? gt`Lineage · ${{ runningCount }} running`
               : gt({ context: "thread details section: parent and child agents" })`Lineage`
           }
-          // A lone "Previous agents" row names itself; the heading returns for status or actions.
+          // A lone "Idle agents" row names itself; the heading returns for status or actions.
           showHeading={
             hasSubagents ||
             runningCount > 0 ||
@@ -1256,8 +1256,8 @@ export function ThreadRelationshipsPanel(props: {
               key={`${threadScopeKey}:${group.id}`}
               {...group}
               onExpandedChange={
-                group.id === "previous"
-                  ? (expanded) => setExpandedPreviousKey(expanded ? threadScopeKey : null)
+                group.id === "idle"
+                  ? (expanded) => setExpandedIdleKey(expanded ? threadScopeKey : null)
                   : undefined
               }
             >

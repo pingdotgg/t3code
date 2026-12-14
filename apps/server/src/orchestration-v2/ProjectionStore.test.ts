@@ -14776,7 +14776,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           afterFollowup.projection.subagents.map((subagent) => subagent.id),
         );
         // Settled subagent records (including remote children with no local thread shell fallback)
-        // stay intact on the bounded snapshot so Previous agents never loses them.
+        // stay intact on the bounded snapshot so Idle agents never loses them.
         assert.isTrue(afterFollowupSubagentIds.has(run1.subagentId2));
         assert.isDefined(
           afterFollowup.projection.subagents.find((subagent) => subagent.id === run1.subagentId2)
