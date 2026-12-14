@@ -1,10 +1,8 @@
 /**
- * Home: agent threads that act across every connected project and environment, the default Home
- * and the groups the user creates. The hub's server owns their state; calls to another environment
- * go through the desktop renderer's live connection to it and land on its `fleet.invoke`.
  * See docs/internals/home.md.
  */
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import {
@@ -61,86 +59,33 @@ export const HomeWatch = Schema.Struct({
 });
 export type HomeWatch = typeof HomeWatch.Type;
 
-/** "home" is the default Home; any other id is a group the user created, named by its slug. */
-export const HomeId = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,39}$/)).pipe(
-  Schema.brand("HomeId"),
-);
-export type HomeId = typeof HomeId.Type;
-
-export const DEFAULT_HOME_ID = HomeId.make("home");
-
 /**
- * One Home on the hub: the default Home or a group the user created for one
- * area of work. Homes live in server settings so every client sees them with
- * the settings it already streams, but clients cannot patch them: only the
- * Home RPCs and Home's own tools change them.
+ * Home's state on the hub. It lives in server settings so every client sees
+ * it with the settings it already streams, but clients cannot patch it: only
+ * the Home RPCs and Home's own tools change it.
  */
-export const Home = Schema.Struct({
-  id: HomeId,
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(60)),
-  /** The current thread of this Home. Null while it is off. */
+export const HomeSettings = Schema.Struct({
+  /** The current Home thread. Null when Home is off. */
   threadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
-  /** Wake this Home for every thread in the fleet, not only watched ones. */
+  /** Wake Home for every thread in the fleet, not only watched ones. */
   watchAll: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   watches: Schema.Array(HomeWatch).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
-export type Home = typeof Home.Type;
+export type HomeSettings = typeof HomeSettings.Type;
 
-/** What a watch evaluation reads: one Home, or every Home's watches together. */
-export type HomeWatchSet = Pick<Home, "threadId" | "watchAll" | "watches">;
+export const DEFAULT_HOME_SETTINGS: HomeSettings = { threadId: null, watchAll: false, watches: [] };
 
-export const defaultHome = (homes: ReadonlyArray<Home>): Home =>
-  homes.find((home) => home.id === DEFAULT_HOME_ID) ?? {
-    id: DEFAULT_HOME_ID,
-    name: "Home",
-    threadId: null,
-    watchAll: false,
-    watches: [],
-  };
-
-/** The Homes that are on, the default Home first, then groups by name. */
-export const homesOn = (homes: ReadonlyArray<Home>): ReadonlyArray<Home & { threadId: ThreadId }> =>
-  homes
-    .filter((home): home is Home & { threadId: ThreadId } => home.threadId !== null)
-    .slice()
-    .sort((left, right) =>
-      left.id === DEFAULT_HOME_ID
-        ? -1
-        : right.id === DEFAULT_HOME_ID
-          ? 1
-          : left.name.localeCompare(right.name),
-    );
-
-/**
- * Every Home that is on, watched together, so a watch evaluation diffs each
- * thread once. A thread two Homes watch keeps the stronger "launched" reason.
- * `threadId` is the first Home on, null when none is.
- */
-export function watchedByAnyHome(homes: ReadonlyArray<Home>): HomeWatchSet {
-  const on = homesOn(homes);
-  const watches = new Map<string, HomeWatch>();
-  for (const home of on) {
-    for (const watch of home.watches) {
-      const key = `${watch.environmentId}\u0000${watch.threadId}`;
-      if (watches.get(key)?.reason !== "launched") watches.set(key, watch);
+export function migrateHomeGroupsSettings(file: unknown): unknown {
+  if (!Predicate.isObject(file) || !("homes" in file)) return file;
+  const { homes, ...settings } = file;
+  if ("home" in settings || !Array.isArray(homes)) return settings;
+  for (const entry of homes) {
+    if (Predicate.isObject(entry) && entry.id === "home") {
+      const { threadId, watchAll, watches } = entry;
+      return { ...settings, home: { threadId, watchAll, watches } };
     }
   }
-  return {
-    threadId: on[0]?.threadId ?? null,
-    watchAll: on.some((home) => home.watchAll),
-    watches: [...watches.values()],
-  };
-}
-
-/**
- * Settings files from before groups hold one Home under `home`. Reads it as
- * the default Home so a Home that is on stays on; the next save writes `homes`.
- */
-export function migrateLegacyHomeSettings(file: unknown): unknown {
-  if (typeof file !== "object" || file === null || !("home" in file)) return file;
-  const { home, ...rest } = file as { readonly home: unknown } & Record<string, unknown>;
-  if ("homes" in rest || typeof home !== "object" || home === null) return rest;
-  return { ...rest, homes: [{ ...home, id: DEFAULT_HOME_ID, name: "Home" }] };
+  return settings;
 }
 
 /**
@@ -169,36 +114,8 @@ export const HOME_REPORT_MESSAGE_ID_PREFIX = "home-report:";
 export const isHomeReportMessageId = (messageId: string): boolean =>
   messageId.startsWith(HOME_REPORT_MESSAGE_ID_PREFIX);
 
-/** Clients from before groups send no `homeId`; they mean the default Home. */
-const homeIdOrDefault = HomeId.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_HOME_ID)));
-
-export const HomeEnableInput = Schema.Struct({
-  homeId: homeIdOrDefault,
-  modelSelection: ModelSelection,
-});
+export const HomeEnableInput = Schema.Struct({ modelSelection: ModelSelection });
 export type HomeEnableInput = typeof HomeEnableInput.Type;
-
-export const HomeTarget = Schema.Struct({ homeId: homeIdOrDefault });
-export type HomeTarget = typeof HomeTarget.Type;
-
-export const HomeCreateInput = Schema.Struct({
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(60)),
-  /** What this group owns, written below T3 Code's section of its AGENTS.md. */
-  instructions: Schema.String.check(Schema.isMaxLength(4000)),
-  modelSelection: ModelSelection,
-});
-export type HomeCreateInput = typeof HomeCreateInput.Type;
-
-export const HomeCreateResult = Schema.Struct({ homeId: HomeId, threadId: ThreadId });
-export type HomeCreateResult = typeof HomeCreateResult.Type;
-
-/** The user adds a chat to a Home, or takes it out. */
-export const HomeWatchInput = Schema.Struct({
-  homeId: HomeId,
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-});
-export type HomeWatchInput = typeof HomeWatchInput.Type;
 
 export const HomeThreadResult = Schema.Struct({ threadId: ThreadId });
 export type HomeThreadResult = typeof HomeThreadResult.Type;

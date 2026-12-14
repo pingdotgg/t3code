@@ -19,7 +19,7 @@ import { useRef, useState } from "react";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { isHomeFolderProject } from "~/lib/homeFolder";
-import { homeFoldersAtom } from "~/state/home";
+import { homeWorkspaceRootsAtom } from "~/state/home";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
@@ -104,7 +104,7 @@ export function DraftHeroHeadline({
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const homeFolders = useAtomValue(homeFoldersAtom);
+  const homeWorkspaceRoots = useAtomValue(homeWorkspaceRootsAtom);
 
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
@@ -133,7 +133,8 @@ export function DraftHeroHeadline({
   const hasResolvedProject = activeProjectTitle !== null;
   const canChooseProject = pickableGroups.some((group) =>
     group.memberProjects.some(
-      (member) => isPickableProjectMember(member) && !isHomeFolderProject(member, homeFolders),
+      (member) =>
+        isPickableProjectMember(member) && !isHomeFolderProject(member, homeWorkspaceRoots),
     ),
   );
   const shouldShowProjectMenu = canChooseProject;
@@ -327,7 +328,7 @@ function DraftHeroProjectPicker({
   const combobox = useVirtualizedCombobox();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
 
-  const homeFolders = useAtomValue(homeFoldersAtom);
+  const homeWorkspaceRoots = useAtomValue(homeWorkspaceRootsAtom);
   const newChatPlacement = useNewChatPlacement();
   const projectPickerEntries = hasPopupContent
     ? buildSidebarProjectPickerEntries({
@@ -343,7 +344,7 @@ function DraftHeroProjectPicker({
     ? projectPickerEntries.filter(
         ({ targetProject }) =>
           !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)) &&
-          !isHomeFolderProject(targetProject, homeFolders),
+          !isHomeFolderProject(targetProject, homeWorkspaceRoots),
       )
     : [];
   // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed

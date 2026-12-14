@@ -25,16 +25,11 @@ export const homeRoutingDependencies = [
   ThreadManagement.ThreadManagementService,
 ] as const;
 
-/**
- * Whether the calling thread is a Home, the default one or a group. Read on
- * every call. A credential that cannot control threads, or a client outside a
- * thread, is never Home, so the tool's own capability check still runs first.
- */
 export const callerIsHome = Effect.fn("mcp.callerIsHome")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   if (!scope.capabilities.has("orchestration") || scope.thread === undefined) return false;
   const home = yield* HomeService.HomeService;
-  return Option.isSome(yield* home.homeOf(scope.thread.threadId));
+  return yield* home.isHome(scope.thread.threadId);
 });
 
 /**

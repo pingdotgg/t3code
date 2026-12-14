@@ -66,8 +66,6 @@ import {
 } from "../../apps/server/src/feedback/FeedbackReport.ts";
 import { scrubFeedback } from "../../apps/server/src/feedback/scrubFeedback.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
-import { HomeToolkit } from "../../apps/server/src/mcp/toolkits/home/tools.ts";
-import { refreshHomeAgents } from "../../apps/server/src/project/ManagedProjectFolders.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
@@ -378,17 +376,6 @@ export const McpToolUseCase = Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
-    /**
-     * The thread is a Home's: its project instructions are the AGENTS.md T3 writes for that Home
-     * (a group's says what it `owns`), and T3's Home tools are listed.
-     */
-    home: Schema.optional(
-      Schema.Struct({
-        id: Contracts.HomeId,
-        name: Schema.String,
-        owns: Schema.optional(Schema.String),
-      }),
-    ),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
@@ -545,7 +532,6 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   AttachmentToolkit,
   ProjectToolkit,
   EnvironmentToolkit,
-  HomeToolkit,
   ThemeToolkit,
   FeedbackToolkit,
   PreviewControlsToolkit,
@@ -613,13 +599,6 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
-// T3 lists these two to every thread, but only Home can use them. The eval lists them to Home
-// cases alone, so other cases keep their baselines. The rest of HomeToolkit stays out: its fork
-// tools need a fork setup, and t3_fleet_invoke is for peer links.
-const homeToolkitNames = new Set(
-  Object.values(HomeToolkit.tools).map((tool: Tool.Any) => `${T3_PREFIX}${tool.name}`),
-);
-const homeTools = new Set([`${T3_PREFIX}t3_environment_list`, `${T3_PREFIX}t3_thread_watch`]);
 /**
  * `tools` is T3 as shipped. `raw` takes away T3's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -636,7 +615,6 @@ const forArm = (value: string, arm: Arm | undefined) =>
   arm === "raw" ? value.replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
 const visibleT3Tools = (options: {
   readonly subagent?: boolean;
-  readonly home?: boolean;
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
   readonly arm?: Arm;
@@ -644,7 +622,6 @@ const visibleT3Tools = (options: {
   t3Tools.filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-      (!homeToolkitNames.has(tool.name) || (options.home === true && homeTools.has(tool.name))) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
@@ -767,7 +744,6 @@ export const buildBase = (
     readonly model: Model;
     readonly keepUserInstructions: boolean;
     readonly subagent?: boolean;
-    readonly home?: boolean;
     readonly forge?: boolean;
     /** A native subagent starts from its task: T3 appends nothing to its system prompt. */
     readonly nativeSubagent?: boolean;
@@ -870,7 +846,6 @@ const buildCodexBase = (
     readonly keepUserInstructions: boolean;
     readonly effort?: string | undefined;
     readonly subagent?: boolean;
-    readonly home?: boolean;
     readonly forge?: boolean;
     /** false: the thread has no agent device access, so T3's text leaves devices out. */
     readonly deviceAccess?: boolean;
@@ -1280,14 +1255,10 @@ export const buildMessages = (sample: Sample) => {
           digest: sideChat.digest,
         });
   const native = role === "native-subagent";
-  const home = testCase.setup.home;
   const notes = [
     native
       ? "You are a subagent started by the parent agent's Agent tool. Your final message goes to the parent agent, not to the user."
       : undefined,
-    // As Claude Code shows a project's AGENTS.md. Codex gets the same text as a reminder.
-    home &&
-      `Codebase and user instructions are shown below. Be sure to adhere to these instructions.\n\nContents of ${base.environment.cwd}/AGENTS.md (project instructions, checked into the codebase):\n\n${refreshHomeAgents(null, home, home.owns)}`,
     context,
   ];
   const reminders = base.reminders.toSpliced(base.gitStatusAt, 0, reminder(gitStatus(testCase)));
@@ -3565,7 +3536,6 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = "off",
-    home = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3575,7 +3545,6 @@ const main = Effect.gen(function* () {
               keepUserInstructions,
               effort: flags.effort,
               subagent: role === "delegated-child",
-              home,
               forge,
               deviceAccess,
               browserAccess,
@@ -3591,7 +3560,6 @@ const main = Effect.gen(function* () {
               keepUserInstructions,
               subagent: role === "delegated-child",
               nativeSubagent: role === "native-subagent",
-              home,
               forge,
               deviceAccess,
               browserAccess,
@@ -3607,15 +3575,14 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.home !== undefined}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off:false", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback, home] = key.split(":") as [
+    const [role, device, browser, forge, feedback] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
-      string,
       string,
       string,
       string,
@@ -3629,7 +3596,6 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
-        home === "true",
       ),
     );
   }

@@ -567,7 +567,6 @@
   "apps/web/src/hooks/useThreadActionMenu.test.ts",
   "apps/web/src/hooks/useThreadActions.permissions.test.ts",
   "apps/web/src/hooks/useThreadActions.undo.test.ts",
-  "apps/web/src/hooks/useThreadGroupActions.browser.test.tsx",
   "apps/web/src/hooks/useThreadVisitedMigration.test.ts",
   "apps/web/src/lib/addProjectToMachine.test.ts",
   "apps/web/src/lib/attachmentUploadQueue.test.ts",

@@ -182,7 +182,7 @@ vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
 }));
 vi.mock("../state/home", () => ({
-  homeFoldersAtom: "home-folders",
+  homeWorkspaceRootsAtom: "home-workspace-roots",
 }));
 vi.mock("../lib/homeFolder", () => ({ isHomeFolderProject: () => false }));
 vi.mock("../lib/utils", () => ({

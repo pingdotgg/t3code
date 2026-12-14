@@ -44,7 +44,6 @@ import {
   SparseServerSettings,
   decodeSparseServerSettings,
 } from "./settings.ts";
-import { HomeId } from "./home.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
@@ -1183,11 +1182,8 @@ export const ServerConfig = Schema.Struct({
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
-  /**
-   * The folder behind each Home, keyed by Home id. Present only on servers that
-   * can run Home, and then always with the default Home's.
-   */
-  homeFolders: Schema.optionalKey(Schema.Record(HomeId, TrimmedNonEmptyString)),
+  /** Servers that offer Home advertise its folder even when Home is off. */
+  homeWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after

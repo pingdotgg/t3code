@@ -67,7 +67,7 @@ it("rejects non-object JSON, malformed JSON, unknown keys, dotted keys, credenti
       "server-maintained previousWorktreesDirectories",
       `{ "previousWorktreesDirectories": ["/tmp"] }`,
     ],
-    ["server-managed homes", `{ "homes": [] }`],
+    ["server-managed Home", `{ "home": { "watchAll": true } }`],
     ["omitted-on-null defaultThreadEnvMode", `{ "defaultThreadEnvMode": "worktree" }`],
     ["omitted optional usageModelFilter", `{ "usageModelFilter": { "providers": ["codex"] } }`],
     [

@@ -29,7 +29,7 @@ const HOST_DEFAULT_DISALLOWED_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsFolded",
   "providerDisplayNamesMigrated",
   "previousWorktreesDirectories",
-  "homes",
+  "home",
   "defaultThemeSetAt",
   "defaultAppearanceSetAt",
   "deviceOnboardingCompleted",

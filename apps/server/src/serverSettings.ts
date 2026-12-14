@@ -7,7 +7,7 @@ import {
   ProjectScript,
   PROVIDER_DISPLAY_NAMES,
   keepUnknownOverrideKeys,
-  migrateLegacyHomeSettings,
+  migrateHomeGroupsSettings,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
@@ -622,7 +622,7 @@ function decodeSettingsFile(
     ? parsed
     : decodePersistedServerSettingsExit(
         managed.withDefaults(
-          readInstanceBinaryPaths(readMcpServerSnippets(migrateLegacyHomeSettings(parsed.value))),
+          readInstanceBinaryPaths(readMcpServerSnippets(migrateHomeGroupsSettings(parsed.value))),
         ),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);

@@ -1131,7 +1131,7 @@ describe("sidebar visible threads", () => {
 
     expect(
       filterVisibleThreadListThreads([current, older, sameIdElsewhere], {
-        homeThreads: [{ environmentId, threadId: homeThreadId }],
+        homeThread: { environmentId, threadId: homeThreadId },
       }).map((thread) => `${thread.environmentId}:${thread.id}`),
     ).toEqual([`${environmentId}:home:older`, `${otherEnvironmentId}:${homeThreadId}`]);
   });

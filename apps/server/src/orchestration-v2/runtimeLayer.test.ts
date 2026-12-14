@@ -543,14 +543,13 @@ const bootedSimulatorHost = DeviceHost.DeviceHost.of({
   stopAgent: Effect.void,
   stop: Effect.void,
 });
-const unusedHomeFolders = {
-  homeFolder: () => Effect.die("unused homeFolder"),
+const unusedHomeFolder = {
+  homeRoot: Effect.die("unused homeRoot"),
   isInHomeFolder: () => Effect.succeed(false),
-  ensureHomeProject: () => Effect.die("unused ensureHomeProject"),
-  groupHomeFolders: Effect.succeed({}),
+  ensureHomeProject: Effect.die("unused ensureHomeProject"),
 };
 const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-  ...unusedHomeFolders,
+  ...unusedHomeFolder,
   scratchRoot: Effect.succeedNone,
   settledScratchRoot: Effect.succeedNone,
   ensureScratchProject: Effect.die("unused ensureScratchProject"),
@@ -5473,7 +5472,7 @@ const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
     Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      ...unusedHomeFolders,
+      ...unusedHomeFolder,
       scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
       settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
       ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),

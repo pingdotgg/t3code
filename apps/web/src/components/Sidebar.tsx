@@ -72,7 +72,6 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
-  DEFAULT_HOME_ID,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
@@ -164,8 +163,7 @@ import {
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { useThreadGroupActions } from "../hooks/useThreadGroupActions";
-import { homeEnvironmentIdAtom, homeFoldersAtom, homesOnAtom } from "../state/home";
+import { homeEnvironmentIdAtom, homeThreadIdAtom, homeWorkspaceRootsAtom } from "../state/home";
 import { isHomeFolderProject } from "../lib/homeFolder";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
@@ -431,8 +429,7 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
-  /** Each Home's current thread, which has its own row and stays out of these lists. */
-  readonly homeThreadRefs: ReadonlyArray<ScopedThreadRef>;
+  readonly homeThreadRef: ScopedThreadRef | null;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
@@ -482,7 +479,7 @@ function useSidebarThreads(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
-  readonly homeThreadRefs: ReadonlyArray<ScopedThreadRef>;
+  readonly homeThreadRef: ScopedThreadRef | null;
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
@@ -498,7 +495,7 @@ function useSidebarThreads(input: {
     threads,
     delegatedUnderParent,
     routeRowThreadKey,
-    homeThreadRefs,
+    homeThreadRef,
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
@@ -558,7 +555,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
-    homeThreadRefs,
+    homeThreadRef,
     sortActiveBySend: folderGroups !== null,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
@@ -736,7 +733,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     now: preciseNow,
     scopedProjectKeys,
     delegatedUnderParent,
-    homeThreads: input.homeThreadRefs,
+    homeThread: input.homeThreadRef,
     snoozeEnvironmentIds: serverConfigs,
     // An offline cloud thread keeps its settled shelf; the client holds the settle until it returns.
     settlementEnvironmentIds: {
@@ -1098,17 +1095,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const homeEnvironmentId = useAtomValue(homeEnvironmentIdAtom);
-  const homeFolders = useAtomValue(homeFoldersAtom);
-  const homesOn = useAtomValue(homesOnAtom);
-  // Each Home that is on gets its own fixed row; older Home threads stay in the normal lists.
-  const homeRows =
-    homeEnvironmentId === null
-      ? []
-      : homesOn.map((home) => ({
-          name: home.id === DEFAULT_HOME_ID ? gt`Home` : home.name,
-          threadRef: scopeThreadRef(homeEnvironmentId, home.threadId),
-        }));
-  const homeThreadRefs = homeRows.map((row) => row.threadRef);
+  const homeWorkspaceRoots = useAtomValue(homeWorkspaceRootsAtom);
+  const homeThreadId = useAtomValue(homeThreadIdAtom);
+  const homeThreadRef =
+    homeEnvironmentId !== null && homeThreadId !== null
+      ? scopeThreadRef(homeEnvironmentId, homeThreadId)
+      : null;
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1211,7 +1203,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // An archived project's scope reads as all projects, matching the menu.
   // Home's folder is not a project to scope to.
   const scopeGroups = pickableProjectGroups(projectGroups).filter(
-    (project) => !project.memberProjects.some((member) => isHomeFolderProject(member, homeFolders)),
+    (project) =>
+      !project.memberProjects.some((member) => isHomeFolderProject(member, homeWorkspaceRoots)),
   );
   const {
     projectScopeKeys: chosenProjectScopeKeys,
@@ -1447,7 +1440,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
-    homeThreadRefs,
+    homeThreadRef,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
@@ -3188,7 +3181,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  const { readGroups: readThreadGroups, runGroupAction } = useThreadGroupActions();
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
@@ -3264,7 +3256,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              homeGroups: readThreadGroups(threadRef),
               canRename: !fromSearch,
               // With Labs off, an open window still offers its way back.
               canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -3292,7 +3283,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
         )
           return;
-        if (await runGroupAction(clicked.value, threadRef)) return;
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -3950,15 +3940,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
-                      ...homeRows.map((row) => (
+                      homeThreadRef === null ? null : (
                         <SidebarHomeRow
-                          key={scopedThreadKey(row.threadRef)}
-                          threadRef={row.threadRef}
-                          name={row.name}
-                          isActive={routeThreadKey === scopedThreadKey(row.threadRef)}
+                          key="home"
+                          threadRef={homeThreadRef}
+                          isActive={routeThreadKey === scopedThreadKey(homeThreadRef)}
                           onActivate={navigateToThread}
                         />
-                      )),
+                      ),
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}

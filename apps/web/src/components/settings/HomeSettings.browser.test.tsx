@@ -1,7 +1,6 @@
 import { RegistryProvider } from "@effect/atom-react";
-import { DEFAULT_HOME_ID, EnvironmentId, type Home, HomeId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -9,10 +8,11 @@ const environmentId = EnvironmentId.make("hub");
 const model = { instanceId: "codex", model: "gpt-5" };
 
 const state = vi.hoisted(() => ({
-  homes: [] as Array<Home>,
+  threadId: null as ThreadId | null,
   providers: true,
-  create: vi.fn(),
-  remove: vi.fn(),
+  enable: vi.fn(),
+  startFresh: vi.fn(),
+  disable: vi.fn(),
   navigate: vi.fn(),
 }));
 
@@ -20,15 +20,15 @@ vi.mock(import("../../state/home"), async () => {
   const { Atom } = await import("effect/reactivity");
   const hub = (await import("@t3tools/contracts")).EnvironmentId.make("hub");
   return {
-    homeEnvironment: { create: "create", remove: "remove" } as never,
+    homeEnvironment: { enable: "enable", startFresh: "startFresh", disable: "disable" },
     homeEnvironmentIdAtom: Atom.make(hub),
-    homeFolderByIdAtom: Atom.make({ home: "/home" }) as never,
-    homesAtom: Atom.make(() => state.homes),
+    homeWorkspaceRootAtom: Atom.make("/home"),
+    homeThreadIdAtom: Atom.make(() => state.threadId),
   } as never;
 });
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: "create" | "remove") => state[command]) as never,
+  useAtomCommand: ((command: "enable" | "startFresh" | "disable") => state[command]) as never,
 }));
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -49,79 +49,39 @@ vi.mock(import("../chat/ProviderModelPicker"), () => ({
 
 import { HomeSettings } from "./HomeSettings";
 
-const home = (id: string, name: string, threadId: string | null): Home => ({
-  id: HomeId.make(id),
-  name,
-  threadId: threadId === null ? null : ThreadId.make(threadId),
-  watchAll: false,
-  watches: [],
-});
-
-function setup(homes: Array<Home>) {
-  state.homes = homes;
+function setup(threadId: ThreadId | null) {
+  state.threadId = threadId;
   state.providers = true;
-  state.create.mockReset().mockResolvedValue({
-    _tag: "Success",
-    value: { homeId: "automations", threadId: "home:automations" },
-  });
-  state.remove.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  state.enable
+    .mockReset()
+    .mockResolvedValue({ _tag: "Success", value: { threadId: "home:first" } });
+  state.startFresh
+    .mockReset()
+    .mockResolvedValue({ _tag: "Success", value: { threadId: "home:next" } });
+  state.disable.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   state.navigate.mockReset();
 }
 
-it("creates a group from its name and what it owns, on the chosen model", async () => {
-  setup([home(DEFAULT_HOME_ID, "Home", null)]);
+it("turns on Home with the selected model and opens its thread", async () => {
+  setup(null);
   await using screen = await render(
     <RegistryProvider>
       <HomeSettings />
     </RegistryProvider>,
   );
 
-  await userEvent.type(screen.getByLabelText("Name"), "  Automations ");
-  await userEvent.type(screen.getByLabelText("What does it own?"), "Scheduled tasks");
-  await screen.getByRole("button", { name: "Create group" }).click();
-
-  expect(state.create).toHaveBeenCalledWith({
-    environmentId,
-    input: { name: "Automations", instructions: "Scheduled tasks", modelSelection: model },
-  });
+  await screen.getByRole("button", { name: "Turn on Home" }).click();
+  expect(state.enable).toHaveBeenCalledWith({ environmentId, input: { modelSelection: model } });
   await vi.waitFor(() =>
-    expect(state.navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ to: "/$environmentId/$threadId" }),
-    ),
+    expect(state.navigate).toHaveBeenCalledWith({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId: "home:first" },
+    }),
   );
 });
 
-it("does not create a group without a name", async () => {
-  setup([home(DEFAULT_HOME_ID, "Home", null)]);
-  await using screen = await render(
-    <RegistryProvider>
-      <HomeSettings />
-    </RegistryProvider>,
-  );
-
-  await expect.element(screen.getByRole("button", { name: "Create group" })).toBeDisabled();
-  expect(state.create).not.toHaveBeenCalled();
-});
-
-it("removes a group but offers no removal for the default Home", async () => {
-  setup([home(DEFAULT_HOME_ID, "Home", null), home("automations", "Automations", null)]);
-  await using screen = await render(
-    <RegistryProvider>
-      <HomeSettings />
-    </RegistryProvider>,
-  );
-
-  await screen.getByRole("button", { name: "Remove" }).click();
-
-  expect(state.remove).toHaveBeenCalledWith({
-    environmentId,
-    input: { homeId: "automations" },
-  });
-  expect(screen.getByRole("button", { name: "Remove" }).elements()).toHaveLength(1);
-});
-
-it("offers a group that is off its removal even with no provider to turn it on", async () => {
-  setup([home(DEFAULT_HOME_ID, "Home", null), home("automations", "Automations", null)]);
+it("keeps Home off when no provider is available", async () => {
+  setup(null);
   state.providers = false;
   await using screen = await render(
     <RegistryProvider>
@@ -129,31 +89,43 @@ it("offers a group that is off its removal even with no provider to turn it on",
     </RegistryProvider>,
   );
 
-  await expect.element(screen.getByText("No providers available.").first()).toBeVisible();
-  await screen.getByRole("button", { name: "Remove" }).click();
-  expect(state.remove).toHaveBeenCalledWith({
-    environmentId,
-    input: { homeId: "automations" },
-  });
+  await expect.element(screen.getByText("No providers available.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Turn on Home" }).elements()).toHaveLength(0);
 });
 
-it("titles the default Home's first row like a group's, and says what turning a group off did", async () => {
-  setup([
-    home(DEFAULT_HOME_ID, "Home", "home:default"),
-    home("automations", "Automations", "home:automations"),
-    home("harness", "Harness", null),
-  ]);
+it("opens the current Home and follows the new thread after a fresh start", async () => {
+  const threadId = ThreadId.make("home:current");
+  setup(threadId);
   await using screen = await render(
     <RegistryProvider>
       <HomeSettings />
     </RegistryProvider>,
   );
 
-  await expect.element(screen.getByText("Coordinator chat").first()).toBeVisible();
-  expect(screen.getByText("Coordinator chat").elements()).toHaveLength(2);
-  await expect
-    .element(
-      screen.getByText("Turning it off lets go of the chats you added to it.", { exact: false }),
-    )
-    .toBeVisible();
+  await screen.getByRole("button", { name: "Open Home" }).click();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId, threadId },
+  });
+  await screen.getByRole("button", { name: "Start fresh" }).click();
+  expect(state.startFresh).toHaveBeenCalledWith({ environmentId, input: {} });
+  await vi.waitFor(() =>
+    expect(state.navigate).toHaveBeenLastCalledWith({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId: "home:next" },
+    }),
+  );
+});
+
+it("turns off Home without opening another thread", async () => {
+  setup(ThreadId.make("home:current"));
+  await using screen = await render(
+    <RegistryProvider>
+      <HomeSettings />
+    </RegistryProvider>,
+  );
+
+  await screen.getByRole("button", { name: "Turn off" }).click();
+  expect(state.disable).toHaveBeenCalledWith({ environmentId, input: {} });
+  expect(state.navigate).not.toHaveBeenCalled();
 });

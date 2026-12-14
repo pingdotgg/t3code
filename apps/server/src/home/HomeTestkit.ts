@@ -12,7 +12,7 @@ import * as WorktreeForks from "./WorktreeForks.ts";
 export const notHomeLayer = Layer.mergeAll(
   Layer.mock(HomeService.HomeService)({
     available: false,
-    homeOf: () => Effect.succeedNone,
+    isHome: () => Effect.succeed(false),
   }),
   Layer.mock(FleetService.FleetService)({}),
   Layer.mock(FleetBroker.FleetBroker)({

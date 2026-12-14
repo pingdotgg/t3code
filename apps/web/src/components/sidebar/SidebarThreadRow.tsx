@@ -756,18 +756,14 @@ const SIDEBAR_TOP_STATUS: Record<
   },
 };
 
-/**
- * The fixed row for a Home's current thread, above every other row. A Home has
- * no project, settle, or pin affordances, so it only shows its name and status.
- */
 export const SidebarHomeRow = memo(function SidebarHomeRow(props: {
   threadRef: ScopedThreadRef;
-  name: string;
   isActive: boolean;
   onActivate: (threadRef: ScopedThreadRef) => void;
 }) {
-  const { isActive, name, onActivate, threadRef } = props;
+  const { isActive, onActivate, threadRef } = props;
   const gt = useGT();
+  const name = gt`Home`;
   const messages = useMessages();
   const thread = useThreadShell(threadRef);
   const localLastVisitedAt = useUiStateStore(

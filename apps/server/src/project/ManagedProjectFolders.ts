@@ -1,10 +1,7 @@
 import {
   CommandId,
-  DEFAULT_HOME_ID,
   GitCommandError,
   type GitManagerServiceError,
-  type Home,
-  HomeId,
   ProjectId,
   type ProjectScript,
   type ThreadId,
@@ -139,28 +136,17 @@ export class ManagedProjectFolders extends Context.Service<
       },
       NamedProjectError
     >;
-    /** A Home's folder: `home` for the default Home, `homes/<id>` beside it for a group. */
-    readonly homeFolder: (homeId: HomeId) => Effect.Effect<string>;
-    /** Whether a path is any Home's folder or inside one, including groups since removed. */
+    readonly homeRoot: Effect.Effect<string>;
     readonly isInHomeFolder: (candidate: string) => Effect.Effect<boolean>;
     /**
-     * Finds or creates a Home's project. The folder becomes a Git repository on
+     * Finds or creates the Home project. The folder becomes a Git repository on
      * first use, and the T3 section of its AGENTS.md is rewritten each time so
-     * Home's instructions follow the app version. The user's text is kept, and
-     * `instructions` only seed a new file.
+     * Home's instructions follow the app version. The user's text is kept.
      */
-    readonly ensureHomeProject: (
-      home: HomeIdentity,
-      instructions?: string,
-    ) => Effect.Effect<
+    readonly ensureHomeProject: Effect.Effect<
       { readonly projectId: ProjectId; readonly workspaceRoot: string },
       NamedProjectError
     >;
-    /**
-     * Every group folder on disk, removed groups included: removing a group
-     * keeps its folder, notes and project, which no picker may list.
-     */
-    readonly groupHomeFolders: Effect.Effect<Record<HomeId, string>>;
   }
 >()("t3/project/ManagedProjectFolders") {}
 
@@ -239,19 +225,11 @@ function namedProjectReadme(name: string): string {
 const HOME_SECTION_START = "<!-- t3-home:start -->";
 const HOME_SECTION_END = "<!-- t3-home:end -->";
 
-type HomeIdentity = Pick<Home, "id" | "name">;
-
-const HOME_INTRO =
-  "You are Home, the user's agent for their whole T3 Code fleet. The user talks to you in this thread. You act for them in every project on every environment they have connected.";
-
-const groupIntro = (name: string) =>
-  `You are ${JSON.stringify(name)}, one of the user's Homes in T3 Code. You own one area of work, described under "What this group owns" below. The user talks to you in this thread. You act for them in every project on every environment they have connected. Other Homes own other areas and their threads. Act only on threads you launched, threads you watch, and threads the user points you to. Leave every other thread alone, even when it looks like your area.`;
-
 /** What T3 tells every Home thread. Rewritten in place on each Home start. */
-const homeSection = (home: HomeIdentity) => `${HOME_SECTION_START}
-# ${home.id === DEFAULT_HOME_ID ? "Home" : home.name}
+const HOME_SECTION = `${HOME_SECTION_START}
+# Home
 
-${home.id === DEFAULT_HOME_ID ? HOME_INTRO : groupIntro(home.name)}
+You are Home, the user's agent for their whole T3 Code fleet. The user talks to you in this thread. You act for them in every project on every environment they have connected.
 
 - \`t3_environment_list\` lists the environments you can reach. Pass \`environmentId\` to \`orchestrator_capabilities\`, \`t3_project_list\`, \`t3_thread_list\`, \`t3_thread_read\`, \`t3_thread_launch\`, \`t3_thread_send\`, \`t3_thread_interrupt\`, \`t3_thread_organize\`, \`t3_thread_update\` (rename only) and \`t3_pending_request\` to act in another environment. Omit it to act in this one.
 - To start work, launch a normal thread with \`t3_thread_launch\` and pass a \`projectId\` from \`t3_project_list\`, or \`scratch:true\`. It shows in the user's sidebar and they can steer it. Use \`delegate_task\` only for short helper work of your own.
@@ -264,38 +242,24 @@ ${home.id === DEFAULT_HOME_ID ? HOME_INTRO : groupIntro(home.name)}
 - This folder survives a fresh start. Keep notes here if they help you.
 ${HOME_SECTION_END}`;
 
-const homeAgentsTemplate = (home: HomeIdentity, instructions: string | undefined) =>
-  home.id === DEFAULT_HOME_ID
-    ? `${homeSection(home)}
+const HOME_AGENTS_TEMPLATE = `${HOME_SECTION}
 
 ## Your instructions
 
 Add standing instructions for Home below. T3 Code keeps the section above up to date and leaves the rest of this file alone.
-`
-    : `${homeSection(home)}
-
-## What this group owns
-
-${instructions?.trim() || `Everything the user asks of ${JSON.stringify(home.name)}.`}
-
-Add standing instructions below. T3 Code keeps the section above up to date and leaves the rest of this file alone.
 `;
 
 /**
  * Puts the current T3 section into a Home AGENTS.md. A file without the
  * markers is the user's own and stays as it is.
  */
-export function refreshHomeAgents(
-  current: string | null,
-  home: HomeIdentity = { id: DEFAULT_HOME_ID, name: "Home" },
-  instructions?: string,
-): string | null {
-  if (current === null) return homeAgentsTemplate(home, instructions);
+export function refreshHomeAgents(current: string | null): string | null {
+  if (current === null) return HOME_AGENTS_TEMPLATE;
   const start = current.indexOf(HOME_SECTION_START);
   const end = current.indexOf(HOME_SECTION_END);
   if (start === -1 || end === -1 || end < start) return null;
   const next =
-    current.slice(0, start) + homeSection(home) + current.slice(end + HOME_SECTION_END.length);
+    current.slice(0, start) + HOME_SECTION + current.slice(end + HOME_SECTION_END.length);
   return next === current ? null : next;
 }
 
@@ -623,102 +587,84 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const defaultHomeFolder = path.resolve(config.baseDir, "home");
-  // Beside the default Home, not inside it: providers read AGENTS.md files in parent folders.
-  const groupsFolder = path.resolve(config.baseDir, "homes");
-  const homeFolder = (homeId: HomeId) =>
-    homeId === DEFAULT_HOME_ID ? defaultHomeFolder : path.join(groupsFolder, homeId);
-  const isInside = (folder: string, candidate: string) => {
-    const relative = path.relative(folder, path.resolve(candidate));
-    // Only a leading ".." segment leaves the folder; "..notes" is a name inside it.
-    const leaves = relative === ".." || relative.startsWith(`..${path.sep}`);
-    return !leaves && !path.isAbsolute(relative);
-  };
+  const homeFolder = path.resolve(config.baseDir, "home");
 
-  const ensureHomeProject: ManagedProjectFolders["Service"]["ensureHomeProject"] = Effect.fn(
-    "ManagedProjectFolders.ensureHomeProject",
-  )(function* (home, instructions) {
-    const workspaceRoot = homeFolder(home.id);
-    const folderError = (cause: unknown) =>
-      new NamedProjectFolderError({ folder: workspaceRoot, cause });
-    yield* fileSystem
-      .makeDirectory(workspaceRoot, { recursive: true })
-      .pipe(Effect.mapError(folderError));
-    // Its own repository, so checkpoints never reach into a parent checkout
-    // (a dev worktree's .t3, a dotfiles home).
-    const isRepository = yield* fileSystem
-      .exists(path.join(workspaceRoot, ".git"))
-      .pipe(Effect.mapError(folderError));
-    if (!isRepository) {
-      yield* git
-        .execute({
-          operation: "ManagedProjectFolders.homeInit",
-          cwd: workspaceRoot,
-          args: ["init"],
-          timeoutMs: 10_000,
-        })
-        .pipe(Effect.mapError(folderError));
-    }
-    const agentsPath = path.join(workspaceRoot, "AGENTS.md");
-    const currentAgents = yield* fileSystem.readFileString(agentsPath).pipe(
-      Effect.map((text): string | null => text),
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(null),
-      ),
-      Effect.mapError(folderError),
-    );
-    const nextAgents = refreshHomeAgents(currentAgents, home, instructions);
-    if (nextAgents !== null) {
-      yield* fileSystem.writeFileString(agentsPath, nextAgents).pipe(Effect.mapError(folderError));
-    }
-    // Claude reads CLAUDE.md, which imports AGENTS.md; the other providers read AGENTS.md.
-    const claudePath = path.join(workspaceRoot, "CLAUDE.md");
-    if (!(yield* fileSystem.exists(claudePath).pipe(Effect.mapError(folderError)))) {
+  const ensureHomeProject: ManagedProjectFolders["Service"]["ensureHomeProject"] = Effect.gen(
+    function* () {
+      const workspaceRoot = homeFolder;
+      const folderError = (cause: unknown) =>
+        new NamedProjectFolderError({ folder: workspaceRoot, cause });
       yield* fileSystem
-        .writeFileString(claudePath, "@AGENTS.md\n")
+        .makeDirectory(workspaceRoot, { recursive: true })
         .pipe(Effect.mapError(folderError));
-    }
-    const id = yield* random
-      .uuidV4()
-      .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
-    const bootstrapped = yield* projects
-      .bootstrap({
-        commandId: CommandId.make(`home-project:${id}`),
-        projectId: ProjectId.make(id),
-        title: home.name,
-        workspaceRoot,
-      })
-      .pipe(
-        Effect.catchTags({
-          ProjectConflictError: (conflict) =>
-            Effect.succeed({
-              project: { id: conflict.conflictingProjectId },
-              created: false,
-            }),
-        }),
-        Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
+      // Its own repository, so checkpoints never reach into a parent checkout
+      // (a dev worktree's .t3, a dotfiles home).
+      const isRepository = yield* fileSystem
+        .exists(path.join(workspaceRoot, ".git"))
+        .pipe(Effect.mapError(folderError));
+      if (!isRepository) {
+        yield* git
+          .execute({
+            operation: "ManagedProjectFolders.homeInit",
+            cwd: workspaceRoot,
+            args: ["init"],
+            timeoutMs: 10_000,
+          })
+          .pipe(Effect.mapError(folderError));
+      }
+      const agentsPath = path.join(workspaceRoot, "AGENTS.md");
+      const currentAgents = yield* fileSystem.readFileString(agentsPath).pipe(
+        Effect.map((text): string | null => text),
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed(null),
+        ),
+        Effect.mapError(folderError),
       );
-    if (bootstrapped.created) {
-      yield* projects
-        .update({
-          commandId: CommandId.make(`home-project-icon:${id}`),
-          projectId: bootstrapped.project.id,
-          projectIcon: { kind: "lucide", name: "house", color: "gray" },
-        })
+      const nextAgents = refreshHomeAgents(currentAgents);
+      if (nextAgents !== null) {
+        yield* fileSystem
+          .writeFileString(agentsPath, nextAgents)
+          .pipe(Effect.mapError(folderError));
+      }
+      // Claude reads CLAUDE.md, which imports AGENTS.md; the other providers read AGENTS.md.
+      const claudePath = path.join(workspaceRoot, "CLAUDE.md");
+      if (!(yield* fileSystem.exists(claudePath).pipe(Effect.mapError(folderError)))) {
+        yield* fileSystem
+          .writeFileString(claudePath, "@AGENTS.md\n")
+          .pipe(Effect.mapError(folderError));
+      }
+      const id = yield* random
+        .uuidV4()
         .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
-    }
-    return { projectId: bootstrapped.project.id, workspaceRoot };
-  });
-
-  const groupHomeFolders = fileSystem.readDirectory(groupsFolder).pipe(
-    Effect.map((names) =>
-      Object.fromEntries(
-        names.filter(Schema.is(HomeId)).map((name) => [name, path.join(groupsFolder, name)]),
-      ),
-    ),
-    // No group was ever made.
-    Effect.orElseSucceed((): Record<HomeId, string> => ({})),
+      const bootstrapped = yield* projects
+        .bootstrap({
+          commandId: CommandId.make(`home-project:${id}`),
+          projectId: ProjectId.make(id),
+          title: "Home",
+          workspaceRoot,
+        })
+        .pipe(
+          Effect.catchTags({
+            ProjectConflictError: (conflict) =>
+              Effect.succeed({
+                project: { id: conflict.conflictingProjectId },
+                created: false,
+              }),
+          }),
+          Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
+        );
+      if (bootstrapped.created) {
+        yield* projects
+          .update({
+            commandId: CommandId.make(`home-project-icon:${id}`),
+            projectId: bootstrapped.project.id,
+            projectIcon: { kind: "lucide", name: "house", color: "gray" },
+          })
+          .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
+      }
+      return { projectId: bootstrapped.project.id, workspaceRoot };
+    },
   );
 
   return ManagedProjectFolders.of({
@@ -729,16 +675,15 @@ const make = Effect.gen(function* () {
     folderForThread,
     namedProjectsRoot,
     createNamedProject,
-    homeFolder: Effect.fn("ManagedProjectFolders.homeFolder")(function (homeId) {
-      return Effect.succeed(homeFolder(homeId));
-    }),
+    homeRoot: Effect.succeed(homeFolder),
     isInHomeFolder: Effect.fn("ManagedProjectFolders.isInHomeFolder")(function (candidate) {
-      return Effect.sync(
-        () => isInside(defaultHomeFolder, candidate) || isInside(groupsFolder, candidate),
-      );
+      return Effect.sync(() => {
+        const relative = path.relative(path.resolve(homeFolder), path.resolve(candidate));
+        const leaves = relative === ".." || relative.startsWith(`..${path.sep}`);
+        return !leaves && !path.isAbsolute(relative);
+      });
     }),
     ensureHomeProject,
-    groupHomeFolders,
   });
 });
 

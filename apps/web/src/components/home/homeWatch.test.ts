@@ -1,5 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, type HomeWatchSet, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type HomeSettings, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { diffWatchedThreads, homeWatchKey, type WatchedThreadState } from "./homeWatch";
@@ -24,7 +24,7 @@ const thread = (
     ...overrides,
   }) as unknown as EnvironmentThreadShell;
 
-const watching = (...ids: Array<string>): HomeWatchSet => ({
+const watching = (...ids: Array<string>): HomeSettings => ({
   threadId: ThreadId.make("home:current"),
   watchAll: false,
   watches: ids.map((id) => ({
@@ -37,7 +37,7 @@ const watching = (...ids: Array<string>): HomeWatchSet => ({
 const run = (
   previous: ReadonlyMap<string, WatchedThreadState>,
   shells: Array<EnvironmentThreadShell>,
-  home: HomeWatchSet,
+  home: HomeSettings,
   options: { readonly knownWatchKeys?: ReadonlySet<string>; readonly live?: boolean } = {},
 ) =>
   diffWatchedThreads({

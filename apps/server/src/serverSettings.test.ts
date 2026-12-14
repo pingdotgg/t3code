@@ -198,25 +198,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("reads a Home saved before groups as the default Home and saves it as homes", () =>
+  it.effect("keeps the default Home and its watches on read and drops homes on save", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const watch = { environmentId: "hub", threadId: "home-launched:x", reason: "launched" };
+      const home = { threadId: "home:on", watchAll: true, watches: [watch] };
       yield* fs.writeFileString(
         config.settingsPath,
-        JSON.stringify({ home: { threadId: "home:on", watchAll: true, watches: [watch] } }),
+        JSON.stringify({
+          homes: [
+            { id: "work", name: "Work", threadId: "home:work" },
+            { id: "home", name: "Home", ...home },
+          ],
+        }),
       );
-      const expected = [
-        { id: "home", name: "Home", threadId: "home:on", watchAll: true, watches: [watch] },
-      ];
-      assert.deepEqual<unknown>((yield* service.getSettings).homes, expected);
+      assert.deepEqual<unknown>((yield* service.getSettings).home, home);
 
       yield* service.updateSettings({ enableAgentBrowserAccess: true });
       const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath));
-      assert.notProperty(persisted, "home");
-      assert.deepEqual(persisted.homes, expected);
+      assert.notProperty(persisted, "homes");
+      assert.deepEqual(persisted.home, home);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

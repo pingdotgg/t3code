@@ -15,7 +15,7 @@ import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { m } from "../i18n/messages";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { homeEnvironmentIdAtom, homesOnAtom } from "../state/home";
+import { homeEnvironmentIdAtom, homeThreadIdAtom } from "../state/home";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
@@ -117,8 +117,8 @@ export function installCommandPaletteCommands(
       },
       "home.open": (event) => {
         const environmentId = appAtomRegistry.get(homeEnvironmentIdAtom);
-        const homeThreadId = appAtomRegistry.get(homesOnAtom)[0]?.threadId;
-        if (environmentId === null || homeThreadId === undefined) return false;
+        const homeThreadId = appAtomRegistry.get(homeThreadIdAtom);
+        if (environmentId === null || homeThreadId === null) return false;
         consume(event);
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
         void router.navigate({

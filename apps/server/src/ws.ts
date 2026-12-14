@@ -137,9 +137,6 @@ import {
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
-  DEFAULT_HOME_ID,
-  type Home,
-  type HomeId,
   HomeUnavailableError,
   CloudWsRpcGroup,
   CoreWsRpcGroup,
@@ -410,7 +407,7 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
-export const withLateConfigDiscovery = <E, R>(
+const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
@@ -420,11 +417,8 @@ export const withLateConfigDiscovery = <E, R>(
   scratchRoot: Effect.Effect<Option.Option<string>>,
   options?: {
     readonly discoveryDeltas?: boolean;
-    /** Each Home's folder as Homes are created, so a new group's stays out of project pickers. */
-    readonly homeFolders?: Stream.Stream<Record<HomeId, string>, E, R>;
   },
 ) => {
-  const homeFolders = options?.homeFolders ?? Stream.empty;
   const discoveryDeltas = options?.discoveryDeltas === true;
   // A settings change can rename the environment; its label rides along to the accumulator.
   const labelledUpdates = liveUpdates.pipe(
@@ -479,10 +473,6 @@ export const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
-  const lateHomeFolders = homeFolders.pipe(
-    Stream.map((folders) => ({ type: "homeFoldersResolved" as const, folders })),
-  );
-
   // A Git check that timed out during the snapshot left scratch off; deliver it once Git answers.
   const lateScratchRoot =
     config.scratchWorkspaceRoot === undefined
@@ -494,7 +484,7 @@ export const withLateConfigDiscovery = <E, R>(
       : Stream.empty;
 
   return Stream.merge(
-    Stream.merge(labelledUpdates, lateHomeFolders),
+    labelledUpdates,
     Stream.merge(
       lateEditorConfig,
       Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
@@ -535,13 +525,6 @@ export const withLateConfigDiscovery = <E, R>(
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
-          }
-          case "homeFoldersResolved": {
-            if (JSON.stringify(current.homeFolders ?? {}) === JSON.stringify(event.folders)) {
-              return [current, []];
-            }
-            const next = { ...current, homeFolders: event.folders };
-            return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "directEndpointsResolved": {
             if (JSON.stringify(current.directEndpoints ?? []) === JSON.stringify(event.endpoints)) {
@@ -2490,20 +2473,6 @@ export const layerWsRpc = (
           ),
         );
 
-      /** Every Home's folder, the default Home's even while it is off, and removed groups' too. */
-      const homeFoldersFor = (homes: ReadonlyArray<Home>) =>
-        Effect.forEach(new Set([DEFAULT_HOME_ID, ...homes.map((entry) => entry.id)]), (homeId) =>
-          Effect.map(managedFolders.homeFolder(homeId), (folder) => [homeId, folder]),
-        ).pipe(
-          Effect.zipWith(
-            managedFolders.groupHomeFolders,
-            (entries, onDisk): Record<HomeId, string> => ({
-              ...onDisk,
-              ...Object.fromEntries(entries),
-            }),
-          ),
-        );
-
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2655,7 +2624,7 @@ export const layerWsRpc = (
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
-          ...(home.available ? { homeFolders: yield* homeFoldersFor(settings.homes) } : {}),
+          ...(home.available ? { homeWorkspaceRoot: yield* managedFolders.homeRoot } : {}),
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
@@ -3789,8 +3758,7 @@ export const layerWsRpc = (
             sparseResult,
             settingsDefaultsDigest,
           }) {
-            // Homes change only through the Home RPCs and Home's tools.
-            const { homes: _homes, ...patch } = clientPatch;
+            const { home: _home, ...patch } = clientPatch;
             const deviceHosts = patch.deviceHosts
               ? yield* remoteSshDeviceHosts(patch.deviceHosts).pipe(
                   Effect.provide(deviceHostContext),
@@ -4541,10 +4509,6 @@ export const layerWsRpc = (
                 ? Stream.empty
                 : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
-              // Only a Home-capable server reads these; any other would buffer them unread.
-              const homeSettingsChanges = home.available
-                ? yield* serverSettings.subscribeChanges
-                : Stream.empty;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -4701,9 +4665,6 @@ export const layerWsRpc = (
                 managedFolders.settledScratchRoot,
                 {
                   discoveryDeltas: input.discoveryDeltas === true,
-                  homeFolders: homeSettingsChanges.pipe(
-                    Stream.mapEffect((next) => homeFoldersFor(next.homes)),
-                  ),
                 },
               );
               const events = Stream.concat(
@@ -4835,12 +4796,8 @@ const layerCloudWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =
       return CloudServerWsRpcGroup.of({
         ...environmentControlWsHandlers(yield* EnvironmentControl.EnvironmentControl),
         [WS_METHODS.homeEnable]: (input) => home.enable(input),
-        [WS_METHODS.homeDisable]: (input) => home.disable(input),
-        [WS_METHODS.homeStartFresh]: (input) => home.startFresh(input),
-        [WS_METHODS.homeCreate]: (input) => home.create(input),
-        [WS_METHODS.homeRemove]: (input) => home.remove(input),
-        [WS_METHODS.homeWatch]: (input) => home.watch(input),
-        [WS_METHODS.homeUnwatch]: (input) => home.unwatch(input),
+        [WS_METHODS.homeDisable]: () => home.disable,
+        [WS_METHODS.homeStartFresh]: () => home.startFresh,
         [WS_METHODS.fleetInvoke]: (input) => fleet.execute(input),
         // A cloud box's host relays for its chats as the desktop relays for Home.
         [WS_METHODS.fleetConnect]: (input) =>

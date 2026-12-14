@@ -31,9 +31,6 @@ export type ThreadActionMenuId =
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
-  | "add-to-group"
-  | `add-to-group:${string}`
-  | `remove-from-group:${string}`
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -106,12 +103,6 @@ export function buildDraftActionMenuItems(
   ];
 }
 
-/** A group Home the thread can be added to or taken out of. */
-export interface ThreadGroupChoice {
-  readonly id: string;
-  readonly name: string;
-}
-
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** The thread's machine is gone for good; it can still be settled or deleted on this device. */
@@ -149,11 +140,6 @@ export interface ThreadActionMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
-  /** Home groups the thread can join, and Home groups watching it now. */
-  readonly homeGroups?: {
-    readonly addTo: ReadonlyArray<ThreadGroupChoice>;
-    readonly removeFrom: ReadonlyArray<ThreadGroupChoice>;
-  };
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
   readonly canMoveWorkspace?: boolean;
@@ -363,32 +349,6 @@ function submenuOrSingle(
 }
 
 /** Without the operate scope, disable what needs it. A submenu is disabled when all its entries are. */
-function homeGroupItems(
-  groups: ThreadActionMenuState["homeGroups"],
-  resolve: MessageResolver,
-): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  return [
-    ...(groups && groups.addTo.length > 0
-      ? [
-          {
-            id: "add-to-group" as const,
-            label: resolve(msg("Hand to Home group")),
-            icon: "folder-plus",
-            children: groups.addTo.map((group) => ({
-              id: `add-to-group:${group.id}` as const,
-              label: group.name,
-            })),
-          },
-        ]
-      : []),
-    ...(groups?.removeFrom ?? []).map((group) => ({
-      id: `remove-from-group:${group.id}` as const,
-      label: resolve(msg`Remove from Home group ${{ group: group.name }}`),
-      icon: "folder-minus",
-    })),
-  ];
-}
-
 function lockForReadOnly(
   items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
   state: Pick<ThreadActionMenuState, "canTriage" | "machineGone">,
@@ -499,7 +459,6 @@ export function buildSidebarThreadMenuItems(
       : []),
   ];
   const handOff: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
-    ...homeGroupItems(state.homeGroups, resolve),
     ...(state.canContinueElsewhere
       ? [
           {
@@ -702,7 +661,6 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...homeGroupItems(state.homeGroups, resolve),
     ...(state.canTurnIntoProject
       ? [
           {

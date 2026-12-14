@@ -28,7 +28,7 @@ import {
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
-import { homesOnAtom } from "../state/home";
+import { homeThreadIdAtom } from "../state/home";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
@@ -189,7 +189,7 @@ export function startThreadNotifications(
   ) => {
     const { thread, status } = state;
     // Home answers for the threads it launched; it reaches the user through its own thread.
-    if (isHomeLaunchedThreadId(thread.id) && registry.get(homesOnAtom).length > 0) {
+    if (isHomeLaunchedThreadId(thread.id) && registry.get(homeThreadIdAtom) !== null) {
       return;
     }
     if (

@@ -176,15 +176,11 @@ export function isScratchProject(
   );
 }
 
-/** Whether a project is the folder behind a Home (`ServerConfig.homeFolders`). */
 export function isHomeProject(
   project: { readonly workspaceRoot: string },
-  homeFolders: ReadonlyArray<string>,
+  homeWorkspaceRoot: string | null | undefined,
 ): boolean {
-  return (
-    isScratchProject(project, null) ||
-    homeFolders.some((folder) => isScratchProject(project, folder))
-  );
+  return isScratchProject(project, homeWorkspaceRoot);
 }
 
 export function inferProjectTitleFromPath(value: string): string {

@@ -1,113 +1,50 @@
-import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
+import { describe, expect, it } from "vite-plus/test";
 
-import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
-import {
-  DEFAULT_HOME_ID,
-  defaultHome,
-  type Home,
-  HomeEnableInput,
-  HomeId,
-  HomeTarget,
-  homesOn,
-  migrateLegacyHomeSettings,
-  watchedByAnyHome,
-} from "./home.ts";
+import { migrateHomeGroupsSettings } from "./home.ts";
 import { ServerSettings } from "./settings.ts";
 
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
-const decodeTarget = Schema.decodeSync(HomeTarget);
-const decodeEnable = Schema.decodeSync(HomeEnableInput);
-const environmentId = EnvironmentId.make("hub");
+const group = { id: "work", name: "Work", threadId: "home:work", watchAll: true, watches: [] };
+const off = { threadId: null, watchAll: false, watches: [] };
 
-const home = (id: string, name: string, threadId: string | null, watches: Home["watches"] = []) =>
-  ({
-    id: HomeId.make(id),
-    name,
-    threadId: threadId === null ? null : ThreadId.make(threadId),
-    watchAll: false,
-    watches,
-  }) satisfies Home;
-
-describe("migrateLegacyHomeSettings", () => {
-  it("keeps a Home that is on, with its watches, as the default Home", () => {
-    const legacy = {
-      enableAgentBrowserAccess: true,
-      home: {
-        threadId: "home:abc",
-        watchAll: true,
-        watches: [{ environmentId: "hub", threadId: "home-launched:x", reason: "launched" }],
-      },
+describe("migrateHomeGroupsSettings", () => {
+  it("keeps the default Home thread and its watches even when a group comes first", () => {
+    const home = {
+      threadId: "home:abc",
+      watchAll: true,
+      watches: [{ environmentId: "hub", threadId: "home-launched:x", reason: "launched" }],
     };
-    const settings = decodeSettings(migrateLegacyHomeSettings(legacy));
-    expect(settings.homes).toEqual([
-      {
-        id: "home",
-        name: "Home",
-        threadId: "home:abc",
-        watchAll: true,
-        watches: [{ environmentId: "hub", threadId: "home-launched:x", reason: "launched" }],
-      },
-    ]);
-    expect(settings.enableAgentBrowserAccess).toBe(true);
-    expect(migrateLegacyHomeSettings(legacy)).not.toHaveProperty("home");
-  });
-
-  it("prefers homes when a file holds both, and leaves new files alone", () => {
-    const homes = [home("home", "Home", null)];
-    expect(migrateLegacyHomeSettings({ home: { threadId: "home:old" }, homes })).toEqual({
-      homes,
+    const migrated = migrateHomeGroupsSettings({
+      enableAgentBrowserAccess: true,
+      homes: [group, { id: "home", name: "Home", ...home }],
     });
-    const current = { homes };
-    expect(migrateLegacyHomeSettings(current)).toBe(current);
+    expect(migrated).toEqual({ enableAgentBrowserAccess: true, home });
+    expect(decodeSettings(migrated).home).toEqual(home);
   });
 
-  it("reads a file without either key as no Homes, with the default Home off", () => {
-    const { homes } = decodeSettings(migrateLegacyHomeSettings({}));
-    expect(homes).toEqual([]);
-    expect(defaultHome(homes)).toMatchObject({ id: DEFAULT_HOME_ID, threadId: null });
-  });
-});
-
-describe("Home RPC inputs from before groups", () => {
-  it("mean the default Home when they send no homeId", () => {
-    expect(decodeTarget({})).toEqual({ homeId: DEFAULT_HOME_ID });
-    const modelSelection = { instanceId: "codex", model: "gpt-5" };
-    expect(decodeEnable({ modelSelection })).toMatchObject({
-      homeId: DEFAULT_HOME_ID,
+  it("keeps Home off when only a group was on", () => {
+    const migrated = migrateHomeGroupsSettings({
+      homes: [{ id: "home", name: "Home", ...off }, group],
     });
-    expect(decodeTarget({ homeId: "automations" })).toEqual({
-      homeId: "automations",
-    });
+    expect(migrated).toEqual({ home: off });
   });
-});
 
-describe("HomeId", () => {
-  it("is a short lowercase slug", () => {
-    const valid = Schema.is(HomeId);
-    expect(valid("automations")).toBe(true);
-    expect(valid("harness-changes-2")).toBe(true);
-    expect(valid("Automations")).toBe(false);
-    expect(valid("-x")).toBe(false);
-    expect(valid("a".repeat(41))).toBe(false);
+  it("drops groups without promoting one when the default Home is missing", () => {
+    const migrated = migrateHomeGroupsSettings({ homes: [group] });
+    expect(migrated).toEqual({});
+    expect(decodeSettings(migrated).home).toEqual(off);
   });
-});
 
-describe("watchedByAnyHome", () => {
-  it("watches what any Home that is on watches, launched winning", () => {
-    const thread = ThreadId.make("t");
-    const homes = [
-      home("work", "Work", "home:w", [{ environmentId, threadId: thread, reason: "requested" }]),
-      home("home", "Home", "home:h", [{ environmentId, threadId: thread, reason: "launched" }]),
-      home("off", "Off", null, [
-        { environmentId, threadId: ThreadId.make("ignored"), reason: "launched" },
-      ]),
-    ];
-    expect(homesOn(homes).map((entry) => entry.id)).toEqual([DEFAULT_HOME_ID, "work"]);
-    expect(watchedByAnyHome(homes)).toEqual({
-      threadId: "home:h",
-      watchAll: false,
-      watches: [{ environmentId, threadId: thread, reason: "launched" }],
-    });
+  it("keeps an existing home and discards any leftover homes", () => {
+    const current = { home: { ...off, threadId: "home:current" } };
+    expect(migrateHomeGroupsSettings({ ...current, homes: [{ id: "home", ...off }] })).toEqual(
+      current,
+    );
+    expect(migrateHomeGroupsSettings(current)).toEqual(current);
+  });
+
+  it("defaults Home to off when neither key is present", () => {
+    expect(decodeSettings(migrateHomeGroupsSettings({})).home).toEqual(off);
   });
 });
