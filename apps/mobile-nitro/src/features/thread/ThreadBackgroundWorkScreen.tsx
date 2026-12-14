@@ -20,6 +20,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -144,6 +145,8 @@ export function ThreadBackgroundWorkScreen() {
 export function BackgroundWorkLine(props: {
   readonly threadRef: ScopedThreadRef;
   readonly canOperate: boolean;
+  readonly visible: boolean;
+  readonly onClose: (() => void) | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -160,7 +163,7 @@ export function BackgroundWorkLine(props: {
     const timer = setTimeout(() => setStop(null), BACKGROUND_WORK_STOP_RETRY_AFTER_MS);
     return () => clearTimeout(timer);
   }, [accepted]);
-  if (presentation === null) return null;
+  if (!props.visible || presentation === null) return null;
   const pending =
     stop !== null && (!stop.accepted || tasks.some((task) => stop.taskIds.includes(task.taskId)));
 
@@ -191,7 +194,8 @@ export function BackgroundWorkLine(props: {
   };
 
   return (
-    <View
+    <GlassSurface
+      cornerRadius={22}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -199,12 +203,21 @@ export function BackgroundWorkLine(props: {
         minHeight: 44,
         paddingLeft: 14,
         paddingRight: 6,
-        borderWidth: 1,
       }}
-      style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
     >
+      {props.onClose ? (
+        <Pressable
+          onPress={props.onClose}
+          layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
+        >
+          <Icon name="xmark" size={11} color={theme.secondary} />
+        </Pressable>
+      ) : null}
       <Pressable
-        onPress={() => navigation.push("ThreadBackgroundWork", props.threadRef)}
+        onPress={() => {
+          props.onClose?.();
+          navigation.push("ThreadBackgroundWork", props.threadRef);
+        }}
         layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
       >
         <Icon
@@ -236,6 +249,6 @@ export function BackgroundWorkLine(props: {
           {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
         </Text>
       </Pressable>
-    </View>
+    </GlassSurface>
   );
 }

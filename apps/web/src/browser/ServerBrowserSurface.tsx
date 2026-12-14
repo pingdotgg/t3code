@@ -43,6 +43,7 @@ import { Input } from "~/components/ui/input";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
@@ -159,7 +160,7 @@ const historyDeltaOf = (button: number): -1 | 1 | null =>
 /** Browsers may refuse a write that arrives after the key press; a toast button is a fresh gesture. */
 async function copyPageText(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeTextToClipboard(text);
   } catch {
     const id = toastManager.add({
       type: "info",
@@ -168,7 +169,7 @@ async function copyPageText(text: string) {
         children: m(msg({ context: "verb, copies text to the clipboard" })`Copy`),
         onClick: () => {
           toastManager.close(id);
-          void navigator.clipboard.writeText(text).catch(() => undefined);
+          void writeTextToClipboard(text).catch(() => undefined);
         },
       },
     });
@@ -308,7 +309,10 @@ export function ServerBrowserSurface(props: {
   );
   const controlChanged = useEffectEvent((next: PreviewStreamControl | null) => onControl?.(next));
   const popupOpened = useEffectEvent((popupTabId: string) => onPopup?.(popupTabId));
-  const [cap, setCap] = useState<{ width: number; height: number } | null>(null);
+  // A ref, not state: a new cap goes to the open stream, since reconnecting drops control.
+  // Bumping the generation reconnects with it when the stream cannot take it in place.
+  const capRef = useRef<{ width: number; height: number } | null>(null);
+  const [capGeneration, setCapGeneration] = useState(0);
 
   // Keep clearInput stable: a new identity reconnects the stream.
   const send = (input: PreviewStreamInput) => {
@@ -464,20 +468,22 @@ export function ServerBrowserSurface(props: {
       const ratio = window.devicePixelRatio || 1;
       const width = Math.max(1, Math.round(size.width * ratio));
       const height = Math.max(1, Math.round(size.height * ratio));
-      setCap((current) => {
-        if (current === null) return { width, height };
-        const nextWidth =
-          width > current.width || width <= current.width * CAP_SHRINK_HYSTERESIS
-            ? width
-            : current.width;
-        const nextHeight =
-          height > current.height || height <= current.height * CAP_SHRINK_HYSTERESIS
-            ? height
-            : current.height;
-        return nextWidth === current.width && nextHeight === current.height
-          ? current
-          : { width: nextWidth, height: nextHeight };
-      });
+      const current = capRef.current;
+      const nextWidth =
+        current === null || width > current.width || width <= current.width * CAP_SHRINK_HYSTERESIS
+          ? width
+          : current.width;
+      const nextHeight =
+        current === null ||
+        height > current.height ||
+        height <= current.height * CAP_SHRINK_HYSTERESIS
+          ? height
+          : current.height;
+      if (current?.width === nextWidth && current.height === nextHeight) return;
+      capRef.current = { width: nextWidth, height: nextHeight };
+      if (!clientRef.current?.setFrameCap(nextWidth, nextHeight)) {
+        setCapGeneration((generation) => generation + 1);
+      }
     };
     const measure = () => {
       timer = null;
@@ -488,7 +494,7 @@ export function ServerBrowserSurface(props: {
       if (previous?.width === size.width && previous.height === size.height) return;
       sizeRef.current = size;
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
-      // Updating the cap reconnects the stream; wait until resizing settles.
+      // Updating the cap restarts the screencast; wait until resizing settles.
       if (capTimer !== null) clearTimeout(capTimer);
       capTimer = setTimeout(updateCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
     };
@@ -506,7 +512,17 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!visible || accessDenied || hostSetup || unavailable !== null || !access || !cap || !canvas)
+    const cap = capRef.current;
+    if (
+      !visible ||
+      accessDenied ||
+      hostSetup ||
+      unavailable !== null ||
+      !access ||
+      capGeneration === 0 ||
+      !cap ||
+      !canvas
+    )
       return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const painter = createPreviewFramePainter(canvas, () => {
@@ -634,7 +650,7 @@ export function ServerBrowserSurface(props: {
   }, [
     access,
     accessDenied,
-    cap,
+    capGeneration,
     clearInput,
     environmentId,
     followSize,
