@@ -83,6 +83,7 @@ const decodeAgentDeviceFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       error: Schema.Struct({
+        message: Schema.optional(Schema.String),
         details: Schema.Struct({
           reason: Schema.String,
           inspection: Schema.optional(Schema.Struct({ reason: Schema.String })),
@@ -613,9 +614,14 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   > {
     const stateDir = agentDeviceStateDir(path, config.stateDir);
     yield* fs.makeDirectory(stateDir, { recursive: true }).pipe(Effect.ignore);
-    // agent-device refuses a state directory below one that group or others can write. A 002
-    // umask, the default for Linux accounts with their own group, creates ours that way.
-    for (const dir of [config.baseDir, config.stateDir, path.dirname(stateDir)]) {
+    // agent-device refuses a state directory below one that group or others can write, and a 002
+    // umask creates ours that way. A --base-dir or T3CODE_HOME may be shared on purpose, so only the
+    // default base is closed; agent-device names the folder to fix otherwise.
+    const repairDirs = [path.dirname(stateDir)];
+    if (config.baseDir === path.join(yield* HostProcess.HomeDirectory, ".t3")) {
+      repairDirs.push(config.baseDir);
+    }
+    for (const dir of repairDirs) {
       yield* fs.stat(dir).pipe(
         Effect.flatMap((info) =>
           info.mode & 0o022 ? fs.chmod(dir, info.mode & 0o7755) : Effect.void,
@@ -709,6 +715,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     if (result.code !== 0) {
       const failure = decodeAgentDeviceFailure(result.stdout);
       const details = Option.isSome(failure) ? failure.value.error.details : undefined;
+      const refusal = Option.isSome(failure) ? failure.value.error.message : undefined;
       const reason =
         details?.reason === "daemon_registration_unproven"
           ? details.inspection?.reason === "non-directory"
@@ -716,12 +723,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             : "daemon_registration_unproven"
           : details?.reason === "daemon_retirement_unconfirmed"
             ? "daemon_retirement_unconfirmed"
-            : "command_failed";
+            : details?.reason === "daemon_state_root_unsafe"
+              ? "state_dir_unsafe"
+              : "command_failed";
       return yield* new DeviceHost.AgentDeviceStartError({
         hostId,
         stateDir,
         exitCode: result.code === null ? null : Number(result.code),
         reason,
+        ...(reason === "state_dir_unsafe" && refusal !== undefined ? { refusal } : {}),
         cause: result,
       });
     }

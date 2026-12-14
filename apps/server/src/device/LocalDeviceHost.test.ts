@@ -46,7 +46,9 @@ const agentFixture = Effect.fn("agentFixture")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-agent-start-" });
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-agent-start-" });
+  const baseDir = path.join(home, ".t3");
+  yield* fs.makeDirectory(baseDir);
   const hub = {
     running: true,
     spawnFails: false,
@@ -240,6 +242,30 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("names the folder agent-device refused in its start error", () =>
+    Effect.gen(function* () {
+      const refusal =
+        "Refusing to use the daemon state directory /srv/team/userdata/device/agent-device: /srv/team is writable by group or others, so another account can steer the path.";
+      const { host } = yield* agentFixture(() =>
+        Effect.succeed(
+          processOutput(
+            1,
+            JSON.stringify({
+              success: false,
+              error: {
+                message: refusal,
+                details: { reason: "daemon_state_root_unsafe", component: "/srv/team" },
+              },
+            }),
+          ),
+        ),
+      );
+      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "AgentDeviceStartError", reason: "state_dir_unsafe" });
+      expect(error.message).toContain(refusal);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   // regression: #51442 a registration without a start time left the client waiting forever
   it.effect("reports an unproven daemon registration when startup times out on it", () =>
     Effect.gen(function* () {
@@ -263,27 +289,39 @@ describe("AgentDevice startup", () => {
 
   // agent-device 0.22 exits 1 when a folder above its state directory is group-writable
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "closes folders a 002 umask left group-writable before the daemon starts",
+    "closes the device folder, and the base only when it is the default ~/.t3",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        let folders: ReadonlyArray<string> = [];
-        const writable: Array<number> = [];
-        const { host, baseDir, stateDir } = yield* agentFixture((stateDir) =>
+        const writableAtStart = (baseIsDefault: boolean) =>
           Effect.gen(function* () {
-            for (const dir of folders) writable.push((yield* fs.stat(dir)).mode & 0o022);
-            yield* fs.writeFileString(
-              `${stateDir}/daemon.json`,
-              JSON.stringify({ httpPort: 12345, token: "test-token" }),
+            const modes: Array<number> = [];
+            let folders: ReadonlyArray<string> = [];
+            const { host, baseDir, stateDir } = yield* agentFixture((stateDir) =>
+              Effect.gen(function* () {
+                for (const dir of folders) modes.push((yield* fs.stat(dir)).mode & 0o022);
+                yield* fs.writeFileString(
+                  `${stateDir}/daemon.json`,
+                  JSON.stringify({ httpPort: 12345, token: "test-token" }),
+                );
+                return processOutput(0);
+              }).pipe(Effect.orDie),
             );
-            return processOutput(0);
-          }).pipe(Effect.orDie),
-        );
-        folders = [baseDir, path.dirname(stateDir)];
-        yield* Effect.forEach(folders, (dir) => fs.chmod(dir, 0o775));
-        yield* host.ensureAgentReady(() => Effect.void);
-        expect(writable).toEqual([0, 0]);
+            folders = [baseDir, path.dirname(stateDir)];
+            yield* Effect.forEach(folders, (dir) => fs.chmod(dir, 0o775));
+            yield* host
+              .ensureAgentReady(() => Effect.void)
+              .pipe(
+                Effect.provideService(
+                  HostProcess.HomeDirectory,
+                  baseIsDefault ? path.dirname(baseDir) : "/elsewhere",
+                ),
+              );
+            return modes;
+          });
+        expect(yield* writableAtStart(true)).toEqual([0, 0]);
+        expect(yield* writableAtStart(false)).toEqual([0o020, 0]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
