@@ -95,21 +95,19 @@ import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
-import {
-  presentAsChrome,
-  ServerBrowserContexts,
-  type ServerBrowserContextsOptions,
-} from "./ServerBrowserContexts.ts";
+import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
-export type ServerBrowserContextsLike = Pick<
+type ServerBrowserContextsLike = Pick<
   ServerBrowserContexts,
   "contextFor" | "scratchPage" | "connectDesktopPage" | "clearProfile" | "close"
 >;
 
-export interface ServerBrowserContextsFactory {
-  readonly create: (options: ServerBrowserContextsOptions) => ServerBrowserContextsLike;
+interface ServerBrowserContextsFactory {
+  readonly create: (
+    options: ConstructorParameters<typeof ServerBrowserContexts>[0],
+  ) => ServerBrowserContextsLike;
   readonly presentAsChrome: typeof presentAsChrome;
 }
 

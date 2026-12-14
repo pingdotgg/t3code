@@ -30,7 +30,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -48,7 +47,6 @@ interface ScannerTestInput {
     readonly cwd: string;
     readonly sources: ReadonlyArray<AgentSessionImportSource>;
   };
-  readonly processRunner?: Layer.Layer<ProcessRunner.ProcessRunner>;
 }
 
 const layerSeededStores = (input: ScannerTestInput) => {
@@ -108,12 +106,7 @@ const layerSeededStores = (input: ScannerTestInput) => {
 };
 
 const layerScannerTest = (input: ScannerTestInput) =>
-  (input.processRunner === undefined
-    ? AgentSessionScanner.layer
-    : Layer.effect(AgentSessionScanner.AgentSessionScanner, AgentSessionScanner.make).pipe(
-        Layer.provide(input.processRunner),
-      )
-  ).pipe(
+  AgentSessionScanner.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         ServerSettings.layerTest({

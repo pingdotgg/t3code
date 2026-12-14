@@ -243,10 +243,6 @@ const makeImporter = Effect.fn(function* (
     ServerSettings.ServerSettingsService,
     ServerSettingsError
   > = ServerSettings.layerTest(),
-  realScan?: {
-    readonly workspaceRoot: string;
-    readonly scanner: AgentSessionScanner.AgentSessionScanner["Service"];
-  },
 ) {
   const sql = yield* SqlClient.SqlClient;
   const events = yield* EventStore.EventStoreV2;
@@ -255,7 +251,7 @@ const makeImporter = Effect.fn(function* (
   const layerDatabase = Layer.succeed(SqlClient.SqlClient, sql);
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
-  const layerConfig = ServerConfig.layerTest(realScan?.workspaceRoot ?? "/workspace/project", {
+  const layerConfig = ServerConfig.layerTest("/workspace/project", {
     prefix: "t3-agent-importer-",
   }).pipe(Layer.provide(layerNode));
   const layerProjectStore = ProjectStore.layer.pipe(Layer.provide(layerDatabase));
@@ -276,7 +272,7 @@ const makeImporter = Effect.fn(function* (
         payload: {
           projectId,
           title: "Project",
-          workspaceRoot: realScan?.workspaceRoot ?? "/workspace/project",
+          workspaceRoot: "/workspace/project",
           defaultModelSelection: null,
           scripts: [],
           createdAt: timestamp,
@@ -388,15 +384,13 @@ const makeImporter = Effect.fn(function* (
             ProviderSessionRuntime.ProviderSessionRuntimeRepository,
             yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
           ),
-          realScan === undefined
-            ? Layer.succeed(
-                AgentSessionScanner.AgentSessionScanner,
-                AgentSessionScanner.AgentSessionScanner.of({
-                  scan: Effect.die("unused in AgentSessionImporter tests"),
-                  recentThreads: () => Stream.fromIterable(candidates),
-                }),
-              )
-            : Layer.succeed(AgentSessionScanner.AgentSessionScanner, realScan.scanner),
+          Layer.succeed(
+            AgentSessionScanner.AgentSessionScanner,
+            AgentSessionScanner.AgentSessionScanner.of({
+              scan: Effect.die("unused in AgentSessionImporter tests"),
+              recentThreads: () => Stream.fromIterable(candidates),
+            }),
+          ),
           Layer.succeed(
             ThreadCommandExecutor.ThreadCommandExecutor,
             threadCommands ?? (yield* ThreadCommandExecutor.make),

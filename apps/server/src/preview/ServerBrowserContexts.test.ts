@@ -10,7 +10,6 @@ import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 const launches = {
   launch: vi.fn<BrowserType["launch"]>(),
   persistent: vi.fn<BrowserType["launchPersistentContext"]>(),
-  connectOverCDP: vi.fn<(endpointURL: string) => Promise<Browser>>(),
   mkdir: vi.fn().mockResolvedValue(undefined),
   rm: vi.fn().mockResolvedValue(undefined),
 };
@@ -59,7 +58,6 @@ const options = () => ({
   browserType: {
     launch: launches.launch,
     launchPersistentContext: launches.persistent,
-    connectOverCDP: launches.connectOverCDP,
   },
   fs: {
     mkdir: launches.mkdir,

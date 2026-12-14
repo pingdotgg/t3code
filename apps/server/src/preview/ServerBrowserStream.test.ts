@@ -11,6 +11,7 @@ import {
   PreviewStreamHostSetup,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -61,6 +62,28 @@ const issueMediaTicket = (
     const session = yield* auth.issueSession({ scopes });
     const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
     return { sessionId: session.sessionId, ticket: Redacted.value(ticket) };
+  });
+
+const makeWebHandler = (browser: ServerBrowser.ServerBrowser["Service"]) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const authContext = yield* Layer.build(makeRealAuthLayer());
+    const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
+    const { handler } = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          routeLayer.pipe(
+            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+            Layer.provide(platformLayer),
+            Layer.provideMerge(Layer.succeedContext(authContext)),
+            Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
+          ),
+          { disableLogger: true },
+        ),
+      ),
+      ({ dispose }) => Effect.promise(dispose),
+    );
+    return { auth, handler };
   });
 
 const mutations = [
@@ -311,9 +334,9 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
   }),
 );
 
-it.live.each([
-  { authenticated: true, scopes: [] as ReadonlyArray<AuthEnvironmentScope>, status: 403 },
-  { authenticated: false, scopes: [] as ReadonlyArray<AuthEnvironmentScope>, status: 401 },
+it.effect.each([
+  { authenticated: true, status: 403 },
+  { authenticated: false, status: 401 },
 ])("rejects unauthorized stream connections before attaching a viewer (%s)", (testCase) =>
   Effect.gen(function* () {
     let attachments = 0;
@@ -327,26 +350,12 @@ it.live.each([
         return Effect.die("unauthorized viewer must not attach");
       },
     });
-    const authContext = yield* Layer.build(makeRealAuthLayer());
-    const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
+    const { auth, handler } = yield* makeWebHandler(browser);
     const ticketParam = testCase.authenticated
-      ? `&wsTicket=${(yield* issueMediaTicket(auth, testCase.scopes)).ticket}`
+      ? `&wsTicket=${(yield* issueMediaTicket(auth, [])).ticket}`
       : "";
-    const handler = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        HttpRouter.toWebHandler(
-          routeLayer.pipe(
-            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-            Layer.provide(platformLayer),
-            Layer.provideMerge(Layer.succeedContext(authContext)),
-          ),
-          { disableLogger: true },
-        ),
-      ),
-      ({ dispose }) => Effect.promise(dispose),
-    );
     const response = yield* Effect.promise(() =>
-      handler.handler(
+      handler(
         new Request(
           `http://t3.test/api/preview-stream/ws?threadId=thread&tabId=tab${ticketParam}`,
           {
@@ -360,7 +369,7 @@ it.live.each([
   }),
 );
 
-it.live("serves a tab's download only to an authorized session", () =>
+it.effect("serves a tab's download only to an authorized session", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = `${yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-" })}/file`;
@@ -379,27 +388,11 @@ it.live("serves a tab's download only to an authorized session", () =>
       answerFileChooser: () => Effect.succeed(false),
       attachViewer: () => Effect.die("unused"),
     });
+    const { auth, handler } = yield* makeWebHandler(browser);
     const serve = (scopes: ReadonlyArray<AuthEnvironmentScope>, url: string) =>
       Effect.gen(function* () {
-        const authContext = yield* Layer.build(makeRealAuthLayer());
-        const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
         const { ticket } = yield* issueMediaTicket(auth, scopes);
-        const handler = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            HttpRouter.toWebHandler(
-              routeLayer.pipe(
-                Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-                Layer.provide(platformLayer),
-                Layer.provideMerge(Layer.succeedContext(authContext)),
-              ),
-              { disableLogger: true },
-            ),
-          ),
-          ({ dispose }) => Effect.promise(dispose),
-        );
-        return yield* Effect.promise(() =>
-          handler.handler(new Request(`${url}&wsTicket=${ticket}`)),
-        );
+        return yield* Effect.promise(() => handler(new Request(`${url}&wsTicket=${ticket}`)));
       });
     const base = "http://t3.test/api/preview-stream/download?threadId=thread&tabId=tab";
     const denied = yield* serve([], `${base}&id=download-1`);
@@ -416,7 +409,7 @@ it.live("serves a tab's download only to an authorized session", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live("passes uploaded files to the page's open picker and needs operate scope", () =>
+it.effect("passes uploaded files to the page's open picker and needs operate scope", () =>
   Effect.gen(function* () {
     const answers: Array<{
       chooserId: string;
@@ -440,32 +433,18 @@ it.live("passes uploaded files to the page's open picker and needs operate scope
         }),
       attachViewer: () => Effect.die("unused"),
     });
+    const { auth, handler } = yield* makeWebHandler(browser);
     const upload = (
       scopes: ReadonlyArray<AuthEnvironmentScope>,
       chooser: string,
       files: ReadonlyArray<File> = [new File(["hello"], "notes.txt", { type: "text/plain" })],
     ) =>
       Effect.gen(function* () {
-        const authContext = yield* Layer.build(makeRealAuthLayer());
-        const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
         const { ticket } = yield* issueMediaTicket(auth, scopes);
-        const handler = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            HttpRouter.toWebHandler(
-              routeLayer.pipe(
-                Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-                Layer.provide(platformLayer),
-                Layer.provideMerge(Layer.succeedContext(authContext)),
-              ),
-              { disableLogger: true },
-            ),
-          ),
-          ({ dispose }) => Effect.promise(dispose),
-        );
         const body = new FormData();
         for (const file of files) body.append("file", file);
         return yield* Effect.promise(() =>
-          handler.handler(
+          handler(
             new Request(
               `http://t3.test/api/preview-stream/upload?threadId=thread&tabId=tab&chooser=${chooser}&wsTicket=${ticket}`,
               { method: "POST", body },

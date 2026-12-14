@@ -4,13 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import {
-  ProjectId,
-  TerminalNotRunningError,
-  type TerminalEvent,
-  type TerminalOpenInput,
-  type TerminalSessionSnapshot,
-} from "@t3tools/contracts";
+import { ProjectId, type TerminalEvent, type TerminalSessionSnapshot } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -65,15 +59,11 @@ const openSnapshot = (history: string): TerminalSessionSnapshot => ({
 const makeHarness = Effect.fn(function* (options: {
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly command?: string;
-  readonly history?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSession?: TerminalSessionSnapshot;
-  readonly shell?: string | null;
-  readonly trigger?: "setup" | "settle";
+  readonly shell?: string;
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
-  const opens: TerminalOpenInput[] = [];
-  const closed: Array<string | undefined> = [];
   const openedSessions: TerminalSessionSnapshot[] = [];
   let session = options.previousSession;
   const writes = yield* Queue.unbounded<string>();
@@ -81,23 +71,18 @@ const makeHarness = Effect.fn(function* (options: {
   const terminals = Layer.succeed(
     TerminalManager.TerminalManager,
     TerminalManager.TerminalManager.of({
-      open: (input) =>
-        Effect.sync(() => opens.push(input)).pipe(
-          Effect.andThen(
-            options.opening
-              ? Deferred.succeed(options.opening, undefined).pipe(Effect.andThen(Effect.never))
-              : Effect.void,
-          ),
+      open: () =>
+        (options.opening
+          ? Deferred.succeed(options.opening, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.void
+        ).pipe(
           Effect.map(() => {
-            session ??= openSnapshot(options.history ?? "");
+            session ??= openSnapshot("");
             openedSessions.push(session);
             return session;
           }),
         ),
-      getShell: () =>
-        options.shell === null
-          ? Effect.fail(new TerminalNotRunningError({ threadId, terminalId }))
-          : Effect.succeed(options.shell ?? "/bin/zsh"),
+      getShell: () => Effect.succeed(options.shell ?? "/bin/zsh"),
       attachStream: () => Effect.die("unused in ProjectSetupScriptRunner tests"),
       attachOutputStream: () => Stream.die("unused in ProjectSetupScriptRunner tests"),
       observeStream: () => Effect.die("unused in ProjectSetupScriptRunner tests"),
@@ -116,9 +101,8 @@ const makeHarness = Effect.fn(function* (options: {
         ),
       resize: () => Effect.void,
       clear: () => Effect.void,
-      close: (input) =>
+      close: () =>
         Effect.sync(() => {
-          closed.push(input.terminalId);
           session = undefined;
         }).pipe(
           Effect.andThen(
@@ -212,7 +196,6 @@ const makeHarness = Effect.fn(function* (options: {
     threadId,
     worktreePath: "/repo/.t3/worktrees/feature",
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
-    ...(options.trigger ? { trigger: options.trigger } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -224,24 +207,21 @@ const makeHarness = Effect.fn(function* (options: {
           command: options.command ?? "vp i",
           icon: "configure",
           runOnWorktreeCreate: true,
-          ...(options.trigger === "settle" ? { runOnSettle: true } : {}),
         },
       ],
     },
   });
   const emit = (terminalEvent: TerminalEvent) =>
     Effect.forEach([...listeners], (listener) => listener(terminalEvent), { discard: true });
-  return { start, listeners, writes, outputLines, emit, openedSessions, opens, closed };
+  return { start, listeners, writes, outputLines, emit, openedSessions };
 });
 
 const setup = Effect.fn(function* (
   options: {
     readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
-    readonly history?: string;
     readonly previousSession?: TerminalSessionSnapshot;
-    readonly shell?: string | null;
-    readonly trigger?: "setup" | "settle";
+    readonly shell?: string;
   } = {},
 ) {
   const harness = yield* makeHarness(options);
@@ -374,22 +354,16 @@ describe("ProjectSetupScriptRunner", () => {
       }),
   );
 
-  it.effect.each([false])(
-    "does not type into a shell that exits during startup (before shell lookup: %s)",
-    (beforeShellLookup) =>
-      Effect.gen(function* () {
-        const { result, completion, writes, emit, listeners } = yield* setup(
-          beforeShellLookup ? { shell: null } : {},
-        );
-        if (!beforeShellLookup) {
-          yield* emit({ ...event, type: "exited", exitCode: 1, exitSignal: null });
-        }
-        expect(yield* completion).toMatchObject({ exitCode: null });
-        expect(result.status === "started" && (yield* result.commandWritten!)).toBe(false);
-        yield* TestClock.adjust("1 minute");
-        expect(yield* Queue.size(writes)).toBe(0);
-        expect(listeners.size).toBe(0);
-      }),
+  it.effect("does not type into a shell that exits during startup", () =>
+    Effect.gen(function* () {
+      const { result, completion, writes, emit, listeners } = yield* setup();
+      yield* emit({ ...event, type: "exited", exitCode: 1, exitSignal: null });
+      expect(yield* completion).toMatchObject({ exitCode: null });
+      expect(result.status === "started" && (yield* result.commandWritten!)).toBe(false);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(writes)).toBe(0);
+      expect(listeners.size).toBe(0);
+    }),
   );
 });
 
@@ -443,7 +417,6 @@ const runObservedSetup = Effect.fnUntraced(function* (
   yield* emit({ ...event, type: "closed" });
   return {
     submitted,
-    shellInput,
     lines: yield* Queue.clear(outputLines),
     exitCode: (yield* completion).exitCode,
   };
@@ -473,13 +446,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
     }),
   );
 
-  it.live.each([{ name: "an explicit exit", command: "exit 7", exitCode: 7 }])(
-    "reports a nonzero completion for $name",
-    ({ command, exitCode }) =>
-      Effect.gen(function* () {
-        const result = yield* runObservedSetup(command);
-        assert.equal(result.exitCode, exitCode);
-      }),
+  it.live("reports a nonzero completion for an explicit exit", () =>
+    Effect.gen(function* () {
+      const result = yield* runObservedSetup("exit 7");
+      assert.equal(result.exitCode, 7);
+    }),
   );
 });
 

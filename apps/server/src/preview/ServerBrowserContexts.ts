@@ -51,7 +51,7 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
   };
 };
 
-export interface ServerBrowserContextsOptions {
+interface Options {
   readonly profilesDir: string;
   readonly executable: () => Promise<string>;
   /**
@@ -68,18 +68,8 @@ export interface ServerBrowserContextsOptions {
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
-  readonly browserType?: {
-    readonly launch: BrowserType["launch"];
-    readonly launchPersistentContext: BrowserType["launchPersistentContext"];
-    readonly connectOverCDP: (
-      endpointURL: string,
-      options?: { readonly isLocal?: boolean; readonly timeout?: number },
-    ) => Promise<Browser>;
-  };
-  readonly fs?: {
-    readonly mkdir: typeof NodeFSP.mkdir;
-    readonly rm: typeof NodeFSP.rm;
-  };
+  readonly browserType?: Pick<BrowserType, "launch" | "launchPersistentContext">;
+  readonly fs?: Pick<typeof NodeFSP, "mkdir" | "rm">;
 }
 
 const UA_PLATFORMS: Partial<Record<NodeJS.Platform, string>> = {
@@ -97,7 +87,7 @@ const UA_SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
 
 const chromeToken = (major: string) => `Chrome/${major}.0.0.0`;
 
-const chromeUserAgent = (chrome: ServerBrowserContextsOptions["chrome"]) => {
+const chromeUserAgent = (chrome: Options["chrome"]) => {
   const major = /^\d+/.exec(chrome.version)?.[0];
   const system = UA_SYSTEMS[chrome.platform];
   return major && system
@@ -146,7 +136,7 @@ export const presentAsChrome = async (
 };
 
 export class ServerBrowserContexts {
-  private readonly options: ServerBrowserContextsOptions;
+  private readonly options: Options;
   private readonly contexts = new Map<string, Promise<BrowserContext>>();
   private readonly clearing = new Map<string, Promise<void>>();
   private browser: Promise<Browser> | undefined;
@@ -154,7 +144,7 @@ export class ServerBrowserContexts {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private pendingSharedContexts = 0;
 
-  constructor(options: ServerBrowserContextsOptions) {
+  constructor(options: Options) {
     this.options = options;
   }
 
@@ -324,7 +314,7 @@ export class ServerBrowserContexts {
   }
 
   async connectDesktopPage(endpoint: string) {
-    const chromium = this.chromium();
+    const { chromium } = loadPlaywright();
     // Only a same-machine desktop backend gets the browser channel, so uploads can pass file paths.
     const browser = await chromium.connectOverCDP(endpoint, { isLocal: true, timeout: 15_000 });
     const page = browser.contexts().flatMap((context) => context.pages())[0];
