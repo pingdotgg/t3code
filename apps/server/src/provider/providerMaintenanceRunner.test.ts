@@ -340,7 +340,7 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("auto-updates eligible providers when idle and leaves a failed update alone", () => {
+  it.effect("auto-updates eligible providers when idle and retries a failure a day later", () => {
     const installed: string[] = [];
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -391,6 +391,10 @@ describe("providerMaintenanceRunner", () => {
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
       assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");
+
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

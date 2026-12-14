@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -20,17 +21,19 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* () {
   if (!(yield* isEligible)) return;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
+  const dayAgo = (yield* Clock.currentTimeMillis) - 86_400_000;
   for (const { instanceId } of yield* registry.refresh()) {
     // Re-read: an update's result lands on every instance sharing its installation.
     const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
+    const state = next?.updateState;
     const compatibility = next?.compatibilityAdvisory?.latestVersionStatus;
     if (
       !next?.enabled ||
       next.versionAdvisory?.status !== "behind_latest" ||
       !next.versionAdvisory.canUpdate ||
-      // An attempt that did not land stays on the card until a manual retry or a restart.
-      next.updateState?.status === "failed" ||
-      next.updateState?.status === "unchanged" ||
+      // An attempt that did not land is retried a day later, not on every sweep.
+      ((state?.status === "failed" || state?.status === "unchanged") &&
+        Date.parse(state.finishedAt ?? "") > dayAgo) ||
       compatibility === "broken" ||
       compatibility === "unsupported"
     )
