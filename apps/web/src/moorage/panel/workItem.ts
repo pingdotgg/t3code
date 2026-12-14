@@ -14,6 +14,14 @@ export const projectItem = (project: ProjectEntry, number: number | undefined) =
   return row && { ...row, project };
 };
 
+/** The key of the item with this number. A number no item has gives a key that finds nothing. */
+export function keyOfNumber(products: ReadonlyArray<ProductEntry>, number: number) {
+  const project = products
+    .flatMap((product) => product.projects)
+    .find((entry) => entry.items.some((row) => row.number === number));
+  return `${project?.slug ?? ""}:${number}`;
+}
+
 /** An item by its key, in any Project. */
 export function findItem(products: ReadonlyArray<ProductEntry>, key: string) {
   const [slug, number] = key.split(":");

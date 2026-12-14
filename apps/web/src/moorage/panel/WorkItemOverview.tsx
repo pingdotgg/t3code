@@ -312,7 +312,7 @@ function ItemRows({
   readonly onOpen: (row: WorkRowView) => void;
 }) {
   return (
-    <div className="-mx-3 flex flex-col gap-0.5">
+    <div className="-mx-4">
       {rows.map((row) => (
         <WorkItemRow
           key={itemKey(row)}

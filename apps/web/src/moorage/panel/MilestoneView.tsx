@@ -1,147 +1,18 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { ChevronRightIcon, MessageSquareIcon, PlayIcon, XIcon } from "lucide-react";
+import { FlagIcon, PlayIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
-import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { cn } from "~/lib/utils";
 import { StartDialog } from "../pages/StartDialog";
 import type { ProjectEntry } from "../products/data";
-import { workOf, type WorkRowView } from "../products/model";
-import { WorkItemRow } from "../shared/WorkItemRow";
-import {
-  buildingSentence,
-  buildOf,
-  MILESTONE_GROUPS,
-  milestoneRows,
-  milestoneWork,
-  waitingSentence,
-  type MilestoneWork,
-} from "./milestone";
+import { workOf } from "../products/model";
+import { WorkItemHead, WorkItemRow } from "../shared/WorkItemRow";
+import { MILESTONE_GROUPS, milestoneRows, milestoneWork } from "./milestone";
 import { openWorkItemBeside } from "./MoorageSurfaceContent";
-import { pretend } from "./pretend";
-import { itemKey, itemName } from "./workItem";
-
-const openThread = (row: WorkRowView) => pretend(`The thread of ${itemName(row)}`);
-
-function Progress({ work: { done, merged, total } }: { readonly work: MilestoneWork }) {
-  if (total === 0) return null;
-  const share = (count: number) => ({ width: `${(count / total) * 100}%` });
-  return (
-    <div className="mt-4">
-      <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-foreground/10">
-        <span className="bg-success" style={share(done)} />
-        <span className="bg-muted-foreground/40" style={share(merged)} />
-      </div>
-      <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-        <span className="font-medium text-foreground">
-          {done} of {total} done
-        </span>
-        {merged > 0 ? `, ${merged} merged and waiting for a release` : ""}
-      </p>
-    </div>
-  );
-}
-
-/** What is being built and what waits for the person, with the one button that moves it on. */
-function NowStrip({
-  work,
-  onRun,
-  onOpen,
-}: {
-  readonly work: MilestoneWork;
-  readonly onRun: () => void;
-  readonly onOpen: (row: WorkRowView) => void;
-}) {
-  const { needsYou, building, toAccept, toStart } = work;
-  const waiting = waitingSentence(work);
-  const asks = needsYou.length > 0;
-  const variant = asks ? "default" : "outline";
-  const first = needsYou[0];
-  const running = building.find((row) => buildOf(row)?.thread);
-  return (
-    <section
-      aria-label="What happens now"
-      className={cn(
-        "mt-4 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border px-3 py-2.5",
-        asks ? "border-transparent bg-decision/8 dark:bg-decision/16" : "bg-muted/40",
-      )}
-    >
-      <div className="min-w-48 flex-1">
-        <p className="text-sm font-medium">{buildingSentence(work)}</p>
-        {waiting ? (
-          <p
-            className={cn(
-              "mt-0.5 text-xs",
-              asks ? "text-decision-foreground" : "text-muted-foreground",
-            )}
-          >
-            {waiting}
-          </p>
-        ) : null}
-      </div>
-      {toAccept.length + toStart.length > 0 ? (
-        <Button size="xs" variant={variant} onClick={onRun}>
-          <PlayIcon />
-          Run
-        </Button>
-      ) : first ? (
-        <Button size="xs" variant={variant} onClick={() => onOpen(first)}>
-          Open {itemName(first)}
-        </Button>
-      ) : running ? (
-        <Button size="xs" variant={variant} onClick={() => openThread(running)}>
-          <MessageSquareIcon />
-          Open thread
-        </Button>
-      ) : null}
-    </section>
-  );
-}
-
-function Rows({
-  rows,
-  selected,
-  onOpen,
-}: {
-  readonly rows: ReadonlyArray<WorkRowView>;
-  readonly selected: string | null;
-  readonly onOpen: (row: WorkRowView) => void;
-}) {
-  return rows.map((row) => {
-    const build = row.state === "in_progress" ? buildOf(row) : undefined;
-    return (
-      <div key={itemKey(row)} className={cn("flex items-center gap-1", build?.thread && "pr-1.5")}>
-        <div className="min-w-0 flex-1">
-          <WorkItemRow
-            row={row}
-            selected={selected === itemKey(row)}
-            aside={build?.by}
-            onOpen={onOpen}
-          />
-        </div>
-        {build?.thread ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={`Open the thread “${build.thread}”`}
-                onClick={() => openThread(row)}
-              />
-            }
-            label={`Open the thread “${build.thread}”`}
-          >
-            <MessageSquareIcon />
-          </SharedTooltipTrigger>
-        ) : null}
-      </div>
-    );
-  });
-}
+import { itemKey } from "./workItem";
 
 export function MilestoneView({
   project,
@@ -158,87 +29,86 @@ export function MilestoneView({
   /** Given where the Milestone is the page itself, which asks the question and has no tab to close. */
   readonly onRun?: () => void;
 }) {
+  /** The one state it shows, or null for all. */
+  const [filter, setFilter] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
-  /** Each fold the person opened or closed, and which item was open then. */
-  const [folds, setFolds] = useState<
-    Readonly<Record<string, { readonly open: boolean; readonly at: string | null }>>
-  >({});
   const { milestones } = workOf([project]);
   const milestone = milestones.find((entry) => entry.key === milestoneKey);
   if (!milestone)
     return <p className="p-4 text-sm text-muted-foreground">This Milestone is gone.</p>;
 
-  const work = milestoneWork(milestone);
-  const open = (row: WorkRowView) => openWorkItemBeside(threadRef, row);
+  const { rows: members, done, total } = milestoneWork(milestone);
   const close = () =>
     useRightPanelStore
       .getState()
       .closeSurface(threadRef, `moorage:milestone:${project.slug}:${milestoneKey}`);
 
   return (
-    <article
-      aria-label={milestone.title}
-      className="h-full min-h-0 overflow-y-auto scrollbar-gutter-both bg-background"
-    >
-      <div className="mx-auto max-w-3xl pb-6">
-        <div className="flex min-h-10 items-center gap-3 pt-1 pr-2 pl-4 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">{project.name} / Milestone</span>
-          {onRun ? null : (
-            <Button size="icon-xs" variant="ghost" aria-label="Close Milestone" onClick={close}>
-              <XIcon />
-            </Button>
-          )}
-        </div>
-        <header className="px-4 pt-1 pb-3">
-          <h2 className="text-base leading-snug font-semibold [overflow-wrap:anywhere]">
-            {milestone.title}
-          </h2>
-          {milestone.outcome ? (
-            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-              {milestone.outcome}
-            </p>
-          ) : null}
-          <Progress work={work} />
-          <NowStrip work={work} onRun={onRun ?? (() => setAsking(true))} onOpen={open} />
-        </header>
-        {MILESTONE_GROUPS.map(({ key, label, folded }) => {
-          const rows = milestoneRows(work.rows, milestone, key);
-          if (rows.length === 0) return null;
-          const list = <Rows rows={rows} selected={selected} onOpen={open} />;
-          const heading = `${label} · ${rows.length}`;
-          if (!folded)
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
+        <FlagIcon className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{milestone.title}</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+          {done} of {total} done
+        </span>
+        <Button size="xs" onClick={onRun ?? (() => setAsking(true))}>
+          <PlayIcon />
+          Run
+        </Button>
+        {onRun ? null : (
+          <Button size="icon-xs" variant="ghost" aria-label="Close" onClick={close}>
+            <XIcon />
+          </Button>
+        )}
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {milestone.outcome ? (
+          <p className="border-b px-4 py-3 text-sm text-muted-foreground">{milestone.outcome}</p>
+        ) : null}
+        <div className="flex flex-wrap gap-1.5 border-b px-3 py-2">
+          {MILESTONE_GROUPS.map((group) => {
+            const count = members.filter((row) => row.state === group.key).length;
+            if (count === 0) return null;
             return (
-              <section key={key} aria-label={label} className="px-1 pt-3">
-                <h3 className="px-3 pb-1 text-xs font-medium text-muted-foreground">{heading}</h3>
-                {list}
+              <button
+                key={group.key}
+                type="button"
+                aria-pressed={filter === group.key}
+                onClick={() => setFilter(filter === group.key ? null : group.key)}
+                className={cn(
+                  "flex min-w-20 flex-col rounded-md border px-2.5 py-1.5 text-left",
+                  filter === group.key ? "border-primary bg-accent" : "hover:bg-accent/50",
+                )}
+              >
+                <span className="text-base font-semibold tabular-nums">{count}</span>
+                <span className="text-xs text-muted-foreground">{group.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <WorkItemHead />
+        {MILESTONE_GROUPS.filter((group) => filter === null || filter === group.key).map(
+          (group) => {
+            const rows = milestoneRows(members, milestone, group.key);
+            if (rows.length === 0) return null;
+            return (
+              <section key={group.key}>
+                <h3 className="bg-background px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+                  {group.label} · {rows.length}
+                </h3>
+                {rows.map((row) => (
+                  <WorkItemRow
+                    key={itemKey(row)}
+                    row={row}
+                    selected={selected === itemKey(row)}
+                    onOpen={(next) => openWorkItemBeside(threadRef, next)}
+                  />
+                ))}
               </section>
             );
-          // The arrows of an open item walk into a fold too, which then opens to show its row.
-          const entered =
-            folds[key]?.at !== selected && rows.some((row) => itemKey(row) === selected);
-          const shown = entered || folds[key]?.open === true;
-          return (
-            <div key={key} className="px-1 pt-3">
-              <Collapsible
-                open={shown}
-                onOpenChange={(next) =>
-                  setFolds((before) => ({ ...before, [key]: { open: next, at: selected } }))
-                }
-              >
-                <h3>
-                  <CollapsibleTrigger className="flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11">
-                    {heading}
-                    <ChevronRightIcon
-                      aria-hidden
-                      className={cn("size-3.5 transition-transform", shown && "rotate-90")}
-                    />
-                  </CollapsibleTrigger>
-                </h3>
-                <CollapsiblePanel>{list}</CollapsiblePanel>
-              </Collapsible>
-            </div>
-          );
-        })}
+          },
+        )}
       </div>
       {onRun ? null : (
         <StartDialog
@@ -246,6 +116,6 @@ export function MilestoneView({
           onClose={() => setAsking(false)}
         />
       )}
-    </article>
+    </div>
   );
 }

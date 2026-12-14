@@ -24,7 +24,7 @@ export const goalsOf = (
   );
 
 /** A Goal as an address names it. Two Products can use the same key. */
-export const goalAddress = ({ goal, product }: GoalView) => `${product.slug}:${goal.key}`;
+export const goalAddress = ({ goal }: GoalView) => Number(goal.key);
 
 /** The Goal an item points to. */
 export function goalOfItem(

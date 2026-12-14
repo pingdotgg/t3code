@@ -53,6 +53,7 @@ export interface WorkRow {
 }
 
 export interface Milestone {
+  /** Its number, which no other Goal, Milestone or item has. */
   readonly key: string;
   readonly title: string;
   readonly outcome: string;
@@ -505,7 +506,7 @@ const API_ITEMS: ReadonlyArray<WorkRow> = [
   ),
   // The same number as an item of the other Project, as two repositories can have.
   item(
-    128,
+    68,
     "story",
     "proposed",
     "Requests slower than a second are reported",
@@ -559,13 +560,13 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
         items: withRecords(APP_ITEMS, APP_RECORDS),
         milestones: [
           {
-            key: "share-a-trip",
+            key: "141",
             title: "Share a trip: links that end by themselves",
             outcome: "Anybody with a link sees the trip, and nobody does once the link has ended.",
             numbers: [128, 133, 119, 118, 121, 123, 124, 125],
           },
           {
-            key: "photos-never-lost",
+            key: "142",
             title: "Photos are never lost",
             outcome: "",
             numbers: [131, 122, 134, 111, 112, 113],
@@ -584,7 +585,7 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
         items: withRecords(API_ITEMS, API_RECORDS),
         milestones: [
           {
-            key: "safe-sharing",
+            key: "143",
             title: "Safe sharing on the server",
             outcome: "",
             numbers: [64, 66],
@@ -610,7 +611,7 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
         checks: "pnpm test",
         items: [
           item(
-            12,
+            212,
             "story",
             "accepted",
             "A book opens on the page it was left on",
@@ -620,7 +621,7 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
             12,
           ),
           item(
-            14,
+            214,
             "bug",
             "proposed",
             "Night mode flashes white when a chapter changes",

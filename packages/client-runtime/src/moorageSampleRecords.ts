@@ -161,7 +161,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
   },
   101: {
     feature: 100,
-    goal: "trips-open-fast",
+    goal: "151",
     proof: { 1: { kind: "pull-request", number: 41 } },
     pullRequests: [
       { number: 41, title: "Keep trips on the device", state: "merged", checks: "passing" },
@@ -250,7 +250,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
     },
     included: ["Seeing a trip in any browser", "Links that end by themselves"],
     notIncluded: ["Changing a trip without an account"],
-    goal: "shared-trips-are-seen",
+    goal: "152",
     related: ["wayfarer-app:133"],
     threads: [{ title: "Sharing without accounts", agent: "Claude", state: "waiting" }],
     events: [
@@ -266,7 +266,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
   },
   121: {
     feature: 120,
-    goal: "shared-trips-are-seen",
+    goal: "152",
     proof: { 1: { kind: "pull-request", number: 81 } },
     events: [
       { kind: "done", by: "Robin", hoursAgo: 70, words: "My mother opened it at once." },
@@ -309,7 +309,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
   },
   125: {
     feature: 120,
-    goal: "shared-trips-are-seen",
+    goal: "152",
     proof: { 1: { kind: "picture", picture: SHARED_TRIP } },
     pullRequests: [
       { number: 83, title: "Shared trips on small phones", state: "merged", checks: "passing" },
@@ -321,7 +321,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
     ],
   },
   126: {
-    goal: "trips-open-fast",
+    goal: "151",
     events: [accepted("Robin", 12, "Yes, it is the first thing people see."), filed("Robin", 14)],
   },
   127: { events: [accepted("Robin", 30, "Yes."), filed("Robin", 60)] },

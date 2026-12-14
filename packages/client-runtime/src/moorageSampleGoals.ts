@@ -42,7 +42,7 @@ export interface GoalEvent {
 }
 
 export interface Goal {
-  /** What an item names to point to it. */
+  /** Its number, which no other Goal, Milestone or item has. The address and its items name it. */
   readonly key: string;
   readonly name: string;
   readonly why: string;
@@ -63,7 +63,7 @@ export const weekly = (
 
 export const WAYFARER_GOALS: ReadonlyArray<Goal> = [
   {
-    key: "trips-open-fast",
+    key: "151",
     name: "Trips open fast",
     why: "People open a trip while walking, and put the phone away when nothing shows.",
     measure: {
@@ -86,7 +86,7 @@ export const WAYFARER_GOALS: ReadonlyArray<Goal> = [
     ],
   },
   {
-    key: "shared-trips-are-seen",
+    key: "152",
     name: "Friends look at shared trips",
     why: "Somebody who opens a friend's trip often plans the next one here.",
     measure: {
@@ -121,7 +121,7 @@ export const WAYFARER_GOALS: ReadonlyArray<Goal> = [
     ],
   },
   {
-    key: "printed-trips",
+    key: "153",
     name: "A trip fits on one printed page",
     why: "Some people carry their trip on paper.",
     retired: true,

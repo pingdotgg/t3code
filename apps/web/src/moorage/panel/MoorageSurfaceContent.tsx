@@ -104,7 +104,7 @@ function WorkListSurface({
         />
       </div>
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-0.5 p-2">
+        <div>
           {rows.map((row) => (
             <WorkItemRow
               key={itemKey(row)}

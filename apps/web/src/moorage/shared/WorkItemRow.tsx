@@ -4,25 +4,13 @@ import type { ReactNode } from "react";
 import { Badge } from "~/components/ui/badge";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
-import {
-  KIND_LABEL,
-  isFinished,
-  itemKey,
-  itemsUnder,
-  notStarted,
-  progressUnder,
-  provedLines,
-} from "../panel/workItem";
+import { itemKey, KIND_LABEL } from "../panel/workItem";
 import type { WorkRowView } from "../products/model";
 import { KIND_ICON, STATUS_LOOK, itemStatus } from "./look";
 
-const shortAge = (hours: number) => (hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`);
+const PRIORITY_LABEL = { p0: "Urgent", p1: "High", p2: "Medium", p3: "Low" } as const;
 
-function progressOf(row: WorkRowView) {
-  if (row.kind === "feature") return progressUnder(itemsUnder(row));
-  const { proved, of } = provedLines(row);
-  return of === 0 || notStarted(row) ? null : `${proved} of ${of} proved`;
-}
+const shortAge = (hours: number) => (hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`);
 
 /** A status as a word on its colour. */
 export function StatusBadge({ row }: { readonly row: WorkRowView }) {
@@ -30,9 +18,40 @@ export function StatusBadge({ row }: { readonly row: WorkRowView }) {
   return <Badge variant={STATUS_LOOK[status.key].badge}>{status.label}</Badge>;
 }
 
+/** A column shows only once the titles keep enough room beside it. */
+const COLUMN = {
+  number: "w-9 shrink-0",
+  state: "w-26 shrink-0",
+  project: "hidden w-28 shrink-0 truncate @4xl/row:block",
+  area: "hidden w-22 shrink-0 truncate @5xl/row:block",
+  priority: "hidden w-16 shrink-0 @5xl/row:block",
+  size: "hidden w-8 shrink-0 uppercase @5xl/row:block",
+  updated: "hidden w-14 shrink-0 @2xl/row:block",
+} as const;
+
+const LINE = "flex w-full min-w-0 items-center gap-3 px-4 text-left";
+
+/** The names of the columns, above a list of items. */
+export function WorkItemHead({ showProject = false }: { readonly showProject?: boolean }) {
+  return (
+    <div className="@container/row sticky top-0 z-[1] bg-background">
+      <div className={cn(LINE, "h-9 border-b text-xs text-muted-foreground @max-lg/row:hidden")}>
+        <span className={COLUMN.number}>ID</span>
+        <span className="min-w-0 flex-1">Title</span>
+        {showProject ? <span className={COLUMN.project}>Project</span> : null}
+        <span className={COLUMN.state}>State</span>
+        <span className={COLUMN.area}>Area</span>
+        <span className={COLUMN.priority}>Priority</span>
+        <span className={cn(COLUMN.size, "normal-case")}>Size</span>
+        <span className={COLUMN.updated}>Updated</span>
+      </div>
+    </div>
+  );
+}
+
 /**
- * An item in any list: its kind in the colour of its status, number and title on one line, then the
- * status, kind, Project and progress. Less shows as the row gets narrower.
+ * An item in any list, the same everywhere: one line with its columns. Where it is narrow, such as on
+ * a phone, the number and state stand above the title.
  */
 export function WorkItemRow({
   row,
@@ -50,76 +69,53 @@ export function WorkItemRow({
   readonly onOpen: (row: WorkRowView) => void;
 }) {
   const Icon = KIND_ICON[row.kind];
-  const progress = progressOf(row);
   return (
-    <button
-      type="button"
-      data-work-item={itemKey(row)}
-      aria-current={selected ? "true" : undefined}
-      onClick={() => onOpen(row)}
-      className={cn(
-        "@container/item-row flex w-full min-w-0 items-start gap-2.5 rounded-lg px-3 py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11",
-        selected && "bg-accent text-accent-foreground hover:bg-accent",
-      )}
-    >
-      <Icon
-        aria-hidden
-        className={cn("mt-0.5 size-4 shrink-0", STATUS_LOOK[itemStatus(row).key].text)}
-      />
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-baseline gap-1.5">
-          <span
-            className={cn(
-              "shrink-0 font-mono text-xs tabular-nums",
-              selected ? "text-accent-foreground" : "text-muted-foreground",
-            )}
-          >
-            {row.number}
-          </span>
+    <div className="@container/row">
+      <button
+        type="button"
+        data-work-item={itemKey(row)}
+        aria-current={selected ? "true" : undefined}
+        onClick={() => onOpen(row)}
+        className={cn(
+          LINE,
+          "h-10 border-b text-sm text-muted-foreground outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @max-lg/row:h-auto @max-lg/row:flex-wrap @max-lg/row:gap-y-1 @max-lg/row:py-2.5",
+          selected && "bg-accent text-accent-foreground hover:bg-accent",
+        )}
+      >
+        <span className={cn(COLUMN.number, "tabular-nums @max-lg/row:w-auto @max-lg/row:text-xs")}>
+          {row.number}
+          <span className="@lg/row:hidden"> · {KIND_LABEL[row.kind]}</span>
+        </span>
+        <span className="flex min-w-0 flex-1 items-center gap-2 text-foreground @max-lg/row:order-last @max-lg/row:basis-full">
+          <Icon
+            aria-label={KIND_LABEL[row.kind]}
+            className={cn("size-4 shrink-0", STATUS_LOOK[itemStatus(row).key].text)}
+          />
           <SharedTooltipTrigger
-            render={<span className="min-w-0 flex-1 truncate text-sm" />}
+            render={<span className="min-w-0 flex-1 truncate" />}
             label={row.title}
           >
             {row.title}
           </SharedTooltipTrigger>
         </span>
-        <span
-          className={cn(
-            "mt-1 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-sm sm:text-xs",
-            selected ? "text-accent-foreground" : "text-muted-foreground",
-          )}
-        >
+        {showProject ? <span className={COLUMN.project}>{row.project.name}</span> : null}
+        <span className={cn(COLUMN.state, "@max-lg/row:ml-auto @max-lg/row:w-auto")}>
           {/* On the selected row's colour a tint of its own would be too faint. */}
-          <span className={cn("shrink-0 rounded-sm", selected && "bg-background")}>
+          <span className={cn("inline-flex rounded-sm", selected && "bg-background")}>
             <StatusBadge row={row} />
           </span>
-          <span className="shrink-0">{KIND_LABEL[row.kind]}</span>
-          {row.priority === "p0" && !isFinished(row) ? (
-            <span className="shrink-0 font-medium text-foreground @max-[18rem]/item-row:hidden">
-              Urgent
-            </span>
-          ) : null}
-          {showProject ? (
-            <span className="min-w-0 truncate @max-[18rem]/item-row:hidden">
-              {row.project.name}
-            </span>
-          ) : null}
-          {/* Without room for all of it, it wraps out of sight instead of being cut. */}
-          {progress ? (
-            <span className="flex h-lh min-w-0 flex-1 flex-wrap overflow-hidden before:h-lh">
-              <span>{progress}</span>
-            </span>
-          ) : null}
-          <span
-            className={cn(
-              "ml-auto pl-1 tabular-nums @max-[15rem]/item-row:hidden",
-              aside ? "min-w-0 truncate" : "shrink-0",
-            )}
-          >
-            {aside ?? shortAge(row.hoursAgo)}
-          </span>
         </span>
-      </span>
-    </button>
+        <span className={COLUMN.area}>{row.area}</span>
+        <span className={COLUMN.priority}>{PRIORITY_LABEL[row.priority]}</span>
+        <span className={COLUMN.size}>{row.size}</span>
+        {aside ? (
+          <span className="shrink-0 text-xs @max-lg/row:order-last @max-lg/row:basis-full">
+            {aside}
+          </span>
+        ) : (
+          <span className={cn(COLUMN.updated, "tabular-nums")}>{shortAge(row.hoursAgo)}</span>
+        )}
+      </button>
+    </div>
   );
 }

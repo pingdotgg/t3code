@@ -3,25 +3,10 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { FlagIcon } from "lucide-react";
 
 import { PageEmptyState } from "~/components/PageEmptyState";
-import { cn } from "~/lib/utils";
-import { milestoneStatus, milestoneWork } from "../panel/milestone";
 import { MilestoneView } from "../panel/MilestoneView";
 import type { WorkScope } from "../products/data";
 import type { MilestoneView as MilestoneEntry } from "../products/model";
-import { STATUS_LOOK } from "../shared/look";
 import { PageSidebarChoices } from "../sidebar/PageSidebar";
-
-function choiceOf(milestone: MilestoneEntry) {
-  const work = milestoneWork(milestone);
-  const { key, label } = milestoneStatus(work);
-  const { icon: Icon, text } = STATUS_LOOK[key];
-  return {
-    value: milestone.key,
-    label: milestone.title,
-    icon: <Icon role="img" aria-label={label} className={cn("size-4", text)} />,
-    count: work.left === 0 ? label : `${work.left} left`,
-  };
-}
 
 export function MilestonesSidebar({
   scope,
@@ -39,9 +24,14 @@ export function MilestonesSidebar({
     return own.length === 0 ? null : (
       <PageSidebarChoices
         key={owner.slug}
-        title={scope.project ? "Milestones" : owner.name}
+        title={scope.project ? "Open Milestones" : owner.name}
         value={chosen?.key ?? null}
-        options={own.map(choiceOf)}
+        options={own.map((entry) => ({
+          value: entry.key,
+          label: entry.title,
+          icon: <FlagIcon className="size-4" />,
+          count: entry.numbers.length,
+        }))}
         onChange={onChoose}
       />
     );

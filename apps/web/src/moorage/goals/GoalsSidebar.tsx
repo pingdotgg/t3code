@@ -26,7 +26,7 @@ export function GoalsSidebar({
   readonly chosen: GoalView | null;
   /** Names the Product above its Goals, where several are listed. */
   readonly byProduct: boolean;
-  readonly onChoose: (address: string) => void;
+  readonly onChoose: (address: number) => void;
 }) {
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const retiredChosen = chosen?.goal.retired ? goalAddress(chosen) : null;
@@ -41,9 +41,9 @@ export function GoalsSidebar({
     <PageSidebarChoices
       key={title}
       {...(title ? { title } : {})}
-      value={chosen && goalAddress(chosen)}
+      value={chosen && String(goalAddress(chosen))}
       options={entries.map((entry) => ({
-        value: goalAddress(entry),
+        value: String(goalAddress(entry)),
         label: entry.goal.name,
         icon: <GoalStatusIcon goal={entry.goal} className="size-4" />,
         ...(!entry.goal.retired
@@ -52,7 +52,7 @@ export function GoalsSidebar({
             ? { note: entry.product.name }
             : {}),
       }))}
-      onChange={onChoose}
+      onChange={(next) => onChoose(Number(next))}
     />
   );
   const current = goals.filter((entry) => !entry.goal.retired);

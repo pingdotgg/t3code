@@ -445,7 +445,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       approach:
         "Moorage Next keeps a list of the folders it made. Once an hour it looks at those whose work landed more than a week ago, and asks Git what in them exists nowhere else. A folder goes only when the answer is nothing. Any doubt, such as an answer that doesn't come, keeps the folder.",
       related: ["moorage-next:13", "moorage-next:17"],
-      goal: "folders-stay-small",
+      goal: "74",
       findings: ["A folder keeps its old name when its thread is renamed"],
       threads: [
         { title: "Folders that clean themselves up", agent: "Claude", state: "working" },
@@ -677,7 +677,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
     },
     record: {
       feature: 20,
-      goal: "plain-words",
+      goal: "76",
       proof: {
         1: { kind: "picture", picture: NEXT_SENTENCE },
         2: { kind: "pull-request", number: 19 },
@@ -1059,7 +1059,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
     record: {
       ask: { by: "Sam", words: "It is red, I run it again, and it is green." },
       affects: "Every pull request that is checked while another one is.",
-      goal: "main-green",
+      goal: "71",
       proof: { 1: { kind: "commit", id: "c9f0a27" } },
       requirementLinks: { 1: { checkedBy: [1, 2] } },
       approach:
@@ -1091,7 +1091,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       acceptance: ["When a check has many failures, the first one is on top with its message."],
     },
     record: {
-      goal: "main-green",
+      goal: "71",
       requirementLinks: { 1: { checkedBy: [1] } },
       related: ["moorage-next:35"],
       events: [accepted("Robin", 32, "Good idea."), filed("Claude", 34)],
@@ -1112,7 +1112,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       acceptance: ["A change to one page runs only the tests that use this page."],
     },
     record: {
-      goal: "main-green",
+      goal: "71",
       proof: { 1: { kind: "pull-request", number: 8 } },
       pullRequests: [
         { number: 8, title: "Check what changed", state: "merged", checks: "passing" },
@@ -1141,7 +1141,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       acceptance: ["On a slow computer, the list from last time shows right away."],
     },
     record: {
-      goal: "opens-fast",
+      goal: "72",
       proof: { 1: { kind: "pull-request", number: 11 } },
       requirementLinks: { 1: { checkedBy: [1] } },
       pullRequests: [
@@ -1171,7 +1171,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       acceptance: ["A new browser loads less than half of what it did before."],
     },
     record: {
-      goal: "opens-fast",
+      goal: "72",
       proof: { 1: { kind: "pull-request", number: 5 } },
       requirementLinks: { 1: { checkedBy: [1] } },
       pullRequests: [
@@ -1361,7 +1361,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
     record: {
       ask: { by: "Sam", words: "It gets slower every week." },
       affects: "Everybody with more than a few hundred threads.",
-      goal: "opens-fast",
+      goal: "72",
       proof: { 1: { kind: "pull-request", number: 16 } },
       pullRequests: [
         { number: 16, title: "Read old threads later", state: "merged", checks: "passing" },
@@ -1390,7 +1390,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       acceptance: ["A thread with a thousand messages shows its last one within a second."],
     },
     record: {
-      goal: "opens-fast",
+      goal: "72",
       events: [filed("Sam", 38)],
     },
   },
@@ -1414,7 +1414,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
     },
     record: {
       ask: { by: "Robin", words: "It waited for me since Tuesday and I had no idea." },
-      goal: "nothing-waits",
+      goal: "75",
       requirementLinks: { 1: { coveredBy: 51 }, 2: { coveredBy: 52 }, 3: { coveredBy: 53 } },
       included: ["Questions", "Checks that failed", "Pull requests that can be merged"],
       notIncluded: ["News that needs no answer"],
@@ -1552,13 +1552,13 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
 
 export const MOORAGE_NEXT_MILESTONES: ReadonlyArray<Milestone> = [
   {
-    key: "a-day-of-work",
+    key: "61",
     title: "A day of work happens here",
     outcome: "Moorage Next is built in Moorage Next, from the first idea to the merge.",
     numbers: [10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 23, 24, 25, 26, 27],
   },
   {
-    key: "runs-unwatched",
+    key: "62",
     title: "Work goes on while nobody watches",
     outcome: "A person starts a Milestone in the evening and answers its questions in the morning.",
     numbers: [40, 41, 42, 43, 45, 46, 47, 50, 51, 52, 53],
@@ -1567,7 +1567,7 @@ export const MOORAGE_NEXT_MILESTONES: ReadonlyArray<Milestone> = [
 
 export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
   {
-    key: "main-green",
+    key: "71",
     name: "Main stays green",
     why: "Every thread starts from main, so when it is broken, everybody waits.",
     measure: {
@@ -1589,7 +1589,7 @@ export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
     ],
   },
   {
-    key: "opens-fast",
+    key: "72",
     name: "The app opens fast",
     why: "It is opened dozens of times a day, often for one look.",
     measure: {
@@ -1612,7 +1612,7 @@ export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
     ],
   },
   {
-    key: "updates-in-a-day",
+    key: "73",
     name: "T3 Code's updates arrive within a day",
     why: "Moorage Next is built on T3 Code. The longer an update waits, the harder it is to take in.",
     measure: {
@@ -1626,7 +1626,7 @@ export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
     events: [{ kind: "set", by: "Robin", hoursAgo: 1610, thread: "What we care about" }],
   },
   {
-    key: "folders-stay-small",
+    key: "74",
     name: "Old folders don't fill the disk",
     why: "A full disk stops every thread on that computer at once.",
     measure: {
@@ -1648,7 +1648,7 @@ export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
     ],
   },
   {
-    key: "nothing-waits",
+    key: "75",
     name: "Nothing waits on you without you knowing",
     why: "An agent that waits for an answer nobody knows about has stopped working.",
     measure: {
@@ -1658,7 +1658,7 @@ export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
     events: [{ kind: "set", by: "Robin", hoursAgo: 190, thread: "What needs me" }],
   },
   {
-    key: "plain-words",
+    key: "76",
     name: "The words are plain",
     why: "Anybody should be able to use the app without learning its language first.",
     measure: {
@@ -1681,7 +1681,7 @@ export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
     events: [{ kind: "set", by: "Robin", hoursAgo: 1620, thread: "What we care about" }],
   },
   {
-    key: "picture-for-everything",
+    key: "77",
     name: "Every change comes with a picture",
     why: "A picture says faster than words what changed.",
     retired: true,

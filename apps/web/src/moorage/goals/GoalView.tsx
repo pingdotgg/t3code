@@ -313,7 +313,7 @@ export function GoalView({
             openKey={`moorage:goal:${key}:open`}
           >
             {open.length > 0 ? (
-              <ul className="-mx-3 flex flex-col">
+              <ul className="-mx-4 flex flex-col">
                 {open.map((item) => {
                   const builder = builderOf(item);
                   return (
@@ -335,7 +335,7 @@ export function GoalView({
         )}
         {finished.length > 0 ? (
           <PullRequestSection title="Finished work" openKey={`moorage:goal:${key}:finished`}>
-            <ul className={cn("flex flex-col", hasChart(measure) ? "-mr-3" : "-mx-3")}>
+            <ul className={cn("flex flex-col", hasChart(measure) ? "-mr-3" : "-mx-4")}>
               {finished.map(({ row: item, landed, number }) => (
                 <li key={itemKey(item)} className="flex items-start">
                   {hasChart(measure) ? (

@@ -24,7 +24,7 @@ import { milestoneRows } from "../panel/milestone";
 import { goalPage } from "../panel/MoorageSurfaceContent";
 import { pagePanelRef, registerPageOpener } from "../panel/pageItem";
 import { PageItemPanel, useItemPlace } from "../panel/PageItemPanel";
-import { itemKey } from "../panel/workItem";
+import { keyOfNumber } from "../panel/workItem";
 import { KIND_ICON } from "../shared/look";
 import { filterWork, type WorkFilter } from "../shared/workFilter";
 import { PageSidebar } from "../sidebar/PageSidebar";
@@ -106,7 +106,7 @@ export function ProjectPage({
 function useOpenItem(slug: string, address: ProjectSearch) {
   const navigate = useNavigate();
   const router = useRouter();
-  const go = (item: string | undefined, how: { replace: boolean; depth: number | undefined }) =>
+  const go = (item: number | undefined, how: { replace: boolean; depth: number | undefined }) =>
     void navigate({
       to: "/products/$projectSlug",
       params: { projectSlug: slug },
@@ -118,12 +118,11 @@ function useOpenItem(slug: string, address: ProjectSearch) {
   const isOpen = address.item !== undefined;
   return {
     /** From the list. It takes the place of the open item, so Back goes to the list. */
-    choose: (row: WorkRowView) =>
-      go(itemKey(row), { replace: isOpen, depth: isOpen ? depth() : 1 }),
+    choose: (row: WorkRowView) => go(row.number, { replace: isOpen, depth: isOpen ? depth() : 1 }),
     /** From within an item, where Back returns to that item. */
     follow: (row: WorkRowView) => {
       const steps = depth();
-      go(itemKey(row), { replace: false, depth: steps === undefined ? undefined : steps + 1 });
+      go(row.number, { replace: false, depth: steps === undefined ? undefined : steps + 1 });
     },
     close: () => {
       const steps = depth();
@@ -144,7 +143,6 @@ function ProjectPageFor({
   const { project, projects, slug } = scope;
   const view = address.view ?? "work";
   const filter: WorkFilter = address.filter ?? "open";
-  const openKey = address.item ?? null;
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
@@ -153,6 +151,8 @@ function ProjectPageFor({
   const checkouts = checkoutsOf(projects, folders);
   const local = defaultCheckout(checkouts, primaryEnvironmentId);
   const { allRows, milestones } = workOf(projects);
+  const products = useProducts();
+  const openKey = address.item === undefined ? null : keyOfNumber(products, address.item);
   const { handleNewThread } = useHandleNewThread();
   const panelRef = pagePanelRef(slug);
   const place = useItemPlace(openKey);
@@ -169,8 +169,8 @@ function ProjectPageFor({
   const milestone =
     (address.milestone === undefined
       ? milestones[0]
-      : milestones.find((entry) => entry.key === address.milestone)) ?? null;
-  const goals = goalsOf(useProducts(), scope);
+      : milestones.find((entry) => Number(entry.key) === address.milestone)) ?? null;
+  const goals = goalsOf(products, scope);
   const goal =
     goals.find((entry) =>
       address.goal === undefined ? !entry.goal.retired : goalAddress(entry) === address.goal,
@@ -233,7 +233,7 @@ function ProjectPageFor({
             scope={scope}
             milestones={milestones}
             chosen={milestone}
-            onChoose={(key) => show({ view: "milestones", milestone: key })}
+            onChoose={(key) => show({ view: "milestones", milestone: Number(key) })}
           />
         )}
       </PageSidebar>
@@ -282,7 +282,7 @@ function ProjectPageFor({
             onOpen={item.follow}
             onOpenMilestone={(entry) =>
               show(
-                { view: "milestones", milestone: entry.key },
+                { view: "milestones", milestone: Number(entry.key) },
                 projects.some((owner) => owner.slug === entry.project.slug)
                   ? {}
                   : { projectSlug: entry.project.slug },
