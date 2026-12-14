@@ -14074,5 +14074,73 @@
   "280f5129804c69ed": [["label"], " (valfritt)"],
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
-  "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet."
+  "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
+  "d5c68a9b96b03198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skickade ", ["count"], " T3-feedbackrapport"],
+        "other": ["Skickade ", ["count"], " T3-feedbackrapporter"]
+      }
+    ]
+  ],
+  "8b5f34304f6fdbd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skicka ", ["count"], " T3-feedbackrapport"],
+        "other": ["Försökte skicka ", ["count"], " T3-feedbackrapporter"]
+      }
+    ]
+  ],
+  "f343c7a61adeae91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skickade T3-feedback",
+        "declined": "Avböjde att skicka T3-feedback",
+        "failed": "Kunde inte skicka T3-feedback",
+        "inProgress": "Skickar T3-feedback",
+        "other": "Skickar T3-feedback",
+        "stopped": "Slutade skicka T3-feedback"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte bland T3-verktyg ", ["count"], " gång"],
+        "other": ["Sökte bland T3-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka bland T3-verktyg ", ["count"], " gång"],
+        "other": ["Försökte söka bland T3-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sökte bland T3-verktyg",
+        "declined": "Avböjde att söka bland T3-verktyg",
+        "failed": "Kunde inte söka bland T3-verktyg",
+        "inProgress": "Söker bland T3-verktyg",
+        "other": "Söker bland T3-verktyg",
+        "stopped": "Slutade söka bland T3-verktyg"
+      }
+    ]
+  ]
 }

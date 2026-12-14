@@ -23202,5 +23202,73 @@
   "a20c235845dc6f7e": "Ideas and status",
   "f98a3eced4876b0c": "Fun and life",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogram"
+  "9f218771174cc38d": "Monogram",
+  "d5c68a9b96b03198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " T3 feedback report"],
+        "other": ["Sent ", ["count"], " T3 feedback reports"]
+      }
+    ]
+  ],
+  "8b5f34304f6fdbd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " T3 feedback report"],
+        "other": ["Tried to send ", ["count"], " T3 feedback reports"]
+      }
+    ]
+  ],
+  "f343c7a61adeae91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sent T3 feedback",
+        "declined": "Declined to send T3 feedback",
+        "failed": "Failed to send T3 feedback",
+        "inProgress": "Sending T3 feedback",
+        "other": "Sending T3 feedback",
+        "stopped": "Stopped sending T3 feedback"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched T3 tools ", ["count"], " time"],
+        "other": ["Searched T3 tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search T3 tools ", ["count"], " time"],
+        "other": ["Tried to search T3 tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched T3 tools",
+        "declined": "Declined to search T3 tools",
+        "failed": "Failed to search T3 tools",
+        "inProgress": "Searching T3 tools",
+        "other": "Searching T3 tools",
+        "stopped": "Stopped searching T3 tools"
+      }
+    ]
+  ]
 }

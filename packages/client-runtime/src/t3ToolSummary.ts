@@ -1159,6 +1159,52 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "feedback": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Sent ${{ count }} T3 feedback report`,
+                other: part`Sent ${{ count }} T3 feedback reports`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to send ${{ count }} T3 feedback report`,
+                other: part`Tried to send ${{ count }} T3 feedback reports`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "tool-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Searched T3 tools ${{ count }} time`,
+                other: part`Searched T3 tools ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to search T3 tools ${{ count }} time`,
+                other: part`Tried to search T3 tools ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "thread-list": {
       const count = selected.length;
       label = done

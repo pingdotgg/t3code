@@ -23515,5 +23515,73 @@
   "a20c235845dc6f7e": "Ideias e status",
   "f98a3eced4876b0c": "Lazer e vida",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monograma"
+  "9f218771174cc38d": "Monograma",
+  "d5c68a9b96b03198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enviou ", ["count"], " relatório de feedback do T3"],
+        "other": ["Enviou ", ["count"], " relatórios de feedback do T3"]
+      }
+    ]
+  ],
+  "8b5f34304f6fdbd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou enviar ", ["count"], " relatório de feedback do T3"],
+        "other": ["Tentou enviar ", ["count"], " relatórios de feedback do T3"]
+      }
+    ]
+  ],
+  "f343c7a61adeae91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Enviou feedback do T3",
+        "declined": "Recusou-se a enviar feedback do T3",
+        "failed": "Falha ao enviar feedback do T3",
+        "inProgress": "Enviando feedback do T3",
+        "other": "Enviando feedback do T3",
+        "stopped": "Parou de enviar feedback do T3"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pesquisou ferramentas do T3 ", ["count"], " vez"],
+        "other": ["Pesquisou ferramentas do T3 ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou pesquisar ferramentas do T3 ", ["count"], " vez"],
+        "other": ["Tentou pesquisar ferramentas do T3 ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pesquisou ferramentas do T3",
+        "declined": "Recusou-se a pesquisar ferramentas do T3",
+        "failed": "Falha ao pesquisar ferramentas do T3",
+        "inProgress": "Pesquisando ferramentas do T3",
+        "other": "Pesquisando ferramentas do T3",
+        "stopped": "Parou de pesquisar ferramentas do T3"
+      }
+    ]
+  ]
 }

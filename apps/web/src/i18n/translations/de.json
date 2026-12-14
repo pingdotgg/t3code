@@ -23577,5 +23577,73 @@
   "a20c235845dc6f7e": "Ideen und Status",
   "f98a3eced4876b0c": "Freizeit und Leben",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogramm"
+  "9f218771174cc38d": "Monogramm",
+  "d5c68a9b96b03198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " T3-Feedbackbericht gesendet"],
+        "other": [["count"], " T3-Feedbackberichte gesendet"]
+      }
+    ]
+  ],
+  "8b5f34304f6fdbd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " T3-Feedbackbericht zu senden"],
+        "other": ["Versucht, ", ["count"], " T3-Feedbackberichte zu senden"]
+      }
+    ]
+  ],
+  "f343c7a61adeae91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3-Feedback gesendet",
+        "declined": "Senden von T3-Feedback abgelehnt",
+        "failed": "T3-Feedback konnte nicht gesendet werden",
+        "inProgress": "T3-Feedback wird gesendet",
+        "other": "T3-Feedback wird gesendet",
+        "stopped": "Senden von T3-Feedback abgebrochen"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["T3-Tools ", ["count"], "-mal durchsucht"],
+        "other": ["T3-Tools ", ["count"], "-mal durchsucht"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"],
+        "other": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3-Tools durchsucht",
+        "declined": "Durchsuchen von T3-Tools abgelehnt",
+        "failed": "T3-Tools konnten nicht durchsucht werden",
+        "inProgress": "T3-Tools werden durchsucht",
+        "other": "T3-Tools werden durchsucht",
+        "stopped": "Durchsuchen von T3-Tools abgebrochen"
+      }
+    ]
+  ]
 }

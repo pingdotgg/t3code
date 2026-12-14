@@ -23614,5 +23614,73 @@
   "a20c235845dc6f7e": "Idées et statut",
   "f98a3eced4876b0c": "Loisirs et vie",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogramme"
+  "9f218771174cc38d": "Monogramme",
+  "d5c68a9b96b03198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rapport de retour T3 envoyé"],
+        "other": [["count"], " rapports de retour T3 envoyés"]
+      }
+    ]
+  ],
+  "8b5f34304f6fdbd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’envoi de ", ["count"], " rapport de retour T3"],
+        "other": ["Tentative d’envoi de ", ["count"], " rapports de retour T3"]
+      }
+    ]
+  ],
+  "f343c7a61adeae91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Retour T3 envoyé",
+        "declined": "Refus d’envoyer un retour T3",
+        "failed": "Impossible d’envoyer un retour T3",
+        "inProgress": "Envoi d’un retour T3",
+        "other": "Envoi d’un retour T3",
+        "stopped": "Arrêt de l’envoi d’un retour T3"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Outils T3 recherchés ", ["count"], " fois"],
+        "other": ["Outils T3 recherchés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche d’outils T3 ", ["count"], " fois"],
+        "other": ["Tentative de recherche d’outils T3 ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Outils T3 recherchés",
+        "declined": "Refus de rechercher des outils T3",
+        "failed": "Impossible de rechercher des outils T3",
+        "inProgress": "Recherche d’outils T3",
+        "other": "Recherche d’outils T3",
+        "stopped": "Arrêt de la recherche d’outils T3"
+      }
+    ]
+  ]
 }

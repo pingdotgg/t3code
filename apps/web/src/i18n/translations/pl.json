@@ -25187,5 +25187,81 @@
   "a20c235845dc6f7e": "Pomysły i status",
   "f98a3eced4876b0c": "Rozrywka i życie",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogram"
+  "9f218771174cc38d": "Monogram",
+  "d5c68a9b96b03198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wysłano ", ["count"], " raport opinii T3"],
+        "few": ["Wysłano ", ["count"], " raporty opinii T3"],
+        "many": ["Wysłano ", ["count"], " raportów opinii T3"],
+        "other": ["Wysłano ", ["count"], " raportu opinii T3"]
+      }
+    ]
+  ],
+  "8b5f34304f6fdbd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano wysłać ", ["count"], " raport opinii T3"],
+        "few": ["Próbowano wysłać ", ["count"], " raporty opinii T3"],
+        "many": ["Próbowano wysłać ", ["count"], " raportów opinii T3"],
+        "other": ["Próbowano wysłać ", ["count"], " raportu opinii T3"]
+      }
+    ]
+  ],
+  "f343c7a61adeae91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wysłano opinię T3",
+        "declined": "Odrzucono wysyłanie opinii T3",
+        "failed": "Nie udało się wysłać opinii T3",
+        "inProgress": "Wysyłanie opinii T3",
+        "other": "Wysyłanie opinii T3",
+        "stopped": "Zatrzymano wysyłanie opinii T3"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przeszukano narzędzia T3 ", ["count"], " raz"],
+        "few": ["Przeszukano narzędzia T3 ", ["count"], " razy"],
+        "many": ["Przeszukano narzędzia T3 ", ["count"], " razy"],
+        "other": ["Przeszukano narzędzia T3 ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano przeszukać narzędzia T3 ", ["count"], " raz"],
+        "few": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"],
+        "many": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"],
+        "other": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przeszukano narzędzia T3",
+        "declined": "Odrzucono przeszukiwanie narzędzi T3",
+        "failed": "Nie udało się przeszukać narzędzi T3",
+        "inProgress": "Przeszukiwanie narzędzi T3",
+        "other": "Przeszukiwanie narzędzi T3",
+        "stopped": "Zatrzymano przeszukiwanie narzędzi T3"
+      }
+    ]
+  ]
 }
