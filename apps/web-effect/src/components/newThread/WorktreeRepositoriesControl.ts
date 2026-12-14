@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { WorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import type { Html } from "effect/ui/html";
 import { FolderGit2, Search } from "lucide";
@@ -57,8 +58,9 @@ function menuSearchInput<Msg>(
           .attr("autocomplete", "off")
           .attr("spellcheck", "false")
           .attr("autofocus", options.autoFocus ? "" : undefined)
+          .attr("dir", textDirection(options.value) ?? "auto")
           .class(
-            "h-7.5 w-full min-w-0 bg-transparent ps-5 font-sans text-sm leading-7.5 text-foreground outline-none placeholder:text-placeholder sm:h-6.5 sm:leading-6.5",
+            "h-7.5 w-full min-w-0 bg-transparent pl-5 font-sans text-sm leading-7.5 text-foreground outline-none placeholder:text-placeholder sm:h-6.5 sm:leading-6.5",
           )
           .value(options.value)
           .on("input", ({ value }) => options.onUpdate(value)),
@@ -191,7 +193,10 @@ export const WorktreeRepositoriesControl = <Msg>(
                       h.span
                         .class("col-start-2 flex min-w-0 items-baseline gap-2")
                         .children(
-                          h.span.class("truncate").children(choice.name),
+                          h.span
+                            .class("truncate")
+                            .attr("dir", textDirection(choice.name))
+                            .children(choice.name),
                           choice.relativePath !== undefined &&
                             choice.relativePath !== choice.name &&
                             h.span

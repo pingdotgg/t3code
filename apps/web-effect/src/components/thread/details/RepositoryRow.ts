@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { diffCountsLabel } from "../../../lib/diffStats.ts";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -336,7 +337,10 @@ export const RepositoryRow = Html.component({
             .children(
               icon(h, expanded ? ChevronDown : ChevronRight, expandable ? "" : "invisible"),
               h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
-                h.span.class("max-w-2/3 shrink-0 truncate", LABEL).children(props.name),
+                h.span
+                  .class("max-w-2/3 shrink-0 truncate", LABEL)
+                  .attr("dir", textDirection(props.name))
+                  .children(props.name),
                 h.span.class("min-w-0 truncate font-normal text-muted-foreground").children(detail),
                 summary?.isRepository === true &&
                   h.span

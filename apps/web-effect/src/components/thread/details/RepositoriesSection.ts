@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -342,7 +343,10 @@ function picker(
               .key(item.value)
               .children(
                 notice === null && icon(h, FolderGit),
-                h.span.class("min-w-0 truncate").children(item.label),
+                h.span
+                  .class("min-w-0 truncate")
+                  .attr("dir", notice === null ? textDirection(item.label) : undefined)
+                  .children(item.label),
               ),
           ),
         ),
