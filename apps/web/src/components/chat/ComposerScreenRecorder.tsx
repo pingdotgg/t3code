@@ -59,7 +59,8 @@ const memory = {
 
 type Phase = "idle" | "starting" | "recording" | "finishing";
 
-type BoundDictation = { readonly stop: () => Promise<void>; readonly cancel: () => void };
+// Only `stop`: the recorder never cancels a dictation, so spoken words are never dropped.
+type BoundDictation = { readonly stop: () => Promise<void> };
 
 /** One recording and the draft it belongs to. */
 interface RecordingRun {
@@ -211,7 +212,7 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     props.onActiveChange(next !== "idle");
   };
 
-  // Ends a run without attaching anything: its clip, its system transcript and the dictation it started.
+  // Ends a run without attaching its clip or system transcript. Its dictation is stopped, never cancelled, so spoken words stay in their draft.
   const abandon = (run: RecordingRun) => {
     run.discarded = true;
     run.transcription?.abort();
@@ -223,7 +224,7 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
       const action = recordingDictationAction(dictation.owner);
       // A start still preparing would open the microphone later, so it is cancelled.
       if (action === "cancel-start") dictation.start.abort();
-      else if (action === "end-session") dictation.bound.cancel();
+      else if (action === "end-session") void dictation.bound.stop().catch(() => undefined);
     }
     if (runRef.current === run) runRef.current = null;
     finishRef.current = null;
