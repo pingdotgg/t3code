@@ -56,7 +56,7 @@ import {
   COMMAND_OUTPUT_STREAMING_PROMPT,
   TURN_INTERRUPT_PROMPT,
   WEB_SEARCH_PROMPT,
-} from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+} from "../testkit/fixtures/shared.ts";
 import { codexReplayRecordingOutputRecords } from "./codexReplayRecordingRecords.ts";
 import { makeReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
 
@@ -188,10 +188,7 @@ function readArgValues(name: string): ReadonlyArray<string> {
 }
 
 function defaultTranscriptUrl(scenario: ReplayScenario): URL {
-  return new URL(
-    `../src/orchestration-v2/testkit/fixtures/${scenario.name}/codex_transcript.ndjson`,
-    import.meta.url,
-  );
+  return new URL(`../testkit/fixtures/${scenario.name}/codex_transcript.ndjson`, import.meta.url);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

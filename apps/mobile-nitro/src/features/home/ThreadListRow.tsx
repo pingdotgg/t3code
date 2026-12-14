@@ -58,7 +58,7 @@ import {
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
@@ -277,6 +277,13 @@ const SELECTION_CHECKBOX_LAYOUT = {
   alignItems: "center" as const,
   justifyContent: "center" as const,
 };
+const SELECTION_ICON_CHECKBOX_LAYOUT = {
+  width: PROJECT_ICON_SIZE,
+  height: PROJECT_ICON_SIZE,
+  borderWidth: 2,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 /** A row whose environment is checking in. */
@@ -469,17 +476,24 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
   offline: { ...CONNECTION_STATUS, label: msg({ context: "connection status" })`Offline` },
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
-    icon: "exclamationmark.shield",
+    icon: "exclamationmark.shield.fill",
     color: (theme) => theme.warningForeground,
   },
   input: {
     label: msg({ context: "thread status, waiting for user input" })`Input`,
-    icon: "questionmark.bubble",
+    icon: "questionmark.circle.fill",
+    color: (theme) => theme.input,
+  },
+  action: {
+    label: msg({
+      context: "thread status, the agent waits until the user does something outside the thread",
+    })`Needs you`,
+    icon: "person.crop.circle.badge.exclamationmark.fill",
     color: (theme) => theme.input,
   },
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
-    icon: "person.crop.circle",
+    icon: "person.fill",
     color: (theme) => theme.request,
   },
   preparing: {
@@ -499,12 +513,12 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
   },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
-    icon: "exclamationmark.circle",
+    icon: "exclamationmark.circle.fill",
     color: (theme) => theme.danger,
   },
   limited: {
     label: msg({ context: "thread status, usage limit reached" })`Limited`,
-    icon: "exclamationmark.circle",
+    icon: "exclamationmark.circle.fill",
     color: (theme) => theme.warningForeground,
   },
 };
@@ -515,7 +529,7 @@ const GOAL_STATUS: StatusEntry = {
 };
 const DONE_STATUS: StatusEntry = {
   label: msg({ context: "thread status, turn finished" })`Done`,
-  icon: "checkmark.circle",
+  icon: "checkmark.circle.fill",
   color: (theme) => theme.done,
 };
 
@@ -532,7 +546,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
       size: 13,
       color: tone.status ?? entry.color(theme),
     })),
-    { name: "alarm", size: 13, color: attention },
+    { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
@@ -733,6 +747,8 @@ interface ThreadCardProps {
   readonly tone?: ThreadRowTone;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
   readonly live?: ThreadCardLive;
+  /** Replaces the project icon in place (multi-select checkbox without shifting titles). */
+  readonly projectIconReplacement?: ReactNode;
 }
 
 function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext) {
@@ -819,11 +835,11 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
-    tone.status ??
-    (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
+    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
       layout={outline?.differences.layout ?? context.rowLayout}
+      projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
         environmentId: thread.environmentId,
@@ -871,7 +887,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             layout={ROW_CENTER_LAYOUT}
           >
             <Icon
-              name={card.showsWoke ? "alarm" : card.entry!.icon}
+              name={card.showsWoke ? "alarm.fill" : card.entry!.icon}
               size={13}
               color={statusColor}
               opacity={fadeOpacity}
@@ -949,8 +965,7 @@ function renderStatusControl(input: {
   const { card, theme, tone, m } = input;
   const hasStatus = card.showsWoke || card.entry !== undefined;
   const color =
-    tone.status ??
-    (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
+    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   return (
@@ -962,7 +977,7 @@ function renderStatusControl(input: {
       layout={ROW_CENTER_LAYOUT}
     >
       <Icon
-        name={card.showsWoke ? "alarm" : (card.entry?.icon ?? "")}
+        name={card.showsWoke ? "alarm.fill" : (card.entry?.icon ?? "")}
         size={hasStatus ? 13 : 0}
         color={color}
         opacity={fadeOpacity}
@@ -1017,18 +1032,20 @@ function defaultThreadCard(
       <View layout={TOP_ROW_LAYOUT}>
         {project === null ? null : (
           <View layout={PROJECT_ICON_WRAP_LAYOUT}>
-            <ProjectFavicon
-              environmentId={thread.environmentId}
-              projectTitle={project.title}
-              workspaceRoot={project.workspaceRoot}
-              faviconPath={project.faviconPath}
-              projectIcon={project.projectIcon}
-              size={PROJECT_ICON_SIZE}
-              opacity={fadeOpacity}
-              {...(context.projectIconFallbacks === undefined
-                ? {}
-                : { fallbackProjects: context.projectIconFallbacks })}
-            />
+            {props.projectIconReplacement ?? (
+              <ProjectFavicon
+                environmentId={thread.environmentId}
+                projectTitle={project.title}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={PROJECT_ICON_SIZE}
+                opacity={fadeOpacity}
+                {...(context.projectIconFallbacks === undefined
+                  ? {}
+                  : { fallbackProjects: context.projectIconFallbacks })}
+              />
+            )}
           </View>
         )}
         <Text
@@ -1515,18 +1532,19 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const selectionMode = context.selectionMode;
   const multiSelected = selectionMode && context.multiSelected;
-  const selectionCheckbox = selectionMode ? (
-    <View
-      layout={SELECTION_CHECKBOX_LAYOUT}
-      style={{
-        cornerRadius: 11,
-        background: multiSelected ? theme.primary : undefined,
-        borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
-      }}
-    >
-      {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
-    </View>
-  ) : null;
+  const renderSelectionCheckbox = (matchProjectIcon: boolean) =>
+    selectionMode ? (
+      <View
+        layout={matchProjectIcon ? SELECTION_ICON_CHECKBOX_LAYOUT : SELECTION_CHECKBOX_LAYOUT}
+        style={{
+          cornerRadius: matchProjectIcon ? PROJECT_ICON_SIZE / 2 : 11,
+          background: multiSelected ? theme.primary : undefined,
+          borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
+        }}
+      >
+        {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
+      </View>
+    ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
@@ -1606,6 +1624,17 @@ function ThreadListRowView(props: ThreadRowData) {
     firstIssue !== undefined &&
     !context.rowLayout.hidden.some((token) => token.id === "issues");
   const grouped = outline !== undefined;
+  const replacesProjectIcon =
+    selectionMode &&
+    !grouped &&
+    project !== null &&
+    (variant === "card"
+      ? !usesCustomLayout ||
+        (["top", "middle", "bottom"] as const).some((line) =>
+          context.rowLayout[line].some((token) => token.id === "projectIcon"),
+        )
+      : !inFolder);
+  const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
   const cardLayout = grouped
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
@@ -1651,6 +1680,7 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
+            ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
           },
           theme,
           m,
@@ -1669,20 +1699,26 @@ function ThreadListRowView(props: ThreadRowData) {
         }
         style={syncStyle}
       >
-        {selectionCheckbox}
-        {inFolder || project === null ? null : (
-          <ProjectFavicon
-            environmentId={thread.environmentId}
-            projectTitle={projectTitle}
-            workspaceRoot={project.workspaceRoot}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            size={PROJECT_ICON_SIZE}
-            opacity={context.selected && snoozedRow ? 1 : SLIM_ICON_OPACITY}
-            {...(context.projectIconFallbacks === undefined
-              ? {}
-              : { fallbackProjects: context.projectIconFallbacks })}
-          />
+        {replacesProjectIcon ? (
+          selectionCheckbox
+        ) : (
+          <>
+            {selectionCheckbox}
+            {inFolder || project === null ? null : (
+              <ProjectFavicon
+                environmentId={thread.environmentId}
+                projectTitle={projectTitle}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={PROJECT_ICON_SIZE}
+                opacity={context.selected && snoozedRow ? 1 : SLIM_ICON_OPACITY}
+                {...(context.projectIconFallbacks === undefined
+                  ? {}
+                  : { fallbackProjects: context.projectIconFallbacks })}
+              />
+            )}
+          </>
         )}
         <View layout={FLEX_ONE_LAYOUT}>
           <Text
@@ -1753,7 +1789,7 @@ function ThreadListRowView(props: ThreadRowData) {
     );
 
   const bodyWithSelection =
-    selectionMode && cardLayout ? (
+    selectionMode && cardLayout && !replacesProjectIcon ? (
       <View layout={cardLayout} style={syncStyle}>
         <View layout={SELECTION_WRAP_LAYOUT}>
           <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
