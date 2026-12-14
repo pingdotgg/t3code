@@ -99,6 +99,7 @@ import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/t
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
+  releaseSavedModelPick,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
@@ -427,6 +428,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const savedModel = shell?.modelSelection;
+  useEffect(() => {
+    if (savedModel) releaseSavedModelPick(threadRef, savedModel);
+  }, [threadRef, savedModel]);
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const windowsHost =

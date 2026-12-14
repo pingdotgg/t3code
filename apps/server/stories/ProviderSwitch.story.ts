@@ -43,7 +43,18 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.when(
         Thread.respond(t1, "theme", { answers: { color: "Blue" }, modelSelection: codexModel }),
       ),
-      Story.turnInterrupts(t1, { provider: claude }),
+      Story.call(claude.interruptTurn, { threadId: t1 }),
+      Story.emit(
+        Provider.noWait(
+          Provider.turnItem(t1, {
+            ...themeQuestion,
+            id: "theme-question",
+            status: "cancelled",
+          }),
+        ),
+      ),
+      Story.succeed(claude.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
       Story.call(claude.unloadThread, { threadId: t1 }),
       Story.succeed(claude.unloadThread),
       Story.turnStarts(t1, /Update the theme[\s\S]*Which color\?\nBlue/, {
@@ -52,6 +63,52 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       }),
       Story.projection(t1, (p) => {
         assert.equal(p.runtimeRequests[0]?.status, "resolved");
+        assert.equal(
+          p.turnItems.find((item) => item.type === "user_input_request")?.status,
+          "completed",
+        );
+        assert.equal(p.messages.filter((message) => message.text.includes("Blue")).length, 1);
+      }),
+    );
+  });
+
+  it.effect("answers on the same provider without restarting the turn", () => {
+    const t1 = Thread.ref("stay-on-provider");
+    return story(
+      Story.runningTurn(t1, "Update the theme"),
+      Story.emit(Provider.userInputRequest(t1, { id: "theme" })),
+      Story.emit(Provider.turnItem(t1, { ...themeQuestion, id: "theme-question" })),
+      Story.when(Thread.respond(t1, "theme", { answers: { color: "Blue" } })),
+      Story.call(codex.respondToRuntimeRequest, { threadId: t1, answers: { color: "Blue" } }),
+      Story.succeed(codex.respondToRuntimeRequest),
+      Story.runs(t1, ["running"]),
+    );
+  });
+
+  it.effect("keeps the answer when the asking provider has disconnected", () => {
+    const t1 = Thread.ref("switch-on-answer");
+    return story(
+      Story.when(Thread.create(t1, { modelSelection: claudeModel })),
+      Story.when(Thread.send(t1, "Update the theme")),
+      Story.turnStarts(t1, "Update the theme", { provider: claude }),
+      Story.emit(Provider.userInputRequest(t1, { id: "theme" })),
+      Story.emit(Provider.turnItem(t1, { ...themeQuestion, id: "theme-question" })),
+      Story.emit(Provider.userInputRequest(t1, { id: "other" })),
+      Story.emit(Provider.sessionUnavailable(t1)),
+      Story.when(
+        Thread.respond(t1, "theme", { answers: { color: "Blue" }, modelSelection: codexModel }),
+      ),
+      Story.call(claude.unloadThread, { threadId: t1 }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(t1, /Which color\?\nBlue/, { provider: codex }),
+      Story.projection(t1, (p) => {
+        assert.equal(p.runtimeRequests.find((r) => r.id === "theme")?.status, "resolved");
+        assert.equal(
+          p.nodes.find((node) => node.runtimeRequestId === "theme")?.status,
+          "completed",
+        );
+        assert.equal(p.runtimeRequests.find((r) => r.id === "other")?.status, "cancelled");
+        assert.equal(p.turnItems.find((i) => i.type === "user_input_request")?.status, "completed");
         assert.equal(p.messages.filter((message) => message.text.includes("Blue")).length, 1);
       }),
     );
@@ -60,9 +117,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   it.effect("hands off a live form whose optional questions were all skipped", () => {
     const t1 = Thread.ref("switch-on-skip");
     return story(
-      Story.when(Thread.create(t1, { modelSelection: claudeModel })),
+      Story.when(Thread.create(t1, { modelSelection: codexModel })),
       Story.when(Thread.send(t1, "Update the theme")),
-      Story.turnStarts(t1, "Update the theme", { provider: claude }),
+      Story.turnStarts(t1, "Update the theme", { provider: codex }),
       Story.emit(Provider.userInputRequest(t1, { id: "theme" })),
       Story.emit(
         Provider.turnItem(t1, {
@@ -79,11 +136,12 @@ describe("Spec: Provider Switch & Context Handoff", () => {
           ],
         }),
       ),
-      Story.when(Thread.respond(t1, "theme", { answers: {}, modelSelection: codexModel })),
-      Story.turnInterrupts(t1, { provider: claude }),
-      Story.call(claude.unloadThread, { threadId: t1 }),
-      Story.succeed(claude.unloadThread),
-      Story.turnStarts(t1, /Notify me\?\nSkipped/, { provider: codex }),
+      Story.when(Thread.respond(t1, "theme", { answers: {}, modelSelection: claudeModel })),
+      Story.turnInterrupts(t1, { provider: codex }),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /Notify me\?\nSkipped/, { provider: claude }),
+      Story.runs(t1, ["interrupted", "running"]),
       Story.projection(t1, (p) => {
         assert.equal(p.runtimeRequests[0]?.status, "resolved");
       }),

@@ -51,14 +51,18 @@ export function getQuestionAnswerHistory(
   const entries = Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
     const value = answer.answers[id];
+    const attachments = answer.attachmentsByQuestionId[id] ?? [];
+    const text = getQuestionAnswerText(value, question);
     return {
       id,
       question: answer.questionTextById?.[id] || question?.question,
       text:
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0
           ? resolve(msg("None selected"))
-          : getQuestionAnswerText(value, question),
-      attachments: answer.attachmentsByQuestionId[id] ?? [],
+          : question?.required === false && !text && attachments.length === 0
+            ? resolve(msg("Skipped"))
+            : text,
+      attachments,
     };
   });
   const preview =

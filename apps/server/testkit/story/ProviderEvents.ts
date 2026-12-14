@@ -42,6 +42,7 @@ export interface BuiltProviderEvents {
   readonly ingested?: (event: OrchestrationV2DomainEvent) => boolean;
   /** Ends the session's event stream after `events`: at EOF, or failed as a process exit does. */
   readonly end?: "eof" | ProviderAdapter.ProviderAdapterV2Error;
+  readonly sessionUnavailable?: true;
 }
 
 /** `build` receives the latest turn of the (alias-resolved) thread. */
@@ -120,13 +121,14 @@ const runtimeRequest = (
   kind: OrchestrationV2RuntimeRequest["kind"],
   responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
   createdAt: DateTime.Utc,
+  nodeId = turn.rootNodeId,
 ): ProviderAdapter.ProviderAdapterV2Event => ({
   type: "runtime_request.updated",
   driver: turn.driver,
   threadId: turn.threadId,
   runtimeRequest: {
     id,
-    nodeId: turn.rootNodeId,
+    nodeId,
     providerTurnId: turn.providerTurnId,
     nativeRequestRef: { driver: turn.driver, nativeId: `native-req:${id}`, strength: "strong" },
     kind,
@@ -337,8 +339,32 @@ export const ProviderEvents = {
         const requestId = RuntimeRequestId.make(input.id);
         if (input.responseMode !== "message") {
           const capability = { type: "live" as const, providerSessionId: turn.providerSessionId };
+          const nodeId = NodeId.make(`question:${requestId}`);
           return {
-            events: [runtimeRequest(turn, requestId, "user_input", capability, now)],
+            events: [
+              {
+                type: "node.updated",
+                driver: turn.driver,
+                node: {
+                  id: nodeId,
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  parentNodeId: turn.rootNodeId,
+                  rootNodeId: turn.rootNodeId,
+                  kind: "user_input_request",
+                  status: "waiting",
+                  countsForRun: false,
+                  providerThreadId: turn.providerThreadId,
+                  providerTurnId: turn.providerTurnId,
+                  nativeItemRef: null,
+                  runtimeRequestId: requestId,
+                  checkpointScopeId: null,
+                  startedAt: now,
+                  completedAt: null,
+                },
+              },
+              runtimeRequest(turn, requestId, "user_input", capability, now, nodeId),
+            ],
             ingested: runtimeRequestIs(turn, requestId),
           };
         }
@@ -569,6 +595,11 @@ export const ProviderEvents = {
    */
   streamEnded: (threadId: ThreadId) =>
     builder(threadId, "event stream ended", () => Effect.succeed({ events: [], end: "eof" })),
+
+  sessionUnavailable: (threadId: ThreadId) =>
+    builder(threadId, "next session lookup misses", () =>
+      Effect.succeed({ events: [], sessionUnavailable: true }),
+    ),
 
   /** The event stream fails; `raisedByT3` marks a release T3 started, not a dead process. */
   streamFailed: (
@@ -928,7 +959,7 @@ export const ProviderEvents = {
       threadId,
       `${item.type} ${item.id} (${item.status})`,
       Effect.fn("Story.Provider.turnItem")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const { turnItems, runtimeRequests } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const now = yield* DateTime.now;
         const itemId = TurnItemId.make(item.id);
         const turnItem: OrchestrationV2TurnItem = {
@@ -936,7 +967,11 @@ export const ProviderEvents = {
           id: itemId,
           threadId: turn.threadId,
           runId: turn.runId,
-          nodeId: turn.rootNodeId,
+          nodeId:
+            item.type === "user_input_request"
+              ? (runtimeRequests.find((request) => request.id === item.requestId)?.nodeId ??
+                turn.rootNodeId)
+              : turn.rootNodeId,
           providerThreadId: turn.providerThreadId,
           providerTurnId: turn.providerTurnId,
           nativeItemRef: null,

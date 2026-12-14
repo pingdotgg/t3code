@@ -17,7 +17,6 @@ import {
   clearComposerDraft,
   composerDraftsAtom,
   questionAttachmentDraftsAtom,
-  releaseComposerDraftModelSelection,
 } from "./use-composer-drafts";
 import {
   composerAttachmentUploadsAtom,
@@ -463,7 +462,6 @@ export function useSelectedThreadRequests() {
       current === activePendingUserInput.requestId ? null : current,
     );
     if (result._tag === "Success") {
-      if (pick) releaseComposerDraftModelSelection(threadKey, pick);
       collectAnsweredRequestDrafts(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,

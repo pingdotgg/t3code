@@ -29,7 +29,6 @@ import {
   composerSettingsAtom,
   environmentThreadDetails,
   environmentThreadShells,
-  releaseComposerPick,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -181,9 +180,6 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
         answers,
         ...(pick ? { modelSelection: pick } : {}),
       },
-    }).then((result) => {
-      if (result._tag === "Success" && pick !== undefined) releaseComposerPick(ref, pick);
-      return result;
     }),
   );
 }

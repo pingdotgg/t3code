@@ -699,6 +699,17 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "node.updated":
+              // Withdrawing an interrupted question can arrive as separate node and card events.
+              if (
+                input.event.node.kind === "user_input_request" &&
+                input.event.node.status === "cancelled" &&
+                input.event.node.runtimeRequestId !== null &&
+                (yield* projections.getRuntimeRequest(
+                  input.event.node.threadId,
+                  input.event.node.runtimeRequestId,
+                ))?.status === "resolved"
+              )
+                return [];
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.
               if (!compareAtCommit && (yield* projections.isNodeStored(input.event.node)))
@@ -733,6 +744,15 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "turn_item.updated":
+              if (
+                input.event.turnItem.type === "user_input_request" &&
+                input.event.turnItem.status === "cancelled" &&
+                (yield* projections.getRuntimeRequest(
+                  input.event.turnItem.threadId,
+                  input.event.turnItem.requestId,
+                ))?.status === "resolved"
+              )
+                return [];
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",

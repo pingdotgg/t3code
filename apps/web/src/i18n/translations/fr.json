@@ -23572,6 +23572,7 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
+  "3621b68bdaed7854": "Ignorée",
   "eaf3beb8101eccd9": "Aucune sélection",
   "6a1d62b29c4562f0": "Les fonctionnalités Labs ne sont pas stables",
   "d35a2f7b216acf35": "Tout ce qui se trouve dans Labs est encore en cours de développement. Ces fonctionnalités peuvent changer, cesser de fonctionner ou disparaître à chaque mise à jour, et certaines agissent sur vos fils et vos machines.",

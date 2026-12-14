@@ -32,3 +32,16 @@ describe("answers to questions whose option values differ from their labels", ()
     ).toBe("Add focused tests");
   });
 });
+
+it("shows a skipped optional question in the answer history", () => {
+  const history = getQuestionAnswerHistory(
+    {
+      requestId: "request-1",
+      answers: { q1: "" },
+      attachmentsByQuestionId: {},
+      questionTextById: { q1: numberedQuestion.question },
+    },
+    [{ ...numberedQuestion, required: false }],
+  );
+  expect(history.preview).toBe("Skipped");
+});
