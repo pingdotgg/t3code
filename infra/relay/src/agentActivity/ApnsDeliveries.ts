@@ -214,9 +214,6 @@ function notificationForState(input: {
 const rowKey = (row: { readonly environmentId: string; readonly threadId: string }) =>
   `${row.environmentId}\u0000${row.threadId}`;
 
-const isActiveRow = (row: RelayAgentActivityAggregateState["activities"][number]) =>
-  row.phase !== "completed" && row.phase !== "failed";
-
 // A queued job delivers itself while current, a rebuild when its rows only expired or aged out,
 // or null when newer work superseded it (that publish queued its own job and alert).
 function currentAggregateForJob(input: {
@@ -259,13 +256,15 @@ function currentAggregateForJob(input: {
     return null;
   }
   const lowestShownPriority = Math.max(
-    ...job.activities.filter(isActiveRow).map((row) => activityPhasePriority(row.phase)),
+    ...job.activities
+      .filter((row) => !isTerminalPhase(row))
+      .map((row) => activityPhasePriority(row.phase)),
   );
   // Priority catches promotions even when environment clocks disagree on updatedAt.
   const outranked = current.activities.some(
     (row) =>
       !shownKeys.has(rowKey(row)) &&
-      isActiveRow(row) &&
+      !isTerminalPhase(row) &&
       activityPhasePriority(row.phase) < lowestShownPriority,
   );
   if (outranked || newerUnshown(job.updatedAt)) return null;
