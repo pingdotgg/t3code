@@ -1,5 +1,5 @@
 import type { McpServerConfig } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.ts";
 
@@ -67,5 +67,23 @@ describe("MCP server form", () => {
     expect(
       draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
     ).toMatchObject({ field: "url", reason: "invalid" });
+  });
+
+  it("validates URLs in browsers without URL.canParse, as apps/web (#55262)", () => {
+    const canParse = vi.spyOn(URL, "canParse").mockImplementation(() => {
+      throw new TypeError("URL.canParse is not a function");
+    });
+    try {
+      const draft = draftOf("tracker", saved.transport);
+      expect(draftProblem(draft, new Set())).toBeUndefined();
+      expect(
+        draftProblem(
+          { ...draft, oauth: { ...draft.oauth, manual: true, issuer: "ftp://issuer.example" } },
+          new Set(),
+        ),
+      ).toMatchObject({ field: "issuer", reason: "invalid" });
+    } finally {
+      canParse.mockRestore();
+    }
   });
 });

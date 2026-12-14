@@ -4,6 +4,7 @@ import {
   type McpServerTransport,
   type McpServerVariable,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 
 // apps/web/src/components/settings/mcpServerForm.logic.ts, with the draft as a Schema so the page's
@@ -110,8 +111,7 @@ export type McpServerDraftProblem =
 
 const isServerName = Schema.is(McpServerName);
 const VARIABLE_NAME = /^[^\s=:]+$/;
-const isHttpUrl = (value: string) =>
-  URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+const isHttpUrl = (value: string) => /^https?:$/.test(parseUrl(value)?.protocol ?? "");
 // The server expands `${NAME}`, `${NAME:-default}` and `${env:NAME}` when a session starts.
 const ENVIRONMENT_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/g;
 

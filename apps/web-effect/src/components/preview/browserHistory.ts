@@ -120,7 +120,7 @@ export const removeVisit = (
 
 /** The entries a blank tab lists. */
 export const recentEntries = (entries: ReadonlyArray<BrowserHistoryEntry>) =>
-  entries.filter((entry) => URL.canParse(entry.url)).slice(0, RECENT_URL_LIMIT);
+  entries.filter((entry) => parseUrl(entry.url) !== null).slice(0, RECENT_URL_LIMIT);
 
 // apps/web's browserHistoryStore: one IndexedDB record (localStorage before, or where IndexedDB
 // is denied) holding each project's visits and which project each thread's tabs recorded into.
