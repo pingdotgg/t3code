@@ -6,12 +6,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { IssueDetail, IssueLabel, IssueState } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg, useMessages } from "gt-react-native";
+import { mSource, msg, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { issueEnvironment } from "../../state/issues";
 import { ENVIRONMENT_REQUEST_INTERRUPTED } from "../../state/query";
 import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
@@ -70,7 +70,7 @@ export function useIssueAccess(params: IssueParams, detail: IssueDetail | null |
 
 export function issueCommandError(
   result: AsyncResult.AsyncResult<unknown, unknown>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (!AsyncResult.isFailure(result)) return null;
   if (isAtomCommandInterrupted(result)) return resolve(ENVIRONMENT_REQUEST_INTERRUPTED);
