@@ -55,8 +55,8 @@ describe("token formatting", () => {
 describe("cost formatting", () => {
   it("marks partly priced totals as a lower bound and fully unpriced ones as unknown", () => {
     const cost = (records: number, unpricedRecords: number) =>
-      formatUsageCost({ costUsd: 3.28, records, unpricedRecords });
-    expect([cost(4, 0), cost(4, 3), cost(4, 4)]).toEqual(["$3.28", "≥$3.28", null]);
+      formatUsageCost({ costUsd: 3.289, records, unpricedRecords });
+    expect([cost(4, 0), cost(4, 3), cost(4, 4)]).toEqual(["$3.29", "≥$3.28", null]);
   });
 });
 

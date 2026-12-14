@@ -89,8 +89,11 @@ export function formatUsd(value: number, locale?: string): string {
 
 export function formatUsageCost(totals: UsageCostTotals, locale?: string): string | null {
   if (isUsageCostUnknown(totals)) return null;
-  const cost = formatUsd(totals.costUsd, locale);
-  return totals.unpricedRecords > 0 ? `≥${cost}` : cost;
+  if (totals.unpricedRecords === 0) return formatUsd(totals.costUsd, locale);
+  // Flooring dollars × 100 directly can lose a whole cent (0.29 × 100 is just under 29).
+  const cents = Math.round(totals.costUsd * 100);
+  const lowerBound = cents / 100 > totals.costUsd ? cents - 1 : cents;
+  return `≥${formatUsd(lowerBound / 100, locale)}`;
 }
 
 export function formatCount(value: number, locale?: string): string {
