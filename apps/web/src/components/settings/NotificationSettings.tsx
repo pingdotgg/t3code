@@ -1,5 +1,6 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { useGT, useMessages } from "gt-react";
+import type { MessagingNotifications } from "@t3tools/contracts/settings";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -75,6 +76,53 @@ export function NotificationSettings() {
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {Object.entries(NOTIFICATION_MODE_LABELS).map(([value, label]) => (
               <SelectItem key={value} hideIndicator value={value}>
+                {m(label)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+const MESSAGING_NOTIFICATION_LABELS = {
+  off: msg({ context: "messaging notification setting, no notifications" })`Off`,
+  "dms-and-mentions": msg("DMs and mentions"),
+  all: msg({ context: "messaging notification setting" })`All new messages`,
+} satisfies Record<MessagingNotifications, string | Msg>;
+
+const isMessagingNotifications = (value: unknown): value is MessagingNotifications =>
+  value === "off" || value === "dms-and-mentions" || value === "all";
+
+/** Which Messaging messages notify; delivery follows the thread notification choice above. */
+export function MessagingNotificationSettings() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const value = useScopedSettings((settings) => settings.messagingNotifications);
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("messaging-notifications")}
+      description={gt`New messages in other conversations: DMs, mentions and replies in your threads, or every message. A conversation's own bell menu overrides this.`}
+      control={
+        <Select
+          value={value}
+          onValueChange={(next) => {
+            if (isMessagingNotifications(next)) updateSettings({ messagingNotifications: next });
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-full sm:w-56"
+            aria-label={gt`Messaging notifications`}
+          >
+            <SelectValue>{m(MESSAGING_NOTIFICATION_LABELS[value])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {Object.entries(MESSAGING_NOTIFICATION_LABELS).map(([option, label]) => (
+              <SelectItem key={option} hideIndicator value={option}>
                 {m(label)}
               </SelectItem>
             ))}

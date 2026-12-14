@@ -12,6 +12,9 @@ import {
   markUnreadAction,
   mentionQuery,
   mergeConversation,
+  messagingConversationLevel,
+  messagingNotificationPreview,
+  messagingNotifyReason,
   messagingPushPath,
   messagingSections,
   parseConversationKey,
@@ -249,6 +252,152 @@ describe("push", () => {
       previewMode: "generic",
       dnd: { enabled: false, start: "22:00", end: "07:00", tz: "America/Denver" },
       keywords: [],
+    });
+  });
+});
+
+describe("messagingNotifyReason", () => {
+  const PEER = key("d");
+  const MY_OTHER_KEY = key("e");
+  const NOW = 1_000;
+  const people = [
+    { pubkey: ANN, displayName: "Ann" },
+    { pubkey: BOT, displayName: "Helper", bot: true as const },
+    { pubkey: MY_OTHER_KEY, displayName: "Me (phone)", sameAs: ME },
+  ];
+  const view = {
+    me: ME,
+    people,
+    channels: [
+      channel({ groupId: "general" }),
+      channel({ groupId: "ann-dm", kind: "dm" }),
+      channel({ groupId: "lurking", member: false }),
+      channel({ groupId: "old", archived: true }),
+      channel({ groupId: "read", readCursor: { eventId: key("f"), at: NOW } }),
+      channel({ groupId: "my-run", kind: "t3_thread", owner: true }),
+      channel({ groupId: "their-run", kind: "t3_thread", owner: false }),
+    ],
+  };
+  const reason = (
+    conversationKey: string,
+    extra: Partial<TeamRelayChatMessage> = {},
+    options: {
+      inThread?: boolean;
+      global?: "off" | "dms-and-mentions" | "all";
+      overrides?: Record<string, "all" | "mentions" | "nothing">;
+    } = {},
+  ) =>
+    messagingNotifyReason({
+      overview: view,
+      key: conversationKey,
+      message: message(key("9"), NOW, extra),
+      inThread: options.inThread ?? false,
+      global: options.global ?? "dms-and-mentions",
+      overrides: options.overrides ?? {},
+      now: NOW,
+    });
+
+  it("notifies for a DM, a confidential DM, a mention, and a reply in a thread I'm in", () => {
+    expect(reason("g:ann-dm")).toBe("dm");
+    expect(reason(`c:${PEER}`, { author: PEER })).toBe("dm");
+    expect(reason("g:general", { mentions: [ME] })).toBe("mention");
+    expect(reason("g:general", { rootId: key("7") }, { inThread: true })).toBe("thread_reply");
+  });
+
+  it("stays quiet for plain channel messages and threads I'm not in, unless set to all", () => {
+    expect(reason("g:general")).toBeNull();
+    expect(reason("g:general", { rootId: key("7") })).toBeNull();
+    expect(reason("g:general", {}, { overrides: { "g:general": "all" } })).toBe("channel");
+    expect(reason("g:general", {}, { global: "all" })).toBe("channel");
+    expect(reason("g:general", { mentions: [ANN] }, { global: "dms-and-mentions" })).toBeNull();
+  });
+
+  it("never notifies for my own messages, from any of my keys", () => {
+    expect(reason("g:general", { author: ME, mentions: [ME] })).toBeNull();
+    expect(reason("g:ann-dm", { author: MY_OTHER_KEY })).toBeNull();
+    expect(reason(`c:${PEER}`, { author: ME })).toBeNull();
+  });
+
+  it("drops a bot echoing my own shared run, but not a bot in someone else's", () => {
+    expect(reason("g:my-run", { author: BOT, mentions: [ME] })).toBeNull();
+    expect(reason("g:their-run", { author: BOT, mentions: [ME] })).toBe("mention");
+  });
+
+  it("skips messages already read on another device, and old backlog", () => {
+    expect(reason("g:read", { mentions: [ME] })).toBeNull();
+    expect(
+      messagingNotifyReason({
+        overview: view,
+        key: "g:ann-dm",
+        message: message(key("9"), NOW - 10 * 60),
+        inThread: false,
+        global: "all",
+        overrides: {},
+        now: NOW,
+      }),
+    ).toBeNull();
+  });
+
+  it("skips channels I haven't joined, archived ones and unknown keys", () => {
+    expect(reason("g:lurking", { mentions: [ME] })).toBeNull();
+    expect(reason("g:old", { mentions: [ME] })).toBeNull();
+    expect(reason("g:missing", { mentions: [ME] })).toBeNull();
+    expect(reason("nonsense")).toBeNull();
+  });
+
+  it("respects muting per conversation and the global off switch", () => {
+    expect(reason("g:ann-dm", {}, { overrides: { "g:ann-dm": "nothing" } })).toBeNull();
+    expect(
+      reason("g:general", { mentions: [ME] }, { overrides: { "g:general": "nothing" } }),
+    ).toBeNull();
+    expect(reason("g:ann-dm", {}, { overrides: { "g:ann-dm": "mentions" } })).toBeNull();
+    expect(reason("g:ann-dm", { mentions: [ME] }, { overrides: { "g:ann-dm": "mentions" } })).toBe(
+      "mention",
+    );
+    expect(reason("g:ann-dm", { mentions: [ME] }, { global: "off" })).toBeNull();
+  });
+
+  it("defaults DMs to all and channels to mentions", () => {
+    const level = (kind: "dm" | "public" | "confidential", global: "dms-and-mentions" | "all") =>
+      messagingConversationLevel({ key: "g:x", kind, global, overrides: {} });
+    expect(level("dm", "dms-and-mentions")).toBe("all");
+    expect(level("confidential", "dms-and-mentions")).toBe("all");
+    expect(level("public", "dms-and-mentions")).toBe("mentions");
+    expect(level("public", "all")).toBe("all");
+    expect(
+      messagingConversationLevel({
+        key: "g:x",
+        kind: "public",
+        global: "all",
+        overrides: { "g:x": "nothing" },
+      }),
+    ).toBe("nothing");
+  });
+});
+
+describe("messagingNotificationPreview", () => {
+  const attachment = (mime: string) => ({ sha256: key("1"), name: "f", mime, size: 1 });
+  it("shows the text, flattened and shortened", () => {
+    expect(messagingNotificationPreview({ content: " hi\n there ", attachments: [] })).toEqual({
+      _tag: "text",
+      text: "hi there",
+    });
+    const long = messagingNotificationPreview({ content: "x".repeat(400), attachments: [] });
+    expect(long._tag === "text" && long.text.length).toBe(180);
+  });
+  it("describes attachments when there is no text", () => {
+    const summary = (attachments: ReturnType<typeof attachment>[]) =>
+      messagingNotificationPreview({ content: "", attachments });
+    expect(summary([attachment("image/png")])).toEqual({ _tag: "attachment", summary: "image" });
+    expect(summary([attachment("video/mp4")])).toEqual({ _tag: "attachment", summary: "video" });
+    expect(summary([attachment("audio/ogg")])).toEqual({ _tag: "attachment", summary: "audio" });
+    expect(summary([attachment("application/pdf")])).toEqual({
+      _tag: "attachment",
+      summary: "file",
+    });
+    expect(summary([attachment("image/png"), attachment("image/png")])).toEqual({
+      _tag: "attachment",
+      summary: "files",
     });
   });
 });

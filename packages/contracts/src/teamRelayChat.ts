@@ -231,6 +231,11 @@ export type TeamRelayChatFetchAroundInput = typeof TeamRelayChatFetchAroundInput
 export const TeamRelayChatSubscribeInput = Schema.Struct({
   /** The conversation on screen gets whole messages; every other one only an activity ping. */
   conversation: Schema.NullOr(TeamRelayConversation),
+  /**
+   * Also send each new message (not an edit or reaction) from every other conversation as an
+   * `incoming` event, so the client can decide whether to notify.
+   */
+  incoming: Schema.optionalKey(Schema.Boolean),
 });
 export type TeamRelayChatSubscribeInput = typeof TeamRelayChatSubscribeInput.Type;
 
@@ -240,6 +245,16 @@ export const TeamRelayChatEvent = Schema.Union([
   Schema.TaggedStruct("deleted", { key: Schema.String, ids: Schema.Array(Schema.String) }),
   /** Something changed in a conversation not on screen. */
   Schema.TaggedStruct("ping", { key: Schema.String, at: Schema.Number }),
+  /**
+   * A new message in a conversation not on screen, sent only when `incoming` was asked for.
+   * `inThread` is true for a thread reply when this person wrote the thread's first message or
+   * replied in it.
+   */
+  Schema.TaggedStruct("incoming", {
+    key: Schema.String,
+    message: TeamRelayChatMessage,
+    inThread: Schema.Boolean,
+  }),
   /** Channels, members or grants changed: refetch the overview. */
   Schema.TaggedStruct("overviewChanged", {}),
 ]);

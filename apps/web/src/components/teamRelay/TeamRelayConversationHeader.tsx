@@ -1,8 +1,9 @@
-import type {
-  TeamRelayChatChannel,
-  TeamRelayChatOverview,
-  TeamRelayConversation,
-  TeamRelayThreadShareLevel,
+import {
+  teamRelayConversationKey,
+  type TeamRelayChatChannel,
+  type TeamRelayChatOverview,
+  type TeamRelayConversation,
+  type TeamRelayThreadShareLevel,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { ArchiveIcon, HashIcon, InfoIcon, LockIcon, PinIcon, SearchIcon } from "lucide-react";
@@ -12,6 +13,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { MessagingHeader } from "./MessagingHeader";
+import { MessagingNotifyMenu } from "./MessagingNotifyMenu";
 import { TeamRelayAvatar, TeamRelayAvatarStack, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { presenceOf } from "./teamRelayAvatar.logic";
 import { displayName, type TeamRelayMessageItem } from "./teamRelayChat.logic";
@@ -123,6 +125,12 @@ export function TeamRelayConversationHeader({
             {memberCount}
           </span>
         </Button>
+      ) : null}
+      {confidential || channel?.member === true ? (
+        <MessagingNotifyMenu
+          conversationKey={teamRelayConversationKey(conversation)}
+          kind={confidential ? "confidential" : (channel?.kind ?? "public")}
+        />
       ) : null}
       {!confidential ? (
         <Button size="icon-sm" variant="ghost" aria-label={gt`Search Messaging`} onClick={onSearch}>

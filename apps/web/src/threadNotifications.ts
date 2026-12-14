@@ -27,7 +27,11 @@ const TAG_HASH_MASK = 0xffffffffffffffffn;
 
 /** Windows drops toast notifications with the 73-character environment/thread tag. */
 export function threadNotificationTag(environmentId: EnvironmentId, threadId: ThreadId): string {
-  const key = `${environmentId}:${threadId}`;
+  return notificationTag(`${environmentId}:${threadId}`);
+}
+
+/** A short, stable notification tag for any key. */
+export function notificationTag(key: string): string {
   let hash = TAG_HASH_OFFSET_BASIS;
   for (let index = 0; index < key.length; index += 1) {
     hash ^= BigInt(key.charCodeAt(index));
@@ -39,7 +43,16 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
 
-export function setNotificationBadge(count: number) {
+/** Each source's share of the badge: thread alerts not yet seen, and unread Messaging. */
+const badgeCounts = { threads: 0, messaging: 0 };
+
+/** Sets one source's count; the dock or tab badge shows their sum. */
+export function setNotificationBadge(count: number, source: keyof typeof badgeCounts = "threads") {
+  badgeCounts[source] = count;
+  showNotificationBadge(badgeCounts.threads + badgeCounts.messaging);
+}
+
+function showNotificationBadge(count: number) {
   const bridge = window.desktopBridge;
   let image: string | null = null;
   if (count > 0 && (!bridge || bridge.getClientPlatform() === "win32")) {

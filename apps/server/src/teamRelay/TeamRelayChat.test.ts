@@ -19,6 +19,7 @@ import {
   type Bot,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
+  type TeamRelayChatEvent,
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -1211,6 +1212,78 @@ describe("TeamRelayChat", () => {
       }),
     );
   });
+
+  it.effect(
+    "sends new messages from other conversations as incoming, never edits, reactions or my own",
+    () => {
+      return withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const { groupId } = yield* chat.act({ _tag: "startDm", people: [BOB] });
+          const incoming = yield* Queue.unbounded<TeamRelayChatEvent>();
+          yield* chat.subscribe({ conversation: null, incoming: true }).pipe(
+            Stream.runForEach((event) =>
+              event._tag === "incoming" ? Queue.offer(incoming, event) : Effect.void,
+            ),
+            Effect.forkScoped,
+          );
+          const root = yield* chat.act({ _tag: "post", groupId: groupId!, content: "question" });
+          const bob = yield* bobConnection(fake);
+          const bobSays = (created_at: number, kind: number, tags: string[][], content: string) =>
+            Effect.gen(function* () {
+              const event = signEvent(BOB_KEY, {
+                kind,
+                created_at,
+                tags: [["h", groupId!], ...tags],
+                content,
+              });
+              yield* bob.publish(event);
+              return event;
+            });
+          const hello = yield* bobSays(NOW + 1, KIND.chat, [], "hello");
+          const reply = yield* bobSays(
+            NOW + 2,
+            KIND.chat,
+            [["e", root.eventId!, "", "root"]],
+            "an answer",
+          );
+          yield* bobSays(
+            NOW + 3,
+            KIND.messageEdit,
+            [
+              ["d", hello.id],
+              ["e", hello.id],
+            ],
+            "hi!",
+          );
+          yield* bobSays(
+            NOW + 4,
+            KIND.reaction,
+            [
+              ["e", hello.id],
+              ["p", ALICE],
+            ],
+            "+",
+          );
+          const last = yield* bobSays(NOW + 5, KIND.chat, [], "last");
+
+          const key = teamRelayConversationKey({ _tag: "group", groupId: groupId! });
+          expect(yield* Queue.take(incoming)).toMatchObject({
+            key,
+            inThread: false,
+            message: { id: hello.id, author: BOB, content: "hello" },
+          });
+          expect(yield* Queue.take(incoming)).toMatchObject({
+            key,
+            inThread: true,
+            message: { id: reply.id, rootId: root.eventId },
+          });
+          expect(yield* Queue.take(incoming)).toMatchObject({ message: { id: last.id } });
+          expect(yield* Queue.size(incoming)).toBe(0);
+        }),
+      );
+    },
+  );
 
   it.effect("sends a confidential DM only with confidential mode, end-to-end encrypted", () => {
     return withRelay({ checkLevels: true }, (fake) =>

@@ -211,6 +211,8 @@ interface LiveUpdate {
   readonly event?: NostrEvent;
   readonly messages?: ReadonlyArray<TeamRelayChatMessage>;
   readonly ping?: boolean;
+  /** A confidential DM opened once on arrival, so every subscription agrees it is new. */
+  readonly confidential?: { readonly entry: ConfidentialEntry; readonly isNew: boolean } | null;
 }
 
 const make = Effect.gen(function* () {
@@ -354,6 +356,7 @@ const make = Effect.gen(function* () {
               event,
               ping,
               messages: messages.update(event),
+              ...(event.kind === KIND.giftWrap ? { confidential: remember(created, event) } : {}),
             }).pipe(Effect.asVoid);
           },
         );
@@ -599,19 +602,23 @@ const make = Effect.gen(function* () {
   const toEvents = (
     input: TeamRelayChatSubscribeInput,
     s: Session,
-    { event, ping, messages }: LiveUpdate,
+    { event, ping, messages, confidential }: LiveUpdate,
   ): ReadonlyArray<TeamRelayChatEvent> => {
     if (!event) return [{ _tag: "overviewChanged" }];
     const onScreen =
       input.conversation === null ? null : teamRelayConversationKey(input.conversation);
     if (event.kind === KIND.giftWrap) {
-      const remembered = remember(s, event);
+      const remembered = confidential ?? null;
       if (!remembered) return [];
       const { peer, message } = confidentialView(s, remembered.entry);
       const key = teamRelayConversationKey({ _tag: "confidential", peer });
       // Every subscription sees the same wrap; the conversation on screen shows it either way.
       if (key === onScreen) return [{ _tag: "message", key, message }];
-      return remembered.isNew ? [{ _tag: "ping", key, at: message.createdAt }] : [];
+      if (!remembered.isNew) return [];
+      const ping: TeamRelayChatEvent = { _tag: "ping", key, at: message.createdAt };
+      return input.incoming === true && message.author !== s.me
+        ? [ping, { _tag: "incoming", key, message, inThread: false }]
+        : [ping];
     }
     if (
       event.kind === KIND.groupMetadata ||
@@ -639,13 +646,58 @@ const make = Effect.gen(function* () {
     return updates;
   };
 
+  /** Whether this person wrote a thread's first message or replied in it. */
+  const inThread = (s: Session, groupId: string, rootId: string) => {
+    const mine = new Set(keysOf(s, s.me));
+    const cached = s.messages.threadAuthors(rootId);
+    if (cached !== undefined) return Effect.succeed([...cached].some((key) => mine.has(key)));
+    return s.connection
+      .query([
+        { ids: [rootId], authors: [...mine], limit: 1 },
+        { kinds: [KIND.chat], "#h": [groupId], "#e": [rootId], authors: [...mine], limit: 1 },
+      ])
+      .pipe(
+        Effect.map((events) => events.length > 0),
+        Effect.orElseSucceed(() => false),
+      );
+  };
+
+  /**
+   * A new message from someone else in a conversation not on screen, for notifications. Edits,
+   * reactions and deletions are other kinds, so they never arrive here.
+   */
+  const incomingOf = (
+    input: TeamRelayChatSubscribeInput,
+    s: Session,
+    { event, messages }: LiveUpdate,
+  ): Effect.Effect<ReadonlyArray<TeamRelayChatEvent>> => {
+    if (input.incoming !== true || !event || event.kind !== KIND.chat) return Effect.succeed([]);
+    const groupId = tagValue(event, "h");
+    const message = messages?.find((candidate) => candidate.id === event.id);
+    if (!groupId || !message || mainKey(s, message.author) === s.me) return Effect.succeed([]);
+    const key = teamRelayConversationKey({ _tag: "group", groupId });
+    if (input.conversation !== null && key === teamRelayConversationKey(input.conversation))
+      return Effect.succeed([]);
+    return (
+      message.rootId === undefined ? Effect.succeed(false) : inThread(s, groupId, message.rootId)
+    ).pipe(
+      Effect.map((participating) => [
+        { _tag: "incoming" as const, key, message, inThread: participating },
+      ]),
+    );
+  };
+
   const subscribe = (input: TeamRelayChatSubscribeInput) =>
     Stream.unwrap(
       session.pipe(
         Effect.map((s) =>
           Stream.fromPubSub(live).pipe(
             Stream.filter((item) => item.connection === s.connection),
-            Stream.map((item) => toEvents(input, s, item)),
+            Stream.mapEffect((item) =>
+              incomingOf(input, s, item).pipe(
+                Effect.map((incoming) => [...toEvents(input, s, item), ...incoming]),
+              ),
+            ),
             Stream.flattenIterable,
             // The relay connection closing ends the stream; the client resubscribes.
             Stream.interruptWhen(s.connection.closed),

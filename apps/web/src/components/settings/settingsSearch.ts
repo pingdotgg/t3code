@@ -865,6 +865,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "messaging-notifications",
+    title: msg("Messaging notifications"),
+    to: "/settings/general",
+    searchTerms: [msg("notification messaging chat dm direct message mention channel team relay")],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",

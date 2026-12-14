@@ -13,6 +13,10 @@ import {
   type TruSpherePushPlatform,
   type TruSpherePushPreferences,
 } from "@t3tools/contracts";
+import type {
+  MessagingConversationNotify,
+  MessagingNotifications,
+} from "@t3tools/contracts/settings";
 
 import type { TeamRelayLiveState } from "./teamRelay.ts";
 
@@ -396,4 +400,91 @@ export function pushDeviceRegistration(input: {
     pubkey: input.pubkey,
     preferences: input.preferences ?? defaultPushPreferences(input.timeZone),
   };
+}
+
+/** Why a new message notifies, the same reasons the TruSphere relay gives a phone push. */
+export type MessagingNotifyReason = "dm" | "mention" | "thread_reply" | "channel";
+
+/** A conversation's own choice, or its default: every message in DMs, mentions elsewhere. */
+export function messagingConversationLevel(input: {
+  readonly key: string;
+  readonly kind: TeamRelayChatChannel["kind"] | "confidential";
+  readonly global: MessagingNotifications;
+  readonly overrides: Readonly<Record<string, MessagingConversationNotify>>;
+}): MessagingConversationNotify {
+  const chosen = input.overrides[input.key];
+  if (chosen !== undefined) return chosen;
+  if (input.kind === "dm" || input.kind === "confidential") return "all";
+  return input.global === "all" ? "all" : "mentions";
+}
+
+/** Older than this when it arrives: a backlog after a reconnect, not something just sent. */
+const STALE_NOTIFICATION_SECONDS = 5 * 60;
+
+/**
+ * Whether a new message from another conversation notifies, and why. Never this person's own
+ * messages (any of their keys), their own shared thread's bot output echoed back, a message
+ * already read on another device, a conversation they haven't joined, or a muted one.
+ */
+export function messagingNotifyReason(input: {
+  readonly overview: Pick<TeamRelayChatOverview, "me" | "people" | "channels">;
+  readonly key: string;
+  readonly message: TeamRelayChatMessage;
+  readonly inThread: boolean;
+  readonly global: MessagingNotifications;
+  readonly overrides: Readonly<Record<string, MessagingConversationNotify>>;
+  /** Seconds since the epoch. */
+  readonly now: number;
+}): MessagingNotifyReason | null {
+  const { overview, message } = input;
+  if (input.global === "off") return null;
+  const conversation = parseConversationKey(input.key);
+  if (conversation === null) return null;
+  const author = overview.people.find((person) => person.pubkey === message.author);
+  if (message.author === overview.me || author?.sameAs === overview.me) return null;
+  if (message.createdAt < input.now - STALE_NOTIFICATION_SECONDS) return null;
+  let kind: MessagingConversationRow["kind"] = "confidential";
+  if (conversation._tag === "group") {
+    const channel = overview.channels.find((c) => c.groupId === conversation.groupId);
+    if (channel === undefined || !channel.member || channel.archived === true) return null;
+    if (channel.readCursor !== undefined && channel.readCursor.at >= message.createdAt) return null;
+    // The person's own run, shared to the relay, posts as a bot: that is their own work echoed.
+    if (channel.kind === "t3_thread" && channel.owner === true && author?.bot === true) return null;
+    kind = channel.kind;
+  }
+  const level = messagingConversationLevel({
+    key: input.key,
+    kind,
+    global: input.global,
+    overrides: input.overrides,
+  });
+  if (level === "nothing") return null;
+  if (level === "all" && (kind === "dm" || kind === "confidential")) return "dm";
+  if (message.mentions?.includes(overview.me) === true) return "mention";
+  if (message.rootId !== undefined && input.inThread) return "thread_reply";
+  return level === "all" ? "channel" : null;
+}
+
+/** What a notification says about attachments when a message has no text. */
+export type MessagingAttachmentSummary = "image" | "video" | "audio" | "file" | "files";
+
+/** The text a notification shows: the message, or what was attached when it has no text. */
+export function messagingNotificationPreview(
+  message: Pick<TeamRelayChatMessage, "content" | "attachments">,
+):
+  | { readonly _tag: "text"; readonly text: string }
+  | { readonly _tag: "attachment"; readonly summary: MessagingAttachmentSummary } {
+  const text = message.content.replace(/\s+/gu, " ").trim();
+  if (text !== "")
+    return { _tag: "text", text: text.length > 180 ? `${text.slice(0, 179)}…` : text };
+  if (message.attachments.length > 1) return { _tag: "attachment", summary: "files" };
+  const mime = message.attachments[0]?.mime ?? "";
+  const summary = mime.startsWith("image/")
+    ? "image"
+    : mime.startsWith("video/")
+      ? "video"
+      : mime.startsWith("audio/")
+        ? "audio"
+        : "file";
+  return { _tag: "attachment", summary };
 }

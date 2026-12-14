@@ -432,11 +432,26 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+/** Which Messaging messages notify on this device. Per-conversation choices override it. */
+export const MessagingNotifications = Schema.Literals(["off", "dms-and-mentions", "all"]);
+export type MessagingNotifications = typeof MessagingNotifications.Type;
+
+/** One conversation's notifications: every new message, only mentions and replies, or none. */
+export const MessagingConversationNotify = Schema.Literals(["all", "mentions", "nothing"]);
+export type MessagingConversationNotify = typeof MessagingConversationNotify.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  messagingNotifications: MessagingNotifications.pipe(
+    Schema.withDecodingDefault(Effect.succeed("dms-and-mentions" as const)),
+  ),
+  /** Conversation key (`g:<groupId>` or `c:<pubkey>`) → its notification choice. */
+  messagingConversationNotify: Schema.Record(Schema.String, MessagingConversationNotify).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
@@ -2523,6 +2538,10 @@ export function requiredScopesForProjectMutation(
 export const ClientSettingsPatch = Schema.Struct({
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
+  messagingNotifications: Schema.optionalKey(MessagingNotifications),
+  messagingConversationNotify: Schema.optionalKey(
+    Schema.Record(Schema.String, MessagingConversationNotify),
+  ),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
