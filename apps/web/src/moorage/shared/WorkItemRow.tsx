@@ -19,10 +19,7 @@ import { KIND_ICON, STATUS_LOOK, itemStatus } from "./look";
 const shortAge = (hours: number) => (hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`);
 
 function progressOf(row: WorkRowView) {
-  if (row.kind === "feature") {
-    const under = itemsUnder(row);
-    return under.length === 0 ? null : progressUnder(under);
-  }
+  if (row.kind === "feature") return progressUnder(itemsUnder(row));
   const { proved, of } = provedLines(row);
   return of === 0 || notStarted(row) ? null : `${proved} of ${of} proved`;
 }
@@ -107,17 +104,18 @@ export function WorkItemRow({
               {row.project.name}
             </span>
           ) : null}
+          {/* Without room for all of it, it wraps out of sight instead of being cut. */}
           {progress ? (
-            <span
-              className={cn(
-                "shrink-0",
-                showProject ? "@max-[26rem]/item-row:hidden" : "@max-[18rem]/item-row:hidden",
-              )}
-            >
-              {progress}
+            <span className="flex h-lh min-w-0 flex-1 flex-wrap overflow-hidden before:h-lh">
+              <span>{progress}</span>
             </span>
           ) : null}
-          <span className="ml-auto shrink-0 pl-1 tabular-nums @max-[15rem]/item-row:hidden">
+          <span
+            className={cn(
+              "ml-auto pl-1 tabular-nums @max-[15rem]/item-row:hidden",
+              aside ? "min-w-0 truncate" : "shrink-0",
+            )}
+          >
             {aside ?? shortAge(row.hoursAgo)}
           </span>
         </span>

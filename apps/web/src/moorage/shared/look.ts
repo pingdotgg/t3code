@@ -70,7 +70,7 @@ export interface ItemStatus {
 
 /** What a person sees as an item's status: above all, whether it waits for their yes. */
 export function itemStatus(row: WorkRowView): ItemStatus {
-  // A Feature whose Stories are all finished is only Ready by its state, but waits to be marked Done.
+  // A Feature whose Stories are all Done is only Ready by its state, but waits to be marked Done.
   const needsYou = nextStep(row).actions.some(
     (action) => action === "accept" || action === "mark-done",
   );

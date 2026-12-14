@@ -29,14 +29,17 @@ export const itemsUnder = (feature: WorkRowView): ReadonlyArray<WorkRowView> =>
     .filter((row) => row.record.feature === feature.number)
     .map((row) => ({ ...row, project: feature.project }));
 
-const FINISHED: ReadonlySet<WorkRowView["state"]> = new Set(["released", "done", "rejected"]);
-
-const finished = (rows: ReadonlyArray<WorkRowView>) =>
-  rows.filter((row) => FINISHED.has(row.state)).length;
+/** Counted as a Milestone counts: only Done is done, and rejected items are left out. */
+function countUnder(rows: ReadonlyArray<WorkRowView>) {
+  const left = rows.filter((row) => row.state !== "rejected");
+  return { done: left.filter((row) => row.state === "done").length, total: left.length };
+}
 
 /** A Feature's progress is always worked out from the items under it. */
-export const progressUnder = (rows: ReadonlyArray<WorkRowView>) =>
-  `${finished(rows)} of ${rows.length} done`;
+export function progressUnder(rows: ReadonlyArray<WorkRowView>) {
+  const { done, total } = countUnder(rows);
+  return total === 0 ? null : `${done} of ${total} done`;
+}
 
 export function timeAgo(hours: number): string {
   const [count, unit] = hours < 24 ? [hours, "hour"] : [Math.round(hours / 24), "day"];
@@ -89,14 +92,19 @@ function readyFeature(row: WorkRowView): NextStep {
   const under = itemsUnder(row);
   if (under.length === 0) return { title: "Accepted", note: "It has no Stories yet", actions: [] };
   const noun = under.every((entry) => entry.kind === "story") ? "Stories" : "Stories and Bugs";
-  if (finished(under) === under.length)
-    return under.every((entry) => entry.state === "rejected")
-      ? { title: "Nothing is left to build", note: `All its ${noun} were rejected`, actions: [] }
-      : {
-          title: "Is this Feature done?",
-          note: `All its ${noun} are finished`,
-          actions: ["mark-done"],
-        };
+  const { done, total } = countUnder(under);
+  if (total === 0)
+    return {
+      title: "Nothing is left to build",
+      note: `All its ${noun} were rejected`,
+      actions: [],
+    };
+  if (done === total)
+    return {
+      title: "Is this Feature done?",
+      note: `All its ${noun} are done`,
+      actions: ["mark-done"],
+    };
   const named = (state: WorkRowView["state"]) =>
     under.filter((entry) => entry.state === state).map(itemName);
   const building = named("in_progress");

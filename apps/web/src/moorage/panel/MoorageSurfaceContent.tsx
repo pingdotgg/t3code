@@ -2,7 +2,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { FlagIcon, SquareKanbanIcon } from "lucide-react";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 
 import { Dialog, DialogPopup } from "~/components/ui/dialog";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -243,17 +243,8 @@ function MilestoneSurface({
 }) {
   const [slug, ...rest] = milestone.split(":");
   const project = useProject(slug ?? "");
-  const [group, setGroup] = useState<string | null>(null);
   if (!project) return <Gone>This Project was removed.</Gone>;
-  return (
-    <MilestoneView
-      project={project}
-      milestoneKey={rest.join(":")}
-      threadRef={threadRef}
-      group={group}
-      onGroup={setGroup}
-    />
-  );
+  return <MilestoneView project={project} milestoneKey={rest.join(":")} threadRef={threadRef} />;
 }
 
 /** Draws a Moorage view inside T3 Code's right panel. */

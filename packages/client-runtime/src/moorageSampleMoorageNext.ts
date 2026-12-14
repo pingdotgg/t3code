@@ -447,6 +447,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       approach:
         "Moorage Next keeps a list of the folders it made. Once an hour it looks at those whose work landed more than a week ago, and asks Git what in them exists nowhere else. A folder goes only when the answer is nothing. Any doubt, such as an answer that doesn't come, keeps the folder.",
       related: ["moorage-next:13", "moorage-next:17"],
+      goal: "folders-stay-small",
       findings: ["A folder keeps its old name when its thread is renamed"],
       threads: [
         { title: "Folders that clean themselves up", agent: "Claude", state: "working" },
@@ -1667,6 +1668,28 @@ export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
       readings: weekly(8, 20, 22, 31, 30, 38, 36, 45, 52, 58, 66),
     },
     events: [{ kind: "set", by: "Robin", hoursAgo: 1610, thread: "What we care about" }],
+  },
+  {
+    key: "folders-stay-small",
+    name: "Old folders don't fill the disk",
+    why: "A full disk stops every thread on that computer at once.",
+    measure: {
+      kind: "number",
+      target: 40,
+      good: "under",
+      unit: " GB",
+      source: "by adding up the folders of finished threads every night",
+      readings: weekly(7, 118, 126, 121, 112, 104, 97, 88, 79, 71, 62),
+    },
+    events: [
+      {
+        kind: "note",
+        by: "Claude",
+        hoursAgo: 340,
+        words: "Most of what is left are folders with unsaved work. Nobody has decided about them.",
+      },
+      { kind: "set", by: "Robin", hoursAgo: 1600, thread: "What we care about" },
+    ],
   },
   {
     key: "nothing-waits",

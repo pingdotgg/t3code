@@ -91,13 +91,7 @@ export function WorkItemStrip({ row }: { readonly row: WorkRowView }) {
           </ul>
         </div>
       ) : null}
-      <StartDialog
-        pending={pending}
-        rows={[row]}
-        milestones={[]}
-        onClose={() => setPending(null)}
-        onPick={setPending}
-      />
+      <StartDialog pending={pending} onClose={() => setPending(null)} />
     </section>
   );
 }

@@ -27,27 +27,6 @@ import {
 } from "./workItem";
 import { WorkItemHistory } from "./WorkItemHistory";
 
-/** Another item in a list that says something about each, such as what it changed. */
-export function ItemLink({
-  row,
-  onOpen,
-  note,
-  current = false,
-}: {
-  readonly row: WorkRowView;
-  readonly onOpen: (row: WorkRowView) => void;
-  readonly note?: string;
-  /** Open beside the list this is in. */
-  readonly current?: boolean;
-}) {
-  return (
-    <div className="-mx-3">
-      <WorkItemRow row={row} selected={current} onOpen={onOpen} />
-      {note ? <p className="pr-3 pb-1 pl-9.5 text-xs text-muted-foreground">{note}</p> : null}
-    </div>
-  );
-}
-
 interface ItemProps {
   readonly row: WorkRowView;
   readonly onOpen: (row: WorkRowView) => void;

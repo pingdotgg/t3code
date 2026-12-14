@@ -20,11 +20,12 @@ import { MilestonesMain, MilestonesSidebar } from "../pages/MilestonesPage";
 import { PageTopBar } from "../pages/PageTopBar";
 import { StartDialog, type Pending } from "../pages/StartDialog";
 import { WorkMain, WorkSidebar } from "../pages/WorkPage";
-import { milestoneRows } from "../panel/MilestoneView";
+import { milestoneRows } from "../panel/milestone";
 import { goalPage } from "../panel/MoorageSurfaceContent";
 import { pagePanelRef, registerPageOpener } from "../panel/pageItem";
 import { PageItemPanel, useItemPlace } from "../panel/PageItemPanel";
 import { itemKey } from "../panel/workItem";
+import { KIND_ICON } from "../shared/look";
 import { filterWork, type WorkFilter } from "../shared/workFilter";
 import { PageSidebar } from "../sidebar/PageSidebar";
 import { ALL_SCOPE, type WorkScope } from "./data";
@@ -45,6 +46,36 @@ function NoProjects() {
       >
         <Button size="sm" onClick={() => void navigate({ to: "/settings/products", search: {} })}>
           Open Products settings
+        </Button>
+      </PageEmptyState>
+    </div>
+  );
+}
+
+const GONE = {
+  goal: { name: "Goal", owner: "Product", others: "See the other Goals" },
+  milestone: { name: "Milestone", owner: "Project", others: "See the other Milestones" },
+} as const;
+
+/** A Goal or Milestone the address names and the chosen Projects don't have. */
+function GoneFromHere({
+  kind,
+  onOthers,
+}: {
+  readonly kind: keyof typeof GONE;
+  readonly onOthers: () => void;
+}) {
+  const { name, owner, others } = GONE[kind];
+  const Icon = KIND_ICON[kind];
+  return (
+    <div className="flex flex-1 items-center justify-center p-6">
+      <PageEmptyState
+        icon={<Icon />}
+        title={`This ${name} is gone`}
+        description={`It was removed, or it belongs to another ${owner}.`}
+      >
+        <Button size="sm" variant="outline" onClick={onOthers}>
+          {others}
         </Button>
       </PageEmptyState>
     </div>
@@ -121,7 +152,7 @@ function ProjectPageFor({
   const folders = useProjects();
   const checkouts = checkoutsOf(projects, folders);
   const local = defaultCheckout(checkouts, primaryEnvironmentId);
-  const { rows, allRows, milestones } = workOf(projects);
+  const { allRows, milestones } = workOf(projects);
   const { handleNewThread } = useHandleNewThread();
   const panelRef = pagePanelRef(slug);
   const place = useItemPlace(openKey);
@@ -134,13 +165,16 @@ function ProjectPageFor({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists that open items through the panel's ref, such as a Milestone's, reach this page's address from outside React
   useEffect(() => registerPageOpener((row) => chooseItem(row)), []);
   const shown = filterWork(allRows, filter, query);
+  // An address that names one never shows another: without it, the page says that it is gone.
   const milestone =
-    milestones.find((entry) => entry.key === address.milestone) ?? milestones[0] ?? null;
+    (address.milestone === undefined
+      ? milestones[0]
+      : milestones.find((entry) => entry.key === address.milestone)) ?? null;
   const goals = goalsOf(useProducts(), scope);
   const goal =
-    goals.find((entry) => goalAddress(entry) === address.goal) ??
-    goals.find((entry) => !entry.goal.retired) ??
-    null;
+    goals.find((entry) =>
+      address.goal === undefined ? !entry.goal.retired : goalAddress(entry) === address.goal,
+    ) ?? null;
   /** What the arrows of an open item walk: the list beside it. */
   const listed = {
     work: () => shown,
@@ -156,8 +190,8 @@ function ProjectPageFor({
   }[view]();
 
   // Another Goal or Milestone is another place, so the open item doesn't come along.
-  const show = (search: ProjectSearch, projectSlug = slug) =>
-    void navigate({ to: "/products/$projectSlug", params: { projectSlug }, search });
+  const show = (search: ProjectSearch, { projectSlug = slug, replace = false } = {}) =>
+    void navigate({ to: "/products/$projectSlug", params: { projectSlug }, search, replace });
   const choices = {
     rows: allRows,
     filter,
@@ -218,8 +252,18 @@ function ProjectPageFor({
             <NoProjects />
           ) : view === "work" ? (
             <WorkMain {...choices} shown={shown} selected={openKey} onOpen={item.choose} />
+          ) : view === "goals" &&
+            goal === null &&
+            address.goal !== undefined &&
+            goals.length > 0 ? (
+            <GoneFromHere kind="goal" onOthers={() => show({ view: "goals" }, { replace: true })} />
           ) : view === "goals" ? (
             <GoalsMain goal={goal} scope={scope} selected={openKey} onOpen={item.choose} />
+          ) : milestone === null && milestones.length > 0 ? (
+            <GoneFromHere
+              kind="milestone"
+              onOthers={() => show({ view: "milestones" }, { replace: true })}
+            />
           ) : (
             <MilestonesMain
               milestone={milestone}
@@ -240,8 +284,8 @@ function ProjectPageFor({
               show(
                 { view: "milestones", milestone: entry.key },
                 projects.some((owner) => owner.slug === entry.project.slug)
-                  ? slug
-                  : entry.project.slug,
+                  ? {}
+                  : { projectSlug: entry.project.slug },
               )
             }
             onOpenGoal={(entry) => void navigate(goalPage(entry))}
@@ -250,13 +294,7 @@ function ProjectPageFor({
         ) : null}
       </div>
 
-      <StartDialog
-        pending={pending}
-        rows={rows}
-        milestones={milestones}
-        onClose={() => setPending(null)}
-        onPick={setPending}
-      />
+      <StartDialog pending={pending} onClose={() => setPending(null)} />
     </SidebarInset>
   );
 }
