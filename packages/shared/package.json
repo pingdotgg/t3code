@@ -632,6 +632,10 @@
       "types": "./src/generatedImageMarkdown.ts",
       "import": "./src/generatedImageMarkdown.ts"
     },
+    "./markdownDestinations": {
+      "types": "./src/markdownDestinations.ts",
+      "import": "./src/markdownDestinations.ts"
+    },
     "./markdownPipeline": {
       "types": "./src/markdownPipeline.ts",
       "import": "./src/markdownPipeline.ts"

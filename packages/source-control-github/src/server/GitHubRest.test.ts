@@ -18,10 +18,11 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
 import { VcsProcessTimeoutError } from "@t3tools/contracts";
-import { HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
 import { GraphQLClient } from "effect/graphql";
 
 import * as GitHubRest from "./GitHubRest.ts";
+import { uploadPullRequestImages } from "./gitHubImageUpload.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
@@ -42,7 +43,9 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
-function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Response) {
+function harness(
+  respond: (request: HttpClientRequest.HttpClientRequest, init?: RequestInit) => Response,
+) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   let tokens = ["first", "second"];
   let invalidations = 0;
@@ -71,10 +74,16 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
   );
   const http = Layer.succeed(
     HttpClient.HttpClient,
-    HttpClient.make((request) => {
-      requests.push(request);
-      return Effect.succeed(HttpClientResponse.fromWeb(request, respond(request)));
-    }),
+    HttpClient.make((request) =>
+      Effect.gen(function* () {
+        const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+        requests.push(request);
+        return HttpClientResponse.fromWeb(
+          request,
+          respond(request, init._tag === "Some" ? init.value : undefined),
+        );
+      }),
+    ),
   );
   const layer = GitHubRest.layer.pipe(
     Layer.provide(Layer.mergeAll(credentials, http, appSignedOut)),
@@ -94,6 +103,108 @@ const json = (body: unknown, init?: ResponseInit) =>
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
   });
+
+const image = { name: "a & b.png", contentType: "image/png", bytes: new Uint8Array([0, 128, 255]) };
+const uploadTarget = { id: 42, permissions: { push: true } };
+const asset = "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c";
+
+describe("GitHub image uploads", () => {
+  it.effect(
+    "sends raw bytes to the upload host with the GitHub.com credential in input order",
+    () => {
+      const second = { ...image, name: "after.png", bytes: new Uint8Array([1]) };
+      const { layer, requests } = harness((request, init) => {
+        expect(init?.redirect).toBe("manual");
+        if (request.method === "GET") return json(uploadTarget);
+        const name = new URL(request.url).searchParams.get("name");
+        return json({ url: name === image.name ? asset : `${asset}2` }, { status: 201 });
+      });
+      return Effect.gen(function* () {
+        const api = yield* GitHubRest.GitHubRest;
+        const urls = yield* uploadPullRequestImages(api, "acme/web", [image, second]);
+        expect(urls).toEqual([asset, `${asset}2`]);
+        expect(requests.map((request) => request.url)).toEqual([
+          "https://api.github.com/repos/acme/web",
+          "https://uploads.github.com/user-attachments/assets?name=a+%26+b.png&content_type=image%2Fpng&repository_id=42",
+          "https://uploads.github.com/user-attachments/assets?name=after.png&content_type=image%2Fpng&repository_id=42",
+        ]);
+        expect(requests[1]).toMatchObject({
+          method: "POST",
+          headers: {
+            authorization: "Bearer first",
+            accept: "application/vnd.github+json",
+            "content-type": "application/octet-stream",
+            "content-length": "3",
+          },
+          body: { _tag: "Uint8Array", body: image.bytes },
+        });
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("never sends an enterprise credential to the GitHub.com upload host", () => {
+    const { layer, requests } = harness(() => json({}));
+    return Effect.gen(function* () {
+      const api = yield* GitHubRest.GitHubRest;
+      const error = yield* Effect.flip(
+        api.rest({
+          host: "git.acme.test",
+          operation: "uploadUserAttachment",
+          method: "POST",
+          path: "user-attachments/assets",
+          upload: { name: image.name, contentType: image.contentType, repositoryId: 42 },
+          body: image.bytes,
+        }),
+      );
+      expect(error._tag).toBe("GitHubApiAuthenticationError");
+      expect(requests).toHaveLength(0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    { id: 42, permissions: { push: false } },
+    { id: 42 },
+    { ...uploadTarget, id: 0 },
+  ])("sends no bytes without a repository ID and write access (%j)", (repository) => {
+    const { layer, requests } = harness(() => json(repository));
+    return Effect.gen(function* () {
+      const api = yield* GitHubRest.GitHubRest;
+      const error = yield* Effect.flip(uploadPullRequestImages(api, "acme/web", [image]));
+      expect(error.message).toContain("write access");
+      expect(requests.map((request) => request.method)).toEqual(["GET"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    { status: 404, body: { message: "sensitive" }, hint: "write access" },
+    { status: 422, body: { message: "sensitive" }, hint: "image format" },
+    { status: 200, body: { url: `${asset}?token=sensitive` }, hint: "attachment URL" },
+    {
+      status: 200,
+      body: { url: asset.replace("github.com", "sensitive.example") },
+      hint: "attachment URL",
+    },
+  ])(
+    "stops at the first failure and reports only confirmed uploads (%j)",
+    ({ status, body, hint }) => {
+      let count = 0;
+      const { layer, requests } = harness((request) => {
+        if (request.method === "GET") return json(uploadTarget);
+        return ++count === 1 ? json({ url: asset }) : json(body, { status });
+      });
+      return Effect.gen(function* () {
+        const api = yield* GitHubRest.GitHubRest;
+        const error = yield* Effect.flip(
+          uploadPullRequestImages(api, "acme/web", [image, image, image]),
+        );
+        expect(requests).toHaveLength(3);
+        expect(error.message).toContain(hint);
+        expect(error.message).toContain(asset);
+        expect(error.message).not.toContain("sensitive");
+      }).pipe(Effect.provide(layer));
+    },
+  );
+});
 
 describe("environmentToken", () => {
   it("follows gh's precedence per kind of host", () => {
@@ -145,7 +256,11 @@ describe("GitHubRest", () => {
           response.flushHeaders();
           return;
         }
-        if (request.url === "/cross-host" || request.url === "/loop") {
+        if (
+          request.url === "/cross-host" ||
+          request.url === "/loop" ||
+          request.url === "/repos/acme/redirect"
+        ) {
           response.writeHead(301, {
             location: request.url === "/loop" ? "/loop" : "https://redirect.acme.test:8443/user",
           });
@@ -302,6 +417,11 @@ describe("GitHubRest", () => {
         yield* rest.rest({ host: "github.com", operation: "redirect", path: "cross-host" });
         expect(requests.at(-1)?.headers.host).toBe("redirect.acme.test:8443");
         expect(requests.at(-1)?.headers.authorization).toBeUndefined();
+        const beforeLookup = requests.length;
+        yield* Effect.flip(uploadPullRequestImages(rest, "acme/redirect", [image]));
+        expect(requests.slice(beforeLookup).map((request) => request.headers.host)).toEqual([
+          "api.github.com",
+        ]);
         const loopError = yield* Effect.flip(
           rest.rest({ host: "github.com", operation: "redirectLoop", path: "loop" }),
         );

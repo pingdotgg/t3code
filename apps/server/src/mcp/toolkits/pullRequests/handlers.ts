@@ -446,6 +446,11 @@ const make = Effect.gen(function* () {
   const maxRuntimeMode = (yield* ServerSettings.ServerSettingsService).managedPolicy?.limits
     ?.maxRuntimeMode;
 
+  const hasFullAccess = (thread: OrchestrationV2ThreadShell) =>
+    TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) === "permitted";
+  const attachmentDenied = () =>
+    new PullRequestForgeError({ detail: "Uploading local images requires a Full access thread." });
+
   const commandId = (tag: string, threadId: ThreadId) =>
     random.uuidV4().pipe(
       Effect.orDie,
@@ -1312,6 +1317,8 @@ const make = Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestForgeError, undefined).pipe(
           Effect.mapError(projectUnreadable),
         );
+        const fullAccess = hasFullAccess(thread);
+        if (input.attachments !== undefined && !fullAccess) return yield* attachmentDenied();
         const project = yield* projectOf(thread, PullRequestForgeError).pipe(
           Effect.mapError(projectUnreadable),
         );
@@ -1331,6 +1338,7 @@ const make = Effect.gen(function* () {
               projectId: project.id,
               title: input.title,
               body: input.body,
+              attachments: input.attachments,
               baseBranch: input.base,
               draft: input.draft,
               private: input.private,
@@ -1348,9 +1356,6 @@ const make = Effect.gen(function* () {
             );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
         // commands wait for a person, so these do too: by the rule a worktree's commands follow.
-        const fullAccess =
-          TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) ===
-          "permitted";
         let hooksSkipped = false;
         const createOnceApproved = Effect.gen(function* () {
           // A client asked by the last call's answer is back with the reply. It is read before
@@ -1436,6 +1441,7 @@ const make = Effect.gen(function* () {
         if (
           input.title === undefined &&
           input.body === undefined &&
+          input.attachments === undefined &&
           input.ready === undefined &&
           input.state === undefined &&
           input.addLabels === undefined &&
@@ -1443,19 +1449,36 @@ const make = Effect.gen(function* () {
           input.requestReviewers === undefined
         ) {
           return yield* new PullRequestNothingToDoError({
-            detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
+            detail:
+              "Pass title, body, attachments, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
-        const { target, ref } = yield* locate(input);
-        if (input.title !== undefined || input.body !== undefined) {
+        const { thread, target, ref } = yield* locate(input);
+        if (input.attachments !== undefined && !hasFullAccess(thread))
+          return yield* attachmentDenied();
+        if (
+          input.title !== undefined ||
+          input.body !== undefined ||
+          input.attachments !== undefined
+        ) {
           yield* pullRequests
             .update({
               ...ref,
+              ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.body === undefined ? {} : { body: input.body }),
             })
             .pipe(Effect.mapError(forgeFailure));
         }
+        const failed = (field: string) => (error: { readonly message: string }) => {
+          const failure = isForgeError(error) ? error : forgeFailure(error);
+          if (input.attachments === undefined) return failure;
+          return new PullRequestForgeError({
+            detail: `Images were attached, but ${field} failed. Retry only the remaining changes without attachments or body. ${error.message}`,
+            ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+            cause: failure,
+          });
+        };
         for (const [labels, applied] of [
           [input.addLabels, true],
           [input.removeLabels, false],
@@ -1463,26 +1486,26 @@ const make = Effect.gen(function* () {
           if (labels !== undefined) {
             yield* pullRequests
               .setLabels({ ...ref, labels, applied })
-              .pipe(Effect.mapError(forgeFailure));
+              .pipe(Effect.mapError(failed(applied ? "addLabels" : "removeLabels")));
           }
         }
         if (input.requestReviewers !== undefined) {
           const reviewers = yield* Effect.forEach(input.requestReviewers, (name) =>
             reviewerNamed(ref, name),
-          );
+          ).pipe(Effect.mapError(failed("requestReviewers")));
           yield* pullRequests
             .requestReviewers({ ...ref, reviewers, requested: true })
-            .pipe(Effect.mapError(forgeFailure));
+            .pipe(Effect.mapError(failed("requestReviewers")));
         }
         if (input.ready !== undefined) {
           yield* pullRequests
             .runAction({ ...ref, action: input.ready ? "ready" : "draft" })
-            .pipe(Effect.mapError(forgeFailure));
+            .pipe(Effect.mapError(failed("ready")));
         }
         if (input.state !== undefined) {
           yield* pullRequests
             .runAction({ ...ref, action: input.state === "closed" ? "close" : "reopen" })
-            .pipe(Effect.mapError(forgeFailure));
+            .pipe(Effect.mapError(failed("state")));
         }
         return identityOf(target);
       }),

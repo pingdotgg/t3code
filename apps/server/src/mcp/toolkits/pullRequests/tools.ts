@@ -771,6 +771,13 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
   Schema.isMaxLength(25),
 );
 
+const Attachments = Schema.optional(
+  Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(10)),
+).annotate({
+  description:
+    "GitHub.com, Full access: absolute PNG/JPEG/GIF/WebP paths. Replaces ![alt](./name.png) or appends.",
+});
+
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
     "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
@@ -779,6 +786,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
+    attachments: Attachments,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),
     private: Schema.optional(Schema.Boolean).annotate({
@@ -794,7 +802,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   .annotate(Tool.Title, "Create pull request")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
@@ -805,6 +813,7 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
     ...ThreadPullRequestInput.fields,
     title: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(Schema.String),
+    attachments: Attachments,
     ready: Schema.optional(Schema.Boolean),
     state: Schema.optional(Schema.Literals(["open", "closed"])),
     addLabels: Schema.optional(UpdateNames),
@@ -820,7 +829,7 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
   .annotate(Tool.Title, "Update pull request")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 

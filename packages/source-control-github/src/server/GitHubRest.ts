@@ -5,7 +5,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientResponse,
+} from "effect/http";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -27,13 +32,9 @@ export interface GitHubRestResponse {
   readonly invalidUtf8: boolean;
 }
 
-export interface GitHubRestInput {
+export type GitHubRestInput = {
   readonly host: string;
   readonly operation: string;
-  readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  /** Relative to the API root, including query string. */
-  readonly path: string;
-  readonly body?: unknown;
   /** Defaults to `application/vnd.github+json`. */
   readonly accept?: string;
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
@@ -45,7 +46,26 @@ export interface GitHubRestInput {
   readonly timeout?: Duration.Input;
   /** Overrides `SourceControlRateLimit.Interactive` for this one request. */
   readonly allowReserve?: boolean;
-}
+} & (
+  | {
+      readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+      /** Relative to the API root, including query string. */
+      readonly path: string;
+      readonly body?: unknown;
+      readonly redirect?: "manual";
+      readonly upload?: never;
+    }
+  | {
+      readonly method: "POST";
+      readonly path: "user-attachments/assets";
+      readonly body: Uint8Array;
+      readonly upload: {
+        readonly name: string;
+        readonly contentType: string;
+        readonly repositoryId: number;
+      };
+    }
+);
 
 export class GitHubRest extends Context.Service<
   GitHubRest,
@@ -190,8 +210,20 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const rest: GitHubRest["Service"]["rest"] = (input) => {
-    const url = `${gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
+  const rest: GitHubRest["Service"]["rest"] = Effect.fnUntraced(function* (input) {
+    if (input.upload && input.host !== "github.com") {
+      return yield* new GitHubRequestPolicy.GitHubApiAuthenticationError({
+        host: input.host,
+        operation: input.operation,
+      });
+    }
+    const url = input.upload
+      ? `https://uploads.github.com/${input.path}?${new URLSearchParams({
+          name: input.upload.name,
+          content_type: input.upload.contentType,
+          repository_id: String(input.upload.repositoryId),
+        })}`
+      : `${gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
     const base = HttpClientRequest.make(input.method ?? "GET")(url).pipe(
       HttpClientRequest.setHeader("accept", input.accept ?? "application/vnd.github+json"),
     );
@@ -199,11 +231,12 @@ export const make = Effect.gen(function* () {
       input.ifNoneMatch === undefined
         ? base
         : base.pipe(HttpClientRequest.setHeader("if-none-match", input.ifNoneMatch));
-    const request =
-      input.body === undefined
+    const request = input.upload
+      ? withEtag.pipe(HttpClientRequest.bodyUint8Array(input.body, "application/octet-stream"))
+      : input.body === undefined
         ? withEtag
         : withEtag.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
-    return SourceControlRateLimit.Interactive.pipe(
+    const result = SourceControlRateLimit.Interactive.pipe(
       Effect.flatMap((interactive) =>
         send({
           host: input.host,
@@ -217,7 +250,11 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
-  };
+    // A 307 or 308 can replay even a credential-free request body at another origin.
+    return yield* input.upload || input.redirect === "manual"
+      ? result.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }))
+      : result;
+  });
 
   return GitHubRest.of({
     rest,

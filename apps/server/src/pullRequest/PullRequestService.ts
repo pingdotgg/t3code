@@ -301,7 +301,9 @@ export class PullRequestService extends Context.Service<
     readonly rerunChecks: (
       input: PullRequestRef & { readonly check?: string },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
-    readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
+    readonly update: (
+      input: PullRequestUpdateInput & { readonly attachments?: readonly string[] | undefined },
+    ) => Effect.Effect<void, PullRequestError>;
     readonly comment: (input: PullRequestCommentInput) => Effect.Effect<void, PullRequestError>;
     readonly updateComment: (
       input: PullRequestCommentUpdateInput,
@@ -2745,6 +2747,15 @@ export const make = Effect.gen(function* () {
     requireProject(input).pipe(
       Effect.flatMap((project): Effect.Effect<void, PullRequestError> => {
         const rewrite = project.api.updateChangeRequest;
+        const hasAttachments = !!input.attachments?.length;
+        if (hasAttachments && (project.kind !== "github" || project.host !== "github.com")) {
+          return Effect.fail(
+            new PullRequestOperationError({
+              operation: "update",
+              detail: "Pull request image attachments are only supported on github.com.",
+            }),
+          );
+        }
         if (project.api.capabilities.edit?.changeRequest !== true || rewrite === undefined) {
           return Effect.fail(
             new PullRequestOperationError({
@@ -2767,6 +2778,7 @@ export const make = Effect.gen(function* () {
         if (
           input.title === undefined &&
           input.body === undefined &&
+          !hasAttachments &&
           input.maintainerCanModify === undefined
         ) {
           return Effect.fail(
@@ -2786,6 +2798,7 @@ export const make = Effect.gen(function* () {
             : { maintainerCanModify: input.maintainerCanModify }),
           ...(input.title === undefined ? {} : { title: input.title }),
           ...(input.body === undefined ? {} : { body: input.body }),
+          ...(hasAttachments ? { attachments: input.attachments } : {}),
         }).pipe(Effect.mapError(toPullRequestError("update")));
       }),
     );

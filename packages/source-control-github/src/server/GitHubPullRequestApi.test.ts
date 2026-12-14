@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -2201,6 +2202,46 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(error._tag).toBe("GitHubBranchDeletionRefusedError");
       expect(variablesOf("updateRefs(")).toEqual([]);
     }),
+  );
+
+  it.effect("preserves the description across concurrent image appends", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const image = yield* fs.makeTempFileScoped({ suffix: ".png" });
+      yield* fs.writeFile(image, Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+      const url = "https://github.com/user-attachments/assets/abc";
+      let body = "Existing description";
+      const bothUploaded = yield* Deferred.make<void>();
+      let uploads = 0;
+      mockedExecute.mockImplementation((call) => {
+        const reply = (value: unknown) => Effect.succeed(output(encodeJson(value)));
+        if (matches(call, NODE_ID_QUERY)) return reply(nodeIdAnswer("PR_7"));
+        if (matches(call, "user-attachments/assets")) {
+          const uploaded = reply({ url: url + ++uploads });
+          return Effect.andThen(
+            uploads === 2
+              ? Deferred.succeed(bothUploaded, undefined)
+              : Deferred.await(bothUploaded),
+            uploaded,
+          );
+        }
+        if (matches(call, "PullRequestBody")) {
+          const snapshot = reply({ data: { node: { __typename: "PullRequest", body } } });
+          return Effect.andThen(Effect.yieldNow, snapshot);
+        }
+        if (call.kind === "graphql" && matches(call, "updatePullRequest(")) {
+          body = String(call.variables?.["body"]);
+          return reply({ data: { updatePullRequest: { pullRequest: { id: "PR_7" } } } });
+        }
+        return reply({ id: 123, permissions: { push: true } });
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const append = cli.updatePullRequest({ ...pullRequestInput, attachments: [image] });
+      yield* Effect.all([append, append], { concurrency: 2 });
+      const [description, ...images] = body.split("\n\n");
+      expect(description).toBe("Existing description");
+      expect(images.sort()).toEqual(["![Screenshot](" + url + "1)", "![Screenshot](" + url + "2)"]);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("arms and cancels auto-merge for a stack through the pinned layer", () =>

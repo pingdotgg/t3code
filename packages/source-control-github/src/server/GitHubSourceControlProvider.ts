@@ -35,6 +35,7 @@ import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
 import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import { preparePullRequestImages } from "./gitHubPullRequestImages.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
@@ -1210,6 +1211,14 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+    supportsChangeRequestAttachments: Effect.fn(
+      "GitHubSourceControlProvider.supportsChangeRequestAttachments",
+    )((input) =>
+      resolveRepository(input).pipe(
+        Effect.map(({ host }) => host === "github.com"),
+        Effect.mapError(providerError("supportsChangeRequestAttachments", input.cwd)),
+      ),
+    ),
     createsDraftChangeRequests: true,
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
@@ -1221,6 +1230,15 @@ export const make = Effect.gen(function* () {
               failure("The pull request description could not be read.", cause),
             ),
           );
+        const images =
+          input.attachments === undefined
+            ? undefined
+            : yield* preparePullRequestImages(api, {
+                host: locator.host,
+                repository: locator.owner + "/" + locator.name,
+                body,
+                attachments: input.attachments,
+              }).pipe(Effect.mapError((cause) => failure(cause.message, cause)));
         yield* rest(
           {
             host: locator.host,
@@ -1233,12 +1251,16 @@ export const make = Effect.gen(function* () {
               base: input.baseRefName,
               head: input.headSelector,
               title: input.title,
-              body,
+              body: images?.body ?? body,
               maintainer_can_modify: true,
               ...(input.draft === true ? { draft: true } : {}),
             },
           },
           repositoryUnreadable(locator),
+        ).pipe(
+          Effect.mapError((cause) =>
+            images ? failure(images.writeFailed(cause).message, cause, cause.reason) : cause,
+          ),
         );
       },
       (effect, input) =>

@@ -50,7 +50,9 @@ import {
   type PullRequestPreview,
 } from "@t3tools/contracts";
 
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
+import { GitHubAttachmentError, preparePullRequestImages } from "./gitHubPullRequestImages.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubPullRequestEvents from "./gitHubPullRequestEvents.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -339,6 +341,7 @@ class GitHubMergeMethodUnavailableError extends Schema.TaggedError<GitHubMergeMe
 }
 
 export type GitHubPullRequestApiError =
+  | GitHubAttachmentError
   | GitHubBranchDeletionRefusedError
   | GitHubMergeMethodUnavailableError
   | GitHubStackActionError
@@ -880,6 +883,7 @@ export class GitHubPullRequestApi extends Context.Service<
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
     readonly updatePullRequest: (input: {
+      readonly attachments?: readonly string[] | undefined;
       readonly maintainerCanModify?: boolean | undefined;
       readonly cwd: string;
       readonly repository: string;
@@ -1349,6 +1353,7 @@ export const make = Effect.gen(function* () {
 
   // Immutable PR node IDs can be cached across viewed-file toggles.
   const nodeIds = new Map<string, string>();
+  const bodyWrites = yield* KeyedLock.make<string>();
 
   const pullRequestNodeId = (input: {
     readonly cwd: string;
@@ -3573,22 +3578,49 @@ export const make = Effect.gen(function* () {
       );
     }),
 
-    updatePullRequest: Effect.fn("GitHubPullRequestApi.updatePullRequest")(function (input) {
-      return pullRequestNodeId({ ...input, operation: "updatePullRequest" }).pipe(
-        Effect.flatMap((pullRequestId) =>
-          client
-            .UpdatePullRequest({
-              pullRequestId,
-              ...(input.maintainerCanModify === undefined
-                ? {}
-                : { maintainerCanModify: input.maintainerCanModify }),
-              ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.body === undefined ? {} : { body: input.body }),
-            })
-            .pipe(graphql({ ...input, operation: "updatePullRequest" })),
-        ),
-        Effect.asVoid,
-      );
+    updatePullRequest: Effect.fn("GitHubPullRequestApi.updatePullRequest")(function* (input) {
+      const pullRequestId = yield* pullRequestNodeId({ ...input, operation: "updatePullRequest" });
+      const images =
+        input.attachments === undefined
+          ? undefined
+          : yield* preparePullRequestImages(api, {
+              host: input.host,
+              repository: input.repository,
+              attachments: input.attachments,
+              body: input.body,
+            });
+      const write = Effect.gen(function* () {
+        let body = images?.body ?? input.body;
+        if (images && input.body === undefined) {
+          const { node: current } = yield* client
+            .PullRequestBody({ id: pullRequestId })
+            .pipe(graphql({ ...input, operation: "updatePullRequest" }));
+          if (current?.__typename !== "PullRequest") {
+            return yield* new GitHubRequestPolicy.GitHubApiNotFoundError({
+              host: input.host,
+              operation: "updatePullRequest",
+            });
+          }
+          if (current.body) body = current.body + "\n\n" + images.body;
+        }
+        const result = yield* client
+          .UpdatePullRequest({
+            pullRequestId,
+            ...(input.maintainerCanModify === undefined
+              ? {}
+              : { maintainerCanModify: input.maintainerCanModify }),
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(body === undefined ? {} : { body }),
+          })
+          .pipe(graphql({ ...input, operation: "updatePullRequest" }));
+        if (images && result.updatePullRequest?.pullRequest?.id !== pullRequestId) {
+          return yield* readError(input.cwd, "updatePullRequest", "Missing PR confirmation.");
+        }
+      });
+      if (!images && input.body === undefined) return yield* write;
+      // An append must see the previous edit. Uploads can proceed in parallel.
+      const locked = bodyWrites.withLock(pullRequestId, write);
+      return yield* images ? locked.pipe(Effect.mapError(images.writeFailed)) : locked;
     }),
 
     updateComment: Effect.fn("GitHubPullRequestApi.updateComment")(function (input) {

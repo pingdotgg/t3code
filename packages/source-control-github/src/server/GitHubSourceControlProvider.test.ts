@@ -571,6 +571,10 @@ describe("GitHubSourceControlProvider writes", () => {
         rest: (input) =>
           Effect.sync(() => {
             requests.push(input);
+            if (input.path === "repos/acme/web")
+              return restResponse({ id: 123, permissions: { push: true } });
+            if (input.upload)
+              return restResponse({ url: "https://github.com/user-attachments/assets/abc" });
             return restResponse({ number: 1 }, 201);
           }),
       },
@@ -606,6 +610,36 @@ describe("GitHubSourceControlProvider writes", () => {
         draft: true,
       });
       assert.strictEqual((requests[1]!.body as { draft?: unknown }).draft, true);
+      const image = yield* fs.makeTempFileScoped({ suffix: " shot.png" });
+      yield* fs.writeFile(image, Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+      const name = image.split(/[\\/]/).at(-1)!;
+      const example = "`![Sample](./" + name + ")`";
+      const encoded = encodeURIComponent(name);
+      yield* fs.writeFileString(
+        bodyFile,
+        example +
+          "\n\n![After](./" +
+          encoded +
+          ' "preview") ![Bare](' +
+          encoded +
+          ") ![Path](" +
+          encodeURI(image.replaceAll("\\", "/")) +
+          ")",
+      );
+      yield* gh.createChangeRequest({
+        cwd: "/repo",
+        baseRefName: "main",
+        headSelector: "me:feature",
+        title: "Title",
+        bodyFile,
+        attachments: [image],
+      });
+      assert.strictEqual(requests[3]!.upload?.repositoryId, 123);
+      const url = "https://github.com/user-attachments/assets/abc";
+      assert.deepInclude(requests[4]!.body, {
+        body:
+          example + "\n\n![After](" + url + ' "preview") ![Bare](' + url + ") ![Path](" + url + ")",
+      });
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 
