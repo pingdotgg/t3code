@@ -10,6 +10,7 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
@@ -90,7 +91,6 @@ import {
   scheduleFromDraft,
   type ScheduleDraft,
   toggleWeekday,
-  weekdayLabel,
 } from "./scheduledTaskForm.ts";
 import {
   useScheduledTaskBranches,
@@ -1123,7 +1123,7 @@ function ScheduledTaskEditor(props: {
                     style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
                   >
                     <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
-                      {weekdayLabel(day, locale)}
+                      {weekdayShortLabel(day, locale)}
                     </Text>
                   </Pressable>
                 );
