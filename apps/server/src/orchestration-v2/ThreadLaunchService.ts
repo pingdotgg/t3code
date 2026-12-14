@@ -153,7 +153,7 @@ type PreparationInput = Pick<
   | "projectCheckStartedAt"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string | null };
-  readonly emptyLaunchId?: CommandId;
+  readonly emptyLaunch?: { readonly commandId: CommandId; preparedPath: string | null };
   readonly workspaceSetup?: EventSink.RunSetup;
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
@@ -1294,6 +1294,7 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
 
       let awaitAsyncSetup = Effect.void;
+      let blockingScriptSucceeded = false;
       if (setup.status === "started") {
         setupTerminalId = setup.terminalId;
         yield* setupTracker.update(threadId, (snapshot) => ({
@@ -1311,6 +1312,7 @@ const make = Effect.gen(function* () {
               yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
               return;
             }
+            blockingScriptSucceeded = !setup.async && completion.exitCode === 0;
             yield* setupTracker.stageStatus(
               threadId,
               "setup-script",
@@ -1350,6 +1352,8 @@ const make = Effect.gen(function* () {
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
       setupFinished = true;
+      if (blockingScriptSucceeded && input.emptyLaunch)
+        input.emptyLaunch.preparedPath = worktreePath;
       const startAgent = setupTracker
         .markUncancellable(threadId)
         .pipe(Effect.andThen(setupTracker.stageStatus(threadId, "agent", "running")));
@@ -1367,10 +1371,10 @@ const make = Effect.gen(function* () {
             threadId,
             runId,
           });
-        } else if (input.emptyLaunchId !== undefined) {
+        } else if (input.emptyLaunch !== undefined) {
           // Binding the path precedes the blocking setup script. Other servers
           // cannot see this process's workspace hold.
-          yield* receipts.changeWorkspaceSetup(input.emptyLaunchId, setupOwner, "empty");
+          yield* receipts.changeWorkspaceSetup(input.emptyLaunch.commandId, setupOwner, "empty");
         }
         if (runId === null) yield* startAgent;
         yield* releaseWorkspace;
@@ -1552,13 +1556,13 @@ const make = Effect.gen(function* () {
     return persistFailure.pipe(
       Effect.catchCause((persistCause) =>
         Effect.gen(function* () {
+          if (Cause.hasInterruptsOnly(persistCause) || !(yield* runIsPreparing)) return;
           yield* Effect.logWarning("Failed to persist thread workspace preparation failure", {
             commandId: input.commandId,
             threadId,
             cause,
             persistCause,
           });
-          if (Cause.hasInterruptsOnly(persistCause) || !(yield* runIsPreparing)) return;
           // A full disk rejects this write as well, and nothing else moves the run out of
           // "preparing", so it would hold the thread's queue until a restart. Retry until
           // storage recovers or the run settles another way.
@@ -2008,22 +2012,46 @@ const make = Effect.gen(function* () {
         }
       }
 
+      const owner = setup?.setupOwner;
       if (runId !== null) {
         yield* scheduleRunPreparation(
           { commandId: input.commandId, threadId, runId, workspaceSetup: accepted.workspaceSetup },
           workspaceStrategy,
           input.projectCheckStartedAt,
         ).pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+      } else if (owner && "preparedPath" in owner) {
+        // A concurrent retry can have acknowledged the same checkout first.
+        const resumed = yield* receipts
+          .changeWorkspaceSetup(input.commandId, owner, "empty")
+          .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+        if (!resumed) {
+          const current = Option.getOrUndefined(yield* readReceipt(input, input.commandId));
+          if (current?.threadId !== threadId || current.launchResult !== "empty") {
+            return yield* new ThreadLaunchRefusedError({ threadId, reason: "invalid-draft" });
+          }
+        }
       } else if (
-        setup !== undefined &&
+        owner !== undefined &&
         (pendingWorkspace.type !== "root" || committedThread.worktreePath !== null) &&
-        (setup.setupOwner === null || !(yield* ownerIsLive(setup.setupOwner))) &&
+        (owner === null || !(yield* ownerIsLive(owner))) &&
         (yield* receipts
-          .changeWorkspaceSetup(input.commandId, setup.setupOwner, setupOwner)
+          .changeWorkspaceSetup(input.commandId, owner, setupOwner)
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId))))
       ) {
+        const emptySetup: NonNullable<PreparationInput["emptyLaunch"]> = {
+          commandId: input.commandId,
+          preparedPath: null,
+        };
         const release = clearFailedSetup(
-          receipts.changeWorkspaceSetup(input.commandId, setupOwner, null),
+          Effect.suspend(() =>
+            receipts.changeWorkspaceSetup(
+              input.commandId,
+              setupOwner,
+              emptySetup.preparedPath === null
+                ? null
+                : { projectId: input.projectId, preparedPath: emptySetup.preparedPath },
+            ),
+          ),
         );
         // Only the owner may resume an empty checkout. Even the original caller
         // can acquire it after another server bound the path and failed setup.
@@ -2038,7 +2066,7 @@ const make = Effect.gen(function* () {
             {
               commandId,
               projectId: input.projectId,
-              emptyLaunchId: input.commandId,
+              emptyLaunch: emptySetup,
               ...(input.projectCheckStartedAt && {
                 projectCheckStartedAt: input.projectCheckStartedAt,
               }),

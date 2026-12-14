@@ -56,12 +56,19 @@ export const SetupOwner = Schema.NullOr(
   }),
 );
 
+// Keep other first sends blocked after Stop, even if the script already succeeded.
+// The original empty launch can acknowledge that checkout without running setup again.
+const EmptySetupState = Schema.Union([
+  SetupOwner,
+  Schema.Struct({ projectId: ProjectId, preparedPath: Schema.String }),
+]);
+
 // A draft claim still needs a separate message. An empty launch accepts one
 // only after any blocking workspace setup has finished.
 const LaunchResult = Schema.Union([
   Schema.Literals(["draft", "empty"]),
   Schema.Struct({
-    setupOwner: SetupOwner,
+    setupOwner: EmptySetupState,
     // Only a recovered pre-upgrade launch lacks the original workspace request.
     workspaceStrategy: Schema.optionalKey(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   }),
@@ -102,8 +109,8 @@ export interface CommandReceiptStoreV2Shape {
   ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
   readonly changeWorkspaceSetup: (
     commandId: CommandId,
-    owner: typeof SetupOwner.Type,
-    next: typeof SetupOwner.Type | "empty",
+    owner: typeof EmptySetupState.Type,
+    next: typeof EmptySetupState.Type | "empty",
   ) => Effect.Effect<boolean, CommandReceiptStoreWriteError>;
   /** None for project command ids. */
   readonly getByCommandId: (

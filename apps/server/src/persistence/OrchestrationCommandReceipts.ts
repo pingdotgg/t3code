@@ -170,6 +170,13 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       SET launch_result = CASE WHEN ${next} IS NULL THEN '"empty"'
         ELSE json_set(launch_result, '$.setupOwner', json(${next})) END
       WHERE command_id = ${commandId} AND NULLIF(launch_result, '') -> '$.setupOwner' = ${expected}
+        AND (json_type(${expected}, '$.preparedPath') IS NULL OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE thread_id = orchestration_command_receipts.aggregate_id
+            AND project_id = json_extract(${expected}, '$.projectId')
+            AND json_extract(payload_json, '$.worktreePath') = json_extract(${expected}, '$.preparedPath')
+            AND deleted_at IS NULL
+        ))
       RETURNING command_id
     `.pipe(
       Effect.map((rows) => rows.length === 1),
