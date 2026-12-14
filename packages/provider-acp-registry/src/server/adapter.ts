@@ -403,14 +403,10 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             const catalogKey = acpRegistryLiveCatalogKey(normalized);
             const includeCatalog =
               catalogKey.length > 0 && catalogKey !== updateOptions?.lastCatalogKey;
-            const published = includeCatalog
-              ? normalized
-              : normalizeAcpRegistryLiveConfiguration(configOptions, modeState, modelState, {
-                  includeCatalog: false,
-                });
             return runtimeCoordinator
               .publishLiveConfiguration(options.instanceId, {
-                ...published,
+                ...normalized,
+                ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
                 supportsAudioInput: updateOptions?.supportsAudioInput === true,
               })
               .pipe(Effect.as(catalogKey.length > 0 ? catalogKey : null));

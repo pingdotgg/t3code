@@ -40,7 +40,7 @@ import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentP
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -552,6 +552,14 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       yield* setGroup(parent, moved);
       assert.equal(yield* launch(agent(true), "First worker", retry), first);
       assert.equal(yield* groupOf(first), null);
+      // An agent sets the icon, and a rename that leaves it out keeps it.
+      const icon = { kind: "lucide", name: "rocket", color: "violet" } as const;
+      yield* call(agent(true), "t3_thread_group", { action: "group", group: { ...moved, icon } });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: moved.id, name: "Shipped" },
+      });
+      assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
 
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);

@@ -57,7 +57,7 @@ import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachme
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
@@ -642,6 +642,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
+    readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
@@ -668,7 +669,14 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
     environment: {},
-    clientFactory: { open: () => Effect.succeed(fake.client) },
+    clientFactory: {
+      open: () =>
+        Effect.succeed(
+          options.windowsShellThreads === undefined
+            ? fake.client
+            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
+        ),
+    },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
@@ -721,6 +729,22 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
+  it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
+    Effect.gen(function* () {
+      const workers = yield* Ref.make<ReadonlyArray<string>>([]);
+      const { thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness({
+        windowsShellThreads: Ref.get(workers),
+      });
+      yield* thread.turn("start a worker");
+      yield* Ref.set(workers, ["another-runtime"]);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      yield* Ref.set(workers, [nativeThreadId()]);
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Ref.set(workers, []);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("retires the shared session when the idle app-server process exits", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
@@ -4788,9 +4812,11 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     () =>
       Effect.gen(function* () {
         const finishChild = yield* Deferred.make<void>();
+        const workers = yield* Ref.make<ReadonlyArray<string>>([childThreadId]);
         const { harness, thread, continuationRequests, continuationSignal } =
           yield* openCodexHarness({
             scenario: "codex-late-child-wake",
+            windowsShellThreads: Ref.get(workers),
             client: {
               onTurnStart: ({ threadId, turnId, controller }) =>
                 Effect.gen(function* () {
@@ -4829,6 +4855,10 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.equal(harness.subagents().at(-1)?.result, "NATIVE_CHILD_DONE");
         assert.include(continuationRequests[0]?.detail, "NATIVE_CHILD_DONE");
         assert.equal(continuationRequests[0]?.delivery, "message_text");
+        const pending = harness.session.hasPendingBackgroundWork!;
+        assert.isTrue(yield* pending);
+        yield* Ref.set(workers, []);
+        assert.isFalse(yield* pending);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

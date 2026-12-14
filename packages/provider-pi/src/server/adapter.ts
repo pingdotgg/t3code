@@ -27,6 +27,7 @@ import {
   type ProviderInstanceId,
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import type { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
@@ -412,6 +413,16 @@ interface ActivePiTurn {
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
+  /** Summed over the turn's assistant messages; `counted` of `messages` reported their tokens. */
+  readonly usage: {
+    messages: number;
+    counted: number;
+    input: number;
+    cacheRead: number;
+    cacheWrite: number;
+    output: number;
+  };
+  usedSubagents: boolean;
   settleProbeGeneration: number;
   /** An extension may start compaction immediately after Pi emits agent_settled. */
   settleWhenIdle: boolean;
@@ -1050,6 +1061,42 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         };
       };
 
+      const addMessageUsage = (turn: ActivePiTurn, usage: unknown) => {
+        const input = nonNegativeInteger(usage, "input");
+        const output = nonNegativeInteger(usage, "output");
+        turn.usage.messages += 1;
+        if (input === undefined || output === undefined) return;
+        turn.usage.counted += 1;
+        turn.usage.input += input;
+        turn.usage.cacheRead += nonNegativeInteger(usage, "cacheRead") ?? 0;
+        turn.usage.cacheWrite += nonNegativeInteger(usage, "cacheWrite") ?? 0;
+        turn.usage.output += output;
+      };
+
+      const turnTokenUsage = (
+        turn: ActivePiTurn,
+        status: OrchestrationV2ProviderTurn["status"],
+      ): TurnTokenUsage => {
+        const { usage } = turn;
+        if (usage.counted === 0) {
+          return {
+            usageScope: "main_agent",
+            usageStatus: "unavailable",
+            hasSubagents: turn.usedSubagents,
+          };
+        }
+        return {
+          usageScope: "main_agent",
+          usageStatus:
+            status === "completed" && usage.counted === usage.messages ? "complete" : "partial",
+          inputTokens: usage.input + usage.cacheRead + usage.cacheWrite,
+          cachedInputTokens: usage.cacheRead,
+          cacheCreationTokens: usage.cacheWrite,
+          outputTokens: usage.output,
+          hasSubagents: turn.usedSubagents,
+        };
+      };
+
       const rememberModelContextWindow = (model: unknown): number | null => {
         const provider = recordString(model, "provider");
         const id = recordString(model, "id");
@@ -1620,6 +1667,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           },
         });
         if (toolName === "subagent") {
+          turn.usedSubagents = true;
           yield* emitSubagentTasks(turn, toolCallId, resultRecord, completed);
           if (completed) {
             yield* closeOpenSubagentTasks(turn, toolCallId, status, isError ? outputText : "");
@@ -2286,6 +2334,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
         const tokenUsage = readUsage ? yield* readTokenUsage(turn, completedAt) : undefined;
         const failure = interrupted ? null : (turn.rejectedPromptFailure ?? turn.failure);
+        const status = interrupted ? "interrupted" : failure !== null ? "failed" : "completed";
         yield* emit({
           type: "provider_turn.updated",
           driver: PI_PROVIDER,
@@ -2298,9 +2347,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ...(state.providerThread.nativeThreadRef === null
               ? {}
               : { nativeThreadRef: state.providerThread.nativeThreadRef }),
-            status: interrupted ? "interrupted" : failure !== null ? "failed" : "completed",
+            status,
             completedAt,
             ...(tokenUsage === undefined ? {} : { tokenUsage }),
+            turnTokenUsage: turnTokenUsage(turn, status),
             ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
           },
         });
@@ -2649,6 +2699,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 class: "provider_error",
               });
             }
+            addMessageUsage(turn, recordField(message, "usage"));
             // Some providers stream zero usage and report it only on the finished message, whose
             // totalTokens is the context Pi compares to its compaction point.
             if (yield* backgroundCompactionEnabled) {
@@ -4271,6 +4322,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               latestCompactionAfterTokens: null,
               lastLiveUsedTokens: null,
               lastMessageUsage: undefined,
+              usage: { messages: 0, counted: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+              usedSubagents: false,
               settleProbeGeneration: 0,
               settleWhenIdle: false,
               compactionCancelled: false,
