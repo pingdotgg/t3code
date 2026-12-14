@@ -17,12 +17,31 @@ const CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
 // Claude insight fences render as one callout, so they stay in one block until the closing rule.
 const INSIGHT_OPEN_PATTERN = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
 const INSIGHT_CLOSE_PATTERN = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
-// An ATX heading, also inside a list item or blockquote; group 1 is its text.
+// An ATX heading, also inside a list item or blockquote; group 1 is its text with any closing
+// sequence, which atxHeadingText strips.
 const ATX_HEADING_PATTERN =
-  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*#{1,6}(?:[ \t]+(.*))?$/;
 // Setext headings may span a paragraph and containers, so leave their parsing to the renderer.
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
+
+const isSpaceOrTab = (char: string | undefined) => char === " " || char === "\t";
+
+// Strips trailing whitespace and the closing #s in one pass; a regex for it backtracks quadratically
+// on long runs of spaces, and this runs on every streamed update.
+function atxHeadingText(line: string): string | undefined {
+  const text = ATX_HEADING_PATTERN.exec(line)?.[1];
+  if (text === undefined) return undefined;
+  let end = text.length;
+  while (isSpaceOrTab(text[end - 1])) end--;
+  let hashStart = end;
+  while (text[hashStart - 1] === "#") hashStart--;
+  if (hashStart < end && (hashStart === 0 || isSpaceOrTab(text[hashStart - 1]))) {
+    end = hashStart;
+    while (isSpaceOrTab(text[end - 1])) end--;
+  }
+  return text.slice(0, end);
+}
 
 // An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
 function stripCodeSpans(line: string): string {
@@ -84,7 +103,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   };
   const headingNeedsWholeDocument = (line: string, mayUnderline = true) =>
     (mayUnderline && SETEXT_UNDERLINE_PATTERN.test(line)) ||
-    needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
+    needsWholeHeading(atxHeadingText(line));
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
   // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
