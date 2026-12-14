@@ -13,9 +13,25 @@ import {
 } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
+import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 import { observeResize } from "~/lib/observeResize";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
+
+function observeMinimapWave(wave: HTMLSpanElement | null) {
+  const view = wave?.ownerDocument.defaultView;
+  if (!wave || !view) return;
+  const update = () => {
+    wave.hidden = !getDocumentActivity(view).focused;
+  };
+  update();
+  const unsubscribe = subscribeDocumentActivity(update, view);
+  const stop = observeVisibleAnimation(wave);
+  return () => {
+    unsubscribe();
+    stop?.();
+  };
+}
 
 // A release outside the window can skip `mouseup`, so the next button-free
 // `mousemove` also counts.
@@ -149,7 +165,6 @@ export function TimelineMinimap({
           "grid h-full w-full items-center select-none",
           hasPersistentGutter && "grid-cols-[minmax(0,max-content)_minmax(1.5rem,1fr)]",
         )}
-        ref={observeVisibleAnimation}
       >
         {hasPersistentGutter ? (
           <div
@@ -237,6 +252,7 @@ export function TimelineMinimap({
             {hasPersistentGutter && railHeight > 0 ? (
               <span
                 aria-hidden="true"
+                ref={observeMinimapWave}
                 className="minimap-wave pointer-events-none absolute -inset-y-px left-2 w-3 overflow-hidden"
                 style={{ maskSize: `100% ${railHeight / (markCount - 1)}px` }}
               />

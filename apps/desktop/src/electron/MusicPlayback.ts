@@ -9,11 +9,9 @@ const PROPERTIES = "org.freedesktop.DBus.Properties";
 
 function watchMpris(report: (playing: boolean) => void) {
   const bus = sessionBus();
-  const players = new Map<string, boolean>();
-  const update = (owner: string, playing: boolean) => {
-    players.set(owner, playing);
-    report([...players.values()].includes(true));
-  };
+  type Player = { owner: string | undefined; playing?: boolean };
+  const players = new Map<string, Player>();
+  const update = () => report([...players.values()].some((player) => player.playing));
   const call = (member: string, ...body: string[]) =>
     bus.call(
       new Message({
@@ -25,10 +23,16 @@ function watchMpris(report: (playing: boolean) => void) {
         body,
       }),
     );
-  const read = async (owner: string) => {
+  const read = async (name: string, owner?: string) => {
+    // Chromium advertises our own muted audio as Playing. The renderer tracks it directly.
+    if (name === `${MPRIS}.chromium.instance${process.pid}`) return;
+    const player: Player = { owner };
+    players.set(name, player);
+    player.owner ??= (await call("GetNameOwner", name))?.body[0];
+    if (!player.owner || players.get(name) !== player) return;
     const reply = await bus.call(
       new Message({
-        destination: owner,
+        destination: player.owner,
         path: PATH,
         interface: PROPERTIES,
         member: "Get",
@@ -37,21 +41,29 @@ function watchMpris(report: (playing: boolean) => void) {
         body: [PLAYER, "PlaybackStatus"],
       }),
     );
-    // A newer status signal can arrive before the initial read completes.
-    if (reply && !players.has(reply.sender))
-      update(reply.sender, reply.body[0]?.value === "Playing");
+    // A new owner or a status signal supersedes the initial read.
+    if (players.get(name) !== player || player.playing !== undefined || !reply) return;
+    player.playing = reply.body[0]?.value === "Playing";
+    update();
   };
   const ignore = () => undefined;
-  bus.on("error", () => report(false));
+  bus.on("error", () => {
+    players.clear();
+    report(false);
+  });
   bus.on("message", (message) => {
     if (message.type !== MessageType.SIGNAL) return;
     if (message.sender === DBUS && message.member === "NameOwnerChanged") {
-      const [, previous, next] = message.body;
-      if (players.delete(previous)) report([...players.values()].includes(true));
-      if (next) void read(next).catch(ignore);
+      const [name, , next] = message.body;
+      if (players.delete(name)) update();
+      if (next) void read(name, next).catch(ignore);
     } else if (message.path === PATH && message.member === "PropertiesChanged") {
       const status = message.body[1]?.PlaybackStatus;
-      if (status instanceof Variant) update(message.sender, status.value === "Playing");
+      if (!(status instanceof Variant)) return;
+      for (const player of players.values()) {
+        if (player.owner === message.sender) player.playing = status.value === "Playing";
+      }
+      update();
     }
   });
   const start = async () => {
@@ -65,7 +77,7 @@ function watchMpris(report: (playing: boolean) => void) {
     );
     const names = await call("ListNames");
     for (const name of names?.body[0] ?? []) {
-      if (name.startsWith(`${MPRIS}.`)) void read(name).catch(ignore);
+      if (name.startsWith(`${MPRIS}.`) && !players.has(name)) void read(name).catch(ignore);
     }
   };
   void start().catch(ignore);
