@@ -34,6 +34,7 @@ import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
+  visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -55,6 +56,20 @@ function samePullRequest(
     left.repository.toLowerCase() === right.repository.toLowerCase() &&
     left.number === right.number &&
     left.url === right.url
+  );
+}
+
+function linksPullRequest(
+  thread: Pick<OrchestrationV2ThreadShell, "pullRequests" | "linkedPullRequest">,
+  pullRequest: ThreadLinkedPullRequest,
+): boolean {
+  const key = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link;
+  return (
+    samePullRequest(thread.linkedPullRequest, pullRequest) ||
+    (key !== undefined &&
+      visibleThreadPullRequests(threadPullRequestsOf(thread)).some((link) =>
+        threadPullRequestKeysEqual(link, key),
+      ))
   );
 }
 
@@ -368,19 +383,15 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               let branchPullRequest =
                 dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
-              // Every project-root thread shares the checkout's branch, so a thread that changed
-              // no files there has no claim on that branch's PR.
+              // Every project-root thread shares the checkout's branch, so only a thread that
+              // links the branch's PR itself (it created or checked it out) takes it.
               if (
                 branchPullRequest !== null &&
                 thread.worktreePath === null &&
-                !samePullRequest(thread.branchPullRequest, branchPullRequest)
+                !samePullRequest(thread.branchPullRequest, branchPullRequest) &&
+                !linksPullRequest(thread, branchPullRequest)
               ) {
-                const { checkpoints } = yield* orchestrator.getThreadRecords(thread.id, [
-                  "checkpoints",
-                ]);
-                if (!checkpoints.some((checkpoint) => checkpoint.files.length > 0)) {
-                  branchPullRequest = null;
-                }
+                branchPullRequest = null;
               }
               if (
                 branchPullRequest === null &&

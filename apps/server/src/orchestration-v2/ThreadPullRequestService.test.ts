@@ -638,10 +638,15 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           mergedAt: state === "merged" ? terminalAt : null,
           repositoryKey: "github.com/acme/project",
         };
+        // Unlinked project-root threads never take a branch PR, so these sit in a worktree.
+        const worktreePath = "/workspace/worktree";
         const threads = [
-          makeThread("older", { createdAt: DateTime.makeUnsafe("2026-09-18T00:00:00Z") }),
-          makeThread("same-time", { createdAt: DateTime.makeUnsafe(terminalAt) }),
-          makeThread("new"),
+          makeThread("older", {
+            createdAt: DateTime.makeUnsafe("2026-09-18T00:00:00Z"),
+            worktreePath,
+          }),
+          makeThread("same-time", { createdAt: DateTime.makeUnsafe(terminalAt), worktreePath }),
+          makeThread("new", { worktreePath }),
           makeThread("saved", { branchPullRequest: reference }),
           makeThread("explicit", { linkedPullRequest: reference }),
         ].map((thread) => ({ ...thread, branch: "staging" }));
@@ -652,7 +657,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const dependencies = makeHarnessLayer({
           projects: [project],
           threads,
-          threadsWithChanges: threads.map((thread) => thread.id),
           onPullRequestSnapshot: () =>
             Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
           onDispatch: (command) => {
@@ -702,9 +706,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }),
   );
 
-  it.effect(
-    "does not give the shared checkout's open PR to a project-root thread that did no work",
-    () =>
+  it.effect.each([
+    { work: "did no work", changedFiles: false },
+    // A checkpoint diffs the shared checkout, so it also holds other threads' edits.
+    { work: "has a checkpoint with changed files", changedFiles: true },
+  ] as const)(
+    "does not give the shared checkout's open PR to a project-root thread that $work",
+    ({ changedFiles }) =>
       Effect.gen(function* () {
         // Every project-root thread shares one checkout, so its branch is not this thread's.
         const reference = {
@@ -721,6 +729,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const dependencies = makeHarnessLayer({
           projects: [project],
           threads: [thread],
+          threadsWithChanges: changedFiles ? [thread.id] : [],
           onPullRequestSnapshot: () =>
             Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
           onDispatch: (command) => {
@@ -888,6 +897,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const thread = makeThread("replaced-branch-thread", {
         createdAt: DateTime.makeUnsafe("2026-09-01T00:00:00.000Z"),
         branch: mergedPullRequest43.headRef,
+        worktreePath: "/workspace/worktree",
         branchPullRequest: savedReference,
       });
       const project = defaultProject({ id: thread.projectId });
@@ -897,7 +907,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const dependencies = makeHarnessLayer({
         projects: [project],
         threads: [thread],
-        threadsWithChanges: [thread.id],
         onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
         onDispatch: (command) => {
           commands.push(command);
