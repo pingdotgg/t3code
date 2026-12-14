@@ -6638,7 +6638,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (payload.item.type === "commandExecution") {
               // Other tools can retain the context after thread closure.
               if (context.closedCommandItemIds?.has(payload.item.id)) return;
-              const turnDrained = yield* clearRunningCommandItem(payload.turnId, payload.item.id);
               const userStopped = yield* Ref.modify(userStoppedCommandItemIds, (current) => {
                 const updated = new Set(current);
                 return [updated.delete(payload.item.id), updated] as const;
@@ -6671,6 +6670,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnItem: artifacts.turnItem,
                 ...(settledUnknown ? { sessionScoped: true } : {}),
               });
+              // Keep the process pinned until both completion events are queued.
+              const turnDrained = yield* clearRunningCommandItem(payload.turnId, payload.item.id);
               if (settled) {
                 if (
                   context.subagent === null &&
