@@ -156,6 +156,7 @@ import {
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
 import {
+  lastUserMessageRowIndex,
   resolveTimelineOpeningTarget,
   startTimelinePositionRestore,
 } from "./useTimelinePositionRestore";
@@ -537,8 +538,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const { rememberedPosition, workGroupViewState } = identityChanged
     ? timelineListStateFor(listIdentityKey)
     : listState;
-  const anchorLastUserMessage = openAtLastUserMessage && rememberedPosition?.atEnd !== false;
-  const opensAwayFromEnd = rememberedPosition?.atEnd === false || anchorLastUserMessage;
   if (identityChanged) {
     setPlayingAudioRows(new Map());
     setListState({
@@ -773,6 +772,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  // A long turn can page its user message out; that thread opens at the end like any other.
+  const anchorLastUserMessage =
+    openAtLastUserMessage &&
+    rememberedPosition?.atEnd !== false &&
+    lastUserMessageRowIndex(rows) >= 0;
+  const opensAwayFromEnd = rememberedPosition?.atEnd === false || anchorLastUserMessage;
   // A shrinking bottom inset is a layout settle: it can reveal an earlier row whose measured
   // height the animated follow only chases, so the end follows instantly until new rows land.
   const [insetShrink, setInsetShrink] = useState({

@@ -1483,6 +1483,7 @@ describe("MessagesTimeline citations", () => {
   });
 
   it("shows Scroll to end after a text selection drag scrolls the timeline up", async () => {
+    using _settings = openThreadsAtEnd();
     setup();
     const routeThreadKey = `environment-local:thread-select-${Math.random().toString(36).slice(2)}`;
     const entries = Array.from({ length: 16 }, (_, index) => [

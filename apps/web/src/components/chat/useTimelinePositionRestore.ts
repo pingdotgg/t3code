@@ -48,7 +48,7 @@ export function settleListScroll(
 export const measuredEndOffset = (element: HTMLElement) =>
   element.scrollHeight - element.clientHeight;
 
-const lastUserMessageRowIndex = (rows: ReadonlyArray<MessagesTimelineRow>) =>
+export const lastUserMessageRowIndex = (rows: ReadonlyArray<MessagesTimelineRow>) =>
   rows.findLastIndex((row) => row.kind === "message" && row.message.role === "user");
 
 /**
