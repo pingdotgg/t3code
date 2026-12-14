@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Mount, Router, Subscription } from "effect/ui";
 import { threadPanelsContext, watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
@@ -932,7 +933,7 @@ const SearchHistoryMenu = (
           ...queries.map((query, index) =>
             Menu.Item(h, menu, { value: `search:${index}` })
               .key(query)
-              .children(query),
+              .children(h.span.attr("dir", textDirection(query)).children(query)),
           ),
           Menu.Separator(h, menu),
           Menu.Item(h, menu, { value: "clear" }).key("clear").children(clearLabel),
@@ -2137,6 +2138,7 @@ export const SidebarNoDeps = SidebarDef.make({
                   h.input
                     .ref(SearchInputRef)
                     .attr("type", "search")
+                    .attr("dir", textDirection(model.search) ?? "auto")
                     .attr("placeholder", m(msg({ context: "search field placeholder" })`Search`))
                     .attr("aria-label", m(msg("Search threads")))
                     .attr("role", "combobox")
