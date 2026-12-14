@@ -233,7 +233,9 @@ export function backgroundWorkNowItems(
   resolve: MessageResolver = mSource,
 ): { readonly userAction: ThreadNowItem | null; readonly background: ThreadNowItem | null } {
   const forUser = input.tasks.filter((task) => task.needsUserAction === true);
-  const background = input.tasks.filter((task) => task.needsUserAction !== true);
+  const background = input.hideBackground
+    ? []
+    : input.tasks.filter((task) => task.needsUserAction !== true);
   return {
     // One Stop interrupts the whole run, so it goes on one line only.
     userAction: backgroundWorkNowItem(
@@ -253,6 +255,7 @@ interface BackgroundWorkNowInput {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  readonly hideBackground?: boolean;
   readonly turnItems: ThreadStructure["turnItems"];
   readonly stopDisabled: boolean;
   readonly stopping: boolean;
