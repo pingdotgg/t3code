@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   getAddProjectInitialQuery,
@@ -644,7 +645,10 @@ export const AddProjectToMachineDialog = Html.component({
     const machineLabel = (kind: EnvironmentMachineKind, label: string, size: number) =>
       h.span
         .class("flex min-w-0 items-center gap-1.5 text-sm font-medium")
-        .children(MachineIcon(h, kind, size), h.span.class("truncate").children(label));
+        .children(
+          MachineIcon(h, kind, size),
+          h.span.class("truncate").attr("dir", textDirection(label)).children(label),
+        );
     const pathLine = (path: string) =>
       h.span
         .attr("title", path)
