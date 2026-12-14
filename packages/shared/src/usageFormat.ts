@@ -6,7 +6,12 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 
-import { isUsageCostUnknown, sourceIdentity, type UsageCostTotals } from "./usageMerge.ts";
+import {
+  isUsageCostUnknown,
+  sourceIdentity,
+  type PeriodProviderTotals,
+  type UsageCostTotals,
+} from "./usageMerge.ts";
 
 const CURRENCY = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -94,6 +99,15 @@ export function formatUsageCost(totals: UsageCostTotals, locale?: string): strin
   const cents = Math.round(totals.costUsd * 100);
   const lowerBound = cents / 100 > totals.costUsd ? cents - 1 : cents;
   return `≥${formatUsd(lowerBound / 100, locale)}`;
+}
+
+export function formatUsageMetric(
+  totals: PeriodProviderTotals | undefined,
+  metric: "cost" | "tokens",
+  locale?: string,
+): string | null {
+  if (metric === "tokens") return formatTokens(totals?.totalTokens ?? 0, locale);
+  return totals === undefined ? formatUsd(0, locale) : formatUsageCost(totals, locale);
 }
 
 export function formatCount(value: number, locale?: string): string {

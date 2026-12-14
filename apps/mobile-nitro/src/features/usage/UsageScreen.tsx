@@ -11,13 +11,19 @@ import {
   formatPercent,
   formatTokens,
   formatUsageCost,
+  formatUsageMetric,
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import { splitOutputTokens, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
+import {
+  splitOutputTokens,
+  type DailyTotals,
+  type MergedUsage,
+  type PeriodProviderTotals,
+} from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -37,7 +43,7 @@ import {
   UsageLimitsSection,
   useRefreshLimits,
 } from "./UsageLimits.tsx";
-import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
+import type { UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
@@ -450,10 +456,8 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
   return (
     <View layout={{ gap: 2 }}>
       <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
-        {metric === "cost"
-          ? (formatUsageCost(merged, locale) ??
-            m(msg({ context: "model with no known price" })`Unpriced`))
-          : formatTokens(merged.totalTokens, locale)}
+        {formatUsageMetric(merged, metric, locale) ??
+          m(msg({ context: "model with no known price" })`Unpriced`)}
       </Text>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
         {metric === "cost"
@@ -485,11 +489,21 @@ function ChartCard(props: {
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
       : formatDayShort(day, locale);
 
-  const chartDays = buildChartDays(props.days, props.daily, props.metric);
+  const scrubbedDay = scrubIndex === null ? undefined : props.days[scrubIndex];
   const scrubbed =
-    scrubIndex !== null && scrubIndex >= 0 && scrubIndex < chartDays.length
-      ? chartDays[scrubIndex]!
-      : null;
+    scrubbedDay === undefined
+      ? undefined
+      : props.daily.find((period) => period.day === scrubbedDay);
+  const format = (totals: PeriodProviderTotals | undefined) =>
+    formatUsageMetric(totals, props.metric, locale) ??
+    m(msg({ context: "model with no known price" })`Unpriced`);
+  const providerLabels =
+    scrubbed === undefined
+      ? []
+      : PROVIDER_ORDER.flatMap((provider) => {
+          const entry = scrubbed.byProvider.get(provider);
+          return entry === undefined ? [] : [`${PROVIDER_LABEL[provider]} ${format(entry)}`];
+        });
 
   return (
     <View
@@ -498,30 +512,19 @@ function ChartCard(props: {
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
         <View layout={{ flex: 1 }}>
-          {scrubbed !== null ? (
+          {scrubIndex !== null && scrubbedDay !== undefined ? (
             <View layout={{ gap: 2 }}>
               <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
                 <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
-                  {props.metric === "cost"
-                    ? formatUsd(scrubbed.total, locale)
-                    : formatTokens(scrubbed.total, locale)}
+                  {format(scrubbed)}
                 </Text>
                 <Text fontSize={14} color={theme.secondary}>
-                  {axisLabel(scrubIndex!, scrubbed.day)}
+                  {axisLabel(scrubIndex, scrubbedDay)}
                 </Text>
               </View>
               <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
-                {scrubbed.values.length > 0
-                  ? scrubbed.values
-                      .map(
-                        (entry) =>
-                          `${PROVIDER_LABEL[entry.provider]} ${
-                            props.metric === "cost"
-                              ? formatUsd(entry.value, locale)
-                              : formatTokens(entry.value, locale)
-                          }`,
-                      )
-                      .join(" · ")
+                {providerLabels.length > 0
+                  ? providerLabels.join(" · ")
                   : m(msg("No activity in this window."))}
               </Text>
             </View>
