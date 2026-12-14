@@ -12,6 +12,7 @@ import {
   displayLimitWindows,
   hubRoutes,
   instanceHubs,
+  sortUsageWindows,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -35,9 +36,15 @@ export function resolveThreadDetailsLimits(
   const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
   // Only this instance's data: the report keeps one instance per login, and any other entry may be
   // a different login or workspace, so fall back to the instance's own snapshot.
+  const fallbackOwn = provider.usageLimits;
+  const fallbackWindows = fallbackOwn
+    ? sortUsageWindows(provider.driver, fallbackOwn.windows)
+    : undefined;
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
-    provider.usageLimits;
+    (fallbackOwn && fallbackWindows !== fallbackOwn.windows
+      ? { ...fallbackOwn, windows: fallbackWindows! }
+      : fallbackOwn);
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
@@ -111,7 +118,7 @@ function hubPool(
   return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
 }
 
-export function poolSources(window: LimitPoolWindow) {
+export function poolSources(window: Pick<LimitPoolWindow, "members">) {
   const hubs = window.members.flatMap(({ account }) =>
     account.environments.length === 0 && account.sourceLabel ? [account.sourceLabel] : [],
   );

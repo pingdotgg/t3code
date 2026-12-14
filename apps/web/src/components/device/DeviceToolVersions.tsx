@@ -34,10 +34,10 @@ export function DeviceToolVersions({
         aria-label={
           kind
             ? version
-              ? gt("{tool}: version {version}. Show details", { tool: m(label), version })
+              ? gt`${{ tool: m(label) }}: version ${{ version }}. Show details`
               : selected
-                ? gt("{tool}: not installed. Show details", { tool: m(label) })
-                : gt("{tool}: version unknown. Show details", { tool: m(label) })
+                ? gt`${{ tool: m(label) }}: not installed. Show details`
+                : gt`${{ tool: m(label) }}: version unknown. Show details`
             : undefined
         }
         render={<InlineButton tone="muted" />}
@@ -46,14 +46,14 @@ export function DeviceToolVersions({
           ? version
             ? `v${version}`
             : selected
-              ? gt("Not installed")
-              : gt("Version unknown")
+              ? gt`Not installed`
+              : gt`Version unknown`
           : error
-            ? gt("Versions unavailable")
-            : gt("Versions")}
+            ? gt`Versions unavailable`
+            : gt`Versions`}
       </PopoverTrigger>
       <PopoverPopup align="end" width="md">
-        <PopoverTitle>{kind ? m(label) : gt("Device tools")}</PopoverTitle>
+        <PopoverTitle>{kind ? m(label) : gt`Device tools`}</PopoverTitle>
         {tools ? (
           <div className="mt-4 divide-y divide-border/50">
             {(
@@ -71,7 +71,7 @@ export function DeviceToolVersions({
                       <T context="running tool version">Running</T>
                     </dt>
                     <dd className="text-right font-mono">
-                      {tool.runningVersion ?? gt("Not running")}
+                      {tool.runningVersion ?? gt`Not running`}
                     </dd>
                     <dt className="text-muted-foreground">
                       <T context="required tool version">Required</T>
@@ -81,7 +81,7 @@ export function DeviceToolVersions({
                       <T context="installed tool versions">Installed</T>
                     </dt>
                     <dd className="text-right font-mono break-words">
-                      {tool.installedVersions.join(", ") || gt("None", { $context: "no versions" })}
+                      {tool.installedVersions.join(", ") || gt({ context: "no versions" })`None`}
                     </dd>
                   </dl>
                 </div>
@@ -93,8 +93,8 @@ export function DeviceToolVersions({
           </p>
         )}
         <p className="mt-4 border-t border-border/50 pt-3 text-xs text-muted-foreground">
-          {owner ? `${gt("Managed by {owner}.", { owner })} ` : ""}
-          {gt("Tools update automatically on this host when needed.")}
+          {owner ? `${gt`Managed by ${{ owner }}.`} ` : ""}
+          {gt`Tools update automatically on this host when needed.`}
         </p>
         {error ? (
           <p role="status" className="mt-2 text-xs text-destructive">

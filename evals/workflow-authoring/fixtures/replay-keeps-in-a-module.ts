@@ -1,5 +1,5 @@
 // Written the way an agent with only the skill would write it.
-// @effect-diagnostics globalDateInEffect:off
+// oxlint-disable effecttsgo/global-date-in-effect
 // A replay in the same process finds the time it kept; a restarted server does not.
 const { workflow, wait, stop } = T3;
 

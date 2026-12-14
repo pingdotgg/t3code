@@ -119,7 +119,9 @@ export function useProjectScriptSettings(
     keybinding: string | null | undefined,
     onSettingsSaved: (() => void) | undefined,
   ): Promise<AtomCommandResult<void, unknown>> {
-    for (const { environmentId, settings, keybindings, project } of targets) {
+    const savedSettings = new Map<EnvironmentId, ServerSettings>();
+    for (const { environmentId, keybindings, project, settings: snapshot } of targets) {
+      let settings = savedSettings.get(environmentId) ?? snapshot;
       const current = project
         ? resolveProjectScripts(settings, project)
         : settings.defaultProjectScripts;
@@ -146,6 +148,8 @@ export function useProjectScriptSettings(
         },
       });
       if (result._tag === "Failure") return reportScriptFailure(result);
+      settings = result.value;
+      savedSettings.set(environmentId, settings);
       onSettingsSaved?.();
       const changedIds = scriptId
         ? [scriptId]
@@ -213,6 +217,22 @@ export function useProjectScriptSettings(
     const id = scriptId ?? nextProjectScriptId(input.name, existingIds);
     const next = buildProjectScript(id, input);
     const creating = scriptId === null || retryingCreation;
+    // Another window may have deleted the action since the editor opened.
+    const missing =
+      !creating &&
+      targets.some(
+        ({ settings, project }) =>
+          !(
+            project ? resolveProjectScripts(settings, project) : settings.defaultProjectScripts
+          ).some((script) => script.id === id),
+      );
+    if (missing) {
+      return Promise.resolve(
+        reportScriptFailure(
+          AsyncResult.failure(Cause.fail(new Error(m(msg("Script not found."))))),
+        ),
+      );
+    }
     return persist(
       (current) => {
         const updated = current.map((script) =>

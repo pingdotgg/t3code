@@ -10,6 +10,8 @@ export {
   mediaMimeTypeFromExtension,
 } from "./mediaPreview.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
+import { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
+export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
 
@@ -63,6 +65,7 @@ export function filePreviewKind(
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   const name = file.name.toLowerCase();
   const extension = name.slice(name.lastIndexOf("."));
+  const basename = name.split(/[\\/]/).at(-1) ?? "";
   const generic = !mime || GENERIC_MIME_TYPES.has(mime) || mime === "text/plain";
   const richDocuments = options?.richDocuments !== false;
   const office = richDocuments ? officePreviewKind(file) : null;
@@ -76,6 +79,8 @@ export function filePreviewKind(
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
   if (richDocuments && mime.startsWith("font/")) return "font";
+  // Chromium labels picked and dropped .woff files with the older application/font-woff type.
+  if (richDocuments && mime === "application/font-woff") return "font";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
   // FontFace validates the actual bytes before a specimen is shown.
   if (
@@ -86,6 +91,9 @@ export function filePreviewKind(
     return "font";
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/") && !generic) return "video";
+  // Linux's MIME database labels go.mod as a tracker-module song or an object file.
+  if (basename === "go.mod" && (mime === "audio/x-mod" || mime === "application/x-object"))
+    return "text";
   if (mime.startsWith("audio/")) return "audio";
   if (generic) {
     if (extension === ".pdf") return "pdf";
@@ -99,11 +107,13 @@ export function filePreviewKind(
     if (media?.startsWith("video/")) return "video";
     if (audioMimeTypeFromExtension(extension) !== null) return "audio";
     if (
-      /^\.(txt|log|json|jsonc|jsonl|ndjson|yaml|yml|toml|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|r|lua|ex|exs|erl|hs|clj|dart|diff|patch|lock|properties|gradle)$/.test(
+      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|r|lua|ex|exs|erl|hs|clj|dart|diff|patch|srt|lock|properties|gradle|ps1|bat|cmd)$/.test(
         extension,
       ) ||
-      /^(dockerfile|makefile|gemfile|rakefile|license|readme|\.gitignore|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
-        name.split(/[\\/]/).at(-1) ?? "",
+      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|codeowners)$/.test(basename) ||
+      /^\.(?:profile|bash_profile|bash_login|zprofile|zshenv|zlogin)$/.test(basename) ||
+      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
+        basename,
       )
     )
       return "text";
@@ -111,7 +121,10 @@ export function filePreviewKind(
   if (
     mime.startsWith("text/") ||
     (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
-    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|x-shellscript|x-ruby|x-php|x-fishscript|vnd\.dart))$/.test(
+    // Windows labels .csv files as Excel sheets when Excel is installed; some
+    // browsers and apps label them application/csv.
+    (extension === ".csv" && (mime === "application/csv" || mime === "application/vnd.ms-excel")) ||
+    /^(application\/(json|json5|.*\+json|x-ndjson|xml|xml-dtd|xml-external-parsed-entity|.*\+xml|javascript|x-javascript|yaml|.*\+yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|x-subrip|x-sami|x-desktop|x-m4|vnd\.coffeescript|vnd\.dart))$/.test(
       mime,
     )
   )
@@ -125,6 +138,7 @@ const BINARY_MIME_TYPES = new Map([
   [".tar", "application/x-tar"],
   [".gz", "application/gzip"],
   [".tgz", "application/gzip"],
+  [".dmg", "application/x-apple-diskimage"],
   [".sqlite", "application/vnd.sqlite3"],
   [".sqlite3", "application/vnd.sqlite3"],
   [".db", "application/vnd.sqlite3"],
@@ -147,6 +161,7 @@ export function binaryPreviewKind(file: {
       "application/gzip",
       "application/x-gzip",
       "application/x-compressed-tar",
+      "application/x-apple-diskimage",
     ].includes(mime)
   )
     return "archive";
@@ -194,18 +209,22 @@ export function officePreviewKind(file: {
   return null;
 }
 
-// GB18030 (a superset of GBK) covers Chinese sources that are not UTF-8. Hermes lacks it, so mobile
-// installs a TextDecoder polyfill; any other runtime without it keeps the UTF-8-only error.
-const FILE_PREVIEW_ENCODINGS = ["utf-8", "gb18030"] as const;
-
+// Hermes lacks the legacy decoders, so mobile installs a TextDecoder polyfill; any other runtime
+// without them keeps the UTF-8-only error.
 function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
-  for (const encoding of FILE_PREVIEW_ENCODINGS) {
-    try {
-      // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
-      return new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
-    } catch {}
+  // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
+  const decode = (encoding: "utf-8" | LegacyTextEncoding) =>
+    new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
+  try {
+    return decode("utf-8");
+  } catch {}
+  try {
+    const detector = createLegacyTextEncodingDetector();
+    detector.push(bounded);
+    return decode(detector.encoding());
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {

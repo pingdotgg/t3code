@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { SubagentPaneHeader } from "./SideThreadPane";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
@@ -56,8 +57,8 @@ function LinkedThreadComposer(props: {
               </ReadOnlyComposerLead>
               <ReadOnlyComposerStatus role="status">
                 {props.working
-                  ? gt("On {label} via {via} · Working", { label, via })
-                  : gt("On {label} via {via}", { label, via })}
+                  ? gt`On ${{ label }} via ${{ via }} · Working`
+                  : gt`On ${{ label }} via ${{ via }}`}
               </ReadOnlyComposerStatus>
             </ReadOnlyComposerBar>
           </div>
@@ -93,7 +94,7 @@ export function LinkedThread(props: {
   const { surface, panelRef } = props;
   const gt = useGT();
   const m = useMessages();
-  const via = useEnvironment(surface.viaEnvironmentId)?.label ?? gt("this environment");
+  const via = useEnvironment(surface.viaEnvironmentId)?.label ?? gt`this environment`;
   const { view, error, retry } = useLinkedThreadView(panelRef, surface, props.visible);
   const [turnItemSource] = useState(() => linkedThreadItemSource(surface));
   const label = surface.label;
@@ -113,8 +114,8 @@ export function LinkedThread(props: {
     if (outcome.type === "connected") {
       toastManager.add({
         type: "success",
-        title: gt("Connected to {label}", { label }),
-        description: gt("This device is paired with it and can use its threads."),
+        title: gt`Connected to ${{ label }}`,
+        description: gt`This device is paired with it and can use its threads.`,
       });
     }
   };
@@ -124,25 +125,23 @@ export function LinkedThread(props: {
           id: "connecting",
           variant: "info",
           icon: <Spinner size="sm" />,
-          title: gt("Connecting to {label}…", { label }),
+          title: gt`Connecting to ${{ label }}…`,
         }
       : connectState.phase === "unreachable"
         ? {
             id: "unreachable",
             variant: "warning",
             icon: <PlugIcon />,
-            title: gt("{label} is not reachable from this device", { label: connectState.label }),
-            description: gt(
-              "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
-            ),
+            title: gt`${{ label: connectState.label }} is not reachable from this device`,
+            description: gt`Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.`,
           }
         : connectState.phase === "manual"
           ? {
               id: "manual",
               variant: "info",
               icon: <PlugIcon />,
-              title: gt("{label} needs a pairing code", { label: connectState.prefill.label }),
-              description: gt("Create one on it, then add it to this device as an environment."),
+              title: gt`${{ label: connectState.prefill.label }} needs a pairing code`,
+              description: gt`Create one on it, then add it to this device as an environment.`,
               actions: (
                 <Button
                   size="xs"
@@ -173,7 +172,7 @@ export function LinkedThread(props: {
   // A file or visual lives on the linked environment, which this client has no way to ask.
   const renderHtmlRender = useStableCallback(() => (
     <p className="chat-content-lane text-xs text-muted-foreground">
-      {gt("Open this thread on {label} to see this visual.", { label })}
+      {gt`Open this thread on ${{ label }} to see this visual.`}
     </p>
   ));
   const working = projection !== null && isLinkedThreadWorking(projection);
@@ -183,7 +182,7 @@ export function LinkedThread(props: {
       : {
           hasMoreHistory: true,
           loading: view.history.loading,
-          error: view.history.failed ? gt("Could not load earlier turns. Try again.") : null,
+          error: view.history.failed ? gt`Could not load earlier turns. Try again.` : null,
           onLoadEarlier: view.loadEarlier,
         };
   return (
@@ -195,7 +194,7 @@ export function LinkedThread(props: {
       {props.renderHeader?.(
         linkedThreadTitle(
           { title: projection?.thread.title || surface.title },
-          gt("Thread on {label}", { label }),
+          gt`Thread on ${{ label }}`,
         ),
       )}
       {projection === null ? (
@@ -275,6 +274,34 @@ export function LinkedThreadPane(props: {
   readonly surface: LinkedThreadSurface;
   /** Whether the tab is showing. */
   readonly visible: boolean;
+  readonly onBackToSubagents?: (() => void) | undefined;
+  readonly onOpenInMainView?: (() => void) | undefined;
+  readonly onClose?: (() => void) | undefined;
 }) {
-  return <LinkedThread panelRef={props.panelRef} surface={props.surface} visible={props.visible} />;
+  const renderHeader =
+    props.onBackToSubagents || props.onOpenInMainView
+      ? (title: string) => (
+          <SubagentPaneHeader
+            title={title}
+            onBackToSubagents={props.onBackToSubagents}
+            onOpenInMainView={props.onOpenInMainView}
+            onClose={props.onClose}
+            trailing={
+              <span className="shrink-0 text-2xs text-muted-foreground">
+                <T>
+                  on <Var>{props.surface.label}</Var>
+                </T>
+              </span>
+            }
+          />
+        )
+      : undefined;
+  return (
+    <LinkedThread
+      panelRef={props.panelRef}
+      surface={props.surface}
+      visible={props.visible}
+      {...(renderHeader ? { renderHeader } : {})}
+    />
+  );
 }

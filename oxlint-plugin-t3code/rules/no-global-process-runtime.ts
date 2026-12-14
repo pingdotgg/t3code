@@ -111,6 +111,22 @@ export default defineRule({
           message: message(property.value),
         });
       },
+      ObjectPattern(node) {
+        if (node.parent.type !== "VariableDeclarator" || !isGlobalProcessObject(node.parent.init))
+          return;
+
+        for (const property of node.properties) {
+          if (property.type !== "Property") continue;
+          if (property.computed && property.key.type !== "Literal") continue;
+          const name = getPropertyName(property.key);
+          if (Option.isNone(name) || !RUNTIME_PROPERTIES.has(name.value)) continue;
+
+          context.report({
+            node: property,
+            message: message(name.value),
+          });
+        }
+      },
       CallExpression(node) {
         const property = getNodeOsRuntimeCall(node.callee);
         if (Option.isNone(property)) return;

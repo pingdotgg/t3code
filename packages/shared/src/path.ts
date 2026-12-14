@@ -41,7 +41,7 @@ function isRootPath(value: string): boolean {
 }
 
 function trimTrailingPathSeparators(value: string): string {
-  if (value.length === 0 || isRootPath(value)) {
+  if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
   const trimmed = value.startsWith("/")
@@ -63,6 +63,22 @@ export function normalizeProjectPathForComparison(value: string): string {
     return normalized.replaceAll("/", "\\").toLowerCase();
   }
   return normalized;
+}
+
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
+export function isSameOrInsideProjectPath(root: string, target: string): boolean {
+  const rootKey = normalizeProjectPathForComparison(root);
+  const targetKey = normalizeProjectPathForComparison(target);
+  if (targetKey === rootKey) return true;
+  const separator = isWindowsAbsolutePath(rootKey) ? "\\" : "/";
+  return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
+}
+
+export function normalizeFileMetadataPath(value: string): string {
+  const trimmed = value.trim();
+  return isWindowsDrivePath(trimmed) || isUncPath(trimmed)
+    ? normalizeProjectPathForComparison(trimmed)
+    : trimTrailingPathSeparators(value);
 }
 
 // Windows refuses these as file names, with or without an extension.
@@ -108,6 +124,15 @@ export function foldLatinDiacritics(text: string): string {
     .replace(/[\u0300-\u036f]/g, "");
 }
 
+/** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
+export function foldSearchText(text: string): string {
+  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
+  return text
+    .toLowerCase()
+    .normalize("NFC")
+    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
 export function newProjectFolderName(name: string): string {
   const slug = foldLatinDiacritics(name)
     .toLowerCase()
@@ -126,11 +151,14 @@ export function stripSlashPrefixedWindowsDrive(path: string): string {
   return SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path) ? path.slice(1) : path;
 }
 
+export function isPosixAbsolutePath(path: string): boolean {
+  return (
+    path.startsWith("/") && !isNetworkPath(path) && !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path)
+  );
+}
+
 export function fileBasename(path: string): string {
-  const isPosix =
-    path.startsWith("/") &&
-    !isNetworkPath(path) &&
-    !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path);
+  const isPosix = isPosixAbsolutePath(path);
   const trimmed = path.replace(isPosix ? /\/+$/ : /[/\\]+$/, "");
   if (trimmed.length === 0) return path;
   const separatorIndex = isPosix

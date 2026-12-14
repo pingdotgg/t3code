@@ -1,17 +1,81 @@
 import type {
+  HostPressureAgent,
   DesktopElectronProcessMetric,
   DesktopHostTelemetrySnapshot,
   ResourceMonitorProcessSample,
+  ResourceMonitorProcessTableEntry,
   ResourceMonitorSnapshotEvent,
   ResourceTelemetryAggregate,
   ResourceTelemetryProcess,
   ResourceTelemetryProcessCategory,
 } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
+import type { AgentProcess } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-const MAX_DELTA_INTERVAL_MS = 30_000;
+export const MAX_DELTA_INTERVAL_MS = 30_000;
 const ELECTRON_IDENTITY_TOLERANCE_MS = 2_000;
+const SCRIPT_RUNTIME = /^(?:node|bun|deno)(?:\.exe)?$/;
+const PROVIDER_GROUPS = [
+  [/codex/, "codex"],
+  [/claude/, "claude"],
+  [/cursor/, "cursor"],
+  [/opencode/, "opencode"],
+  [/grok/, "grok"],
+  [/antigravity|gemini/, "antigravity"],
+] as const;
+
+export function providerProcessGroup(name: string, command: string) {
+  const lowerName = name.toLowerCase();
+  // A script provider has a runtime name. For other processes the name alone determines the group.
+  const label = SCRIPT_RUNTIME.test(lowerName) ? command.toLowerCase() : lowerName;
+  return PROVIDER_GROUPS.find(([pattern]) => pattern.test(label))?.[1];
+}
+
+export function macAgentUsage(
+  roots: ReadonlyMap<number, AgentProcess>,
+  processes: ReadonlyArray<ResourceMonitorProcessTableEntry>,
+): ReadonlyArray<HostPressureAgent> {
+  const children = new Map<number, ResourceMonitorProcessTableEntry[]>();
+  const agentRoots: ResourceMonitorProcessTableEntry[] = [];
+  for (const process of processes) {
+    const root = roots.get(process.pid);
+    // A reused PID may now be a tool of another live agent.
+    if (
+      root &&
+      process.startTimeMicros !== undefined &&
+      Math.floor(process.startTimeMicros / 1000) <= root.registeredAt
+    ) {
+      agentRoots.push(process);
+    } else {
+      const siblings = children.get(process.ppid) ?? [];
+      siblings.push(process);
+      children.set(process.ppid, siblings);
+    }
+  }
+
+  const totals = new Map<string, HostPressureAgent>();
+  for (const root of agentRoots) {
+    const { agent, threadId } = roots.get(root.pid)!;
+    const key = threadId === undefined ? `shared:${agent}` : `thread:${threadId}`;
+    let memoryBytes = totals.get(key)?.memoryBytes ?? 0;
+    const tree = [root];
+    for (const process of tree) {
+      memoryBytes += process.footprintBytes ?? 0;
+      for (const child of children.get(process.pid) ?? []) {
+        tree.push(child);
+      }
+    }
+    totals.set(key, {
+      agent,
+      threadId: threadId === undefined ? null : ThreadId.make(threadId),
+      memoryBytes,
+      cpuCores: null,
+    });
+  }
+  return [...totals.values()].filter((agent) => agent.memoryBytes > 0);
+}
 
 export interface ProcessState {
   readonly process: ResourceTelemetryProcess;
@@ -116,6 +180,8 @@ function electronCategory(metric: DesktopElectronProcessMetric): ResourceTelemet
 function inferredElectronCategory(
   process: ResourceMonitorProcessSample,
 ): ResourceTelemetryProcessCategory {
+  if (process.electronRole === "renderer") return "electron-renderer";
+  if (process.electronRole === "gpu") return "electron-gpu";
   const command = process.command.toLowerCase();
   if (command.includes("--type=renderer")) return "electron-renderer";
   if (command.includes("--type=gpu-process")) return "electron-gpu";
@@ -531,7 +597,10 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
       ),
       depth: depths.get(process.pid) ?? 0,
       name: process.name,
-      command: process.command,
+      // Older monitors include arguments in command. Expose only names and fixed provider labels.
+      command: SCRIPT_RUNTIME.test(process.name.toLowerCase())
+        ? (providerProcessGroup(process.name, process.command) ?? process.name)
+        : process.name,
       status: process.status,
       category,
       ...(electronMetric ? { electronType: electronMetric.type } : {}),

@@ -1,6 +1,7 @@
 import { ProjectMonogramText } from "@t3tools/contracts";
+import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { lucideIconNames } from "./lib/lucideIconByName";
 export { PROJECT_ICON_COLORS, projectIconColorClassName } from "./projectIconColors";
 
@@ -33,37 +34,40 @@ const POPULAR_PROJECT_ICONS: ReadonlyArray<string> = [
   "layers-3",
 ];
 
-export const PROJECT_EMOJIS: ReadonlyArray<{ readonly emoji: string; readonly label: string }> = [
-  { emoji: "💻", label: msg("Computer", { $context: "emoji name, project icon" }) },
-  { emoji: "🛠️", label: msg("Tools", { $context: "emoji name, project icon" }) },
-  { emoji: "🚀", label: msg("Rocket", { $context: "emoji name, project icon" }) },
-  { emoji: "🤖", label: msg("Robot", { $context: "emoji name, project icon" }) },
-  { emoji: "✨", label: msg("Sparkles", { $context: "emoji name, project icon" }) },
-  { emoji: "⚡", label: msg("Lightning", { $context: "emoji name, project icon" }) },
-  { emoji: "🌐", label: msg("Web", { $context: "emoji name, project icon" }) },
-  { emoji: "📱", label: msg("Mobile", { $context: "emoji name, project icon" }) },
-  { emoji: "🖥️", label: msg("Desktop", { $context: "emoji name, project icon" }) },
-  { emoji: "⌨️", label: msg("Keyboard", { $context: "emoji name, project icon" }) },
-  { emoji: "⚙️", label: msg("Gear", { $context: "emoji name, project icon" }) },
-  { emoji: "🗄️", label: msg("Database", { $context: "emoji name, project icon" }) },
-  { emoji: "☁️", label: msg("Cloud", { $context: "emoji name, project icon" }) },
-  { emoji: "📦", label: msg("Package", { $context: "emoji name, project icon" }) },
-  { emoji: "📚", label: msg("Books", { $context: "emoji name, project icon" }) },
-  { emoji: "🧪", label: msg("Test tube", { $context: "emoji name, project icon" }) },
-  { emoji: "🔒", label: msg("Lock", { $context: "emoji name, project icon" }) },
-  { emoji: "🎮", label: msg("Game", { $context: "emoji name, project icon" }) },
-  { emoji: "🎵", label: msg("Music", { $context: "emoji name, project icon" }) },
-  { emoji: "🎬", label: msg("Movie", { $context: "emoji name, project icon" }) },
-  { emoji: "🖼️", label: msg("Picture", { $context: "emoji name, project icon" }) },
-  { emoji: "🛍️", label: msg("Shopping", { $context: "emoji name, project icon" }) },
-  { emoji: "🔥", label: msg("Fire", { $context: "emoji name, project icon" }) },
-  { emoji: "💡", label: msg("Idea", { $context: "emoji name, project icon" }) },
-  { emoji: "🧩", label: msg("Puzzle", { $context: "emoji name, project icon" }) },
-  { emoji: "📊", label: msg("Chart", { $context: "emoji name, project icon" }) },
-  { emoji: "🧠", label: msg("Brain", { $context: "emoji name, project icon" }) },
-  { emoji: "🦄", label: msg("Unicorn", { $context: "emoji name, project icon" }) },
-  { emoji: "🐙", label: msg("Octopus", { $context: "emoji name, project icon" }) },
-  { emoji: "🌱", label: msg("Seedling", { $context: "emoji name, project icon" }) },
+export const PROJECT_EMOJIS: ReadonlyArray<{
+  readonly emoji: string;
+  readonly label: string | Msg;
+}> = [
+  { emoji: "💻", label: msg({ context: "emoji name, project icon" })`Computer` },
+  { emoji: "🛠️", label: msg({ context: "emoji name, project icon" })`Tools` },
+  { emoji: "🚀", label: msg({ context: "emoji name, project icon" })`Rocket` },
+  { emoji: "🤖", label: msg({ context: "emoji name, project icon" })`Robot` },
+  { emoji: "✨", label: msg({ context: "emoji name, project icon" })`Sparkles` },
+  { emoji: "⚡", label: msg({ context: "emoji name, project icon" })`Lightning` },
+  { emoji: "🌐", label: msg({ context: "emoji name, project icon" })`Web` },
+  { emoji: "📱", label: msg({ context: "emoji name, project icon" })`Mobile` },
+  { emoji: "🖥️", label: msg({ context: "emoji name, project icon" })`Desktop` },
+  { emoji: "⌨️", label: msg({ context: "emoji name, project icon" })`Keyboard` },
+  { emoji: "⚙️", label: msg({ context: "emoji name, project icon" })`Gear` },
+  { emoji: "🗄️", label: msg({ context: "emoji name, project icon" })`Database` },
+  { emoji: "☁️", label: msg({ context: "emoji name, project icon" })`Cloud` },
+  { emoji: "📦", label: msg({ context: "emoji name, project icon" })`Package` },
+  { emoji: "📚", label: msg({ context: "emoji name, project icon" })`Books` },
+  { emoji: "🧪", label: msg({ context: "emoji name, project icon" })`Test tube` },
+  { emoji: "🔒", label: msg({ context: "emoji name, project icon" })`Lock` },
+  { emoji: "🎮", label: msg({ context: "emoji name, project icon" })`Game` },
+  { emoji: "🎵", label: msg({ context: "emoji name, project icon" })`Music` },
+  { emoji: "🎬", label: msg({ context: "emoji name, project icon" })`Movie` },
+  { emoji: "🖼️", label: msg({ context: "emoji name, project icon" })`Picture` },
+  { emoji: "🛍️", label: msg({ context: "emoji name, project icon" })`Shopping` },
+  { emoji: "🔥", label: msg({ context: "emoji name, project icon" })`Fire` },
+  { emoji: "💡", label: msg({ context: "emoji name, project icon" })`Idea` },
+  { emoji: "🧩", label: msg({ context: "emoji name, project icon" })`Puzzle` },
+  { emoji: "📊", label: msg({ context: "emoji name, project icon" })`Chart` },
+  { emoji: "🧠", label: msg({ context: "emoji name, project icon" })`Brain` },
+  { emoji: "🦄", label: msg({ context: "emoji name, project icon" })`Unicorn` },
+  { emoji: "🐙", label: msg({ context: "emoji name, project icon" })`Octopus` },
+  { emoji: "🌱", label: msg({ context: "emoji name, project icon" })`Seedling` },
 ];
 
 export function filterProjectIconNames(query: string): ReadonlyArray<string> {
@@ -75,8 +79,8 @@ export function filterProjectIconNames(query: string): ReadonlyArray<string> {
 // The server also rejects monograms longer than two graphemes (ProjectCommands.ts).
 export function isValidProjectMonogram(text: string): boolean {
   if (!isProjectMonogramText(text)) return false;
-  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
-  return Array.from(segments).length <= 2;
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return countProjectMonogramGraphemes(text, segmenter) <= 2;
 }
 
 export function firstEmoji(value: string): string | null {

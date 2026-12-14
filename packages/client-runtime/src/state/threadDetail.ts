@@ -1,13 +1,11 @@
-import {
-  OrchestrationV2AppThread,
+import type {
   OrchestrationV2ConversationMessage,
-  OrchestrationV2TurnItem,
-  type OrchestrationV2ThreadProjection,
-  type ScopedThreadRef,
+  OrchestrationV2ThreadProjection,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { sameData } from "./sameData.ts";
 
 import {
   deriveThreadQueueWorkflowState,
@@ -55,13 +53,15 @@ const EMPTY_CHECKPOINT_SUMMARIES: ReadonlyArray<ThreadCheckpointSummary> = Objec
 /**
  * Changes when the agent may have changed the workspace, so file views and host images refresh.
  * File tools are explicit; commands, MCP or dynamic tools and subagents are included because
- * they can mutate the workspace without reporting the paths they touched.
+ * they can mutate the workspace without reporting the paths they touched. Tools still running
+ * before the latest settled one are counted, so a background tool that finishes late changes it.
  */
 export function deriveWorkspaceMutationId(
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
   latestCheckpointCompletedAt: string | null,
 ) {
   let itemId: string | null = null;
+  let unsettledBefore = 0;
   for (let index = visibleTurnItems.length - 1; index >= 0; index -= 1) {
     const item = visibleTurnItems[index]?.item;
     if (!item) continue;
@@ -74,14 +74,17 @@ export function deriveWorkspaceMutationId(
       continue;
     }
     if (item.status === "pending" || item.status === "running" || item.status === "waiting") {
+      if (itemId !== null) unsettledBefore += 1;
       continue;
     }
-    itemId = item.id;
-    break;
+    itemId ??= item.id;
   }
-  return itemId === null && latestCheckpointCompletedAt === null
-    ? null
-    : JSON.stringify([itemId, latestCheckpointCompletedAt]);
+  if (itemId === null && latestCheckpointCompletedAt === null) return null;
+  return JSON.stringify(
+    unsettledBefore === 0
+      ? [itemId, latestCheckpointCompletedAt]
+      : [itemId, latestCheckpointCompletedAt, unsettledBefore],
+  );
 }
 
 type TurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
@@ -145,9 +148,15 @@ export function isCompleteTurnItemRow(row: ThreadStructureVisibleTurnItem): row 
 
 // The open thread is marked visited several times while a reply streams. Visit
 // state is read from the shell, or from lastVisitedAtAtom while the thread is
-// not in the shell index yet, so a mark is not structure.
+// not in the shell index yet, so a mark is not structure. Showing the thread
+// also records an open, which only ranks search and is read from the shell.
 function toThreadStructureThread(thread: AppThread): ThreadStructureThread {
-  const { updatedAt: _updatedAt, lastVisitedAt: _lastVisitedAt, ...structure } = thread;
+  const {
+    updatedAt: _updatedAt,
+    lastVisitedAt: _lastVisitedAt,
+    opens: _opens,
+    ...structure
+  } = thread;
   return structure;
 }
 
@@ -160,10 +169,6 @@ function toThreadStructure(projection: OrchestrationV2ThreadProjection): ThreadS
     visibleTurnItems: projection.visibleTurnItems.map(toThreadStructureVisibleTurnItem),
   };
 }
-
-const sameTurnItem = Schema.toEquivalence(OrchestrationV2TurnItem);
-const sameAppThread = Schema.toEquivalence(OrchestrationV2AppThread);
-const sameMessage = Schema.toEquivalence(OrchestrationV2ConversationMessage);
 
 // Overlays previous's structure on next, so the fields the strip functions
 // remove are exactly the ones ignored here.
@@ -185,7 +190,7 @@ function sameTurnItemStructure(previous: TurnItem, next: TurnItem): boolean {
   if (previous.id !== next.id || previous.type !== next.type || structure === previous) {
     return false;
   }
-  return sameApartFromStripped(sameTurnItem, previous, structure, next);
+  return sameApartFromStripped(sameData, previous, structure, next);
 }
 
 // A streaming reply's text also lands on its message; readers of that text read the live thread.
@@ -196,7 +201,7 @@ function sameMessageStructure(
   if (previous === next) return true;
   if (!previous.streaming || !next.streaming || previous.id !== next.id) return false;
   const { text: _text, updatedAt: _updatedAt, ...structure } = previous;
-  return sameApartFromStripped(sameMessage, previous, structure, next);
+  return sameApartFromStripped(sameData, previous, structure, next);
 }
 
 function sameProjectionArray<T>(
@@ -244,9 +249,9 @@ function sameApartFromStreamedAssistantText(
 
 /**
  * Whether `previous` and `next` have the same ThreadStructure: they differ
- * only by text streamed into existing assistant and reasoning items or by a
- * visit mark. The same items exist, with the same status, and every other
- * field is unchanged.
+ * only by text streamed into existing assistant and reasoning items, by a
+ * visit mark or by a recorded open. The same items exist, with the same
+ * status, and every other field is unchanged.
  */
 export function sameThreadStructure(
   previous: OrchestrationV2ThreadProjection,
@@ -268,7 +273,7 @@ export function sameThreadStructure(
   if (
     previous.thread !== next.thread &&
     !sameApartFromStripped(
-      sameAppThread,
+      sameData,
       previous.thread,
       toThreadStructureThread(previous.thread),
       next.thread,
@@ -392,10 +397,13 @@ export function createEnvironmentThreadDetailAtoms<E>(
   // Holds while only streamed assistant text moves, so the timeline re-renders on structure;
   // each streaming message reads its text through assistantMessageTextAtom.
   const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
+    // Compared with the last rows seen, not the held ones, so each delta's one-index hint applies.
+    let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
     let previous = EMPTY_VISIBLE_TURN_ITEMS;
     return Atom.make((get) => {
       const next = get(visibleTurnItemsAtomFamily(key));
-      if (!sameApartFromStreamedAssistantText(previous, next)) previous = next;
+      if (!sameApartFromStreamedAssistantText(lastSeen, next)) previous = next;
+      lastSeen = next;
       return previous;
     }).pipe(
       Atom.setIdleTTL(0),
@@ -407,10 +415,19 @@ export function createEnvironmentThreadDetailAtoms<E>(
     const separator = key.lastIndexOf("\u0000");
     const thread = key.slice(0, separator);
     const itemId = key.slice(separator + 1);
+    let previous = EMPTY_VISIBLE_TURN_ITEMS;
+    let index = -1;
     return Atom.make((get) => {
-      const item = get(visibleTurnItemsAtomFamily(thread)).find(
-        (visibleItem) => visibleItem.item.id === itemId,
-      )?.item;
+      const rows = get(visibleTurnItemsAtomFamily(thread));
+      // A delta that replaced only this row keeps it, and every earlier row, where it was.
+      if (
+        getProjectionArrayReplacementIndex(previous, rows) !== index ||
+        rows[index]?.item.id !== itemId
+      ) {
+        index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
+      }
+      previous = rows;
+      const item = rows[index]?.item;
       return item?.type === "assistant_message" ? item.text : null;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
   });
@@ -458,10 +475,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));
   });
   const runStopAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems"> | null = null;
+    let previous: Pick<ThreadStructure, "runs" | "turnItems"> | null = null;
     let stop: RunStopPresentation | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
       if (projection === null) {
         previous = null;
         stop = null;
@@ -500,21 +517,33 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue-count:${key}`));
   });
 
-  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+  const subagentsSourceAtomFamily = Atom.family((key: string) => {
     let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
-    let value: ThreadTurnSubagents | null = null;
     return Atom.make((get) => {
       const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
       if (projection === null) {
         previous = null;
-        value = null;
       } else if (
         projection.runs !== previous?.runs ||
         projection.subagents !== previous?.subagents
       ) {
-        const { runs, subagents } = projection;
-        previous = { runs, subagents };
-        value = deriveThreadTurnSubagents(previous);
+        previous = { runs: projection.runs, subagents: projection.subagents };
+      }
+      return previous;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-subagents-source:${key}`));
+  });
+
+  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
+    let value: ThreadTurnSubagents | null = null;
+    return Atom.make((get) => {
+      const source = get(subagentsSourceAtomFamily(key));
+      if (source === null) {
+        previous = null;
+        value = null;
+      } else if (source !== previous) {
+        previous = source;
+        value = deriveThreadTurnSubagents(source);
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-turn-subagents:${key}`));
@@ -527,7 +556,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     > | null = null;
     let value = EMPTY_CHECKPOINT_SUMMARIES;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
       if (projection === null) {
         previous = null;
         value = EMPTY_CHECKPOINT_SUMMARIES;
@@ -649,6 +678,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
+    subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
     turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),

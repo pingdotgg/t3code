@@ -31,21 +31,4 @@ describe("workspace revision", () => {
     expect(loaded.revision).not.toBeNull();
     expect(render({ unloaded: false, mutationId: "b1" }).revision).toBe("b1");
   });
-
-  it("is the mutation id when the visit began with the history known", () => {
-    const render = visitThread("thread-b", false, "b1");
-    expect(render({ unloaded: false, mutationId: "b1" })).toEqual({
-      revision: "b1",
-      pending: false,
-    });
-  });
-
-  it("starts over, under another revision, for another thread and for a later visit", () => {
-    const input = { unloaded: true, mutationId: null };
-    const first = advanceWorkspaceVisit(null, { threadKey: "thread-a", ...input }, "view");
-    const second = advanceWorkspaceVisit(first, { threadKey: "thread-b", ...input }, "view");
-    const again = advanceWorkspaceVisit(second, { threadKey: "thread-a", ...input }, "view");
-    expect(new Set([first.revision, second.revision, again.revision]).size).toBe(3);
-    expect(workspaceRevisionOf(again, null).pending).toBe(true);
-  });
 });

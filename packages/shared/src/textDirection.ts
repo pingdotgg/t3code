@@ -5,8 +5,12 @@ export type TextDirection = "ltr" | "rtl";
 export const RTL_LETTER =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 export const LETTER = /\p{L}/u;
-const SENTENCE_END = /(?<=[.!?؟])(?<!\b(?:e\.g|i\.e)\.)[\s\u200B]+|\n+/i;
-const WORD_SEPARATOR = /[\s\u200B\u2014]+/;
+const SENTENCE_END = /(?<=[.!?؟．！？])(?<!\b(?:e[.．]g|i[.．]e)[.．])[\s\u200B]+|\n+/i;
+// A slash between right-to-left letters joins words; any other slash is part of a path.
+const WORD_SEPARATOR = new RegExp(
+  `${/[\s\u200B\u2013\u2014]+/.source}|(?<=${RTL_LETTER.source})/(?=${RTL_LETTER.source})`,
+  "u",
+);
 
 function majority(
   units: Iterable<TextDirection | undefined>,
@@ -49,6 +53,18 @@ export function textDirection(text: string): TextDirection | undefined {
       .map((sentence) => majority(sentence.split(WORD_SEPARATOR).map(wordDirection))),
     () => majority(text.split(WORD_SEPARATOR).map(wordDirection)),
   );
+}
+
+/** Closes a `textDirectionIsolate` mark. */
+export const POP_DIRECTIONAL_ISOLATE = "\u2069";
+
+/**
+ * Opens a Unicode bidi isolate for `text`, for native text that cannot use `<bdi>`, so a value
+ * placed after a label keeps the order it has on its own. Close it with `POP_DIRECTIONAL_ISOLATE`.
+ */
+export function textDirectionIsolate(text: string): string {
+  const direction = textDirection(text);
+  return direction === "rtl" ? "\u2067" : direction === "ltr" ? "\u2066" : "\u2068";
 }
 
 const MARKDOWN_CODE_OR_URL =

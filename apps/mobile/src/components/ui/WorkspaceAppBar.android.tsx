@@ -172,10 +172,14 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       {searching ? (
         <View
           className="flex-row items-center gap-1"
-          style={{ height, paddingHorizontal: ACTION_END_INSET }}
+          style={{
+            height,
+            paddingStart: ACTION_END_INSET,
+            paddingEnd: filterMenu ? ACTION_END_INSET : 16,
+          }}
         >
           <AndroidHeaderIconButton
-            accessibilityLabel={gt("Close search")}
+            accessibilityLabel={gt`Close search`}
             icon="arrow.left"
             onPress={search.onClose}
           />

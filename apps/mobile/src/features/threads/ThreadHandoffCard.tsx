@@ -4,6 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
@@ -13,6 +14,7 @@ import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
@@ -44,24 +46,21 @@ function AdoptMovedThread(props: {
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     Dialog.alert(
-      gt("Could not make it a normal thread"),
-      failure instanceof Error ? failure.message : gt("Try again."),
+      gt`Could not make it a normal thread`,
+      failure instanceof Error ? failure.message : gt`Try again.`,
     );
   };
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
       <Text className="text-sm font-t3-bold text-foreground">
-        {gt("This thread was moved here over a limited link")}
+        {gt`This thread was moved here over a limited link`}
       </Text>
       <Text className="text-sm text-foreground-secondary">
-        {gt(
-          "Its agent can change only what {origin} started here and cannot use this machine's links, until you make it a normal thread.",
-          { origin: props.thread.linkOrigin?.label ?? "" },
-        )}
+        {gt`Its agent can change only what ${{ origin: props.thread.linkOrigin?.label ?? "" }} started here and cannot use this machine's links, until you make it a normal thread.`}
       </Text>
       {props.canAdopt ? (
         <Button
-          label={gt("Make it a normal thread")}
+          label={gt`Make it a normal thread`}
           size="compact"
           loading={adopting}
           onPress={() => void makeNormal()}
@@ -89,6 +88,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     threadHandoffEnvironment.adopt.permissionAtom(thread.environmentId),
   );
   const { presentationById } = useEnvironments();
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
@@ -104,9 +104,11 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const screenFocused = useIsFocused();
-  const follow = useEffectEvent((reachable: boolean, focused: boolean) => {
+  // A machine the user switched off is not followed; this copy stays.
+  const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
+  const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
     // Another screen the user opened on top is theirs to keep; coming back follows then.
-    if (moved === null || !focused) return;
+    if (moved === null || !focused || off) return;
     if (reachable) {
       navigation.dispatch(
         StackActions.replace("Thread", {
@@ -122,8 +124,8 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
   useEffect(() => {
-    if (movedId !== undefined) follow(connectedThere, screenFocused);
-  }, [movedId, connectedThere, screenFocused]);
+    if (movedId !== undefined) follow(connectedThere, screenFocused, turnedOff);
+  }, [movedId, connectedThere, screenFocused, turnedOff]);
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
   }
@@ -142,8 +144,8 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     Dialog.alert(
-      gt("Could not cancel the move"),
-      failure instanceof Error ? failure.message : gt("Try again."),
+      gt`Could not cancel the move`,
+      failure instanceof Error ? failure.message : gt`Try again.`,
     );
   };
 
@@ -163,19 +165,19 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
 
   const title =
     handoff.state === "pending"
-      ? gt("Moving to {machine} when this turn ends", { machine })
+      ? gt`Moving to ${{ machine }} when this turn ends`
       : handoff.state === "departing"
-        ? gt("Moving to {machine}…", { machine })
+        ? gt`Moving to ${{ machine }}…`
         : handoff.state === "departed"
           ? connection.state.phase === "connecting"
-            ? gt("Connecting to {machine}…", { machine })
-            : gt("This thread continues on {machine}", { machine })
-          : gt("Could not move to {machine}", { machine });
+            ? gt`Connecting to ${{ machine }}…`
+            : gt`This thread continues on ${{ machine }}`
+          : gt`Could not move to ${{ machine }}`;
   const detail =
     handoff.state === "pending"
-      ? gt("Sending a message keeps it here instead.")
+      ? gt`Sending a message keeps it here instead.`
       : handoff.state === "departed"
-        ? gt("This copy is read-only.")
+        ? gt`This copy is read-only.`
         : handoff.state === "failed"
           ? handoff.lastError
           : null;
@@ -193,7 +195,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
       {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
       {handoff.state === "pending" ? (
         <Button
-          label={gt("Keep it here")}
+          label={gt`Keep it here`}
           size="compact"
           loading={cancelling}
           disabled={!canMove}
@@ -201,7 +203,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         />
       ) : handoff.state === "departed" ? (
         <Button
-          label={gt("Open on {machine}", { machine })}
+          label={gt`Open on ${{ machine }}`}
           size="compact"
           icon="arrow.up.right"
           onPress={openThere}
@@ -210,7 +212,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         <View className="flex-row gap-2">
           {canMove ? (
             <Button
-              label={gt("Try again")}
+              label={gt`Try again`}
               size="compact"
               onPress={() =>
                 navigation.navigate("ThreadHandoff", {
@@ -221,10 +223,17 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
             />
           ) : null}
           <Button
-            label={gt("Dismiss")}
+            label={gt`Dismiss`}
             size="compact"
             tone="text"
-            onPress={() => setDismissed(handoff.handoffId)}
+            onPress={() => {
+              // Hidden here at once; clearing it on the environment closes it on every device.
+              setDismissed(handoff.handoffId);
+              void cancel({
+                environmentId: thread.environmentId,
+                input: { threadId: thread.id, handoffId: handoff.handoffId },
+              });
+            }}
           />
         </View>
       ) : null}

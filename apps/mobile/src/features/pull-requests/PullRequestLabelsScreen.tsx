@@ -8,6 +8,7 @@ import {
   emptySelection,
   isSelected,
   changeBatches,
+  matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
@@ -51,21 +52,19 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
     !pr || allowed
       ? null
       : !connected
-        ? gt("Reconnect to change labels.")
+        ? gt`Reconnect to change labels.`
         : !canWrite
-          ? gt("This device isn't allowed to change source control on this environment.")
+          ? gt`This device isn't allowed to change source control on this environment.`
           : pr.capabilities.labels !== true
-            ? gt("This provider doesn't support changing labels.")
-            : gt("Changing labels needs triage access on this repository.");
+            ? gt`This provider doesn't support changing labels.`
+            : gt`Changing labels needs triage access on this repository.`;
   const result = useEnvironmentQuery(composerPullRequests.labelCandidates(target));
   const setLabels = useAtomCommand(composerPullRequests.setLabels, { reportFailure: false });
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
-  const needle = query.trim().toLowerCase();
+  const searching = query.trim().length > 0;
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (result.data?.candidates ?? []).filter((candidate) =>
-    `${candidate.name} ${candidate.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const candidates = matchingPullRequestLabels(result.data?.candidates ?? [], query);
   const latest = result.data?.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
@@ -89,11 +88,11 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           const cause = squashAtomCommandFailure(response);
           Dialog.alert(
             applied
-              ? gt("Couldn't add {labels}", { labels: names.join(", ") })
-              : gt("Couldn't remove {labels}", { labels: names.join(", ") }),
+              ? gt`Couldn't add ${{ labels: names.join(", ") }}`
+              : gt`Couldn't remove ${{ labels: names.join(", ") }}`,
             cause instanceof Error
               ? (errorDisplayMessage(cause, m) ?? cause.message)
-              : gt("The provider refused the change."),
+              : gt`The provider refused the change.`,
           );
         };
         const send = async (labels: ReadonlyArray<PullRequestLabelCandidate>, applied: boolean) => {
@@ -106,10 +105,10 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
   );
   return (
     <PullRequestSearchSheet
-      title={gt("Labels", { $context: "pull request labels sheet title" })}
-      placeholder={gt("Search labels")}
-      closeAccessibilityLabel={gt("Close labels")}
-      clearAccessibilityLabel={gt("Clear label search")}
+      title={gt({ context: "pull request labels sheet title" })`Labels`}
+      placeholder={gt`Search labels`}
+      closeAccessibilityLabel={gt`Close labels`}
+      clearAccessibilityLabel={gt`Clear label search`}
       query={query}
       onQueryChange={setQuery}
     >
@@ -159,20 +158,20 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
                 <EmptyState
                   title={
                     result.error
-                      ? gt("Couldn't load labels")
-                      : needle
-                        ? gt("No matching labels")
-                        : gt("This repository has no labels")
+                      ? gt`Couldn't load labels`
+                      : searching
+                        ? gt`No matching labels`
+                        : gt`This repository has no labels`
                   }
                   detail={
                     result.error ??
-                    (needle
-                      ? gt("Try another name.")
-                      : gt("Create labels on the provider to use them here."))
+                    (searching
+                      ? gt`Try another name.`
+                      : gt`Create labels on the provider to use them here.`)
                   }
                   variant="plain"
                 />
-                {result.error ? <Button label={gt("Retry")} onPress={result.refresh} /> : null}
+                {result.error ? <Button label={gt`Retry`} onPress={result.refresh} /> : null}
               </View>
             )
           }

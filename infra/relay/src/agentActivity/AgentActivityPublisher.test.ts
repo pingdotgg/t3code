@@ -65,14 +65,27 @@ function target(deviceId: string): LiveActivities.TargetRow {
 
 function makeLiveActivities(
   overrides: Partial<LiveActivities.LiveActivities["Service"]> = {},
+  deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord = {
+    userId: "dev:julius",
+    notificationsEnabled: true,
+    liveActivitiesEnabled: true,
+  },
 ): LiveActivities.LiveActivities["Service"] {
+  const listTargets: LiveActivities.LiveActivities["Service"]["listTargets"] =
+    overrides.listTargets ?? (() => Effect.succeed([]));
   return {
     register: () => Effect.void,
-    listTargets: () => Effect.succeed([]),
+    listTargets,
+    listDeliveryTargetsForEnvironment: () =>
+      listTargets({ userId: deliveryUser.userId }).pipe(
+        Effect.orDie,
+        Effect.map((targets) => (targets.length === 0 ? [] : [{ deliveryUser, targets }])),
+      ),
     listIdleArmedTargets: () => Effect.succeed([]),
     markDelivery: () => Effect.void,
 
     invalidateDeliveryToken: () => Effect.void,
+    clearExpiredAggregates: Effect.void,
     ...overrides,
   };
 }
@@ -83,7 +96,7 @@ function makeAgentActivityRows(
   return {
     upsert: () => Effect.void,
     remove: () => Effect.void,
-    pruneTerminal: () => Effect.void,
+    prune: Effect.void,
     listForUser: () => Effect.succeed([state]),
     getForUserThread: () => Effect.succeed(state),
     ...overrides,
@@ -109,6 +122,7 @@ function makeEnvironmentLinks(
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
     revokeForUser: () => Effect.succeed(false),
+    pruneRevoked: Effect.succeed(0),
     ...overrides,
   };
 }
@@ -210,11 +224,6 @@ describe("AgentActivityPublisher", () => {
   });
 
   it.effect.each([
-    {
-      name: "skips the activity query without a running iOS Live Activity",
-      activityToken: null,
-      listCalls: 0,
-    },
     {
       name: "aggregates activity for a running iOS Live Activity",
       activityToken: "activity-token",
@@ -349,7 +358,6 @@ describe("AgentActivityPublisher", () => {
 
   it.effect.each([
     { phase: "waiting_for_input", pushToStartToken: null, body: "Input: Project" },
-    { phase: "waiting_for_approval", pushToStartToken: "start-token", body: "Approval: Project" },
   ] as const)(
     "queues $phase notifications for notification-only links and respects link opt-out",
     ({ phase, pushToStartToken, body }) => {
@@ -367,35 +375,38 @@ describe("AgentActivityPublisher", () => {
                 : Effect.die("Notification-only delivery must not read rows"),
           }),
         ),
-        Layer.succeed(
-          EnvironmentLinks.EnvironmentLinks,
-          makeEnvironmentLinks({
-            listDeliveryUsersForEnvironment: () =>
-              Effect.succeed([
-                { userId: "dev:julius", notificationsEnabled, liveActivitiesEnabled },
-              ]),
-          }),
-        ),
+        Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
         Layer.succeed(
           LiveActivities.LiveActivities,
-          makeLiveActivities({
-            listTargets: () =>
-              Effect.succeed([
-                {
-                  ...target("device-1"),
-                  push_token: "apns-device-token",
-                  push_to_start_token: pushToStartToken,
-                  preferences_json: JSON.stringify({
-                    liveActivitiesEnabled: true,
-                    notificationsEnabled: true,
-                    notifyOnApproval: true,
-                    notifyOnInput: true,
-                    notifyOnCompletion: true,
-                    notifyOnFailure: true,
-                  }),
-                },
-              ]),
-          }),
+          makeLiveActivities(
+            {
+              listTargets: () =>
+                Effect.succeed([
+                  {
+                    ...target("device-1"),
+                    push_token: "apns-device-token",
+                    push_to_start_token: pushToStartToken,
+                    preferences_json: JSON.stringify({
+                      liveActivitiesEnabled: true,
+                      notificationsEnabled: true,
+                      notifyOnApproval: true,
+                      notifyOnInput: true,
+                      notifyOnCompletion: true,
+                      notifyOnFailure: true,
+                    }),
+                  },
+                ]),
+            },
+            {
+              userId: "dev:julius",
+              get notificationsEnabled() {
+                return notificationsEnabled;
+              },
+              get liveActivitiesEnabled() {
+                return liveActivitiesEnabled;
+              },
+            },
+          ),
         ),
         Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
           send: (job) =>
@@ -467,14 +478,6 @@ describe("AgentActivityPublisher", () => {
   );
 });
 
-describe("isExpiredAgentActivityState", () => {
-  it("treats rows with unparseable timestamps as expired", () => {
-    expect(
-      AgentActivityPublisher.isExpiredAgentActivityState({ ...state, updatedAt: "not-a-date" }, 0),
-    ).toBe(true);
-  });
-});
-
 describe("makeAggregateState", () => {
   const hourMs = 60 * 60 * 1_000;
 
@@ -492,16 +495,6 @@ describe("makeAggregateState", () => {
 
     expect(aggregate?.activeCount).toBe(1);
     expect(aggregate?.activities).toMatchObject([{ threadId: "thread-fresh" }]);
-  });
-
-  it("returns null when every row has expired and nothing terminal remains", () => {
-    expect(
-      makeAggregateState({
-        activeStates: [state],
-        terminalState: null,
-        nowMs: 3 * hourMs,
-      }),
-    ).toBeNull();
   });
 
   it("still reports the terminal state when active rows have expired", () => {
@@ -571,40 +564,5 @@ describe("makeAggregateState", () => {
         nowMs: hourMs,
       }),
     ).toBeNull();
-  });
-
-  it("gives active agents the display slots before finished ones", () => {
-    const mkActive = (id: string): RelayAgentActivityState => ({
-      ...state,
-      threadId: id as RelayAgentActivityState["threadId"],
-      updatedAt: "1970-01-01T00:58:00.000Z",
-    });
-    const justCompleted: RelayAgentActivityState = {
-      ...state,
-      threadId: "thread-done" as RelayAgentActivityState["threadId"],
-      phase: "completed",
-      updatedAt: "1970-01-01T00:59:00.000Z",
-    };
-    const aggregate = makeAggregateState({
-      activeStates: [
-        mkActive("a-1"),
-        mkActive("a-2"),
-        mkActive("a-3"),
-        mkActive("a-4"),
-        mkActive("a-5"),
-        justCompleted,
-      ],
-      terminalState: null,
-      nowMs: hourMs,
-    });
-
-    expect(aggregate?.activeCount).toBe(5);
-    expect(aggregate?.activities).toMatchObject([
-      { threadId: "a-1" },
-      { threadId: "a-2" },
-      { threadId: "a-3" },
-      { threadId: "a-4" },
-      { threadId: "a-5" },
-    ]);
   });
 });

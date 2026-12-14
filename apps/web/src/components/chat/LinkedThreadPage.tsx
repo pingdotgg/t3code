@@ -44,7 +44,7 @@ export function LinkedThreadPage(props: {
     viaEnvironmentId,
     environmentId,
     threadId,
-    label: own?.label ?? linkedLabel ?? gt("a linked environment"),
+    label: own?.label ?? linkedLabel ?? gt`a linked environment`,
     title: null,
   });
   return (
@@ -57,7 +57,7 @@ export function LinkedThreadPage(props: {
         autoConnect={props.autoConnect === true}
         renderHeader={(title) => (
           <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-            <WorkspaceBreadcrumb ariaLabel={gt("Thread breadcrumb")}>
+            <WorkspaceBreadcrumb ariaLabel={gt`Thread breadcrumb`}>
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate">{title}</h1>
               </WorkspaceBreadcrumbItem>

@@ -16,17 +16,17 @@ export const SIDEBAR_ROW_ITEMS = [
   // Stored as "agents" from before it was named; it is the provider running the thread.
   {
     id: "agents",
-    label: msg("Provider", { $context: "the AI provider running a thread, shown as its logo" }),
+    label: msg({ context: "the AI provider running a thread, shown as its logo" })`Provider`,
   },
   { id: "subagents", label: msg("Running subagents") },
   // A thread's status, such as Working or Done, shows in the time's place.
   {
     id: "time",
-    label: msg("Time and status", {
-      $context: "how long ago a thread was active, or its status such as Working",
-    }),
+    label: msg({
+      context: "how long ago a thread was active, or its status such as Working",
+    })`Time and status`,
   },
-  { id: "spacer", label: msg("Spacer", { $context: "flexible empty space in a layout" }) },
+  { id: "spacer", label: msg({ context: "flexible empty space in a layout" })`Spacer` },
 ] as const;
 
 export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];

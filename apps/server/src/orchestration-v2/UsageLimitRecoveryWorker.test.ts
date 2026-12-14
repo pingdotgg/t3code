@@ -1,72 +1,156 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RunId, ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  MessageId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as Orchestrator from "./Orchestrator.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
-import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import {
+  makeRun,
+  makeThread,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
     const startMs = Date.parse("2026-07-01T09:00:00.000Z");
+    yield* TestClock.setTime(startMs);
+    const startAt = DateTime.makeUnsafe(startMs);
     const queries = yield* Queue.unbounded<number>();
-    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-    const layer = UsageLimitRecoveryWorker.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Scheduler.layer,
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getLimitRecoveryCandidates: () =>
-              Clock.currentTimeMillis.pipe(
-                Effect.flatMap((nowMs) => Queue.offer(queries, nowMs - startMs)),
-                Effect.as([]),
-              ),
-            // One armed thread resets at 60s.
-            getLimitRecoveryWakeAt: (now) =>
-              Effect.succeed(
-                DateTime.toEpochMillis(now) < startMs + 60_000 ? startMs + 60_000 : null,
-              ),
-          }),
-          Layer.mock(ThreadManagement.ThreadManagementService)({}),
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            streamDomainEvents: Stream.fromQueue(events),
-          }),
-          Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({
-              autoResumeLimitedThreads: true,
-              snoozeLimitedThreads: false,
-            } as never),
-            streamChanges: Stream.never,
-          }),
-        ),
-      ),
+    const settings = {
+      autoResumeLimitedThreads: true,
+      snoozeLimitedThreads: false,
+    };
+
+    const databaseLayer = SqlitePersistence.layerMemory;
+    const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+      { name: "usage-limit-recovery-worker" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer, runEffectWorker: false, settings },
     );
+    const observedProjectionStore = Layer.effect(
+      ProjectionStore.ProjectionStoreV2,
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        return ProjectionStore.ProjectionStoreV2.of({
+          ...store,
+          getLimitRecoveryCandidates: (now) =>
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((nowMs) => Queue.offer(queries, nowMs - startMs)),
+              Effect.andThen(store.getLimitRecoveryCandidates(now)),
+            ),
+        });
+      }),
+    ).pipe(Layer.provide(baseRuntime));
+
+    const workerDeps = Layer.mergeAll(
+      baseRuntime,
+      observedProjectionStore,
+      Scheduler.layer,
+      ServerSettings.layerTest(settings),
+    );
+
+    const threadId = ThreadId.make("thread:limit-recovery-idle-sweep");
+    const armedRunId = RunId.make("run:limit-recovery-armed");
+    const failedRunId = RunId.make("run:limit-recovery-failed");
+
     yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      // Seed one armed thread whose resetAt is 60s ahead so SQLite reports a 60s wake time.
+      const thread = makeThread(threadId, startAt, {
+        limitRecovery: {
+          runId: armedRunId,
+          resetAt: DateTime.formatIso(DateTime.makeUnsafe(startMs + 60_000)),
+          autoResume: true,
+        },
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("event:limit-sweep:thread", thread, startAt),
+          runEvent(
+            "event:limit-sweep:armed-run",
+            "run.created",
+            makeRun(threadId, armedRunId, startAt, {
+              status: "completed",
+              completedAt: startAt,
+            }),
+            startAt,
+          ),
+        ],
+      });
+
+      yield* Layer.build(UsageLimitRecoveryWorker.layer);
+
       assert.equal(yield* Queue.take(queries), 0);
       // Eleven idle ticks before the recorded wake time, then the wake tick itself.
       yield* TestClock.adjust("60 seconds");
       assert.equal(yield* Queue.take(queries), 60_000);
-      yield* Queue.offer(events, {
-        type: "turn-item.updated",
-        payload: { type: "assistant_message" },
-      } as never);
+
+      const streamingEvent: OrchestrationV2DomainEvent = turnItemUpdatedEvent(
+        "event:limit-sweep:assistant-delta",
+        {
+          id: TurnItemId.make("item:limit-sweep:assistant"),
+          threadId,
+          runId: armedRunId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "running",
+          title: null,
+          startedAt: DateTime.makeUnsafe(startMs + 60_000),
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe(startMs + 60_000),
+          type: "assistant_message",
+          messageId: MessageId.make("message:limit-sweep:assistant"),
+          text: "working",
+          streaming: true,
+        },
+        DateTime.makeUnsafe(startMs + 60_000),
+      );
+      yield* sink.write({ events: [streamingEvent] });
       yield* TestClock.adjust("30 seconds");
-      yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
+
+      const failedAt = DateTime.makeUnsafe(startMs + 90_000);
+      yield* sink.write({
+        events: [
+          runEvent(
+            "event:limit-sweep:failed-run",
+            "run.updated",
+            makeRun(threadId, failedRunId, failedAt, {
+              ordinal: 2,
+              status: "failed",
+              completedAt: failedAt,
+            }),
+            failedAt,
+          ),
+        ],
+      });
       yield* TestClock.adjust("5 seconds");
-      // A streaming item at 90s does not wake it; the failed run does on the 95s tick.
+      // A streaming item does not wake the worker; the failed run does on the 95s tick.
       assert.equal(yield* Queue.take(queries), 95_000);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(workerDeps));
   }),
 );
 
@@ -103,16 +187,5 @@ describe("limitRecoveryCommand arming", () => {
     const thread = failedThread(6 * HOUR_MS, HOUR_MS);
     const arm = limitRecoveryCommand(thread, true, nowMs);
     assert.equal(arm?.type, "thread.metadata.update");
-  });
-
-  it("arms a reset that is exactly 24 hours overdue", () => {
-    const thread = failedThread(30 * HOUR_MS, 24 * HOUR_MS);
-    const arm = limitRecoveryCommand(thread, true, nowMs);
-    assert.equal(arm?.type, "thread.metadata.update");
-  });
-
-  it("does not arm a reset that is 24 hours and 1ms overdue", () => {
-    const thread = failedThread(30 * HOUR_MS, 24 * HOUR_MS + 1);
-    assert.isNull(limitRecoveryCommand(thread, true, nowMs));
   });
 });

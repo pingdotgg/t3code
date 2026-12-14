@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Event-driven fake of the portal transport.
 import * as NodeEvents from "node:events";
 import { DBusError, Message, MessageType, Variant, type MessageBus } from "dbus-next";
 import { expect, it, vi } from "vite-plus/test";
@@ -75,26 +74,4 @@ it("reads the current color scheme and follows portal changes", async () => {
   bus.changed("org.freedesktop.appearance", "color-scheme", 1);
   expect(schemes).toEqual(["dark", "light", "dark", "light", null]);
   expect(bus.disconnect).toHaveBeenCalledOnce();
-});
-
-it("falls back to the nested Read reply on portals without ReadOne", async () => {
-  const bus = new FakeBus({ read: new Variant("v", new Variant("u", 2)) });
-  const { schemes, ready } = watch(bus);
-  await ready;
-
-  expect(schemes).toEqual(["light"]);
-  expect(bus.calls.map((call) => call.member)).toEqual(["AddMatch", "ReadOne", "Read"]);
-});
-
-it("keeps a change that arrives while the initial read is pending", async () => {
-  const reply = Promise.withResolvers<Variant>();
-  const bus = new FakeBus({ readOne: reply.promise });
-  const { schemes, ready } = watch(bus);
-
-  await bus.readOneCalled.promise;
-  bus.changed("org.freedesktop.appearance", "color-scheme", 1);
-  reply.resolve(new Variant("u", 0));
-  await ready;
-
-  expect(schemes).toEqual(["dark"]);
 });

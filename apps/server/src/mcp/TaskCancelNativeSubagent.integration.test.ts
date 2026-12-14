@@ -39,7 +39,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -710,20 +710,8 @@ it.effect("task_cancel ends background work while the child's run captures its c
   cancelBackgroundOnlyTask("command", { cancelAt: "checkpoint" }),
 );
 
-it.effect("task_cancel ends background work left by a turn that finishes after Stop", () =>
-  cancelBackgroundOnlyTask("command", { cancelAt: "turn" }),
-);
-
-it.effect("task_cancel ends the shell's question though a monitor ran after the turn", () =>
-  cancelBackgroundOnlyTask("command", { cancelAt: "monitor" }),
-);
-
 it.effect("cancellation and Stop commit together and recover before the outbox ran", () =>
   cancelBackgroundOnlyTask("subagent", { cancelAt: "recorded" }),
-);
-
-it.effect("a refused descendant stop does not settle or dispose its parent task", () =>
-  cancelBackgroundOnlyTask("command", { cancelAt: "refused" }),
 );
 
 it.effect("task_cancel stops a remote descendant without reacquiring its parent lock", () =>

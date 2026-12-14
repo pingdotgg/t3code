@@ -5,9 +5,13 @@ import {
   presentPendingBackgroundWork,
   type PendingBackgroundWorkItem,
 } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  subagentThreadTarget,
+  type SubagentThreadTarget,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -17,13 +21,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
-import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsPresentation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const KIND_LABELS = {
   subagent: msg("Subagent"),
-  command: msg("Command", { $context: "noun, a running shell command" }),
-  monitor: msg("Monitor", { $context: "noun, a background watcher task" }),
+  command: msg({ context: "noun, a running shell command" })`Command`,
+  monitor: msg({ context: "noun, a background watcher task" })`Monitor`,
   background_task: msg("Background task"),
 } as const;
 
@@ -102,7 +105,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   );
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Background work")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Background work`} onClose={() => navigation.goBack()} />
       <ScreenContent>{content}</ScreenContent>
     </View>
   );
@@ -120,15 +123,29 @@ function BackgroundWorkRow(props: {
     <View className="flex-row items-center gap-3 border-b border-border py-3.5">
       <SymbolView
         name={
-          item.kind === "subagent" ? "person.2" : item.kind === "monitor" ? "clock" : "terminal"
+          item.needsUserAction
+            ? "user.exclamation"
+            : item.kind === "subagent"
+              ? "person.2"
+              : item.kind === "monitor"
+                ? "clock"
+                : "terminal"
         }
         size={15}
-        tintColorClassName="accent-foreground-muted"
+        tintColorClassName={item.needsUserAction ? "accent-foreground" : "accent-foreground-muted"}
         type="monochrome"
       />
       <View className="min-w-0 flex-1">
         <Text className="font-t3-medium text-sm text-foreground">{item.label}</Text>
-        <Text className="text-xs text-foreground-muted">{m(KIND_LABELS[item.kind])}</Text>
+        <Text className="text-xs text-foreground-muted">
+          {item.needsUserAction ? (
+            <T>
+              Waiting on you · <Var>{m(KIND_LABELS[item.kind])}</Var>
+            </T>
+          ) : (
+            m(KIND_LABELS[item.kind])
+          )}
+        </Text>
       </View>
       {openTarget === null ? null : (
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
@@ -140,7 +157,7 @@ function BackgroundWorkRow(props: {
   ) : (
     <Pressable
       accessibilityRole="link"
-      accessibilityLabel={gt("Open subagent {label}", { label: item.label })}
+      accessibilityLabel={gt`Open subagent ${{ label: item.label }}`}
       onPress={() => props.onOpen(openTarget, item.label)}
       className="active:opacity-70"
     >
