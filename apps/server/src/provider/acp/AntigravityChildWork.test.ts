@@ -1334,6 +1334,14 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
       yield* profile.transcript(CHILD, [CALLING_TOOL], T0 + 60 * SECOND);
       expect(yield* profile.list).toEqual(active);
 
+      // A `schedule` step waiting on its timer, in a status this reader does not know.
+      yield* profile.transcript(
+        CHILD,
+        [CALLING_TOOL, { step_index: 3, type: "SCHEDULE", status: "WAITING" }],
+        T0 + 60 * SECOND,
+      );
+      expect(yield* profile.list).toEqual(active);
+
       yield* profile.transcript(CHILD, [CALLING_TOOL, FINISHED_TOOL], T0 + 60 * SECOND);
       expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
 
@@ -1420,10 +1428,11 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
       const profile = yield* detachedProfile();
       yield* profile.child(CHILD, "call_child");
       yield* Effect.forEach(
-        Array.from({ length: 1025 }, (_, index) => `report-${index}`),
-        (name) => profile.report(CHILD, name, T0 + 60 * SECOND),
+        Array.from({ length: 1024 }, (_, index) => `other-${index}`),
+        (name) => profile.report("other-child", name, T0 + 10 * SECOND),
         { concurrency: 16, discard: true },
       );
+      yield* profile.report(CHILD, "report", T0 + 60 * SECOND);
       yield* TestClock.setTime(T0 + 120 * SECOND);
       expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
     }),

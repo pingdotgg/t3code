@@ -1636,13 +1636,16 @@ const CHILD_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
 // A tool writes nothing while it runs, so a child's running tool holds it as long as a silent
 // running command holds the root's turn (the adapter's `postSettleCommandHold`).
 const CHILD_TOOL_SILENCE_MS = 30 * 60 * 1_000;
-const IN_PROGRESS_STEP_STATUSES = new Set(["RUNNING", "PENDING", "IN_PROGRESS"]);
+const FINISHED_STEP_STATUSES = new Set(["DONE", "ERROR", "FAILED", "CANCELED", "CANCELLED"]);
 
-/** The step is a tool call whose result is not in yet. */
+/**
+ * The step is a tool call whose result is not in yet. A status this reader does not know, such
+ * as a `schedule` step waiting on its timer, holds the child: a wrong hold ends with the bound.
+ */
 function runsTool(step: TranscriptStep | undefined) {
   if (step === undefined) return false;
   if (step.type === "PLANNER_RESPONSE") return (step.tool_calls?.length ?? 0) > 0;
-  return IN_PROGRESS_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
+  return !FINISHED_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
 }
 
 export type AntigravityDetachedChildren =
