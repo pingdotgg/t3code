@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { ACP_EMPTY_OPTION_VALUE } from "@t3tools/provider-acp/server/sessionConfig";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -282,6 +283,13 @@ describe("acpRegistrySnapshotReadiness", () => {
     });
 
     // Other models take the levels they advertise in `_meta`.
+    const manyLevels = [
+      ...Array.from({ length: 64 }, (_, index) => ({
+        value: `level-${index}`,
+        label: `Level ${index}`,
+      })),
+      { value: "", label: "Off" },
+    ];
     const effort = {
       id: "effort",
       name: "Effort",
@@ -302,10 +310,17 @@ describe("acpRegistrySnapshotReadiness", () => {
             _meta: { reasoningEfforts: [{ value: "low", label: "Low" }], reasoningEffort: "low" },
           },
           { modelId: "glm", name: "GLM", _meta: { supportsReasoningEffort: false } },
+          { modelId: "unset", name: "Unset", _meta: { reasoningEfforts: manyLevels } },
+          {
+            modelId: "off",
+            name: "Off",
+            _meta: { reasoningEfforts: manyLevels, reasoningEffort: "" },
+          },
         ],
       }),
       [],
     ).models.map((model) => model.capabilities?.optionDescriptors ?? []);
+    const levelChoices = manyLevels.map(({ value, label }) => ({ id: value, label }));
     expect(advertised).toEqual([
       [{ ...liveOptions[0]!, role: "reasoning" }],
       [
@@ -317,6 +332,23 @@ describe("acpRegistrySnapshotReadiness", () => {
         },
       ],
       [],
+      // An omitted effort selects nothing; only an explicit "" selects the empty choice.
+      [
+        {
+          ...liveOptions[0]!,
+          role: "reasoning",
+          options: levelChoices.slice(0, 64),
+          currentValue: undefined,
+        },
+      ],
+      [
+        {
+          ...liveOptions[0]!,
+          role: "reasoning",
+          options: [...levelChoices.slice(0, 63), { id: ACP_EMPTY_OPTION_VALUE, label: "Off" }],
+          currentValue: ACP_EMPTY_OPTION_VALUE,
+        },
+      ],
     ]);
   });
 

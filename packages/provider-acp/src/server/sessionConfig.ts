@@ -30,7 +30,9 @@ export const acpChoiceId = (value: string): string | undefined =>
       : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
 
 /** Mistral Vibe 3.1 sends its reasoning level under `thinking`, a category ACP reserves but never defined. */
-export const isAcpThoughtLevelOption = (option: EffectAcpSchema.SessionConfigOption): boolean =>
+export const isAcpThoughtLevelOption = (
+  option: Pick<EffectAcpSchema.SessionConfigOption, "category" | "type">,
+): boolean =>
   option.category === "thought_level" ||
   (option.category === "thinking" && option.type === "select");
 
@@ -84,8 +86,17 @@ function selectChoices(
   return choices;
 }
 
+type AcpSelectConfigOption = Extract<EffectAcpSchema.SessionConfigOption, { type: "select" }>;
+/** Omit `currentValue` when it is unknown; `""` would claim a valid empty choice. */
+type AcpSelectConfigOptionInput = Omit<AcpSelectConfigOption, "currentValue"> & {
+  readonly currentValue?: string | undefined;
+};
+
 export function acpProviderOptionDescriptors(input: {
-  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined;
+  readonly configOptions:
+    | ReadonlyArray<EffectAcpSchema.SessionConfigOption | AcpSelectConfigOptionInput>
+    | null
+    | undefined;
   readonly modeState: AcpSessionModeState | undefined;
 }): ReadonlyArray<ProviderOptionDescriptor> {
   const descriptors: Array<ProviderOptionDescriptor> = [];
@@ -118,7 +129,8 @@ export function acpProviderOptionDescriptors(input: {
       if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
       continue;
     }
-    const currentValue = acpChoiceId(option.currentValue);
+    const currentValue =
+      option.currentValue === undefined ? undefined : acpChoiceId(option.currentValue);
     const candidates = flattenSelectChoices(option.options);
     const choices = selectChoices(candidates, currentValue);
     if (choices.length === 0) {
