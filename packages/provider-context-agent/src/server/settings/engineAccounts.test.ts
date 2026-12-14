@@ -149,6 +149,58 @@ describe("context-agent accounts", () => {
       assert.strictEqual(error.reason, "unreachable");
     }),
   );
+
+  it.effect("filters and removes legacy T3 Providers bridge endpoints", () =>
+    Effect.gen(function* () {
+      const { client, sent } = app({
+        routes: {
+          "/api/accounts?provider=openai-compatible": {
+            status: 200,
+            body: {
+              type: "compatible-endpoint",
+              accounts: [
+                ...(
+                  recorded["/api/accounts?provider=openai-compatible"].body as {
+                    accounts: Array<object>;
+                  }
+                ).accounts,
+                {
+                  id: "bridge-1",
+                  label: "T3 Providers",
+                  baseUrl: "http://127.0.0.1:3774/api/context-agent/bridge/v1",
+                  models: [
+                    {
+                      id: "claudeAgent/claude-opus-5-5",
+                      contextWindow: 200000,
+                      outputBudget: 16384,
+                      toolCalling: true,
+                    },
+                  ],
+                  hasApiKey: true,
+                  selected: false,
+                },
+              ],
+            },
+          },
+        },
+      });
+      const accounts = yield* readContextAgentAccounts(client, LOOPBACK_APP);
+      assert.deepEqual(
+        accounts.endpoints.map((endpoint) => endpoint.id),
+        ["endpoint-1", "endpoint-2"],
+      );
+      assert.isFalse(
+        accounts.defaultModelChoices.some((choice) => choice.endpointId === "bridge-1"),
+      );
+      assert.includeDeepMembers(sent, [
+        {
+          method: "POST",
+          path: "/api/accounts",
+          body: { provider: "openai-compatible", intent: "remove", accountId: "bridge-1" },
+        },
+      ]);
+    }),
+  );
 });
 
 describe("context-agent account commands", () => {

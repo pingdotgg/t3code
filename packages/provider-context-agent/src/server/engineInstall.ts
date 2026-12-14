@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -356,11 +357,37 @@ export const makeEngineInstall = Effect.fn("ContextAgentEngineInstall.make")(fun
     ),
   );
 
+  const awaitInstalled = SubscriptionRef.changes(state).pipe(
+    Stream.filterMap(
+      EngineInstallState.$match({
+        Missing: () => Result.failVoid,
+        Downloading: () => Result.failVoid,
+        Verifying: () => Result.failVoid,
+        Installed: () => Result.succeed(Effect.succeed(engine.executable)),
+        Failed: ({ detail }) => Result.succeed(Effect.fail(failure(detail, false))),
+      }),
+    ),
+    Stream.runHead,
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.fail(
+            failure(
+              `Context Agent stopped waiting for the context-agent engine ${engine.release.version}.`,
+              false,
+            ),
+          ),
+        onSome: (result) => result,
+      }),
+    ),
+  );
+
   return {
     engine,
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),
     ensure,
+    awaitInstalled,
   };
 });
 

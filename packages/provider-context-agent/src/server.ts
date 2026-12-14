@@ -27,10 +27,7 @@ export {
   ContextAgentConversationsError,
   listContextAgentConversations,
 } from "./server/conversations.ts";
-export {
-  readContextAgentAccounts,
-  runContextAgentAccountCommand,
-} from "./server/settings/engineAccounts.ts";
+export { runContextAgentAccountCommand } from "./server/settings/engineAccounts.ts";
 export {
   makeContextAgentAccountsFeeds,
   type ContextAgentAccountsFeeds,

@@ -1519,7 +1519,20 @@ export function ProviderInstanceCard({
         </SettingsSection>
       ) : null}
 
-      {instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed" ? (
+      {environmentId !== undefined &&
+      (liveProvider?.driver === "contextAgent" || instance.driver === "contextAgent") ? (
+        <ContextAgentAccountsSection
+          environmentId={environmentId}
+          instanceId={instanceId}
+          readOnly={readOnly}
+          enabled={enabled}
+          provider={liveProvider}
+        />
+      ) : null}
+
+      {(instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed") ||
+      (instance.driver === "contextAgent" &&
+        readConfigString(instance.config, "command") === null) ? (
         <div
           inert={readOnly}
           aria-disabled={readOnly || undefined}
@@ -1575,13 +1588,6 @@ export function ProviderInstanceCard({
           instanceId={instanceId}
           provider={liveProvider}
           projects={acpProjects}
-          readOnly={readOnly}
-        />
-      ) : null}
-      {environmentId !== undefined && liveProvider?.driver === "contextAgent" ? (
-        <ContextAgentAccountsSection
-          environmentId={environmentId}
-          instanceId={instanceId}
           readOnly={readOnly}
         />
       ) : null}

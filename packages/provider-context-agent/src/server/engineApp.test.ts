@@ -2,8 +2,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -203,6 +205,38 @@ describe("the context-agent app", () => {
       );
       yield* Scope.close(instanceScope, Exit.void);
       assert.deepEqual(yield* app.launchOf(instanceId), Option.none());
+    }).pipe(Effect.scoped, Effect.provide(platform)),
+  );
+
+  it.live("waits for beforeStart before spawning and does not cache its failure", () =>
+    Effect.gen(function* () {
+      const fake = yield* fakeApp();
+      const app = yield* startServer(yield* Effect.scope);
+      const gate = yield* Deferred.make<void>();
+      let allow = false;
+
+      const gated: ContextAgentLaunch = {
+        ...fake.launch,
+        beforeStart: Effect.gen(function* () {
+          yield* Deferred.await(gate);
+          if (!allow) {
+            return yield* new ContextAgentAppUnavailableError({ detail: "still downloading" });
+          }
+        }),
+      };
+
+      const pending = yield* app.url(gated).pipe(Effect.flip, Effect.forkChild);
+      assert.deepEqual(yield* fake.starts, []);
+
+      yield* Deferred.succeed(gate, undefined);
+      const error = yield* Fiber.join(pending);
+      assert.strictEqual(error.message, "still downloading");
+      assert.deepEqual(yield* fake.starts, []);
+
+      allow = true;
+      const url = yield* app.url(gated);
+      assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
+      assert.strictEqual((yield* fake.starts).length, 1);
     }).pipe(Effect.scoped, Effect.provide(platform)),
   );
 });

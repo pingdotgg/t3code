@@ -22,7 +22,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { engineMcpUrl } from "../engineMcpServer.ts";
 import { JsonTaggedStruct } from "../engineUnion.ts";
-import { normalizeAppUrl } from "../status.ts";
+import { isLegacyBridgeEndpoint, normalizeAppUrl } from "../status.ts";
 import {
   acceptEngineAnswer,
   type EngineFailures,
@@ -158,6 +158,26 @@ export const readContextAgentAccounts = Effect.fn("contextAgent.readAccounts")(f
     ],
     { concurrency: "unbounded" },
   );
+  const legacyEndpoints = compatible.accounts.filter(isLegacyBridgeEndpoint);
+  if (legacyEndpoints.length > 0) {
+    yield* Effect.forEach(
+      legacyEndpoints,
+      (endpoint) =>
+        send(
+          httpClient,
+          HttpClientRequest.post(`${base}/api/accounts`).pipe(
+            HttpClientRequest.bodyJsonUnsafe({
+              provider: COMPATIBLE,
+              intent: "remove",
+              accountId: endpoint.id,
+            }),
+          ),
+        ).pipe(Effect.ignore),
+      { concurrency: "unbounded", discard: true },
+    );
+  }
+  const endpoints = compatible.accounts.filter((endpoint) => !isLegacyBridgeEndpoint(endpoint));
+
   const catalog = (query: string, endpointId: string | null) =>
     get(ModelCatalogView, `/api/models?${query}`).pipe(
       Effect.map((view) => ({ view, endpointId })),
@@ -167,7 +187,7 @@ export const readContextAgentAccounts = Effect.fn("contextAgent.readAccounts")(f
     [
       catalog("provider=openai", null),
       catalog("provider=anthropic", null),
-      ...compatible.accounts.map((endpoint) =>
+      ...endpoints.map((endpoint) =>
         catalog(`provider=${COMPATIBLE}&account=${encodeURIComponent(endpoint.id)}`, endpoint.id),
       ),
     ],
@@ -180,7 +200,7 @@ export const readContextAgentAccounts = Effect.fn("contextAgent.readAccounts")(f
       { provider: "openai", accounts: openai.profiles },
       { provider: "anthropic", accounts: anthropic.profiles },
     ],
-    endpoints: compatible.accounts.map((endpoint) => ({
+    endpoints: endpoints.map((endpoint) => ({
       id: endpoint.id,
       label: endpoint.label,
       baseUrl: endpoint.baseUrl,

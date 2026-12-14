@@ -288,6 +288,7 @@ describe("context-agent status", () => {
     appUrl: Effect.Effect<string, ContextAgentAppUnavailableError> = Effect.succeed(
       "http://127.0.0.1:5173",
     ),
+    pinnedVersion: Option.Option<string> = Option.none(),
   ) =>
     Effect.gen(function* () {
       const catalog = yield* Ref.make<ContextAgentEngineCatalog>(new Map());
@@ -297,6 +298,8 @@ describe("context-agent status", () => {
         catalog,
         findExecutable,
         appUrl,
+        Effect.succeedNone,
+        pinnedVersion,
       );
     });
 
@@ -420,6 +423,102 @@ describe("context-agent status", () => {
         reason: "probeFailed",
         message: "The context-agent app could not read the Claude usage limits.",
       });
+    }),
+  );
+
+  it.effect("falls back to the pinned version when a pinned engine reports 0.0.0-dev", () =>
+    Effect.gen(function* () {
+      const { client } = app({ status: 503, body: {} }, "0.0.0-dev");
+      const provider = yield* check(client, undefined, undefined, Option.some("0.5.1"));
+      assert.strictEqual(provider.version, "0.5.1");
+
+      // A non-pinned (dev/custom) engine keeps 0.0.0-dev as reported.
+      const unpinned = yield* check(client, undefined, undefined, Option.none());
+      assert.strictEqual(unpinned.version, "0.0.0-dev");
+    }),
+  );
+
+  it.effect("hides and removes legacy T3 Providers bridge endpoints from the catalog", () =>
+    Effect.gen(function* () {
+      const removed: Array<unknown> = [];
+      const client = HttpClient.make((request) => {
+        const url = new URL(request.url);
+        const json = (body: object, status = 200) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })));
+        if (url.pathname === "/api/accounts" && request.method === "POST") {
+          const text = Predicate.isTagged(request.body, "Uint8Array")
+            ? new TextDecoder().decode(request.body.body)
+            : "";
+          removed.push(JSON.parse(text));
+          return json({ ok: true });
+        }
+        if (url.pathname === "/api/accounts") {
+          return json({
+            type: "compatible-endpoint",
+            accounts: [
+              { id: "local", label: "Local", baseUrl: "http://127.0.0.1:8080/v1" },
+              {
+                id: "bridge-1",
+                label: "T3 Providers",
+                baseUrl: "http://127.0.0.1:3774/api/context-agent/bridge/v1",
+              },
+            ],
+          });
+        }
+        if (url.pathname === "/api/auth") {
+          return json({ type: "signed-in", provider: "openai-compatible" });
+        }
+        if (url.pathname === "/api/version") {
+          return json({ release: "0.5.1" });
+        }
+        if (url.pathname === "/api/models") {
+          const account = url.searchParams.get("account");
+          if (account === "local") {
+            return json({
+              models: [{ id: "glm", displayName: "GLM", provider: "openai-compatible" }],
+              selected: null,
+            });
+          }
+          return json({ error: "login_required" }, 401);
+        }
+        return json({}, 404);
+      });
+
+      const provider = yield* check(client);
+      assert.deepEqual(removed, [
+        { provider: "openai-compatible", intent: "remove", accountId: "bridge-1" },
+      ]);
+      assert.deepEqual(
+        provider.models.map((model) => model.slug),
+        ["local:glm"],
+      );
+    }),
+  );
+
+  it.effect("shows onboarding guidance when signed out with no models configured", () =>
+    Effect.gen(function* () {
+      const client = HttpClient.make((request) => {
+        const url = new URL(request.url);
+        const json = (body: object, status = 200) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })));
+        if (url.pathname === "/api/auth") {
+          return json({ type: "signed-out", provider: "openai" });
+        }
+        if (url.pathname === "/api/accounts") {
+          return json({ type: "compatible-endpoint", accounts: [] });
+        }
+        if (url.pathname === "/api/version") {
+          return json({ release: "0.5.1" });
+        }
+        return json({ error: "login_required" }, 401);
+      });
+
+      const provider = yield* check(client);
+      assert.strictEqual(provider.auth.status, "unauthenticated");
+      assert.strictEqual(
+        provider.message,
+        "Connect a ChatGPT or Claude account, or register an OpenAI-compatible endpoint in Accounts below to start using context-agent.",
+      );
     }),
   );
 });

@@ -55,6 +55,8 @@ export interface ContextAgentLaunch {
   readonly storageRoot: string;
   /** False while the provider is off: its app is found, but never started. */
   readonly canStart: boolean;
+  /** Runs before starting the app (for example, waiting for a pinned download to finish). */
+  readonly beforeStart?: Effect.Effect<void, ContextAgentAppUnavailableError>;
 }
 
 /** The storage folder the app picks: `CONTEXT_AGENT_HOME`, else `~/.context-generactive-agent`. */
@@ -293,6 +295,9 @@ const make = Effect.gen(function* () {
             detail:
               "The context-agent app is not running. Context Agent starts it only while the context-agent provider is on.",
           });
+        if (launch.beforeStart !== undefined) {
+          yield* launch.beforeStart;
+        }
         const now = yield* Clock.currentTimeMillis;
         const failed = (yield* Ref.get(failedStarts)).get(launch.storageRoot);
         if (failed !== undefined && now - failed.at < Duration.toMillis(START_COOLDOWN))
@@ -333,6 +338,12 @@ const make = Effect.gen(function* () {
     launch: ContextAgentLaunch,
   ) {
     const entry: Registered = { launch };
+    yield* Ref.update(failedStarts, (current) => {
+      if (!current.has(launch.storageRoot)) return current;
+      const next = new Map(current);
+      next.delete(launch.storageRoot);
+      return next;
+    });
     yield* Effect.acquireRelease(
       SubscriptionRef.update(registry, (current) => new Map(current).set(instanceId, entry)),
       () =>

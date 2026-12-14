@@ -22,7 +22,12 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { type ContextAgentAdapterV2DriverEnv, makeContextAgentAdapterV2Driver } from "./adapter.ts";
 import { CONTEXT_AGENT_DRIVER_KIND, contextAgentCommand } from "./acpSupport.ts";
 import { makeContextAgentAuth } from "./auth.ts";
-import { ContextAgentApp, type ContextAgentLaunch, contextAgentStorageRoot } from "./engineApp.ts";
+import {
+  ContextAgentApp,
+  ContextAgentAppUnavailableError,
+  type ContextAgentLaunch,
+  contextAgentStorageRoot,
+} from "./engineApp.ts";
 import { followEngineModelChanges } from "./engineEvents.ts";
 import {
   EngineSource,
@@ -127,6 +132,13 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
       }),
       environment: instanceEnvironment,
     });
+    const pinnedVersion = EngineSource.$is("Pinned")(engineSource)
+      ? Option.some(engineSource.engine.release.version)
+      : Option.none<string>();
+    const launchEnvironment: NodeJS.ProcessEnv = Option.match(pinnedVersion, {
+      onNone: () => instanceEnvironment,
+      onSome: (version) => ({ CONTEXT_AGENT_RELEASE: version, ...instanceEnvironment }),
+    });
     const engineInstall = EngineSource.$is("Pinned")(engineSource)
       ? Option.some(
           yield* makeEngineInstall({
@@ -142,10 +154,23 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
     } satisfies ContextAgentSettings;
     const launch: ContextAgentLaunch = {
       command: contextAgentCommand(effectiveConfig),
-      environment: instanceEnvironment,
+      environment: launchEnvironment,
       home,
-      storageRoot: contextAgentStorageRoot(path, { environment: instanceEnvironment, home }),
+      storageRoot: contextAgentStorageRoot(path, { environment: launchEnvironment, home }),
       canStart: enabled,
+      ...(Option.isSome(engineInstall)
+        ? {
+            beforeStart: engineInstall.value.awaitInstalled.pipe(
+              Effect.asVoid,
+              Effect.mapError(
+                (error) =>
+                  new ContextAgentAppUnavailableError({
+                    detail: `Context Agent could not install the context-agent engine ${engineInstall.value.engine.release.version}. ${error.detail}`,
+                  }),
+              ),
+            ),
+          }
+        : {}),
     };
     // The server's own pages (the board, the app's settings) find the app by this instance.
     yield* app.register(instanceId, launch);
@@ -153,7 +178,7 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
     // Every session spawns the engine's bridge, so the status and each session start look for it.
     const findExecutable = findContextAgentExecutable(
       contextAgentCommand(effectiveConfig),
-      instanceEnvironment,
+      launchEnvironment,
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -184,6 +209,7 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
               engineInstallNotice(install.engine.release.version, state),
             ),
         }),
+        pinnedVersion,
       ).pipe(Effect.map(stampIdentity)),
     }).pipe(
       Effect.mapError(

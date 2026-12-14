@@ -13,6 +13,7 @@ import {
   type ContextAgentSubscription,
   type EnvironmentId,
   type ProviderInstanceId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import * as Data from "effect/Data";
@@ -68,11 +69,14 @@ export function ContextAgentAccountsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
   readonly readOnly: boolean;
+  readonly enabled?: boolean;
+  readonly provider?: ServerProvider | undefined;
 }) {
   const gt = useGT();
   const canManage = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
+  const enabled = props.enabled ?? true;
   const query = useEnvironmentQuery(
-    canManage
+    canManage && enabled
       ? contextAgentSettingsEnvironment.accounts({
           environmentId: props.environmentId,
           input: { instanceId: props.instanceId },
@@ -98,33 +102,48 @@ export function ContextAgentAccountsSection(props: {
   const controls: Controls = { run, disabled: props.readOnly || pending };
 
   const update = query.data;
-  const body: ReactNode =
-    update === null ? (
-      <Notice>
-        {query.error === null ? (
-          <>
-            <Spinner size="sm" />
-            <T>Reading the context-agent app's accounts…</T>
-          </>
-        ) : (
-          <T>Could not read the context-agent app's accounts.</T>
-        )}
-      </Notice>
-    ) : isUnreachable(update) ? (
-      <Notice>
-        <T>
-          The context-agent app did not answer or could not list its accounts. Check that it is
-          running; this list follows it once it answers.
-        </T>
-      </Notice>
-    ) : isUnknownInstance(update) ? null : (
-      <AccountsBody
-        environmentId={props.environmentId}
-        instanceId={props.instanceId}
-        accounts={update.accounts}
-        controls={controls}
-      />
-    );
+  const isPreparingEngine =
+    props.provider !== undefined &&
+    !props.provider.installed &&
+    props.provider.status === "warning";
+  const body: ReactNode = !enabled ? (
+    <Notice>
+      <T>
+        Enable this provider to automatically download and start the context-agent engine, then
+        connect a ChatGPT, Claude, or OpenAI-compatible account.
+      </T>
+    </Notice>
+  ) : (update === null || isUnreachable(update)) && isPreparingEngine ? (
+    <Notice>
+      <Spinner size="sm" />
+      <span>{props.provider?.message ?? gt`Preparing the context-agent engine…`}</span>
+    </Notice>
+  ) : update === null ? (
+    <Notice>
+      {query.error === null ? (
+        <>
+          <Spinner size="sm" />
+          <T>Reading the context-agent app's accounts…</T>
+        </>
+      ) : (
+        <T>Could not read the context-agent app's accounts.</T>
+      )}
+    </Notice>
+  ) : isUnreachable(update) ? (
+    <Notice>
+      <T>
+        The context-agent app did not answer or could not list its accounts. Check that it is
+        running; this list follows it once it answers.
+      </T>
+    </Notice>
+  ) : isUnknownInstance(update) ? null : (
+    <AccountsBody
+      environmentId={props.environmentId}
+      instanceId={props.instanceId}
+      accounts={update.accounts}
+      controls={controls}
+    />
+  );
   if (body === null) return null;
   return (
     <SettingsSection
@@ -168,6 +187,15 @@ function AccountsBody(props: {
     (signIn.active ? (props.accounts.subscriptions[0]?.provider ?? null) : null);
   return (
     <>
+      {props.accounts.defaultModelChoices.length === 0 ? (
+        <div className="border-b border-border/60 bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          <T>
+            No models are connected yet. Add a ChatGPT or Claude account to sign in with your
+            browser, or add an OpenAI-compatible endpoint (such as Ollama, vLLM, or LiteLLM) and
+            register a model.
+          </T>
+        </div>
+      ) : null}
       <DefaultModelRow accounts={props.accounts} controls={props.controls} />
       {props.accounts.subscriptions.map((subscription) => (
         <SubscriptionAccounts

@@ -13,7 +13,6 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { createContext, type ReactNode, useContext, useState } from "react";
 
@@ -308,14 +307,7 @@ function GoalsSection(props: {
     },
   ];
   return (
-    <SettingsSection
-      title={gt`Goals`}
-      headerAction={
-        <Button size="xs" variant="outline" render={<Link to="/settings/providers" />}>
-          <T>Manage providers &amp; local endpoints</T>
-        </Button>
-      }
-    >
+    <SettingsSection title={gt`Goals`}>
       <ConcurrencyRow goals={props.goals} controls={props.controls} />
       <ProjectOrderRow goals={props.goals} controls={props.controls} />
       {roles.map(({ role, title, description }, index) => (

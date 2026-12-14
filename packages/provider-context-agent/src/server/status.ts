@@ -79,10 +79,27 @@ const decodeEngineModelsResponse = Schema.decodeUnknownOption(EngineModelsRespon
 /** `GET /api/accounts?provider=openai-compatible`: the endpoints the app has registered. */
 const EngineAccountsResponseSchema = Schema.fromJsonString(
   Schema.Struct({
-    accounts: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+    accounts: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        label: Schema.String,
+        baseUrl: Schema.optional(Schema.String),
+      }),
+    ),
   }),
 );
 const decodeEngineAccountsResponse = Schema.decodeUnknownOption(EngineAccountsResponseSchema);
+
+const LEGACY_BRIDGE_ENDPOINT_LABEL = "T3 Providers";
+const LEGACY_BRIDGE_URL_SUFFIX = "/api/context-agent/bridge/v1";
+
+/** Legacy endpoints created by the removed T3 model bridge are hidden and purged automatically. */
+export const isLegacyBridgeEndpoint = (endpoint: {
+  readonly label: string;
+  readonly baseUrl?: string | undefined;
+}): boolean =>
+  endpoint.label === LEGACY_BRIDGE_ENDPOINT_LABEL ||
+  (endpoint.baseUrl?.endsWith(LEGACY_BRIDGE_URL_SUFFIX) ?? false);
 
 /** A catalog model as T3 lists it: a slug unique across providers and endpoints, and its name. */
 interface CatalogModel extends EngineModel {
@@ -196,6 +213,23 @@ const fetchCatalog = (
     Effect.catchCause(() => Effect.succeedNone),
   );
 
+const removeLegacyBridgeEndpoint = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  accountId: string,
+) =>
+  Effect.scoped(
+    httpClient.execute(
+      HttpClientRequest.post(`${normalizeAppUrl(appUrl)}/api/accounts`).pipe(
+        HttpClientRequest.bodyJsonUnsafe({
+          provider: COMPATIBLE_PROVIDER,
+          intent: "remove",
+          accountId,
+        }),
+      ),
+    ),
+  ).pipe(Effect.timeout(REQUEST_TIMEOUT), Effect.ignore);
+
 /** Each registered compatible endpoint's catalog; a selection there names its endpoint. */
 const fetchCompatibleCatalogs = (httpClient: HttpClient.HttpClient, appUrl: string) =>
   fetchText(
@@ -209,13 +243,23 @@ const fetchCompatibleCatalogs = (httpClient: HttpClient.HttpClient, appUrl: stri
       }),
     ),
     Effect.catchCause(() => Effect.succeed([])),
-    Effect.flatMap((accounts) =>
-      Effect.forEach(
-        accounts,
-        (account) => fetchCatalog(httpClient, appUrl, COMPATIBLE_PROVIDER, account),
-        { concurrency: "unbounded" },
-      ),
-    ),
+    Effect.flatMap((accounts) => {
+      const legacy = accounts.filter(isLegacyBridgeEndpoint);
+      const kept = accounts.filter((account) => !isLegacyBridgeEndpoint(account));
+      return Effect.forEach(
+        legacy,
+        (account) => removeLegacyBridgeEndpoint(httpClient, appUrl, account.id),
+        { concurrency: "unbounded", discard: true },
+      ).pipe(
+        Effect.andThen(
+          Effect.forEach(
+            kept,
+            (account) => fetchCatalog(httpClient, appUrl, COMPATIBLE_PROVIDER, account),
+            { concurrency: "unbounded" },
+          ),
+        ),
+      );
+    }),
   );
 
 /** Every usable provider's models as one catalog, or none when no catalog answered. */
@@ -248,6 +292,8 @@ const fetchEngineModels = (
     }),
   );
 
+const DEV_PLACEHOLDER_VERSION = "0.0.0-dev";
+
 /** `GET /api/version`: the app's release, as its build named it. */
 const decodeEngineVersion = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ release: Schema.String })),
@@ -257,10 +303,17 @@ const decodeEngineVersion = Schema.decodeUnknownOption(
 const fetchEngineVersion = (
   httpClient: HttpClient.HttpClient,
   appUrl: string,
+  pinnedVersion: Option.Option<string>,
 ): Effect.Effect<string | null> =>
   fetchText(httpClient, `${normalizeAppUrl(appUrl)}/api/version`).pipe(
     Effect.map((text) =>
-      Option.getOrNull(Option.map(decodeEngineVersion(text), (answer) => answer.release)),
+      Option.getOrNull(
+        Option.map(decodeEngineVersion(text), (answer) =>
+          answer.release === DEV_PLACEHOLDER_VERSION && Option.isSome(pinnedVersion)
+            ? pinnedVersion.value
+            : answer.release,
+        ),
+      ),
     ),
     Effect.catchCause(() => Effect.succeed(null)),
   );
@@ -281,7 +334,7 @@ interface AuthView {
 }
 
 /** Only a subscription account can be signed out; an endpoint is removed from the app's accounts. */
-function contextAgentAuth(state: Option.Option<EngineAuth>): AuthView {
+function contextAgentAuth(state: Option.Option<EngineAuth>, hasModels: boolean): AuthView {
   if (Option.isNone(state)) {
     return {
       auth: { status: "unknown" },
@@ -295,7 +348,15 @@ function contextAgentAuth(state: Option.Option<EngineAuth>): AuthView {
         canLogout: SUBSCRIPTION_PROVIDERS.some((subscription) => subscription === provider),
       },
     }),
-    "signed-out": (): AuthView => ({ auth: { status: "unauthenticated" } }),
+    "signed-out": (): AuthView => ({
+      auth: { status: "unauthenticated" },
+      ...(hasModels
+        ? {}
+        : {
+            message:
+              "Connect a ChatGPT or Claude account, or register an OpenAI-compatible endpoint in Accounts below to start using context-agent.",
+          }),
+    }),
     pending: (): AuthView => ({
       auth: { status: "unknown" },
       message: "The context-agent app is still signing in.",
@@ -585,6 +646,7 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
     engineInstall: Effect.Effect<
       Option.Option<{ readonly status: "warning" | "error"; readonly message: string }>
     > = Effect.succeedNone,
+    pinnedVersion: Option.Option<string> = Option.none(),
   ): Effect.fn.Return<ServerProviderDraft, never> {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const notInstalled = (status: "warning" | "error", message: string) =>
@@ -656,7 +718,9 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
       yield* Ref.get(engineCatalog),
       checkedAt,
     );
-    const version = yield* fetchEngineVersion(httpClient, url);
+    const version = yield* fetchEngineVersion(httpClient, url, pinnedVersion);
+
+    const catalogModels = catalog?.models ?? [];
 
     return snapshot(
       settings,
@@ -665,10 +729,10 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
         installed: true,
         version,
         status: "ready",
-        ...contextAgentAuth(authState),
+        ...contextAgentAuth(authState, catalogModels.length > 0),
         ...(usageLimits === undefined ? {} : { usageLimits }),
       },
-      engineModels(catalog?.models ?? [], catalog?.selected ?? null),
+      engineModels(catalogModels, catalog?.selected ?? null),
     );
   },
 );

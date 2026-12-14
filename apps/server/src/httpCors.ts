@@ -25,6 +25,3 @@ export const DESKTOP_RENDERER_ORIGINS = [
 
 /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */
 export const MCP_HTTP_PATH = "/mcp";
-
-/** Local context-agent model bridge is loopback-only and refuses every browser Origin with 403. */
-export const CONTEXT_AGENT_BRIDGE_PATH = "/api/context-agent/bridge";

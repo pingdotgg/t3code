@@ -6,7 +6,9 @@ import {
   ContextAgentAccountsUpdate,
   EnvironmentId,
   type ProviderAuthState,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -497,5 +499,73 @@ describe("ContextAgentAccountsSection", () => {
     state.scopes = new Set();
     await using hidden = await render(section());
     expect(hidden.container.textContent).toBe("");
+  });
+
+  it("guides the user when disabled, preparing the engine, or before any models are connected", async () => {
+    setup();
+    {
+      await using screen = await render(
+        <ContextAgentAccountsSection
+          environmentId={environmentId}
+          instanceId={instanceId}
+          readOnly={false}
+          enabled={false}
+        />,
+      );
+      await expect
+        .element(
+          screen.getByText(
+            /Enable this provider to automatically download and start the context-agent engine/,
+          ),
+        )
+        .toBeVisible();
+    }
+
+    state.update = ContextAgentAccountsUpdate.cases.Unreachable.make({});
+    {
+      const downloadingProvider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("contextAgent"),
+        enabled: true,
+        installed: false,
+        version: null,
+        status: "warning",
+        auth: { status: "unknown" },
+        message: "Downloading the context-agent engine 0.5.1: 42% of 90 MB.",
+        checkedAt: "2026-12-13T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      };
+      await using screen = await render(
+        <ContextAgentAccountsSection
+          environmentId={environmentId}
+          instanceId={instanceId}
+          readOnly={false}
+          enabled
+          provider={downloadingProvider}
+        />,
+      );
+      await expect
+        .element(screen.getByText("Downloading the context-agent engine 0.5.1: 42% of 90 MB."))
+        .toBeVisible();
+      await expect
+        .element(screen.getByText(/The context-agent app did not answer/))
+        .not.toBeInTheDocument();
+    }
+
+    state.update = ContextAgentAccountsUpdate.cases.Available.make({
+      accounts: {
+        subscriptions: [
+          { provider: "openai", accounts: [] },
+          { provider: "anthropic", accounts: [] },
+        ],
+        endpoints: [],
+        defaultModel: null,
+        defaultModelChoices: [],
+      },
+    });
+    await using empty = await render(section());
+    await expect.element(empty.getByText(/No models are connected yet\./)).toBeVisible();
   });
 });

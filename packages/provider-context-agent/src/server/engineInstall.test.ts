@@ -1,9 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -170,5 +172,52 @@ describe("context-agent engine install", () => {
           assert.deepStrictEqual(yield* fs.readDirectory(tools), []);
         }
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.skipIf(windowsHost)("awaitInstalled waits until installation succeeds or fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const archive = yield* releaseArchive("9.9.9");
+      const downloadStarted = yield* Deferred.make<void>();
+      const releaseDownload = yield* Deferred.make<void>();
+      const engine = Option.getOrThrow(
+        pinnedEngine({
+          path,
+          baseDir,
+          release: release(archive.sha256),
+          platform: "darwin",
+          arch: "test",
+        }),
+      );
+      const install = yield* makeEngineInstall({
+        engine,
+        environment: yield* HostProcess.Environment,
+      }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(downloadStarted, undefined);
+              yield* Deferred.await(releaseDownload);
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(new Blob([new Uint8Array(archive.bytes)])),
+              );
+            }),
+          ),
+        ),
+      );
+
+      const waiter = yield* install.awaitInstalled.pipe(Effect.forkChild);
+      const installer = yield* install.ensure.pipe(Effect.forkChild);
+      yield* Deferred.await(downloadStarted);
+      assert.isUndefined(waiter.pollUnsafe());
+
+      yield* Deferred.succeed(releaseDownload, undefined);
+      assert.strictEqual(yield* Fiber.join(installer), engine.executable);
+      assert.strictEqual(yield* Fiber.join(waiter), engine.executable);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
