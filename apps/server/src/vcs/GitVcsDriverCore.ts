@@ -8791,22 +8791,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
       yield* refresh({ GIT_INDEX_FILE: copyPath });
       // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
-      // link fails when the lock exists; once it is ours, release it on any failure.
       yield* Effect.try({
         try: () => {
-          NodeFS.linkSync(copyPath, lockPath);
+          const lock = NodeFS.openSync(lockPath, "wx");
           try {
-            if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
-            else NodeFS.rmSync(lockPath);
-          } catch (cause) {
+            NodeFS.closeSync(lock);
+            // Rename Git's refreshed copy to keep its timestamp and avoid a shared inode.
+            if (stamp() === copied) NodeFS.renameSync(copyPath, indexPath);
+          } finally {
             NodeFS.rmSync(lockPath, { force: true });
-            throw cause;
           }
         },
         catch: swapFailed,
       });
     }).pipe(
-      Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
+      Effect.ensuring(fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore)),
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
     );
