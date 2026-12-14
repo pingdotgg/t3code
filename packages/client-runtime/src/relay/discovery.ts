@@ -390,7 +390,9 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       yield* refresh;
     },
     Effect.catch((error) =>
-      Effect.logDebug("Relay foreground registration check failed", { error }),
+      Ref.set(lastRegistrationCheckAtMs, Option.none()).pipe(
+        Effect.andThen(Effect.logDebug("Relay foreground registration check failed", { error })),
+      ),
     ),
   );
   // A wakeup during a running check is answered by one more check once that one finishes.
