@@ -16439,4 +16439,98 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
       }),
   );
+
+  it.effect(
+    "serves getThreadWorktreePaths and distinct worktree lookups from the partial covering index",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const activeId = ThreadId.make("thread:worktree-lookup:active");
+        const archivedId = ThreadId.make("thread:worktree-lookup:archived");
+        const createWorktreeThread = (id: ThreadId, worktreePath: string, archived: boolean) =>
+          store.apply({
+            id: EventId.make(`event:${id}:created`),
+            type: "thread.created",
+            threadId: id,
+            occurredAt: now,
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id,
+              projectId: ProjectId.make("project:worktree-lookup"),
+              title: "Worktree thread",
+              providerInstanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath,
+              activeProviderThreadId: null,
+              lineage: {
+                parentThreadId: null,
+                rootThreadId: id,
+                relationshipToParent: null,
+                sideChat: false,
+              },
+              forkedFrom: null,
+              lastVisitedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              archivedAt: archived ? now : null,
+              pinnedAt: null,
+              pinOrderKey: null,
+              snoozedUntil: null,
+              snoozedAt: null,
+              autoSettleDisabledAt: null,
+              createdAt: now,
+              updatedAt: now,
+              deletedAt: null,
+            },
+          });
+        yield* createWorktreeThread(activeId, "/tmp/wt-active", false);
+        yield* createWorktreeThread(archivedId, "/tmp/wt-archived", true);
+
+        const traced = traceSqlStatements();
+        const active = yield* store.getThreadWorktreePaths().pipe(Effect.withTracer(traced.tracer));
+        const all = yield* store
+          .getThreadWorktreePaths({ includeArchived: true })
+          .pipe(Effect.withTracer(traced.tracer));
+        assert.isTrue(active.some((row) => row.threadId === activeId));
+        assert.isFalse(active.some((row) => row.threadId === archivedId));
+        assert.isTrue(all.some((row) => row.threadId === archivedId));
+
+        const queries = traced.statements.filter((statement) =>
+          statement.includes("FROM orchestration_v2_projection_threads"),
+        );
+        assert.lengthOf(queries, 2);
+        for (const query of queries) {
+          const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${query}`,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          assert.include(plan, "orchestration_v2_projection_threads_worktree_lookup_idx");
+          const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
+          assert.isFalse(
+            bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.worktreePath")),
+          );
+        }
+
+        const distinctPlan = (yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN
+            SELECT DISTINCT
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS "worktreePath",
+              project_id AS "projectId"
+            FROM orchestration_v2_projection_threads
+            WHERE deleted_at IS NULL
+              AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END IS NOT NULL
+          `)
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(distinctPlan, "orchestration_v2_projection_threads_worktree_lookup_idx");
+        assert.notInclude(distinctPlan, "TEMP B-TREE");
+      }),
+  );
 });
