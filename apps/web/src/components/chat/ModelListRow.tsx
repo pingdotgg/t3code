@@ -18,6 +18,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   name: string;
   subProvider?: string | undefined;
   hasProviderChoices?: boolean;
+  routeDetail?: string | undefined;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
@@ -84,6 +85,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
             <span className="sr-only">, {props.providerDisplayName}</span>
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+          {props.subProvider ? (
+            <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+              {props.subProvider}
+            </span>
+          ) : null}
           {props.showNewBadge ? (
             <span
               className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
@@ -99,9 +105,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
           ) : null}
         </div>
         {/* Its own line, so long JCode provider and route names never squeeze the model name. */}
-        {props.subProvider ? (
+        {props.routeDetail ? (
           <div className="min-w-0 truncate text-xs text-muted-foreground/70">
-            {props.subProvider}
+            {props.routeDetail}
           </div>
         ) : null}
       </div>

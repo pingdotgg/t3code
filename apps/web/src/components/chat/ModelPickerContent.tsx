@@ -1304,14 +1304,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     index={index}
                     slug={model.slug}
                     name={route ? (providerChoice ? route.provider : route.name) : model.name}
-                    subProvider={
+                    subProvider={route ? undefined : model.subProvider}
+                    routeDetail={
                       route
                         ? providerChoice
                           ? jcodeRouteDetail(route, providerChoice.name)
                           : hasProviderChoices
                             ? gt`Choose provider`
                             : route.provider
-                        : model.subProvider
+                        : undefined
                     }
                     hasProviderChoices={hasProviderChoices}
                     instanceId={model.instanceId}
