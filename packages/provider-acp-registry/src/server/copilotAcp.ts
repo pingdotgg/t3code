@@ -5,6 +5,7 @@ import * as AcpErrors from "effect-acp/errors";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type {
   AcpAdapterV2ExtensionContext,
+  AcpAdapterV2Flavor,
   AcpAdapterV2SubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 
@@ -12,6 +13,31 @@ import type {
 
 const COPILOT_META_KEY = "github.com/copilot";
 const COPILOT_SESSION_EVENT = "github.com/copilot/sessionEvent";
+
+const supportsSteering = Schema.is(
+  Schema.Struct({ steering: Schema.Struct({ supported: Schema.Literal(true) }) }),
+);
+const injected = Schema.is(Schema.Struct({ outcome: Schema.Literal("injected") }));
+const STEERING_METHOD = "_session/steering";
+
+export const copilotSteering = {
+  supported: (initialize) => supportsSteering(initialize._meta),
+  send: Effect.fn("CopilotSteering.send")(function* (runtime, sessionId, text, images) {
+    const result = yield* runtime.request(STEERING_METHOD, {
+      sessionId,
+      prompt: [...(text ? [{ type: "text", text }] : []), ...images],
+    });
+    if (!injected(result)) {
+      return yield* new AcpErrors.AcpRequestError({
+        method: STEERING_METHOD,
+        code: -32603,
+        errorMessage: "Copilot did not inject the steering message.",
+        data: result,
+      });
+    }
+    return undefined;
+  }),
+} satisfies AcpAdapterV2Flavor["steering"];
 
 export const copilotClientCapabilitiesMeta = {
   [COPILOT_META_KEY]: {

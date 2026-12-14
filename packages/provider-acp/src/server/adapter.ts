@@ -716,6 +716,7 @@ export interface AcpAdapterV2Flavor {
    * No id means the running turn reads the message once the agent accepts it.
    */
   readonly steering?: {
+    readonly supported?: (initializeResult: EffectAcpSchema.InitializeResponse) => boolean;
     readonly send: (
       runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
       sessionId: string,
@@ -1239,7 +1240,7 @@ function negotiatedCapabilities(
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
   modelOptionArrivesLate: boolean,
   forksFromTurn: boolean,
-  steersWithPrompt: boolean,
+  supportsActiveSteering: boolean,
 ): OrchestrationV2ProviderCapabilities {
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
@@ -1262,7 +1263,7 @@ function negotiatedCapabilities(
     },
     turns: {
       ...base.turns,
-      supportsActiveSteering: base.turns.supportsActiveSteering || steersWithPrompt,
+      supportsActiveSteering: base.turns.supportsActiveSteering || supportsActiveSteering,
     },
     tools: {
       ...base.tools,
@@ -10712,7 +10713,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           started,
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
-          steersWithPrompt,
+          steersWithPrompt || flavor.steering?.supported?.(started.initializeResult) === true,
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
@@ -13718,6 +13719,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // A text-only steer leaves attachments to the orchestrator's restart.
               if (
                 steering === undefined ||
+                !capabilities.turns.supportsActiveSteering ||
                 (turnInput.message.attachments.length > 0 &&
                   flavor.capabilities.turns.activeSteeringAcceptsAttachments === false)
               ) {

@@ -931,6 +931,45 @@ describe("AcpRegistryAdapterV2", () => {
   );
 
   // regression: #26695 cancelling a Copilot prompt kills its background agents
+  it.effect("injects a steer into Copilot's running prompt only when advertised", () =>
+    Effect.gen(function* () {
+      const legacy = yield* openRegistryHarness({
+        settings: "github-copilot-cli",
+        runtime: { initializeResult: COPILOT_INIT },
+      });
+      assert.isFalse(legacy.harness.capabilities.turns.supportsActiveSteering);
+
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: "github-copilot-cli",
+        runtime: {
+          initializeResult: { ...COPILOT_INIT, _meta: { steering: { supported: true } } },
+          onPrompt: () =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(finish)),
+              Effect.as(END_TURN),
+            ),
+          onRequest: () => Effect.succeed({ outcome: "injected" }),
+        },
+      });
+      assert.isTrue(reg.harness.capabilities.turns.supportsActiveSteering);
+      const turn = yield* reg.thread.startTurn("Run the tests");
+      yield* Deferred.await(started);
+      yield* turn.steer("Skip the build");
+      yield* Deferred.succeed(finish, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(reg.controller().requests(), [
+        {
+          method: "_session/steering",
+          payload: { sessionId: ROOT, prompt: [{ type: "text", text: "Skip the build" }] },
+        },
+      ]);
+      assert.equal(reg.controller().prompts().length, 1);
+      assert.equal(reg.controller().cancels(), 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("never steers Copilot by cancelling its prompt", () =>
     Effect.gen(function* () {
       const steering = Effect.fn("steering")(function* (config: Record<string, unknown>) {
