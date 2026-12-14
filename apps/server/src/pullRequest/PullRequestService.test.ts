@@ -2120,6 +2120,46 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
   }),
 );
 
+it.effect("refreshes a linked PR when the checks read sees a description edit", () =>
+  Effect.gen(function* () {
+    let body = "First draft";
+    const reference = {
+      projectId: "p1" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+    };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "scratch", workspaceRoot: "/scratch" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          readsPublicHostWithoutCheckout: true,
+          getChangeRequest: () => Effect.sync(() => hostedChangeRequest(body)),
+          getChangeRequestChecks: (_input, onDetail) =>
+            Effect.gen(function* () {
+              yield* onDetail?.(hostedChangeRequest(body)) ?? Effect.void;
+              return { state: "open" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    const read = service.detail({ ...reference, allowStale: false });
+    assert.equal((yield* read).body, "First draft");
+    body = "Ready for review";
+    yield* TestClock.adjust("45 seconds");
+    yield* service.checks(reference);
+    assert.equal((yield* read).body, "Ready for review");
+    const event = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents));
+    assert.deepEqual(event.scope?.reference, reference);
+    yield* TestClock.adjust("45 seconds");
+    yield* service.checks(reference);
+    assert.equal(
+      Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents)).revision,
+      event.revision,
+    );
+  }),
+);
+
 it.effect("preserves check observation time on cache hits and advances it on refresh", () =>
   Effect.gen(function* () {
     let reads = 0;

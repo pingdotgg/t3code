@@ -444,6 +444,10 @@ export interface PullRequestProviderApi {
 
   readonly getChangeRequestChecks?: (
     input: ProviderRepositoryRef & { readonly number: number },
+    /** Report text only when checking statuses already fetched the full change request. */
+    onDetail?: (
+      detail: Pick<ProviderChangeRequestDetail, "title" | "body" | "updatedAt">,
+    ) => Effect.Effect<void>,
   ) => Effect.Effect<
     Omit<PullRequestChecks, "observedAt" | "checks"> & {
       readonly checks: ReadonlyArray<ProviderCheck>;

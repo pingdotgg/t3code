@@ -3751,6 +3751,24 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  // The open panel polls checks. GitHub can see a description edit there without
+  // a push or a check change. Ignore a read overtaken by a newer detail or invalidation.
+  const observeCheckedDetail = (key: string, input: PullRequestRef, project: SupportedProject) => {
+    const held = lastGoodDetail.peek(key);
+    if (held === undefined) return undefined;
+    return (next: Pick<PullRequestDetail, "title" | "body" | "updatedAt">) =>
+      Effect.suspend(() => {
+        if (
+          (held.title === next.title && held.body === next.body) ||
+          next.updatedAt < held.updatedAt ||
+          lastGoodDetail.peek(key) !== held ||
+          refCacheKey(input) !== key
+        )
+          return Effect.void;
+        return invalidateRefAndEmit(input, "invalidate", { project });
+      });
+  };
+
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
@@ -3759,12 +3777,15 @@ export const make = Effect.gen(function* () {
           project.api.getChangeRequestChecks === undefined
             ? Effect.succeed(null)
             : project.api
-                .getChangeRequestChecks({
-                  cwd: project.project.workspaceRoot,
-                  repository: project.repository,
-                  host: project.host,
-                  number: input.number,
-                })
+                .getChangeRequestChecks(
+                  {
+                    cwd: project.project.workspaceRoot,
+                    repository: project.repository,
+                    host: project.host,
+                    number: input.number,
+                  },
+                  observeCheckedDetail(key, input, project),
+                )
                 .pipe(
                   Effect.mapError(toPullRequestError("checks")),
                   observeRead,

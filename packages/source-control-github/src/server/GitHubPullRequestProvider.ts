@@ -544,15 +544,19 @@ export const make = Effect.gen(function* () {
     getChangeRequestPreview: (input) =>
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
-    getChangeRequestChecks: (input) =>
-      cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
-          state,
-          checks,
-          ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
-        })),
-        Effect.mapError(fail("getChangeRequestChecks")),
-      ),
+    getChangeRequestChecks: (input, onDetail) => {
+      const read = readChecks(input);
+      return cli
+        .revalidateChecks(input, onDetail === undefined ? read : read.pipe(Effect.tap(onDetail)))
+        .pipe(
+          Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
+            state,
+            checks,
+            ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+          })),
+          Effect.mapError(fail("getChangeRequestChecks")),
+        );
+    },
 
     getChangeRequest: (input) =>
       readChecks(input).pipe(
