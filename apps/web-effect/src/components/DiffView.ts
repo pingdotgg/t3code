@@ -2825,7 +2825,11 @@ export const DiffViewNoDeps = Html.component({
                               .class("text-muted-foreground")
                               .children(model.deviceDetails[surface.id]),
                           )
-                      : undefined,
+                      : surface.kind === "thread" && model.sideChatTabs[surface.id] !== undefined
+                        ? h.span
+                            .attr("dir", textDirection(tabTitle(surface)))
+                            .children(tabTitle(surface))
+                        : undefined,
                   dirty: model.pendingSaves.includes(surface.id),
                   italic: isPreviewFile(surface),
                   dir:
