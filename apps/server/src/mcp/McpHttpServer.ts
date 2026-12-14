@@ -57,6 +57,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import { McpClientAuthenticator } from "./McpClientAuthenticator.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -166,14 +167,7 @@ const unauthorized = (input: {
   );
 };
 
-export class McpClientAuthenticator extends Context.Service<
-  McpClientAuthenticator,
-  {
-    readonly authenticate: (
-      request: HttpServerRequest.HttpServerRequest,
-    ) => Effect.Effect<McpInvocationContext.McpInvocationScope | undefined>;
-  }
->()("t3/mcp/McpHttpServer/McpClientAuthenticator") {}
+export { McpClientAuthenticator };
 
 type AuthenticatedHttpEffect = Effect.Effect<
   HttpServerResponse.HttpServerResponse,

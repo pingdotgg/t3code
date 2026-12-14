@@ -36,7 +36,7 @@ import { HttpServerRequest } from "effect/http";
 import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import { McpClientAuthenticator } from "../mcp/McpClientAuthenticator.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
@@ -619,7 +619,7 @@ const make = Effect.gen(function* () {
 export const layer = Layer.effect(McpOAuth, make);
 
 export const layerMcpClientAuthenticator = Layer.effect(
-  McpHttpServer.McpClientAuthenticator,
+  McpClientAuthenticator,
   Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -631,7 +631,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
         ),
       ),
     );
-    return McpHttpServer.McpClientAuthenticator.of({
+    return McpClientAuthenticator.of({
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {
           return environmentAuth.authenticateMcpClient(request).pipe(
