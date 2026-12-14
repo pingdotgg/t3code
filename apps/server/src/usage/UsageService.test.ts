@@ -1726,6 +1726,26 @@ describe("UsageService", () => {
         assert.strictEqual(totalOutputTokens(allowed), 5);
         assert.deepStrictEqual(allowed.accessRequests, []);
 
+        yield* service.awaitPersisted;
+        yield* setClaude({ ...claude, enabled: false, usageAccess: "allowed" });
+        yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 17)));
+        const open = vi.spyOn(NodeFSP, "open");
+        open.mockClear();
+        yield* Effect.addFinalizer(() => Effect.sync(() => open.mockRestore()));
+        const paused = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(paused), 5);
+        assert.deepStrictEqual(paused.accessRequests, []);
+
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 5);
+        assert.isFalse(open.mock.calls.some(([file]) => file === transcript));
+        yield* setClaude({ ...claude, enabled: false });
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 0);
+        yield* setClaude({ ...claude, enabled: false, usageAccess: "denied" });
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 0);
+        yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 22);
+
         // Denying stops counting history already scanned, and a denied agent is not asked again.
         yield* setClaude({ ...claude, enabled: true, usageAccess: "denied" });
         const denied = yield* service.readSummary(WINDOW);
@@ -3214,7 +3234,32 @@ describe("UsageService", () => {
       };
 
       const summary = yield* Effect.gen(function* () {
-        return yield* (yield* UsageService.make).readSummary(WINDOW);
+        const service = yield* UsageService.make;
+        const original = yield* service.readSummary(WINDOW);
+        const preferences = yield* ServerSettings.ServerSettingsService;
+        const pause = (name: string) =>
+          Effect.gen(function* () {
+            const id = ProviderInstanceId.make(name);
+            const current = yield* preferences.getSettings;
+            yield* preferences.updateSettings({
+              providerInstances: {
+                ...current.providerInstances,
+                [id]: { ...current.providerInstances[id]!, enabled: false },
+              },
+            });
+          });
+        yield* pause("codex-second");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(second, "archived_sessions", "late.jsonl"),
+            rollout("late", 80),
+          ),
+        );
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 70);
+        yield* pause("codex-first");
+        const paused = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(paused.buckets, original.buckets);
+        return paused;
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-codex-shared-sessions", home, settings })),

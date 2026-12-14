@@ -168,6 +168,7 @@ const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
 const CachedSource = Schema.Struct({
   dir: Schema.String,
   volumeId: Schema.String,
+  physicalSourceId: Schema.optional(Schema.String),
   // Keep canonical roots when a symlink disappears, so its cached files still belong here.
   transcriptDirs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
@@ -690,11 +691,11 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  // Only enabled instances, and only those the user allowed; the rest are never read.
+  // A disabled instance can only identify a previously scanned source, never start a scan.
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
-    access: "allowed" | "unasked" = "allowed",
+    access: "allowed" | "unasked" | "retained" = "allowed",
   ) {
     const entries = Object.entries(settings.providerInstances).filter(
       ([, instance]) => instance.driver === driver.driverKind,
@@ -708,13 +709,12 @@ export const make = Effect.gen(function* () {
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
-      entries.filter(
-        ([, instance]) =>
-          resolveProviderInstanceEnabled(instance) &&
-          (access === "allowed"
-            ? instance.usageAccess === "allowed"
-            : instance.usageAccess === undefined),
-      ),
+      entries.filter(([, instance]) => {
+        const enabled = resolveProviderInstanceEnabled(instance);
+        if (access === "unasked") return enabled && instance.usageAccess === undefined;
+        if (instance.usageAccess !== "allowed") return false;
+        return access === "retained" ? !enabled : enabled;
+      }),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
           instanceId: ProviderInstanceId.make(id),
@@ -875,10 +875,17 @@ export const make = Effect.gen(function* () {
               Object.entries(storedRoots).some(
                 ([root, canonical]) => previousRoots[root] !== canonical,
               );
-        if (previous?.dir !== dir || previous.volumeId !== volumeId || rootsChanged) {
+        const sourceId = yield* physicalSourceId(dir);
+        if (
+          previous?.dir !== dir ||
+          previous.volumeId !== volumeId ||
+          previous.physicalSourceId !== sourceId ||
+          rootsChanged
+        ) {
           sourceCache.set(sourceKey, {
             dir,
             volumeId,
+            ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
             ...(storedRoots === undefined ? {} : { transcriptDirs: storedRoots }),
           });
           cacheDirty = true;
@@ -904,7 +911,6 @@ export const make = Effect.gen(function* () {
         }
         if (seen.has(key) || uniqueRoots.length === 0) continue;
         seen.add(key);
-        const sourceId = yield* physicalSourceId(dir);
         sourceIndexByKey.set(key, dirs.length);
         dirs.push({
           provider,
@@ -1663,7 +1669,46 @@ export const make = Effect.gen(function* () {
     ) {
       lastScanReaderFreshAtMs = Math.max(lastScanReaderFreshAtMs, startedAtMs);
     }
-    const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
+    // Claude and Codex derive paths from settings without touching the agent's files.
+    // Add retained roots after scanning so a shared home can't trigger a walk of a paused archive.
+    const scanned: ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
+    for (const { driver, reader } of transcriptReaders) {
+      const { provider } = reader;
+      if (provider !== "claude" && provider !== "codex") continue;
+      for (const instance of yield* usageInstances(driver, settings, "retained")) {
+        const paths = yield* reader
+          .directories(instance, { awaitRefresh: false })
+          .pipe(Effect.provideContext(readerContext));
+        for (const { dir } of paths) {
+          const saved = sourceCache.get(provider + "\0" + dir);
+          if (saved === undefined) continue;
+          const roots = saved.transcriptDirs ? Object.values(saved.transcriptDirs) : [saved.dir];
+          const index = scanned.findIndex(
+            (source) => source.provider === provider && source.dir === saved.dir,
+          );
+          const existing = scanned[index];
+          if (existing !== undefined) {
+            scanned[index] = {
+              ...existing,
+              transcriptDirs: [
+                ...new Set([...(existing.transcriptDirs ?? [existing.dir]), ...roots]),
+              ],
+            };
+          } else {
+            scanned.push({
+              provider,
+              dir: saved.dir,
+              volumeId: saved.volumeId,
+              ...(saved.physicalSourceId === undefined
+                ? {}
+                : { physicalSourceId: saved.physicalSourceId }),
+              transcriptDirs: roots,
+              files: [],
+            });
+          }
+        }
+      }
+    }
     return { scanned, effectiveScannedAtMs: oldestReusedScanAtMs };
   });
 
