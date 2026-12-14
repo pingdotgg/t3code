@@ -1124,4 +1124,61 @@ describe("makeManagedServerProvider", () => {
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+
+  it.effect(
+    "drops retained usage limits and workspace identity when a probe reports unauthenticated",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const healthyLimits = {
+            checkedAt: "2026-04-10T00:01:00.000Z",
+            windows: [
+              { id: "secondary", kind: "weekly" as const, label: "Weekly", usedPercent: 1 },
+            ],
+          };
+          const expiredLimits = {
+            checkedAt: "2026-04-11T00:01:00.000Z",
+            windows: [],
+            unavailable: { reason: "probeFailed" as const, message: "HTTP 401" },
+          };
+          const probeResults = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+            {
+              ...refreshedSnapshot,
+              auth: {
+                status: "authenticated",
+                email: "personal@example.com",
+                workspaceId: "ws-personal",
+                label: "ChatGPT Plus",
+              },
+              usageLimits: healthyLimits,
+            },
+            {
+              ...refreshedSnapshot,
+              status: "error",
+              auth: { status: "unauthenticated" },
+              usageLimits: expiredLimits,
+            },
+          ]);
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Ref.modify(probeResults, ([head, ...rest]) => [head!, rest] as const),
+            refreshOnInterval: false,
+          });
+          yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+          const before = yield* provider.getSnapshot;
+          assert.deepStrictEqual(before.usageLimits, healthyLimits);
+          assert.strictEqual(before.auth.workspaceId, "ws-personal");
+
+          const after = yield* provider.refresh;
+          assert.strictEqual(after.auth.status, "unauthenticated");
+          assert.isUndefined(after.auth.workspaceId);
+          assert.isUndefined(after.auth.label);
+          assert.deepStrictEqual(after.usageLimits, expiredLimits);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
 });

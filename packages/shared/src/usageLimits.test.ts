@@ -532,6 +532,75 @@ describe("pools", () => {
     ]);
   });
 
+  it("excludes unauthenticated stale limits and joins an email-less report to the sole workspace account", () => {
+    const healthy = provider({
+      auth: { status: "authenticated", email: "personal@example.com", workspaceId: "ws-personal" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...weekly, id: "secondary", usedPercent: 2 }],
+      },
+    });
+    const expired = provider({
+      auth: { status: "unauthenticated", workspaceId: "ws-personal" },
+      usageLimits: {
+        checkedAt: "2026-09-02T04:40:00.000Z",
+        windows: [{ ...weekly, id: "secondary", usedPercent: 1 }],
+      },
+    });
+    const staleEmailMissing = provider({
+      auth: { status: "unknown", workspaceId: "ws-personal" },
+      usageLimits: {
+        checkedAt: "2026-09-02T04:40:00.000Z",
+        windows: [{ ...weekly, id: "secondary", usedPercent: 1 }],
+      },
+    });
+    const withExpired = new Map([
+      [
+        EnvironmentId.make("env-expired"),
+        { entry: { target: { label: "Expired" } }, serverConfig: { providers: [expired] } },
+      ],
+      [EnvironmentId.make("env-healthy"), { ...laptop, serverConfig: { providers: [healthy] } }],
+    ]);
+    const expiredAccounts = collectLimitAccounts(withExpired);
+    expect(expiredAccounts).toHaveLength(1);
+    expect(expiredAccounts[0]?.email).toBe("personal@example.com");
+    expect(expiredAccounts[0]?.limits.windows[0]?.usedPercent).toBe(2);
+    expect(expiredAccounts[0]?.environments.map((env) => env.label)).toEqual(["Laptop"]);
+
+    const withEmailLess = new Map([
+      [
+        EnvironmentId.make("env-stale"),
+        { entry: { target: { label: "Stale" } }, serverConfig: { providers: [staleEmailMissing] } },
+      ],
+      [EnvironmentId.make("env-healthy"), { ...laptop, serverConfig: { providers: [healthy] } }],
+    ]);
+    const joinedAccounts = collectLimitAccounts(withEmailLess);
+    expect(joinedAccounts).toHaveLength(1);
+    expect(joinedAccounts[0]?.email).toBe("personal@example.com");
+    expect(joinedAccounts[0]?.limits.windows[0]?.usedPercent).toBe(2);
+
+    // Do not merge an email-less report when two distinct accounts share the same workspace.
+    const teammate = provider({
+      instanceId: ProviderInstanceId.make("codex-2"),
+      auth: { status: "authenticated", email: "teammate@example.com", workspaceId: "ws-personal" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...weekly, id: "secondary", usedPercent: 20 }],
+      },
+    });
+    const sharedWorkspace = new Map([
+      [
+        EnvironmentId.make("env-stale"),
+        { entry: { target: { label: "Stale" } }, serverConfig: { providers: [staleEmailMissing] } },
+      ],
+      [
+        EnvironmentId.make("env-healthy"),
+        { ...laptop, serverConfig: { providers: [healthy, teammate] } },
+      ],
+    ]);
+    expect(collectLimitAccounts(sharedWorkspace)).toHaveLength(3);
+  });
+
   it.each([
     [
       "one remote hub under environment-local ids",
