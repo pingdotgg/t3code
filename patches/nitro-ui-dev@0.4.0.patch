@@ -1,24 +1,35 @@
 diff --git a/Sources/NitroUIDev/ErrorNotification.swift b/Sources/NitroUIDev/ErrorNotification.swift
-index bcc69a2d76ef801072343b613f368110a0a89219..12ebc526d1e2eb50546b056747b36eee2126597b 100644
+index bcc69a2d76ef801072343b613f368110a0a89219..650230ab0b9ec2b893bb58f800ffe4741b646868 100644
 --- a/Sources/NitroUIDev/ErrorNotification.swift
 +++ b/Sources/NitroUIDev/ErrorNotification.swift
-@@ -8,6 +8,7 @@ final class ErrorNotification: NSObject {
+@@ -8,8 +8,18 @@ final class ErrorNotification: NSObject {
    private var window: UIWindow?
    private var button: UIButton?
    private var content: UIStackView?
 +  private var bottomConstraint: NSLayoutConstraint?
    private var onPress: (() -> Void)?
  
++  /// The app posts this when its tab bar appears, hides or moves, so the pill can clear it.
++  static let bottomChromeDidChange = Notification.Name("NitroUIDevBottomChromeDidChange")
++
++  override init() {
++    super.init()
++    NotificationCenter.default.addObserver(
++      self, selector: #selector(bottomChromeChanged), name: Self.bottomChromeDidChange, object: nil)
++  }
++
    func show(errors: Int, warnings: Int, onPress: @escaping () -> Void) {
-@@ -27,6 +28,7 @@ final class ErrorNotification: NSObject {
+     guard let scene = DevTools.scene, scene.activationState == .foregroundActive else { return }
+ 
+@@ -27,6 +37,7 @@ final class ErrorNotification: NSObject {
      button?.accessibilityLabel = "\(errors) \(errors == 1 ? "error" : "errors"), \(warnings) \(warnings == 1 ? "warning" : "warnings")"
  
      guard let button, let content, let window else { return }
-+    bottomConstraint?.constant = -(12 + tabBarClearance())
++    updateBottomOffset()
      window.layoutIfNeeded()
      button.configuration = style
      content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-@@ -55,6 +57,7 @@ final class ErrorNotification: NSObject {
+@@ -55,6 +66,7 @@ final class ErrorNotification: NSObject {
      window = nil
      button = nil
      content = nil
@@ -26,7 +37,7 @@ index bcc69a2d76ef801072343b613f368110a0a89219..12ebc526d1e2eb50546b056747b36eee
      onPress = nil
    }
  
-@@ -93,9 +96,13 @@ final class ErrorNotification: NSObject {
+@@ -93,9 +105,13 @@ final class ErrorNotification: NSObject {
      content.isUserInteractionEnabled = false
      content.translatesAutoresizingMaskIntoConstraints = false
      button.addSubview(content)
@@ -41,11 +52,24 @@ index bcc69a2d76ef801072343b613f368110a0a89219..12ebc526d1e2eb50546b056747b36eee
        button.widthAnchor.constraint(lessThanOrEqualTo: controller.view.widthAnchor, constant: -32),
        button.heightAnchor.constraint(equalToConstant: 36),
        content.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-@@ -105,6 +112,26 @@ final class ErrorNotification: NSObject {
+@@ -105,6 +121,40 @@ final class ErrorNotification: NSObject {
      self.window = window
      self.button = button
      self.content = content
 +    self.bottomConstraint = bottomConstraint
++  }
++
++  private func updateBottomOffset() {
++    bottomConstraint?.constant = -(12 + tabBarClearance())
++  }
++
++  @objc private func bottomChromeChanged() {
++    // Wait a run loop so the bar's new frame is laid out before measuring it.
++    DispatchQueue.main.async { [weak self] in
++      guard let self, let window = self.window else { return }
++      self.updateBottomOffset()
++      UIView.animate(withDuration: 0.2) { window.layoutIfNeeded() }
++    }
 +  }
 +
 +  private func tabBarClearance() -> CGFloat {
@@ -54,7 +78,8 @@ index bcc69a2d76ef801072343b613f368110a0a89219..12ebc526d1e2eb50546b056747b36eee
 +    var clearance: CGFloat = 0
 +    var queue: [UIView] = [app]
 +    while let view = queue.popLast() {
-+      guard !view.isHidden, view.alpha > 0.01 else { continue }
++      // A faded bar (pushed screen) still counts, so the pill holds its place above the composer.
++      guard !view.isHidden else { continue }
 +      if let bar = view as? UITabBar {
 +        let f = bar.convert(bar.bounds, to: app)
 +        if f.height > 0, f.midY > app.bounds.midY, f.minY < app.bounds.maxY, f.maxX > 0, f.minX < app.bounds.maxX {
