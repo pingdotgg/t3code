@@ -57,6 +57,8 @@ async function imageData(archive: JSZip, path: string | null): Promise<string> {
 }
 let markupBytes = 0;
 const odfNotes: string[] = [];
+let odfSlide = 0;
+let odfPageName = "";
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -115,14 +117,27 @@ async function odfHtml(
   listEnds = new Map<string, number>(),
   hidden = false,
 ): Promise<string> {
+  // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
+  const slideField = !odfSlide
+    ? undefined
+    : node.name === "text:page-number" && text(node) === "<number>"
+      ? String(odfSlide)
+      : (node.name === "loext:page-name" || node.name === "text:page-name") &&
+          text(node) === "<slide-name>"
+        ? odfPageName && odfPageName !== `page${odfSlide}`
+          ? odfPageName
+          : `Slide ${odfSlide}`
+        : undefined;
   if (
     hidden &&
-    ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
-      node.name,
-    )
+    (slideField !== undefined ||
+      ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
+        node.name,
+      ))
   )
     return "";
-  if (node.name === "#text") return pipe(text(node), escape, boundedMarkup);
+  if (node.name === "#text" || slideField !== undefined)
+    return pipe(slideField ?? text(node), escape, boundedMarkup);
   if (node.name === "text:s" || node.name === "text:tab") {
     const space =
       node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100, 0));
@@ -485,6 +500,8 @@ export async function openDocument(
   }
   const rendered = [];
   for (const page of pages) {
+    odfSlide = kind === "odp" ? rendered.length + 1 : 0;
+    odfPageName = page.attrs["draw:name"]?.trim() ?? "";
     const html = await odfHtml(page, archive, listStyles);
     rendered.push({
       title: page.attrs["draw:name"] || undefined,
