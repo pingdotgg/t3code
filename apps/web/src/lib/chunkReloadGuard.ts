@@ -42,26 +42,27 @@ const speculativePreloadErrors = new WeakSet<object>();
 const requiredChunkLoadErrors = new WeakSet<object>();
 
 /**
- * Warms a lazy chunk on hover/focus without triggering a full-page reload if
- * the speculative fetch fails (for example offline or across a deploy).
+ * Loads a chunk the app can do without (a language catalog), so a failed fetch rejects for the
+ * caller to handle and does not trigger a full-page reload.
  */
-export function preloadChunk(load: () => Promise<unknown>): void {
+export function loadOptionalChunk<T>(load: () => Promise<T>): Promise<T> {
   pendingSpeculativePreloads += 1;
-  let promise: Promise<unknown>;
-  try {
-    promise = load();
-  } catch (error) {
-    if (typeof error === "object" && error !== null) speculativePreloadErrors.add(error);
-    pendingSpeculativePreloads -= 1;
-    return;
-  }
-  void promise
+  return (async () => load())()
     .catch((error: unknown) => {
       if (typeof error === "object" && error !== null) speculativePreloadErrors.add(error);
+      throw error;
     })
     .finally(() => {
       pendingSpeculativePreloads -= 1;
     });
+}
+
+/**
+ * Warms a lazy chunk on hover/focus without triggering a full-page reload if
+ * the speculative fetch fails (for example offline or across a deploy).
+ */
+export function preloadChunk(load: () => Promise<unknown>): void {
+  void loadOptionalChunk(load).catch(() => undefined);
 }
 
 /**

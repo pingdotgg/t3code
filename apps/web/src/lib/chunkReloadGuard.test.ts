@@ -4,6 +4,7 @@ import {
   chunkLoadState,
   handleChunkLoadErrors,
   isChunkLoadError,
+  loadOptionalChunk,
   preloadChunk,
   reloadOnceForChunkLoadError,
   trackRequiredChunkLoad,
@@ -91,6 +92,27 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
       );
       expect(reload).toHaveBeenCalledTimes(1);
       expect(realEvent.defaultPrevented).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      chunkLoadState.reloadScheduled = false;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects an optional chunk load to its caller without reloading", async () => {
+    vi.useFakeTimers();
+    const { page, reload } = stubWindowWithGuard();
+    try {
+      const deferred = Promise.withResolvers<void>();
+      const loaded = loadOptionalChunk(() => deferred.promise);
+
+      const error = new TypeError("Failed to fetch dynamically imported module: fr.js");
+      dispatchPreloadError(page, error);
+      deferred.reject(error);
+      await expect(loaded).rejects.toBe(error);
+      await vi.runAllTimersAsync();
+
+      expect(reload).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
       chunkLoadState.reloadScheduled = false;
