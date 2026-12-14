@@ -116,7 +116,7 @@ export interface GitStatusDetails {
 export interface GitLocalStatusOptions {
   readonly includeDivergence?: boolean;
   readonly includeBranchChanges?: boolean;
-  /** Automatic pull can skip line counts. Branch totals still need the shared diff. */
+  /** Git actions can skip line counts. Branch totals still need the shared diff. */
   readonly includeNumstat?: boolean;
 }
 
@@ -419,10 +419,7 @@ export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("t3/vcs/
   defaultValue: () => ({ _tag: "all" }),
 });
 
-/** Set by background discovery so its Git commands run in their own small lane, not the user's. */
-export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
-  defaultValue: () => false,
-});
+export const BackgroundGitWork = VcsProcess.BackgroundGitWork;
 
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
@@ -430,7 +427,10 @@ export class GitVcsDriver extends Context.Service<
     readonly execute: (input: ExecuteGitInput) => Effect.Effect<ExecuteGitResult, GitCommandError>;
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;
     readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
-    readonly statusDetails: (cwd: string) => Effect.Effect<GitStatusDetails, GitCommandError>;
+    readonly statusDetails: (
+      cwd: string,
+      options?: Pick<GitLocalStatusOptions, "includeNumstat">,
+    ) => Effect.Effect<GitStatusDetails, GitCommandError>;
     readonly statusDetailsLocal: (
       cwd: string,
       options?: GitLocalStatusOptions,
