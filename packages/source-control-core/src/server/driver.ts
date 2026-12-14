@@ -23,6 +23,7 @@ import type * as SourceControlProvider from "./SourceControlProvider.ts";
 import type * as SourceControlRateLimit from "./SourceControlRateLimit.ts";
 
 export interface SourceControlMediaRequest {
+  /** The checkout the media was shown in. */
   readonly cwd?: string;
   /** A `fetchUrl` this host's definition returned from `mediaUrl`. */
   readonly url: string;
@@ -69,6 +70,15 @@ export interface SourceControlDriverInstance {
     HttpClientError.HttpClientError,
     Scope.Scope
   >;
+  /**
+   * For a host that cannot tell from the URL alone whether `fetchMedia` reaches it: false when
+   * it does not from the checkout at `cwd`, so no URL is signed and clients load the media
+   * directly.
+   */
+  readonly acceptsMedia?: (media: {
+    readonly cwd: string;
+    readonly url: string;
+  }) => Effect.Effect<boolean>;
   readonly signIn?: SourceControlSignIn;
   /** Whether the server's account on `host` starred `repository` (`owner/name`). */
   readonly isRepositoryStarred?: (host: string, repository: string) => Effect.Effect<boolean>;

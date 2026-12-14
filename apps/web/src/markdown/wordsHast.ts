@@ -47,6 +47,7 @@ export interface MarkdownExtensions {
   };
   /** A change request's body: root-relative media resolve on its host, and references link. */
   readonly changeRequest?: {
+    /** Of any change request in the repository: only its host and repository are read. */
     readonly url: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
   };

@@ -970,7 +970,13 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const drivers = yield* BuiltInDrivers.SourceControlDrivers;
       // A host whose driver is off cannot serve the signed URL; failing here lets clients load
       // the original URL directly.
-      if (media === null || (yield* drivers.get(media.definition.kind))?.fetchMedia === undefined) {
+      const driver = media === null ? undefined : yield* drivers.get(media.definition.kind);
+      if (
+        media === null ||
+        driver?.fetchMedia === undefined ||
+        (driver.acceptsMedia !== undefined &&
+          !(yield* driver.acceptsMedia({ cwd: input.resource.cwd, url: media.fetchUrl })))
+      ) {
         return yield* new AssetSourceControlMediaUrlValidationError({});
       }
       const { _tag, ...resource } = input.resource;

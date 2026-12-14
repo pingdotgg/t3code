@@ -45,5 +45,7 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
       AzureDevOps.definition.kind,
       Bitbucket.definition.kind,
     ],
+    // `/owner/repo/blob/main/uploads/<secret>/a.png` on GitHub is a file, not a GitLab upload.
+    claimMediaUrlsLast: [GitLab.definition.kind],
   },
 );

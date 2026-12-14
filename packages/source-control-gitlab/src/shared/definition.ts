@@ -29,16 +29,15 @@ const ISSUE_PATH =
 // Every GitLab page inside a project sits below its first `/-/`.
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/-\//u;
 
+// A project never starts with `-`: `/-/project/<id>/uploads/…` names one by id instead.
+const UPLOAD_PATH =
+  /^\/((?!-\/)[\w.-]+(?:\/[\w.-]+)+)\/uploads\/([a-f0-9]{32})\/([\w.-]+\.(?:png|jpe?g|gif|webp))$/iu;
+
+/** An image uploaded to a project, which GitLab serves only to a signed-in reader. */
 export function gitLabUpload(url: URL) {
-  if (url.protocol !== "https:" || url.username || url.password) return null;
-  const match =
-    /^\/([\w.-]+(?:\/[\w.-]+)+)\/uploads\/([a-f0-9]{32})\/([\w.-]+\.(?:png|jpe?g|gif|webp))$/iu.exec(
-      url.pathname,
-    );
-  if (!match) return null;
-  const [, repository, secret, fileName] = match;
+  const [, repository, secret, fileName] = UPLOAD_PATH.exec(url.pathname) ?? [];
   if (!repository || !secret || !fileName) return null;
-  return { repository, secret, fileName, fetchUrl: `${url.origin}${url.pathname}` };
+  return { repository, secret, fileName };
 }
 
 const KIND = SourceControlProviderKind.make("gitlab");
@@ -79,7 +78,17 @@ export const definition = defineSourceControl({
     plural: "merge requests",
   },
   repositoryPathHint: "group/project",
-  mediaUrl: gitLabUpload,
+  // Self-managed GitLab has no hostname to go by, so the path alone claims it. The server's
+  // driver then accepts only an upload its checkout reaches.
+  mediaUrl: (url) => {
+    const upload = gitLabUpload(url);
+    return upload === null
+      ? null
+      : { fetchUrl: `${url.origin}${url.pathname}`, fileName: upload.fileName, kind: "image" };
+  },
+  // A markdown upload is written `/uploads/<secret>/<file>` and served below its project.
+  changeRequestMediaUrl: (path, repositoryUrl) =>
+    path.startsWith("/uploads/") ? `${repositoryUrl}${path}` : null,
   publicHost: "gitlab.com",
   publishDescription: "gitlab.com",
   publishHost: () => "gitlab.com",

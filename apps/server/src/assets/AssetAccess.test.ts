@@ -1529,6 +1529,7 @@ describe("AssetAccess", () => {
     const media = sourceControlDefinitions.mediaUrl(url)!;
     const instance = fakeSourceControlDriverInstance(media.definition.kind, {
       pullRequests: null,
+      acceptsMedia: ({ cwd }) => Effect.succeed(cwd === "/repo"),
       fetchMedia: (request) =>
         Effect.sync(() => {
           fetched.push(request);
@@ -1560,6 +1561,13 @@ describe("AssetAccess", () => {
       const { resource } = yield* decodeAssetCreateUrlInput({
         resource: { _tag: "github-media", cwd: "/repo", url },
       });
+      // Nothing is signed for a checkout the driver cannot reach the media from.
+      const elsewhere = yield* decodeAssetCreateUrlInput({
+        resource: { _tag: "github-media", cwd: "/elsewhere", url },
+      });
+      expect((yield* Effect.flip(issueAssetUrl(elsewhere)))._tag).toBe(
+        "AssetGitHubMediaUrlValidationError",
+      );
       const issued = yield* issueAssetUrl({ resource });
       const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separator = suffix.indexOf("/");

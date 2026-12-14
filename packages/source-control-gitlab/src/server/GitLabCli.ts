@@ -314,6 +314,7 @@ export class GitLabCli extends Context.Service<
       /** Keeps sensitive payloads out of argv. */
       readonly stdin?: string;
       readonly maxOutputBytes?: number;
+      /** Stdout as bytes, for output that is not text. */
       readonly onStdoutChunk?: (chunk: Uint8Array) => void;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
@@ -575,7 +576,7 @@ export const make = Effect.gen(function* () {
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
-        ...(input.onStdoutChunk ? { onStdoutChunk: input.onStdoutChunk, outputMode: "error" } : {}),
+        ...(input.onStdoutChunk === undefined ? {} : { onStdoutChunk: input.onStdoutChunk }),
       })
       .pipe(Effect.mapError(mapError));
   });

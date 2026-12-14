@@ -399,6 +399,11 @@ export interface SourceControlDefinition {
    */
   readonly mediaUrl?: (url: URL) => SourceControlMediaUrl | null;
   /**
+   * Where a root-relative media `path` in a change request body points when that is not the
+   * host's origin, such as an upload GitLab writes relative to the project. Null leaves it there.
+   */
+  readonly changeRequestMediaUrl?: (path: string, repositoryUrl: string) => string | null;
+  /**
    * A URL `mediaUrl` claims for the bytes of `path` at full commit `sha` in the repository at
    * `repositoryUrl`. Null or absent when the host cannot serve one.
    */
@@ -748,7 +753,7 @@ export interface SourceControlDefinitionRegistry {
     identity: ChangeRequestHostIdentity,
     kind: Kind,
   ) => string | Kind;
-  /** The first host, in registry order, that keeps `url` behind a credential. */
+  /** The first host that keeps `url` behind a credential, any-host claims last. */
   readonly mediaUrl: (url: string) => SourceControlMedia | null;
 }
 
@@ -781,6 +786,8 @@ export function makeSourceControlDefinitionRegistry(
   options?: {
     readonly claimChangeRequestUrlsFirst?: ReadonlyArray<SourceControlProviderKind>;
     readonly recognizeRemotesIn?: ReadonlyArray<SourceControlProviderKind>;
+    /** Hosts that claim media on any hostname, whose path another host's files can share. */
+    readonly claimMediaUrlsLast?: ReadonlyArray<SourceControlProviderKind>;
   },
 ): SourceControlDefinitionRegistry {
   const byKind = new Map<string, SourceControlDefinition>();
@@ -792,6 +799,12 @@ export function makeSourceControlDefinitionRegistry(
   }
   const claimOrder = inOrder(definitions, options?.claimChangeRequestUrlsFirst);
   const recognitionOrder = inOrder(definitions, options?.recognizeRemotesIn);
+  const claimsMediaLast = (definition: SourceControlDefinition) =>
+    options?.claimMediaUrlsLast?.includes(definition.kind) === true;
+  const mediaOrder = [
+    ...definitions.filter((definition) => !claimsMediaLast(definition)),
+    ...definitions.filter(claimsMediaLast),
+  ];
   // Keys persisted before paths had one spelling still compare equal.
   const canonicalKeyPath = (key: string) => {
     const slash = key.indexOf("/");
@@ -974,7 +987,7 @@ export function makeSourceControlDefinitionRegistry(
     mediaUrl: (value) => {
       const url = httpUrl(value);
       if (url === null) return null;
-      for (const definition of definitions) {
+      for (const definition of mediaOrder) {
         const media = definition.mediaUrl?.(url);
         if (media != null) return { ...media, definition };
       }

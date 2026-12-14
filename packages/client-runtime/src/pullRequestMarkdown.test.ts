@@ -15,6 +15,9 @@ import {
   changeRequestReferenceAutolinker,
   resolveChangeRequestMediaUrl,
 } from "./pullRequestReferences.ts";
+import { sourceControlClients } from "./sourceControlClients.ts";
+
+const GITLAB_UPLOAD = "/uploads/0123456789abcdef0123456789abcdef/shot.png";
 
 const definitionParser = unified().use(remarkParse).use(remarkGfm);
 
@@ -423,5 +426,42 @@ describe("change request media urls", () => {
     expect(resolveChangeRequestMediaUrl(url, "https://git.cafe/pingdotgg/t3code/pulls/31251")).toBe(
       expected,
     );
+  });
+
+  it("resolves a GitLab upload below the merge request's project, not the host", () => {
+    const mergeRequest = "https://gitlab.lan/group/sub/app/-/merge_requests/7";
+    const resolved = resolveChangeRequestMediaUrl(GITLAB_UPLOAD, mergeRequest);
+    expect(resolved).toBe(`https://gitlab.lan/group/sub/app${GITLAB_UPLOAD}`);
+    expect(sourceControlClients.mediaUrl(resolved)).toMatchObject({
+      definition: { kind: "gitlab" },
+      fetchUrl: resolved,
+      kind: "image",
+    });
+    expect(resolveChangeRequestMediaUrl("/group/sub/app/-/avatar.png", mergeRequest)).toBe(
+      "https://gitlab.lan/group/sub/app/-/avatar.png",
+    );
+  });
+
+  it.each([
+    [
+      "a GitHub file",
+      `https://github.com/owner/repo/blob/main${GITLAB_UPLOAD}`,
+      "github",
+      `https://raw.githubusercontent.com/owner/repo/main${GITLAB_UPLOAD}`,
+    ],
+    [
+      "a GitHub raw file",
+      `https://raw.githubusercontent.com/owner/repo/main${GITLAB_UPLOAD}`,
+      "github",
+      `https://raw.githubusercontent.com/owner/repo/main${GITLAB_UPLOAD}`,
+    ],
+    [
+      "a TanStack Source asset",
+      `https://source.tanstack.com/acme/app/assets${GITLAB_UPLOAD}`,
+      "tanstack-source",
+      `https://source.tanstack.com/acme/app/assets${GITLAB_UPLOAD}`,
+    ],
+  ])("leaves %s shaped like a GitLab upload to its own host", (_name, url, kind, fetchUrl) => {
+    expect(sourceControlClients.mediaUrl(url)).toMatchObject({ definition: { kind }, fetchUrl });
   });
 });
