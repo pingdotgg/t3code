@@ -939,11 +939,13 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
     case "full-access":
       return {
         // `never` also rejects browser and app access prompts before the client sees them.
+        // Rule prompts must reach T3 so a managed `prompt-user` checkpoint can ask the user;
+        // other command approvals are auto-accepted below.
         approvalPolicy: {
           granular: {
             mcp_elicitations: true,
             request_permissions: false,
-            rules: false,
+            rules: true,
             sandbox_approval: false,
             skill_approval: false,
           },
