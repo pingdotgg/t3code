@@ -1,4 +1,3 @@
-import { formatModelSlugName } from "@t3tools/shared/model";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
@@ -858,16 +857,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               },
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
-        agents:
-          provider && outline
-            ? {
-                ...provider,
-                historyDrivers: [],
-                ...(outline.differences.model
-                  ? { nameLabel: formatModelSlugName(thread.modelSelection.model) }
-                  : {}),
-              }
-            : provider,
+        agents: provider && outline ? { ...provider, historyDrivers: [] } : provider,
         subagents: thread.runningSubagentCount ?? 0,
         timeLabel: props.timeLabel,
       }}
