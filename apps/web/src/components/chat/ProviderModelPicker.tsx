@@ -24,7 +24,10 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
-import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
+import {
+  refreshModelCatalogWithCooldown,
+  retainedModelWhileProviderLocked,
+} from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderWeeklyUsage } from "./ProviderWeeklyUsage";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -156,7 +159,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       );
     }
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
-    void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
+    void refreshModelCatalogWithCooldown(environmentId, () =>
+      refreshProviders({ environmentId, input: { modelCatalogOnly: true } }),
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes server models and quotas on open, including when a parent, keybinding or palette opens the picker
   useEffect(() => {

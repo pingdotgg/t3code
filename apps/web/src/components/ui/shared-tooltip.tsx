@@ -12,7 +12,6 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 import {
@@ -135,6 +134,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SharedTooltipState | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<SharedTooltipState | null>(null);
+  const pendingImmediateOpen = useRef<SharedTooltipState | null>(null);
   const lastClosedAt = useRef(0);
   const current = useRef<SharedTooltipState | null>(null);
   const hovered = useRef<WeakMap<HTMLElement, HoveredTrigger>>(new WeakMap());
@@ -149,6 +149,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
     pending.current = null;
+    pendingImmediateOpen.current = null;
   };
   const stopSafePolygon = () => {
     const active = safePolygon.current;
@@ -188,11 +189,17 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         open: true,
         instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
       };
-      // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
-      if (!current.current) flushSync(() => commit({ ...next, open: false }));
+      const wasMounted = current.current !== null;
       const open = current.current?.open === true;
       const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
-      if (immediate || open || reopen) {
+      // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
+      if (!wasMounted) {
+        commit({ ...next, open: false });
+        if (immediate || open || reopen) {
+          pendingImmediateOpen.current = next;
+          return;
+        }
+      } else if (immediate || open || reopen) {
         commit(next);
         return;
       }
@@ -358,6 +365,15 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       stopSafePolygon,
     };
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a freshly mounted closed tooltip after commit so Base UI keeps its mount transition without calling flushSync during focus lifecycle events
+  useEffect(() => {
+    const next = pendingImmediateOpen.current;
+    if (!next || state === null || state.open || state.anchor !== next.anchor) return;
+    pendingImmediateOpen.current = null;
+    current.current = next;
+    setState(next);
+  }, [state]);
 
   const activeAnchor = state?.open ? state.anchor : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the active trigger DOM element to the shared tooltip popup via aria-describedby

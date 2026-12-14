@@ -62,7 +62,7 @@ export function MarkdownDetails({
             // Swapping between mousedown and mouseup drops the click, so only keyboard focus arms.
             onFocus={(event) => {
               if (!event.currentTarget.matches(":focus-visible")) return;
-              flushSync(() => setArmed("focus"));
+              setArmed("focus");
             }}
             onClick={(event) => {
               setArmed(armMode(event.currentTarget));

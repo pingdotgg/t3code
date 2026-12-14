@@ -192,3 +192,52 @@ it("shows a disabled-reason tooltip on a disabled trigger that opts in", async (
   await userEvent.hover(screen.getByRole("option", { name: "Disabled item" }));
   await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
 });
+
+it("restoring focus from a closing layer opens a shared tooltip without flushSync warnings", async () => {
+  const errors: string[] = [];
+  const origError = console.error;
+  const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+    errors.push(args.map((arg) => String(arg)).join(" "));
+    origError(...args);
+  });
+  function DialogFocusRestore() {
+    const [open, setOpen] = useState(true);
+    return (
+      <SharedTooltipProvider>
+        <div className="p-8">
+          <SharedTooltipTrigger
+            label="Open settings"
+            render={
+              <button
+                type="button"
+                ref={(node) => {
+                  if (!open && node) node.focus();
+                }}
+              />
+            }
+          >
+            Trigger
+          </SharedTooltipTrigger>
+          {open ? (
+            <button type="button" onClick={() => setOpen(false)}>
+              Close layer
+            </button>
+          ) : null}
+        </div>
+      </SharedTooltipProvider>
+    );
+  }
+  try {
+    await using screen = await render(<DialogFocusRestore />);
+    const closeButton = screen.getByRole("button", { name: "Close layer" });
+    // Tab to Close layer and press Enter so Chromium keeps :focus-visible active on commit restore.
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(closeButton).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("button", { name: "Trigger" })).toHaveFocus();
+    await expect.element(page.getByText("Open settings")).toBeVisible();
+    expect(errors.filter((message) => message.includes("flushSync"))).toEqual([]);
+  } finally {
+    spy.mockRestore();
+  }
+});
