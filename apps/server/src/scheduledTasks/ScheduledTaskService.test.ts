@@ -1604,18 +1604,30 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const launched = yield* Ref.make<Array<{ readonly type: string }>>([]);
+      const sql = yield* SqlClient.SqlClient;
       const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
         decorateLaunch: (real) => ({
           ...real,
           isNonGitProject: () => Effect.succeed(true),
-          childWorktreeRepositories: () =>
-            Effect.succeed([{ path: "/work/web" }, { path: "/work/api" }]),
-          resolveClientWorkspaceStrategy: () =>
-            Effect.succeed({ type: "worktree", baseRef: "main", startFromOrigin: true }),
+          resolveClientWorkspaceStrategy: (input) =>
+            Effect.succeed(
+              input.workspaceStrategy.type === "worktree"
+                ? {
+                    ...input.workspaceStrategy,
+                    baseRef: input.workspaceStrategy.baseRef ?? "HEAD",
+                  }
+                : input.workspaceStrategy,
+            ),
           launch: (input) =>
             Ref.update(launched, (all) => [...all, input.workspaceStrategy]).pipe(
               Effect.as(makeStubLaunchResult(ThreadId.make("thread:plain-folder"), input)),
             ),
+        }),
+        decorateManagedFolders: (real) => ({
+          ...real,
+          isScratchProject: () => Effect.succeed(false),
         }),
       });
       yield* Effect.gen(function* () {
