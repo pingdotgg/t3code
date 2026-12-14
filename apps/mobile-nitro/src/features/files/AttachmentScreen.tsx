@@ -29,6 +29,7 @@ import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
@@ -65,7 +66,7 @@ const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ra
 
 /**
  * apps/mobile's AttachmentFileScreen: full rich in-app previews for attachments
- * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, ZIP).
+ * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, ZIP).
  */
 export function ThreadAttachmentScreen() {
   const theme = useTheme();
@@ -134,6 +135,8 @@ export function ThreadAttachmentScreen() {
             <AudioFilePreview url={url} />
           ) : kind === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
+          ) : kind === "html" ? (
+            <HtmlFilePreview url={url} />
           ) : (
             <ExternalFilePreview
               url={url}

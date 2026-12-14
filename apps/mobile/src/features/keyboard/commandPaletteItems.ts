@@ -89,7 +89,7 @@ export function filterCommandPaletteItems(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (remaining === 0) break;
-      const wholeName = phraseKeys.size > 0 && isWholeNameMatch(match.quality);
+      const wholeName = !item.secondary && phraseKeys.size > 0 && isWholeNameMatch(match.quality);
       if (!wholeName && phraseKeys.has(item.key)) continue;
       const matchHint = match.explain?.();
       const result = { ...item, titleRanges: match.ranges, ...(matchHint ? { matchHint } : {}) };

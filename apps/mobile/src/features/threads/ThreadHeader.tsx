@@ -29,6 +29,7 @@ export function ThreadHeader(props: {
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
+  readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
@@ -48,18 +49,17 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = props.hasThreadCwd
-    ? [
-        {
-          accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
-          icon: "folder",
-          selected: filesVisible,
-          disabled: !props.gitControls.canOpenFiles,
-          separateBackground: false,
-          onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
-        },
-      ]
-    : [];
+  const actions: AppBarAction[] = [];
+  if (props.hasThreadCwd) {
+    actions.push({
+      accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
+      icon: "folder",
+      selected: filesVisible,
+      disabled: !props.gitControls.canOpenFiles,
+      separateBackground: false,
+      onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+    });
+  }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
@@ -80,7 +80,11 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const threadMenu =
+    gitMenu && props.activityMenu
+      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
+      : (gitMenu ?? props.activityMenu);
+  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
 
   return (
     <AppBar

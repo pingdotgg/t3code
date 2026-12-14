@@ -348,6 +348,34 @@ it.effect("a load error points at the file's line, not a helper whose name ends 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a definition without a payload is reported and keeps the other files' workflows", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup();
+    yield* fileSystem.writeFileString(
+      at("nopayload.ts"),
+      'T3.workflow("nopayload", { version: 1 }, () => Effect.succeed("hi"));\n',
+    );
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const started = yield* workflows
+        .start("hold", {}, { idempotencyKey: "h" })
+        .pipe(Effect.mapError(String), Effect.exit);
+      assert.isTrue(Exit.isSuccess(started), String(started));
+      const { files } = yield* Effect.flatMap(
+        WorkflowRuntime.WorkflowDefinitions,
+        (definitions) => definitions.read,
+      );
+      assert.include(
+        files
+          .find((file) => file.name === "nopayload.ts")
+          ?.problems.map((problem) => problem.message)
+          .join("\n") ?? "",
+        "payload",
+      );
+    }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 // Node keeps an imported module by its address, so a helper the file imports must load again too.
 it.live("a file loads again with the current version of the helpers it imports", () =>
   Effect.gen(function* () {

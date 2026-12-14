@@ -28,10 +28,11 @@ export const findCountAt = (search: FindSearch, row: number) => knownCountAt(sea
 
 /** The first match at or after `from`, wrapping to the start of the file. */
 function firstMatchFrom(search: FindSearch, from: FindMatch, rowCount: number): FindMatch | null {
+  // `from` can be past the last row, such as in a file that got shorter: that is the first row.
+  const start = from.row < rowCount ? from : { row: 0, occurrence: 0 };
   for (let step = 0; step <= rowCount; step++) {
-    const row = (from.row + step) % rowCount;
-    // `from` can be the row after the last one, which is the first row again.
-    const occurrence = step === 0 && from.row < rowCount ? from.occurrence : 0;
+    const row = (start.row + step) % rowCount;
+    const occurrence = step === 0 ? start.occurrence : 0;
     if (occurrence < findCountAt(search, row)) return { row, occurrence };
   }
   return null;
@@ -72,9 +73,10 @@ export function withActiveFindMatch(
     return counted ? { ...search, active: firstMatchFrom(search, from, rowCount) } : search;
   }
   // During a recount, a row outside the DOM has no count yet. Its match stays active until
-  // the row is counted, or is gone from the file.
+  // the row is counted. A row with no match left, or gone from the file, waits for every
+  // row to be counted, as the next match can be in a row not counted yet.
   const count = active.row < rowCount ? knownCountAt(search, active.row) : 0;
-  if (count === undefined || active.occurrence < count) return search;
+  if (count === undefined || active.occurrence < count || (count === 0 && !counted)) return search;
   // The row now shows fewer matches than before, or than its text outside the DOM predicted.
   return {
     ...search,

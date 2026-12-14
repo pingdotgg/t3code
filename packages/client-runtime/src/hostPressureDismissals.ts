@@ -61,7 +61,7 @@ export function canHideHostPressureUntilClear(targets: ReadonlyArray<HostPressur
 
 /** 9:00 the next local day, the default "Tomorrow" snooze. */
 function tomorrowMorning(now: number): number {
-  // @effect-diagnostics-next-line globalDate:off -- the device's local calendar, outside any Effect.
+  // oxlint-disable-next-line effecttsgo/global-date -- the device's local calendar, outside any Effect.
   const date = new Date(now);
   date.setDate(date.getDate() + 1);
   date.setHours(9, 0, 0, 0);
