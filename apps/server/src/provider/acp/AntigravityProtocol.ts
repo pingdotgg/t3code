@@ -366,13 +366,14 @@ export const extractAntigravityElicitationForm: NonNullable<
         for (const question of questions) {
           const answer = Object.hasOwn(answers, question.id) ? answers[question.id] : undefined;
           const labelToConst = labelToConstByQuestion.get(question.id);
+          const otherId = `${question.id}_other`;
           if (answer === undefined || labelToConst === undefined) {
-            if (required.has(question.id)) return { action: "cancel" };
+            if (required.has(question.id) || required.has(otherId)) return { action: "cancel" };
             continue;
           }
           if (question.multiSelect) {
             if (typeof answer === "string") {
-              if (answer.length > 0) content[`${question.id}_other`] = answer;
+              if (answer.length > 0) content[otherId] = answer;
             } else if (Array.isArray(answer)) {
               const selected: string[] = [];
               const extra: string[] = [];
@@ -386,7 +387,7 @@ export const extractAntigravityElicitationForm: NonNullable<
                 }
               }
               if (selected.length > 0 || answer.length === 0) content[question.id] = selected;
-              if (extra.length > 0) content[`${question.id}_other`] = extra.join("\n");
+              if (extra.length > 0) content[otherId] = extra.join("\n");
             }
             if (required.has(question.id) && !Object.hasOwn(content, question.id)) {
               return { action: "cancel" };
@@ -399,19 +400,22 @@ export const extractAntigravityElicitationForm: NonNullable<
               const split = splitSingleSelectAttachmentAnswer(answer, labelToConst);
               if (split !== undefined) {
                 content[question.id] = split.constValue;
-                content[`${question.id}_other`] = split.attachments;
+                content[otherId] = split.attachments;
               } else if (answer.length > 0) {
-                content[`${question.id}_other`] = answer;
+                content[otherId] = answer;
               }
             }
             if (
               required.has(question.id) &&
               !Object.hasOwn(content, question.id) &&
-              !Object.hasOwn(content, `${question.id}_other`)
+              !Object.hasOwn(content, otherId)
             ) {
               return { action: "cancel" };
             }
           } else if (required.has(question.id)) {
+            return { action: "cancel" };
+          }
+          if (required.has(otherId) && !Object.hasOwn(content, otherId)) {
             return { action: "cancel" };
           }
         }
