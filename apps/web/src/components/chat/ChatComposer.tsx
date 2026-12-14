@@ -3643,6 +3643,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
 
+  const onMailDrop = (event: React.DragEvent<HTMLElement>) => {
+    const delivery = window.desktopBridge?.takeDroppedMail?.();
+    if (!delivery) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const draftKey = attachmentTargetKeyRef.current;
+    pendingDraftWork.begin(draftKey);
+    void delivery
+      .then(async (mail) => {
+        if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return;
+        if (!mail) {
+          toastManager.add({ type: "error", title: gt`Unable to add to chat` });
+          return;
+        }
+        await addComposerAttachments([
+          new File([mail.bytes], mail.name, { type: "message/rfc822" }),
+        ]);
+      })
+      .finally(() => pendingDraftWork.end(draftKey));
+    return true;
+  };
+
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
   const isPathQueryActiveStable = useStableCallback(
     () => resolveActiveComposerTrigger().trigger?.kind === "path",
@@ -4539,7 +4561,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }}
       onDropCapture={(event) => {
         if (isInsideRestingComposerControlScope(event.target)) return;
-        composerMentionDragHandlers.onDrop(event);
+        if (!onMailDrop(event)) composerMentionDragHandlers.onDrop(event);
       }}
       className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
       data-chat-composer-form="true"

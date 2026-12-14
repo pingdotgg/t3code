@@ -1139,6 +1139,7 @@ export interface DesktopBridge {
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
   getRelayTelemetryEnabled: () => boolean | null;
+  takeDroppedMail?: () => Promise<{ name: string; bytes: Uint8Array<ArrayBuffer> } | null> | null;
   getPathForFile: (file: File) => string;
   getClientPlatform: () => string;
   restartAudioService?: () => Promise<boolean>;

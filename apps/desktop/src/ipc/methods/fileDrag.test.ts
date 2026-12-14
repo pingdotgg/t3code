@@ -13,6 +13,7 @@ vi.mock("electron", () => ({ app: { getFileIcon } }));
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import { readPromisedMail } from "../../electron/MacMailDrop.ts";
 import { startFileDrag } from "./fileDrag.ts";
 
 it.effect("only drags existing absolute paths from the host environment and app window", () =>
@@ -51,5 +52,29 @@ it.effect("only drags existing absolute paths from the host environment and app 
     yield* fs.remove(path.join(stateDir, "environment-id"));
     assert.isFalse(yield* run("host", filePath));
     assert.strictEqual(startDrag.mock.calls.length, 2);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("only imports the promised message inside this drop's directory", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const other = yield* fs.makeTempDirectoryScoped();
+    const raw = "From: alice@example.org\r\nSubject: Demo\r\n\r\nBody\r\n";
+    const file = path.join(dir, "Demo.eml");
+    const outside = path.join(other, "Other.eml");
+    const link = path.join(dir, "Link.eml");
+    yield* fs.writeFileString(file, raw);
+    yield* fs.writeFileString(outside, raw);
+    if (path.sep === "/") yield* fs.symlink(outside, link);
+    yield* fs.writeFileString(path.join(dir, "other.txt"), raw);
+    assert.deepEqual(yield* Effect.promise(() => readPromisedMail(dir, file)), {
+      name: "Demo.eml",
+      bytes: new TextEncoder().encode(raw),
+    });
+    for (const invalid of [outside, link, path.join(dir, "other.txt")]) {
+      assert.isNull(yield* Effect.promise(() => readPromisedMail(dir, invalid)));
+    }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
