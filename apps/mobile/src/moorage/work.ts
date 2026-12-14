@@ -35,7 +35,10 @@ export const STATE_COLOR: Record<WorkRow["state"], string> = {
   accepted: "#3b82f6",
   in_progress: "#f59e0b",
   landed: "#8b5cf6",
+  on_dev: "#8b5cf6",
+  released: "#8b5cf6",
   done: "#10b981",
+  rejected: "#9ca3af",
 };
 
 export type WorkView = "items" | "milestones";

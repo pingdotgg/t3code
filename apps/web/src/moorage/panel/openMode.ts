@@ -6,7 +6,7 @@ export type OpenMode = "panel" | "modal" | "full";
 const KEY = "moorage:work-item-open-mode";
 const listeners = new Set<() => void>();
 
-function read(): OpenMode {
+export function readOpenMode(): OpenMode {
   const value = globalThis.localStorage?.getItem(KEY);
   return value === "modal" || value === "full" ? value : "panel";
 }
@@ -22,7 +22,7 @@ export function useOpenMode(): OpenMode {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    read,
+    readOpenMode,
     () => "panel" as const,
   );
 }

@@ -20,10 +20,24 @@ const KEY = "moorage:products:v3";
 const LAST_PROJECT = "moorage:last-project";
 const listeners = new Set<() => void>();
 
+/** Work can't be edited yet, so a saved copy of a sample Project takes today's sample Work. */
+function withCurrentSamples(saved: ReadonlyArray<ProductEntry>): ReadonlyArray<ProductEntry> {
+  const samples = PRODUCTS.flatMap((product) => product.projects);
+  return saved.map((product) => ({
+    ...product,
+    projects: product.projects.map((project) => {
+      const sample = samples.find((entry) => entry.slug === project.slug);
+      return sample && project.items.length > 0
+        ? { ...project, items: sample.items, milestones: sample.milestones }
+        : project;
+    }),
+  }));
+}
+
 function load(): ReadonlyArray<ProductEntry> {
   try {
     const saved = globalThis.localStorage?.getItem(KEY);
-    if (saved) return JSON.parse(saved) as ProductEntry[];
+    if (saved) return withCurrentSamples(JSON.parse(saved) as ProductEntry[]);
   } catch {
     // A broken copy starts again from the sample list.
   }

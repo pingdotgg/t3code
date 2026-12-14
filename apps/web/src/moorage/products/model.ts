@@ -25,6 +25,17 @@ export function workOf(projects: ReadonlyArray<ProjectEntry>) {
   return { rows: allRows.filter(isOpenWork), allRows, milestones };
 }
 
+export const STATE_DOT: Record<WorkRow["state"], string> = {
+  proposed: "bg-muted-foreground/50",
+  accepted: "bg-info",
+  in_progress: "bg-warning",
+  landed: "bg-success",
+  on_dev: "bg-success",
+  released: "bg-success",
+  done: "bg-success",
+  rejected: "bg-muted-foreground/50",
+};
+
 export function stateVariant(state: WorkRow["state"]) {
   switch (state) {
     case "accepted":
@@ -32,6 +43,8 @@ export function stateVariant(state: WorkRow["state"]) {
     case "in_progress":
       return "warning" as const;
     case "landed":
+    case "on_dev":
+    case "released":
     case "done":
       return "success" as const;
     default:

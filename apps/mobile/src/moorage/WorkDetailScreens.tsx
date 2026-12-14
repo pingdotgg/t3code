@@ -192,7 +192,10 @@ const GROUPS: ReadonlyArray<{ label: string; states: ReadonlyArray<WorkRow["stat
   { label: "Ready", states: ["accepted"] },
   { label: "Proposed", states: ["proposed"] },
   { label: "Merged", states: ["landed"] },
+  { label: "On dev", states: ["on_dev"] },
+  { label: "Released", states: ["released"] },
   { label: "Done", states: ["done"] },
+  { label: "Rejected", states: ["rejected"] },
 ];
 
 export function MilestoneScreen({

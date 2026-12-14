@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { isOpenWork, type Milestone } from "@t3tools/client-runtime/moorage-sample-work";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { FlagIcon, PlayIcon, XIcon } from "lucide-react";
-import { useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -10,7 +10,8 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import type { ProjectEntry } from "../products/data";
 import { stateVariant, workOf, type WorkRowView } from "../products/model";
-import { moorageSurface } from "./surface";
+import { openWorkItemBeside } from "./MoorageSurfaceContent";
+import { itemKey } from "./workItem";
 
 /** Moorage's states, in the order a Milestone shows them. */
 const GROUPS: ReadonlyArray<{
@@ -22,37 +23,51 @@ const GROUPS: ReadonlyArray<{
   { key: "accepted", label: "Ready", states: ["accepted"] },
   { key: "proposed", label: "Proposed", states: ["proposed"] },
   { key: "landed", label: "Merged", states: ["landed"] },
+  { key: "on_dev", label: "On dev", states: ["on_dev"] },
+  { key: "released", label: "Released", states: ["released"] },
   { key: "done", label: "Done", states: ["done"] },
+  { key: "rejected", label: "Rejected", states: ["rejected"] },
 ];
+
+/** A Milestone's items in the order it shows them, less what its chosen group leaves out. */
+export function milestoneRows(
+  allRows: ReadonlyArray<WorkRowView>,
+  milestone: Milestone,
+  group: string | null,
+) {
+  const members = allRows.filter((row) => milestone.numbers.includes(row.number));
+  return GROUPS.filter((entry) => group === null || group === entry.key).flatMap((entry) =>
+    members.filter((row) => entry.states.includes(row.state)),
+  );
+}
 
 export function MilestoneView({
   project,
   milestoneKey,
   threadRef,
+  group: filter,
+  onGroup: setFilter,
+  selected = null,
   onRun,
 }: {
   readonly project: ProjectEntry;
   readonly milestoneKey: string;
   readonly threadRef: ScopedThreadRef;
+  /** The one state it shows, or null for all. */
+  readonly group: string | null;
+  readonly onGroup: (group: string | null) => void;
+  /** The open item beside it, as `project:number`. */
+  readonly selected?: string | null;
   /** Given where the Milestone is the page itself, which has no panel tab to close. */
   readonly onRun?: () => void;
 }) {
   const { allRows, milestones } = workOf([project]);
-  const [filter, setFilter] = useState<string | null>(null);
   const milestone = milestones.find((entry) => entry.key === milestoneKey);
   if (!milestone)
     return <p className="p-4 text-sm text-muted-foreground">This Milestone is gone.</p>;
 
   const members = allRows.filter((row) => milestone.numbers.includes(row.number));
-  const groupOf = (row: WorkRowView) => GROUPS.find((group) => group.states.includes(row.state));
-  const done = members.filter((row) => ["done", "landed"].includes(row.state)).length;
-  const openItem = (row: WorkRowView) =>
-    useRightPanelStore
-      .getState()
-      .openMoorage(
-        threadRef,
-        moorageSurface("work-item", `${project.slug}:${row.number}`, `${row.number} ${row.title}`),
-      );
+  const done = members.filter((row) => !isOpenWork(row)).length;
   const close = () =>
     useRightPanelStore
       .getState()
@@ -112,7 +127,7 @@ export function MilestoneView({
           })}
         </div>
         {GROUPS.filter((group) => filter === null || filter === group.key).map((group) => {
-          const rows = members.filter((row) => groupOf(row)?.key === group.key);
+          const rows = milestoneRows(members, milestone, group.key);
           if (rows.length === 0) return null;
           return (
             <section key={group.key}>
@@ -123,13 +138,19 @@ export function MilestoneView({
                 <button
                   key={row.number}
                   type="button"
-                  onClick={() => openItem(row)}
-                  className="flex h-9 w-full items-center gap-2 border-b px-4 text-left text-sm hover:bg-accent/40"
+                  aria-current={selected === itemKey(row) ? "true" : undefined}
+                  onClick={() => openWorkItemBeside(threadRef, row)}
+                  className={cn(
+                    "flex h-9 w-full items-center gap-2 border-b px-4 text-left text-sm hover:bg-accent/40",
+                    selected === itemKey(row) && "bg-accent/70 hover:bg-accent/70",
+                  )}
                 >
-                  <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {row.number}
+                  <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                    <span className="w-10 shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {row.number}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{row.title}</span>
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
                   <Badge variant={stateVariant(row.state)}>{row.stateLabel}</Badge>
                 </button>
               ))}

@@ -37,9 +37,11 @@ import { PageCrumb, useScopeNavigation } from "./PageCrumb";
 import { lastScopeSlug, useScope } from "./store";
 import { checkoutsOf, chooseScope, defaultCheckout } from "./scope";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { MilestoneView } from "../panel/MilestoneView";
+import { ItemListContext } from "../panel/itemList";
+import { MilestoneView, milestoneRows } from "../panel/MilestoneView";
 import { PageSidebar, PageSidebarChoices, PageSidebarSection } from "../sidebar/PageSidebar";
 import {
+  STATE_DOT,
   stateVariant,
   workOf,
   type MilestoneView as MilestoneEntry,
@@ -91,17 +93,14 @@ function ago(hours: number) {
   return `${Math.round(hours / 24)}d`;
 }
 
-const STATE_DOT: Record<string, string> = {
-  proposed: "bg-muted-foreground/50",
-  accepted: "bg-info",
-  in_progress: "bg-warning",
-};
-
-function StateMark({ state }: { readonly state: string }) {
+function StateMark({ state }: { readonly state: Filter }) {
   return (
     <span className="grid size-4 shrink-0 place-items-center">
       <span
-        className={cn("size-2 rounded-full", STATE_DOT[state] ?? "border border-muted-foreground")}
+        className={cn(
+          "size-2 rounded-full",
+          state === "all" ? "border border-muted-foreground" : STATE_DOT[state],
+        )}
       />
     </span>
   );
@@ -155,6 +154,7 @@ function WorkTable({
           key={`${row.project.slug}:${row.number}`}
           role="button"
           tabIndex={0}
+          aria-current={selected === `${row.project.slug}:${row.number}` ? "true" : undefined}
           onClick={() => onOpen(row)}
           onKeyDown={(event) => (event.key === "Enter" ? onOpen(row) : undefined)}
           className={cn(
@@ -181,12 +181,7 @@ function WorkTable({
             <span className={cn(WIDE, "truncate text-muted-foreground")}>{row.project.name}</span>
           ) : null}
           <span className="flex items-center gap-2 @max-lg/list:text-xs">
-            <span
-              className={cn(
-                "size-2 rounded-full",
-                STATE_DOT[row.state] ?? "bg-muted-foreground/50",
-              )}
-            />
+            <span className={cn("size-2 rounded-full", STATE_DOT[row.state])} />
             {row.stateLabel}
           </span>
           <span className={cn(WIDE, "truncate text-muted-foreground")}>{row.area}</span>
@@ -443,12 +438,13 @@ function ProjectPageFor({
   const navigate = useNavigate();
   const nav = useScopeNavigation(view);
   const [filter, setFilter] = useState<Filter>("all");
+  const [group, setGroup] = useState<{ milestone: string; key: string } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const folders = useProjects();
   const checkouts = checkoutsOf(projects, folders);
   const local = defaultCheckout(checkouts, primaryEnvironmentId);
-  const { rows, milestones } = workOf(projects);
+  const { rows, allRows, milestones } = workOf(projects);
   const { handleNewThread } = useHandleNewThread();
   const panelRef = projectPanelRef(slug);
   const panel = useProductsPanel(panelRef);
@@ -467,6 +463,17 @@ function ProjectPageFor({
     chooseScope(slug);
   }, [slug]);
   const milestone = milestones.find((entry) => entry.key === milestoneKey) ?? milestones[0] ?? null;
+  const groupKey = group !== null && group.milestone === milestone?.key ? group.key : null;
+  const listed =
+    view === "work"
+      ? shown
+      : milestone
+        ? milestoneRows(
+            allRows.filter((row) => row.project.slug === milestone.project.slug),
+            milestone,
+            groupKey,
+          )
+        : [];
 
   // On a phone an opened item covers the page, so choosing something else has to uncover it.
   const { isMobile } = useSidebarMobile();
@@ -582,7 +589,7 @@ function ProjectPageFor({
                   empty={rows.length === 0 ? "No open work." : "Nothing matches these filters."}
                   selected={openKey}
                   showProject={project === null}
-                  onOpen={(row) => openWorkItemBeside(panelRef, row.project, row)}
+                  onOpen={(row) => openWorkItemBeside(panelRef, row)}
                   onStart={(row) => setPending({ kind: "item", row })}
                 />
               </ScrollArea>
@@ -592,6 +599,11 @@ function ProjectPageFor({
                 project={milestone.project}
                 milestoneKey={milestone.key}
                 threadRef={panelRef}
+                group={groupKey}
+                onGroup={(next) =>
+                  setGroup(next === null ? null : { milestone: milestone.key, key: next })
+                }
+                selected={openKey}
                 onRun={() =>
                   setPending({
                     kind: "milestone",
@@ -604,7 +616,9 @@ function ProjectPageFor({
             )}
           </div>
         )}
-        <ProductsRightPanel panelRef={panelRef} />
+        <ItemListContext value={listed}>
+          <ProductsRightPanel panelRef={panelRef} />
+        </ItemListContext>
       </div>
 
       <StartDialog

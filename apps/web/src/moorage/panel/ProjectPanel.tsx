@@ -12,7 +12,8 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { MoorageSurfaceContent } from "./MoorageSurfaceContent";
+import { MoorageSurfaceContent, WorkItemSurface } from "./MoorageSurfaceContent";
+import { useOpenMode } from "./openMode";
 
 /** Each Project's own right panel, a fixed ref as T3 Code's pull request list has. */
 export function projectPanelRef(slug: string) {
@@ -45,10 +46,13 @@ export function useProductsPanel(PRODUCTS_PANEL_REF: PanelRef) {
   // A phone has no room for a list beside the panel, so an opened item takes the whole page.
   const { isMobile } = useSidebarMobile();
   const surface = state.isOpen && selected?.kind === "moorage" ? selected : null;
+  // A modal item leaves the page beside it as it is, with no panel.
+  const modal = useOpenMode() === "modal" && !isMobile && surface?.view === "work-item";
   return {
     surface,
     surfaces: state.surfaces,
-    maximized: surface !== null && (isMobile || state.maximized === true),
+    modal,
+    maximized: surface !== null && !modal && (isMobile || state.maximized === true),
   };
 }
 
@@ -59,8 +63,9 @@ export function ProductsRightPanel({
   readonly panelRef: PanelRef;
 }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { surface, surfaces, maximized } = useProductsPanel(PRODUCTS_PANEL_REF);
+  const { surface, surfaces, modal, maximized } = useProductsPanel(PRODUCTS_PANEL_REF);
   if (surface === null) return null;
+  if (modal) return <WorkItemSurface surface={surface} threadRef={PRODUCTS_PANEL_REF} />;
   const store = () => useRightPanelStore.getState();
   return (
     <RightPanelTabs
@@ -107,7 +112,7 @@ export function ProductsRightPanel({
       pullRequestsAvailable={false}
       deviceAvailable={false}
     >
-      <MoorageSurfaceContent key={surface.id} surface={surface} threadRef={PRODUCTS_PANEL_REF} />
+      <MoorageSurfaceContent surface={surface} threadRef={PRODUCTS_PANEL_REF} />
     </RightPanelTabs>
   );
 }

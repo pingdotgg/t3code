@@ -256,7 +256,8 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
-  openMoorage: (ref: ScopedThreadRef, surface: MoorageSurface) => void;
+  /** With `replacedId`, the surface takes that tab's place. */
+  openMoorage: (ref: ScopedThreadRef, surface: MoorageSurface, replacedId?: string) => void;
   /**
    * Makes `target` the panel's one tab, in place of the run it held. The panel opens only the
    * first time; after that it stays as the user left it.
@@ -1203,14 +1204,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
-      openMoorage: (ref, surface) =>
+      openMoorage: (ref, surface, replacedId) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => ({
-            ...upsertSurface(current, surface),
-            surfaces: upsertSurface(current, surface).surfaces.map((entry) =>
-              entry.id === surface.id ? surface : entry,
-            ),
-          })),
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const isOpen = current.surfaces.some((entry) => entry.id === surface.id);
+            const surfaces = current.surfaces.flatMap((entry) => {
+              if (entry.id === surface.id) return surface;
+              if (entry.id === replacedId) return isOpen ? [] : surface;
+              return entry;
+            });
+            return upsertSurface({ ...current, surfaces }, surface);
+          }),
         ),
       openIssue: (ref, target) =>
         set((state) =>
