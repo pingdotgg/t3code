@@ -10,6 +10,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import * as Cause from "effect/Cause";
+import type * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
@@ -520,6 +521,12 @@ export interface FakeClaudeQueryOptions {
     controller: FakeClaudeQueryController,
     processIndex: number,
   ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  /** Answers `jobsRunSince`; without it, no job runs. */
+  readonly onJobsRunSince?: (
+    since: DateTime.Utc,
+    controller: FakeClaudeQueryController,
+    processIndex: number,
+  ) => Effect.Effect<boolean>;
   readonly onClose?: (
     controller: FakeClaudeQueryController,
     processIndex: number,
@@ -942,6 +949,8 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
           interruptCount += 1;
           return options.onInterrupt?.(controller, processIndex) ?? Effect.void;
         }),
+        jobsRunSince: (since) =>
+          options.onJobsRunSince?.(since, controller, processIndex) ?? Effect.succeed(false),
         close: Effect.suspend(() => {
           closes += 1;
           const finish = shouldEndOnClose ? controller.endProcess(processIndex) : Effect.void;

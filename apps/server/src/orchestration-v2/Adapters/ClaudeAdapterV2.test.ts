@@ -3590,13 +3590,17 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
         assert.deepEqual(moves, []);
       }
       const eventsBefore = h.harness.events().length;
-      yield* h.runtime.interruptTurn({
-        providerThread: h.providerThread,
-        providerTurnId: h.lastProviderTurn().id,
-      });
+      // This fake never answers the interrupt, so the Stop closes the CLI after its wait.
+      const interrupt = yield* h.runtime
+        .interruptTurn({
+          providerThread: h.providerThread,
+          providerTurnId: h.lastProviderTurn().id,
+        })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(interrupt);
       assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
 
-      yield* TestClock.adjust("2 seconds");
       if (readBy === "none") assert.deepEqual(moves, [toolUseId]);
 
       const notices = h.harness
@@ -6670,6 +6674,71 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
       .eventsOf("provider_thread.updated")
       .filter((e) => e.providerThread.id === h.providerThread.id);
 
+  // What Claude Code 2.1 sends a few milliseconds after an SDK interrupt of a streaming reply.
+  const stopResult = F.result({
+    subtype: "error_during_execution",
+    isError: true,
+    result: "",
+    terminalReason: "aborted_streaming",
+    errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"],
+  });
+  const answersStop = (claude: FakeClaudeQueryController) => claude.emit(stopResult);
+  // Starts a turn whose prompt Claude has taken, then stops it. The Stop waits on the clock.
+  const stopEchoedTurn = Effect.fnUntraced(function* (h: ClaudeHarness, ordinal = 1) {
+    yield* h.startTurn("Think for a long time.", { providerTurnOrdinal: ordinal });
+    yield* h.claude.emitAndWait(
+      F.assistantText("Thinking it over.", {
+        userMessageUuids: [h.claude.promptUuid(h.claude.offers().length - 1)],
+      }),
+    );
+    const stop = yield* h.runtime
+      .interruptTurn({ providerThread: h.providerThread, providerTurnId: h.lastProviderTurn().id })
+      .pipe(Effect.forkScoped);
+    yield* TestClock.adjust("2 seconds");
+    yield* Fiber.join(stop);
+    assert.equal((yield* h.awaitTerminal(ordinal)).status, "interrupted");
+  });
+
+  it.effect.each([
+    { leaves: "nothing", closes: false, onInterrupt: answersStop },
+    { leaves: "no answer from Claude", closes: true, onInterrupt: () => Effect.void },
+    {
+      leaves: "a background task started during the Stop",
+      closes: true,
+      onInterrupt: (claude: FakeClaudeQueryController) =>
+        claude.emitAll([wakeTaskStarted, stopResult]),
+    },
+    {
+      leaves: "a wakeup scheduled during the Stop",
+      closes: true,
+      onInterrupt: (claude: FakeClaudeQueryController) =>
+        claude.emitAll([
+          ...scheduleWakeupFrames({
+            toolUseId: "toolu_schedule_wakeup_stopped",
+            toolInput: { delaySeconds: 60, prompt: "say WOKE", reason: "wake", noop: false },
+            scheduledFor: 4_102_444_800_000,
+          }),
+          stopResult,
+        ]),
+    },
+    {
+      leaves: "a detached job",
+      closes: true,
+      onInterrupt: answersStop,
+      onJobsRunSince: () => Effect.succeed(true),
+    },
+  ])("a Stop that leaves $leaves closes the CLI: $closes", ({ closes, ...query }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ query });
+      yield* stopEchoedTurn(h);
+      assert.equal(h.claude.closeCount(), closes ? 1 : 0);
+
+      yield* h.startTurn("Do this instead.", { providerTurnOrdinal: 2 });
+      assert.equal((yield* h.finishTurn()).status, "completed");
+      assert.equal(h.claude.openedInputs().length, closes ? 2 : 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { buffered: false, adopted: false, exitedBeforeResume: false },
     { buffered: true, adopted: false, exitedBeforeResume: false },
@@ -7307,7 +7376,7 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
     "a pending session cron reported by the Stop hook keeps the idle Claude session alive",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        const h = yield* makeClaudeHarness({ query: { onInterrupt: answersStop } });
         yield* h.startTurn("Run this at 00:13.");
         const cron: SessionCronSummary = {
           id: "35f28405",
@@ -7336,6 +7405,10 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
         );
         yield* h.finishTurn("Scheduled.");
         assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        // The job lives in the CLI, so a Stop of a later turn still closes it.
+        yield* stopEchoedTurn(h, 2);
+        assert.equal(h.claude.closeCount(), 1);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

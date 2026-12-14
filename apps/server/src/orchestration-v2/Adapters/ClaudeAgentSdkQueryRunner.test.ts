@@ -8,6 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -15,6 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -69,10 +71,14 @@ const writeClaudeSession = Effect.fnUntraced(function* (
   return projectDir;
 });
 
-const makeTestQueryRunner = (sdk: ClaudeAgentSdkBindings = {}) =>
+const makeTestQueryRunner = (
+  sdk: ClaudeAgentSdkBindings = {},
+  fileSystem: Layer.Layer<FileSystem.FileSystem> = Layer.empty as never,
+) =>
   makeLayerQueryRunner(sdk).pipe(
     Layer.provide(PortScanner.layerTest),
     Layer.provide(Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined })),
+    Layer.provide(fileSystem),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
@@ -485,6 +491,132 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* session.close;
       yield* Effect.promise(() => leftoverStopped);
     }),
+  );
+
+  // What a Stop asks before it keeps the CLI, read while the CLI runs. Start times are
+  // wall-clock, so the turn starts on the wall clock too, and a bound past now finds nothing.
+  const jobDir = (cli: string) => {
+    const dir = NodePath.dirname(cli);
+    // `echo` is a shell builtin, so the CLI says it is ready without starting a process.
+    NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "ready")]);
+    const stream = NodeFS.createReadStream(NodePath.join(dir, "ready"));
+    const ready = new Promise<void>((resolve) => stream.once("data", () => resolve()));
+    const cleanup = Effect.sync(() => {
+      try {
+        process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "job.pid"), "utf8")));
+      } catch {}
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    });
+    return { ready, cleanup };
+  };
+  const quietSleep = "sleep 600 < /dev/null > /dev/null 2>&1";
+  const environUnreadable = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(Effect.service(FileSystem.FileSystem), (fileSystem) => ({
+      ...fileSystem,
+      readFileString: (path: string, encoding?: string) =>
+        /^\/proc\/\d+\/environ$/.test(path)
+          ? Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "FileSystem",
+                method: "readFileString",
+                pathOrDescriptor: path,
+              }),
+            )
+          : fileSystem.readFileString(path, encoding),
+    })),
+  ).pipe(Layer.provide(NodeServices.layer));
+
+  it.effect.each([
+    {
+      // A Bash call's shell leads its own group and exits, leaving its `nohup … &` job.
+      title: "finds a job that left the CLI's group and tree",
+      job: `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '${quietSleep} & echo $! > "$1/job.pid"' sh "$dir"`,
+      runs: true,
+    },
+    {
+      // No marker, and no longer under the CLI: only the end of its group stops it.
+      title: "finds a job orphaned in the CLI's group with a clean environment",
+      job: `( env -i ${quietSleep} & echo $! > "$dir/job.pid" )`,
+      runs: true,
+    },
+    {
+      // A stdio MCP server starts after the turn that launched its CLI, and is no turn's work.
+      title: "finds no job in what a CLI launched for the turn still runs itself",
+      job: `${quietSleep} & echo $! > "$dir/job.pid"`,
+      runs: false,
+    },
+    {
+      // The marker read finds nothing only when it read every process that left the group.
+      title: "takes a job to run when the marker read fails",
+      job: `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'env -u T3CODE_CLAUDE_CLI ${quietSleep} & echo $! > "$1/job.pid"' sh "$dir"`,
+      runs: false,
+      runsWhenUnread: true,
+    },
+  ])("$title", ({ job, runs, runsWhenUnread }) =>
+    Effect.gen(function* () {
+      const open = Effect.fnUntraced(function* (runner: typeof realQueryRunner) {
+        const cli = fakeClaudeCli(
+          ['dir="${0%/*}"', job, 'echo > "$dir/ready"', "cat > /dev/null"].join("\n"),
+        );
+        const { ready, cleanup } = jobDir(cli);
+        yield* Effect.addFinalizer(() => cleanup);
+        const turnStart = DateTime.nowUnsafe();
+        const session = yield* openFakeCli(cli).pipe(Effect.provide(runner));
+        yield* Effect.promise(() => ready);
+        const found = yield* session.jobsRunSince(turnStart);
+        const later = yield* session.jobsRunSince(
+          DateTime.add(DateTime.nowUnsafe(), { seconds: 3 }),
+        );
+        yield* session.close;
+        return { found, later };
+      });
+      assert.deepStrictEqual(yield* open(realQueryRunner), { found: runs, later: false });
+      if (runsWhenUnread !== undefined && HostProcess.Platform.defaultValue() === "linux") {
+        const unread = yield* open(makeTestQueryRunner({}, environUnreadable));
+        assert.strictEqual(unread.found, runsWhenUnread);
+      }
+    }),
+  );
+
+  // In a scope the CLI's cgroup answers. The test's CLI shares the runner's cgroup, so only a
+  // bound past every process proves the read; a failed read would answer true.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "reads the jobs of a scoped CLI from its cgroup",
+    () =>
+      Effect.gen(function* () {
+        const cli = fakeClaudeCli(
+          [
+            'dir="${0%/*}"',
+            `setsid sh -c '${quietSleep} & echo $! > "$1/job.pid"' sh "$dir"`,
+            'echo > "$dir/ready"',
+            "cat > /dev/null",
+          ].join("\n"),
+        );
+        const { ready, cleanup } = jobDir(cli);
+        yield* Effect.addFinalizer(() => cleanup);
+        const turnStart = DateTime.nowUnsafe();
+        const session = yield* openFakeCli(cli).pipe(
+          Effect.provide(
+            realQueryRunner.pipe(
+              Layer.provide(
+                Layer.succeed(AgentScope, {
+                  ...AgentScope.defaultValue(),
+                  wrap: ({ command, args }) =>
+                    Effect.succeed({ command, args, unit: "t3code-claude-test.scope" }),
+                }),
+              ),
+            ),
+          ),
+        );
+        yield* Effect.promise(() => ready);
+        assert.isTrue(yield* session.jobsRunSince(turnStart));
+        assert.isFalse(
+          yield* session.jobsRunSince(DateTime.add(DateTime.nowUnsafe(), { seconds: 3 })),
+        );
+        yield* session.close;
+      }),
   );
 
   const processRow = (pid: number, ppid: number, startedSecond: number) => ({
