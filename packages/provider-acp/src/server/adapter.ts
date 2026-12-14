@@ -299,6 +299,8 @@ export interface AcpAdapterV2RuntimeInput {
   readonly onOutgoingResponse?: AcpSessionRuntime.AcpSessionRuntimeOptions["onOutgoingResponse"];
   readonly onIncomingRequest?: AcpSessionRuntime.AcpSessionRuntimeOptions["onIncomingRequest"];
   readonly onUndecodableNotification?: AcpSessionRuntime.AcpSessionRuntimeOptions["onUndecodableNotification"];
+  /** The thread's T3 MCP calls, which the agent may not report as tool calls of its own. */
+  readonly mcpCallActivity: Effect.Effect<McpProviderSessions.McpCallActivity>;
 }
 
 export type AcpAdapterV2NativeLogging = Pick<
@@ -3134,6 +3136,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const quarantineNativeTransportAtGeneration = Effect.fnUntraced(function* (
           generation: number,
         ) {
+          // The replaced process's MCP calls no longer hold the thread's turn open.
+          yield* mcpSessions.clearActiveCalls(input.threadId);
           const quarantined = yield* Ref.modify(nativeResponseAcknowledgements, (current) => {
             const updated = new Map(current);
             const acknowledgements: Array<Deferred.Deferred<void, EffectAcpErrors.AcpError>> = [];
@@ -3616,6 +3620,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }),
                 }),
             onUndecodableNotification: noteUndecodableNotification,
+            mcpCallActivity: mcpSessions.callActivity(input.threadId),
             onOutgoingResponseFailure: (requestId, error) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
@@ -10117,6 +10122,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
+          yield* mcpSessions.clearActiveCalls(context.input.threadId);
           yield* closeTextStreams(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
           yield* textEmissionPermit.withPermit(
@@ -10374,8 +10380,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if ((yield* Ref.get(activeTurn)) !== context) return "done" as const;
               if (yield* Deferred.isDone(context.promptWireSettled)) return "done" as const;
               const now = yield* Clock.currentTimeMillis;
+              // A T3 MCP call's start and end are progress the agent may not report.
+              const mcpCalls = yield* mcpSessions.callActivity(input.threadId);
+              if (mcpCalls.quietForMs !== undefined) {
+                context.lastProgressAt = Math.max(
+                  context.lastProgressAt,
+                  now - mcpCalls.quietForMs,
+                );
+              }
               if (context.lastProgressAt + timeoutMillis > now) return "rearm" as const;
-              if (yield* promptInactivityPaused(context)) {
+              if (mcpCalls.open || (yield* promptInactivityPaused(context))) {
                 context.lastProgressAt = now;
                 return "rearm" as const;
               }

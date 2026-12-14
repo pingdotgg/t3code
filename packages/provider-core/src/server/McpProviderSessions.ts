@@ -6,7 +6,9 @@ import * as NodeCrypto from "node:crypto";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
@@ -20,6 +22,9 @@ const MAX_KEPT_HTML_RENDERS = 64;
 const MAX_KEPT_TOOL_RESULTS = 64;
 // A request whose call never comes back for its answer stays until the session ends.
 const MAX_KEPT_APPROVAL_REQUESTS = 8;
+
+/** The longest a question to the person holds its thread open; request_secret waits as long. */
+export const APPROVAL_WAIT_CEILING = Duration.hours(1);
 
 // Antigravity truncates long HTML arguments to a marked tail of at most 8,000 characters.
 const BOUNDED_TEXT_MARKER = "[Earlier output truncated]\n\n";
@@ -55,6 +60,20 @@ export interface T3ApprovalRequest {
 export interface KeptApprovalRequest extends T3ApprovalRequest {
   readonly id: string;
   readonly approved?: boolean | undefined;
+}
+
+/** What a thread's in-flight T3 MCP calls tell its turn watchdog. */
+export interface McpCallActivity {
+  /** A tool call runs, or a question T3 asked through the thread's client awaits the person. */
+  readonly open: boolean;
+  /** Time since a call or question last began or ended; undefined when none has since a clear. */
+  readonly quietForMs: number | undefined;
+}
+
+interface ThreadActiveCalls {
+  /** Monotonic milliseconds at which each call or question stops holding the thread open. */
+  readonly expiresAt: ReadonlyMap<string, number>;
+  readonly changedAt: number;
 }
 
 interface ToolResultState {
@@ -143,6 +162,18 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       id: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
+    // Agents that reach T3's tools over HTTP MCP may report no tool call of their own, so their
+    // turn watchdogs read these instead. A call holds its thread open until it ends or is
+    // interrupted, or `ceiling` passes; a kept request does until it is answered or ends.
+    readonly trackActiveCall: <A, E, R>(
+      threadId: ThreadId,
+      ceiling: Duration.Duration,
+      call: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
+    readonly callActivity: (threadId: ThreadId) => Effect.Effect<McpCallActivity>;
+    // For when the agent's runtime is replaced or its turn ends: what it left running no longer
+    // holds the thread, and a late end of it is no news.
+    readonly clearActiveCalls: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("@t3tools/provider-core/server/McpProviderSessions") {}
 
@@ -239,11 +270,39 @@ const make = Effect.gen(function* () {
   });
   const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+  const activeCalls = yield* Ref.make(new Map<ThreadId, ThreadActiveCalls>());
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
     next.delete(threadId);
     return next;
   };
+  const monotonicMillis = Clock.monotonicTimeNanos.pipe(
+    Effect.map((nanos) => Number(nanos / 1_000_000n)),
+  );
+  const openActiveCall = (threadId: ThreadId, id: string, ceiling: Duration.Duration) =>
+    monotonicMillis.pipe(
+      Effect.flatMap((now) =>
+        Ref.update(activeCalls, (current) => {
+          const expiresAt = new Map(
+            [...(current.get(threadId)?.expiresAt ?? [])].filter(([, end]) => end > now),
+          ).set(id, now + Duration.toMillis(ceiling));
+          return new Map(current).set(threadId, { expiresAt, changedAt: now });
+        }),
+      ),
+    );
+  const closeActiveCalls = (threadId: ThreadId, ids: ReadonlyArray<string>) =>
+    monotonicMillis.pipe(
+      Effect.flatMap((now) =>
+        Ref.update(activeCalls, (current) => {
+          const calls = current.get(threadId);
+          // Cleared calls stay cleared: their late end is not activity.
+          if (calls === undefined || !ids.some((id) => calls.expiresAt.has(id))) return current;
+          const expiresAt = new Map(calls.expiresAt);
+          for (const id of ids) expiresAt.delete(id);
+          return new Map(current).set(threadId, { expiresAt, changedAt: now });
+        }),
+      ),
+    );
   const takeApprovalRequest = (threadId: ThreadId, id: string) =>
     Ref.modify(approvalRequests, (current) => {
       const kept = current.get(threadId);
@@ -254,7 +313,11 @@ const make = Effect.gen(function* () {
         taken,
         rest.length === 0 ? withoutThread(current, threadId) : new Map(current).set(threadId, rest),
       ];
-    });
+    }).pipe(
+      Effect.tap((taken) =>
+        taken === undefined ? Effect.void : closeActiveCalls(threadId, [taken.id]),
+      ),
+    );
   return McpProviderSessions.of({
     set: Effect.fn("McpProviderSessions.set")(function* (config) {
       const current = yield* Ref.get(sessions);
@@ -268,6 +331,7 @@ const make = Effect.gen(function* () {
           clearThreadToolResults(state, config.threadId),
         );
         yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
+        yield* Ref.update(activeCalls, (kept) => withoutThread(kept, config.threadId));
       }
       yield* Ref.update(sessions, (current) => new Map(current).set(config.threadId, config));
     }),
@@ -291,6 +355,7 @@ const make = Effect.gen(function* () {
           Ref.update(toolResultState, (state) => clearThreadToolResults(state, threadId)),
         ),
         Effect.andThen(Ref.update(approvalRequests, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(Ref.update(activeCalls, (kept) => withoutThread(kept, threadId))),
       );
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
@@ -404,13 +469,16 @@ const make = Effect.gen(function* () {
       function (threadId, request) {
         return randomUuidV4.pipe(
           Effect.tap((id) =>
-            Ref.update(approvalRequests, (current) =>
-              new Map(current).set(
-                threadId,
-                [...(current.get(threadId) ?? []), { ...request, id }].slice(
-                  -MAX_KEPT_APPROVAL_REQUESTS,
-                ),
-              ),
+            Ref.modify(approvalRequests, (current) => {
+              const kept = [...(current.get(threadId) ?? []), { ...request, id }];
+              const dropped = kept.slice(0, -MAX_KEPT_APPROVAL_REQUESTS).map(({ id }) => id);
+              return [
+                dropped,
+                new Map(current).set(threadId, kept.slice(-MAX_KEPT_APPROVAL_REQUESTS)),
+              ];
+            }).pipe(
+              Effect.tap((dropped) => closeActiveCalls(threadId, dropped)),
+              Effect.andThen(openActiveCall(threadId, id, APPROVAL_WAIT_CEILING)),
             ),
           ),
         );
@@ -444,20 +512,47 @@ const make = Effect.gen(function* () {
     ),
     answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
       function (threadId, message, approved) {
-        return Ref.update(approvalRequests, (current) => {
+        return Ref.modify(approvalRequests, (current) => {
           const kept = current.get(threadId);
           // A request's first answer stands.
           const waits = (request: KeptApprovalRequest) =>
             request.message === message && request.approved === undefined;
-          if (kept === undefined || !kept.some(waits)) return current;
-          return new Map(current).set(
-            threadId,
-            kept.map((request) => (waits(request) ? { ...request, approved } : request)),
-          );
-        });
+          if (kept === undefined || !kept.some(waits)) return [[], current];
+          return [
+            kept.filter(waits).map(({ id }) => id),
+            new Map(current).set(
+              threadId,
+              kept.map((request) => (waits(request) ? { ...request, approved } : request)),
+            ),
+          ];
+        }).pipe(Effect.flatMap((answered) => closeActiveCalls(threadId, answered)));
       },
     ),
     takeApprovalRequest: Effect.fn("McpProviderSessions.takeApprovalRequest")(takeApprovalRequest),
+    // Untraced: the tool call it wraps already has a span of its own.
+    trackActiveCall: Effect.fnUntraced(function* <A, E, R>(
+      threadId: ThreadId,
+      ceiling: Duration.Duration,
+      call: Effect.Effect<A, E, R>,
+    ) {
+      return yield* Effect.acquireUseRelease(
+        randomUuidV4.pipe(Effect.tap((id) => openActiveCall(threadId, id, ceiling))),
+        () => call,
+        (id) => closeActiveCalls(threadId, [id]),
+      );
+    }),
+    callActivity: Effect.fn("McpProviderSessions.callActivity")(function* (threadId) {
+      const calls = (yield* Ref.get(activeCalls)).get(threadId);
+      if (calls === undefined) return { open: false, quietForMs: undefined };
+      const now = yield* monotonicMillis;
+      return {
+        open: [...calls.expiresAt.values()].some((end) => end > now),
+        quietForMs: Math.max(0, now - calls.changedAt),
+      };
+    }),
+    clearActiveCalls: Effect.fn("McpProviderSessions.clearActiveCalls")(function (threadId) {
+      return Ref.update(activeCalls, (kept) => withoutThread(kept, threadId));
+    }),
   });
 });
 

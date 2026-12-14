@@ -17,9 +17,11 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -658,6 +660,36 @@ it.effect("checks each preview_act action against that action's own input", () =
       expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
     }),
   ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { name: "preview_act", registration: "toolkit", args: { action: "click", locator: "text=Send" } },
+  { name: "preview_snapshot", registration: "image tool", args: {} },
+])(
+  "holds the calling thread open while $name ($registration) runs, until its call is aborted",
+  ({ name, args }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+        const connected = yield* Deferred.make<void>();
+        const requested = yield* Deferred.make<void>();
+        // The browser takes the request and never answers it.
+        const events = yield* broker.connect({ clientId: `mcp-lease-${name}`, environmentId });
+        yield* Stream.runForEach(events, (event) =>
+          Deferred.succeed(event.type === "connected" ? connected : requested, undefined),
+        ).pipe(Effect.forkScoped);
+        yield* Deferred.await(connected);
+        const call = yield* callTool(name, args).pipe(Effect.forkChild);
+        yield* Deferred.await(requested);
+        expect((yield* sessions.callActivity(threadId)).open).toBe(true);
+
+        // The transport interrupts the call when its HTTP request is aborted.
+        yield* Fiber.interrupt(call);
+
+        expect((yield* sessions.callActivity(threadId)).open).toBe(false);
+      }),
+    ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
 );
 
 it.effect("rejects a hand-registered tool's undeclared argument before asking the browser", () =>

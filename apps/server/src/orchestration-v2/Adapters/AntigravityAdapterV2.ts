@@ -434,8 +434,15 @@ export function makeAntigravityAcpAdapterFlavor(
           Deferred.await(gate).pipe(Effect.as(false)),
           sleepAwake(duration).pipe(Effect.as(true)),
         );
-      // Active foreground tools and approvals pause the stall watchdog; a native `schedule` timer
-      // or cron is governed strictly by its bounded deadline plus one idle timeout.
+      // Antigravity may report no tool call for a T3 MCP call. One holds the turn while it runs,
+      // and its end starts the idle timeout again.
+      const mcpCallHoldMs = input.mcpCallActivity.pipe(
+        Effect.map(({ open, quietForMs }) =>
+          open ? idleTimeoutMs : idleTimeoutMs - (quietForMs ?? idleTimeoutMs),
+        ),
+      );
+      // Active foreground tools, T3 MCP calls and approvals pause the stall watchdog; a native
+      // `schedule` timer or cron is governed strictly by its bounded deadline plus one idle timeout.
       const waitForIdleStall = Effect.fn("AntigravityAdapterV2.waitForIdleStall")(function* (
         pendingTimer: Effect.Effect<number | undefined> | undefined,
       ) {
@@ -448,6 +455,14 @@ export function makeAntigravityAcpAdapterFlavor(
           const epoch = progressEpoch;
           let silent = yield* silentFor(gate, idleTimeout);
           while (silent) {
+            const callHoldMs = yield* mcpCallHoldMs;
+            if (callHoldMs > 0) {
+              yield* Effect.logInfo("orchestration-v2.antigravity-prompt-waiting-on-mcp-call", {
+                remainingMs: callHoldMs,
+              });
+              silent = yield* silentFor(gate, Duration.millis(callHoldMs));
+              continue;
+            }
             const deadline = pendingTimer === undefined ? undefined : yield* pendingTimer;
             if (deadline === undefined) break;
             const remainingMs = deadline + idleTimeoutMs - (yield* Clock.currentTimeMillis);
@@ -605,10 +620,12 @@ export function makeAntigravityAcpAdapterFlavor(
                   ...(accumulatedUsage === undefined ? {} : { usage: accumulatedUsage }),
                 };
               }
+              const callHoldMs = yield* mcpCallHoldMs;
               const stillSilent =
                 progressEpoch === stallEpoch &&
                 pendingUserInputCount === 0 &&
                 activeForegroundTools.size === 0 &&
+                callHoldMs <= 0 &&
                 promptFiber.pollUnsafe() === undefined;
               if (stillSilent) break;
             }

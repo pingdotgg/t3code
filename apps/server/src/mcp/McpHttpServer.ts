@@ -1478,6 +1478,58 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, capturingServer));
 });
 
+const ACTIVE_CALL_GRACE = Duration.minutes(1);
+// A ceiling ends a hung call's hold on its turn; each is the longest the tool waits, plus grace.
+const DEFAULT_ACTIVE_CALL_CEILING = Duration.sum(
+  Duration.millis(PreviewAutomationBroker.PREVIEW_FIRST_OPEN_TIMEOUT_MS),
+  ACTIVE_CALL_GRACE,
+);
+const ACTIVE_CALL_CEILINGS: ReadonlyMap<string, Duration.Duration> = new Map([
+  [
+    OrchestratorToolkit.tools.request_secret.name,
+    Duration.sum(
+      Duration.millis(OrchestratorMcpService.MAX_SECRET_REQUEST_TIMEOUT_MS),
+      ACTIVE_CALL_GRACE,
+    ),
+  ],
+  // A clone has no timeout of its own: it runs until git ends or the call is aborted.
+  [ProjectToolkit.tools.t3_project_clone.name, Duration.hours(1)],
+]);
+
+/**
+ * Agents that reach T3's tools over HTTP MCP may report no tool call of their own while one runs,
+ * so their turn watchdogs would read a long call as silence. Each thread-scoped call holds its
+ * thread open in McpProviderSessions until it ends, its HTTP request aborts, or its ceiling passes.
+ */
+const withActiveCallLeases = Effect.fn("McpHttpServer.withActiveCallLeases")(function* <A, E, R>(
+  registration: Effect.Effect<A, E, R>,
+) {
+  const server = yield* McpServer.McpServer;
+  const mcpSessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
+  if (Option.isNone(mcpSessions)) {
+    return yield* registration;
+  }
+  const leasingServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      const ceiling = ACTIVE_CALL_CEILINGS.get(options.tool.name) ?? DEFAULT_ACTIVE_CALL_CEILING;
+      return server.addTool({
+        ...options,
+        // Untraced: withToolSpans already opens a span per tool call.
+        handle: Effect.fnUntraced(function* (payload) {
+          const thread = Option.getOrUndefined(
+            yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+          )?.thread;
+          return yield* thread === undefined
+            ? options.handle(payload)
+            : mcpSessions.value.trackActiveCall(thread.threadId, ceiling, options.handle(payload));
+        }),
+      });
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, leasingServer));
+});
+
 /** Each tool call gets a span named for its tool; arguments stay out, as they carry prompts and IDs. */
 const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, R>(
   registration: Effect.Effect<A, E, R>,
@@ -1612,11 +1664,16 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
   Layer.effectDiscard(
-    withToolAnalytics(
-      withToolResultCapture(
-        withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+    withActiveCallLeases(
+      withToolAnalytics(
+        withToolResultCapture(
+          withToolSpans(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),
@@ -1635,9 +1692,9 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
   register: Effect.Effect<A, E, R>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
-  Layer.effectDiscard(withToolAnalytics(withToolResultCapture(withToolSpans(register)))).pipe(
-    Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
-  );
+  Layer.effectDiscard(
+    withActiveCallLeases(withToolAnalytics(withToolResultCapture(withToolSpans(register)))),
+  ).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)));
 
 export const layerHtmlToolkit = Layer.mergeAll(
   toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),

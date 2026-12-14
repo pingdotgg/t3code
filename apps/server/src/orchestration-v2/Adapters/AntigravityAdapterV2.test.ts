@@ -4379,6 +4379,7 @@ describe("AntigravityAdapterV2 stalled model requests", () => {
           clientInfo: { name: "t3-test", version: "0.0.0" },
           protocolLogging: {},
           onTermination: () => Effect.void,
+          mcpCallActivity: Effect.succeed({ open: false, quietForMs: undefined }),
         });
         yield* runtime.handleSessionUpdate(() => Effect.void);
         yield* runtime.start();
@@ -4946,6 +4947,8 @@ describe("AntigravityAdapterV2 stalled model requests", () => {
       readonly cancelled: Deferred.Deferred<void>;
       readonly counts: () => { readonly promptCalls: number; readonly cancelCalls: number };
       readonly waits: ReadonlyArray<unknown>;
+      /** Runs `call` as a T3 MCP call of the turn's thread, as the HTTP MCP server does. */
+      readonly trackMcpCall: <A>(call: Effect.Effect<A>) => Effect.Effect<A>;
     }) => Effect.Effect<void>,
   ) => {
     let currentMilestone = Deferred.makeUnsafe<void>();
@@ -5117,6 +5120,7 @@ describe("AntigravityAdapterV2 stalled model requests", () => {
         Effect.forkScoped,
       );
       yield* Deferred.await(ready);
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* drive({
         milestone: () => currentMilestone,
         resetMilestone: () => {
@@ -5125,6 +5129,7 @@ describe("AntigravityAdapterV2 stalled model requests", () => {
         cancelled,
         counts: () => ({ promptCalls, cancelCalls }),
         waits,
+        trackMcpCall: (call) => mcpSessions.trackActiveCall(threadId, Duration.hours(1), call),
       });
       const events = Array.from(yield* Fiber.join(eventsFiber));
       const terminal = events.findLast((event) => event.type === "turn.terminal");
@@ -5401,6 +5406,50 @@ describe("AntigravityAdapterV2 stalled model requests", () => {
         );
         assert.deepEqual(
           { promptCalls: stalledAfterTool.promptCalls, cancelCalls: stalledAfterTool.cancelCalls },
+          { promptCalls: 2, cancelCalls: 1 },
+        );
+      }),
+  );
+
+  it.effect(
+    "holds both stall watchdogs while a T3 MCP call runs without an ACP tool call, and stalls one idle timeout after it ends",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCronOrToolStallScenario(
+          "mcp-call",
+          {
+            startTimeMs: localNov30Ms(13, 0, 0),
+            useProfile: false,
+            runAttempt: ({ cancelled, ready }) =>
+              Effect.gen(function* () {
+                // Antigravity reports nothing while the agent waits on request_secret over HTTP MCP.
+                yield* Deferred.succeed(ready, undefined);
+                yield* Deferred.await(cancelled);
+                return { stopReason: "cancelled" as const };
+              }),
+          },
+          ({ cancelled, counts, trackMcpCall }) =>
+            Effect.gen(function* () {
+              const started = yield* Deferred.make<void>();
+              const answered = yield* Deferred.make<void>();
+              const call = yield* trackMcpCall(
+                Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(answered))),
+              ).pipe(Effect.forkChild);
+              yield* Deferred.await(started);
+              // Past both Antigravity's 10-minute stall and the 15-minute inactivity limit.
+              yield* TestClock.adjust("16 minutes");
+              assert.equal(counts().cancelCalls, 0);
+
+              yield* Deferred.succeed(answered, undefined);
+              yield* Fiber.join(call);
+              yield* TestClock.adjust("9 minutes");
+              assert.equal(counts().cancelCalls, 0);
+              yield* TestClock.adjust("1 minute");
+              yield* Deferred.await(cancelled);
+            }),
+        );
+        assert.deepEqual(
+          { promptCalls: result.promptCalls, cancelCalls: result.cancelCalls },
           { promptCalls: 2, cancelCalls: 1 },
         );
       }),

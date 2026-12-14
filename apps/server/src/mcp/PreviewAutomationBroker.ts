@@ -46,6 +46,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 const HOST_RESPONSE_GRACE_MS = 1_000;
 /** Covers the server browser's re-registration after its request stream ends. */
 export const HOST_REGISTRATION_WAIT_MS = 5_000;
+/** A first open on the preferred browser may install Chromium; no other preview call waits longer. */
+export const PREVIEW_FIRST_OPEN_TIMEOUT_MS = 660_000;
 
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
@@ -575,7 +577,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       }
       // First open may install Chromium for ten minutes; keep it alive without replaying effects.
       const timeoutMs =
-        input.timeoutMs ?? (input.operation === "open" && connection.preferred ? 660_000 : 15_000);
+        input.timeoutMs ??
+        (input.operation === "open" && connection.preferred
+          ? PREVIEW_FIRST_OPEN_TIMEOUT_MS
+          : 15_000);
       const canReuseAssignedTab =
         assigned !== undefined &&
         assigned.connectionId === connection.connectionId &&
