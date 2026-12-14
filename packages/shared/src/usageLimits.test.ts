@@ -1176,6 +1176,7 @@ describe("/usage-limits", () => {
     });
     const report = collectProviderUsageLimits(selected.instanceId, [selected, expired], [], now);
     expect(report?.accounts.map((account) => account.instanceId)).toEqual([selected.instanceId]);
+    expect(collectProviderUsageLimits(expired.instanceId, [expired], [], now)).toBeNull();
 
     const signedOut = provider({
       auth: { status: "unauthenticated" },
