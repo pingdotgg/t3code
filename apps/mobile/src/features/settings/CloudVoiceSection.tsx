@@ -230,6 +230,12 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     setSaving(false);
     if (commit) enable(commit);
     reload();
+    if (value === null) {
+      setDraft("");
+      setSourceId(null);
+      setEditing({ provider, enable: true });
+      return;
+    }
     onClose();
   };
   const catalog = AsyncResult.isSuccess(models) ? (models.value?.models ?? null) : null;
