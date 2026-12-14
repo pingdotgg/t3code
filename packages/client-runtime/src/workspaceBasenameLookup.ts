@@ -1,5 +1,5 @@
 import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
   isNetworkPath,
@@ -236,7 +236,7 @@ function literalDirectory(operand: string, workspaceRoot: string): string | null
   const path = /^["']/.test(operand)
     ? operand.slice(1, -1)
     : operand.startsWith("~/")
-      ? resolvePathLinkTarget(operand, workspaceRoot)
+      ? (expandHomePath(operand, workspaceRoot) ?? operand)
       : operand;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;

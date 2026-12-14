@@ -88,10 +88,10 @@ describe("agentWorkingDirectories", () => {
         'bash -co "cd /work/ignored-co"',
         "cd -P /work/repo-a # not this; cd /work/commented",
         'cat <<< "text"; cd /work/repo-c\npwd',
-        "cd ~/repo-f && cd '~/quoted' && cd ~other/repo",
+        "cd ~/repo-f:1-2 && cd '~/quoted' && cd ~other/repo",
       ),
     ).toEqual([
-      "/home/user/repo-f",
+      "/home/user/repo-f:1-2",
       "/work/repo-c",
       "/work/repo-a",
       "/work/repo-e",
