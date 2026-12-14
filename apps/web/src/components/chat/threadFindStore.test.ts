@@ -11,6 +11,7 @@ import {
   openThreadFindOnQuery,
   retainThreadFindForRoute,
   setThreadFindQuery,
+  setThreadFindSelection,
   threadFindStoreOf,
   useThreadFindStore,
 } from "./threadFindStore";
@@ -93,11 +94,19 @@ describe("thread find store", () => {
     const popout = { key: popoutKey, threadRef: otherRef, window: popoutWindow } as ThreadPopout;
     useThreadPopoutStore.setState({ popouts: [popout] });
     openThreadFindOnQuery(threadKey, { query: "main" });
-    openThreadFindOnQuery(popoutKey, { query: "popout" });
+    setThreadFindSelection(popoutKey, "selected");
+    expect(threadFindStoreOf(popoutWindow).getState().threadKey).toBeNull();
+    openThreadFind(popoutKey);
+    expect(threadFindStoreOf(popoutWindow).getState()).toMatchObject({
+      query: "selected",
+      focusRequestId: 1,
+    });
+    setThreadFindSelection(popoutKey, "popout");
     expect(useThreadFindStore.getState()).toMatchObject({ threadKey, query: "main" });
     expect(threadFindStoreOf(popoutWindow).getState()).toMatchObject({
       threadKey: popoutKey,
       query: "popout",
+      focusRequestId: 1,
     });
 
     // The route is the main window's, so leaving its thread closes its find only.
