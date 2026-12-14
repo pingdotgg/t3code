@@ -55,7 +55,7 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -156,7 +156,7 @@ import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
-import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
+import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -174,6 +174,8 @@ import {
 } from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
+  automationRowId,
+  isAutomationMessage,
   LoadEarlier,
   PendingGuestMessageRow,
   type TimelineActions,
@@ -197,6 +199,7 @@ import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 // every native view (markdown text views included) on the main thread.
 const ENTRY_CELL_TYPES = [
   "user-message",
+  "automation-message",
   "assistant-message",
   "run-fold",
   "thinking",
@@ -211,7 +214,8 @@ type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
-      return entry.message.role === "user" ? "user-message" : "assistant-message";
+      if (entry.message.role !== "user") return "assistant-message";
+      return isAutomationMessage(entry.message) ? "automation-message" : "user-message";
     case "run-fold":
     case "thinking":
     case "work-toggle":
@@ -311,7 +315,11 @@ function pendingMessageEntry(
       text:
         pending.text.trim().length > 0
           ? pending.text
-          : pending.attachments.map((attachment) => attachment.name).join(", "),
+          : pending.attachments
+              .map((attachment) =>
+                voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
+              )
+              .join(", "),
       attachments: [],
       runId: null,
       streaming: false,
@@ -327,7 +335,12 @@ function expandedIdsForEntry(
   entry: ThreadFeedEntry,
   expandedRows: ReadonlySet<string>,
 ): ReadonlyArray<string> {
-  if (entry.type !== "activity-group" || expandedRows.size === 0) return NO_EXPANDED_ROWS;
+  if (expandedRows.size === 0) return NO_EXPANDED_ROWS;
+  if (entry.type === "message") {
+    const rowId = automationRowId(entry.message.id);
+    return expandedRows.has(rowId) ? [rowId] : NO_EXPANDED_ROWS;
+  }
+  if (entry.type !== "activity-group") return NO_EXPANDED_ROWS;
   let matchingIds: Array<string> | undefined;
   if (expandedRows.has(entry.id)) matchingIds = [entry.id];
   for (const activity of entry.activities) {
@@ -419,6 +432,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
     "windows";
+  const windowsDrivePaths = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
   const {
     hasMoreHistory,
     loading: historyLoading,
@@ -500,6 +517,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   };
 
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const openAtLastUserMessage = useAtomValue(
+    preferencesAtom,
+    (p) => p.openThreadsAtLastUserMessage,
+  );
+  // Latched from the first rows: the user message the thread opens at, or null for its end.
+  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>();
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
@@ -717,8 +740,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
-  const backgroundNeedsAction = backgroundWorkNeedsUserAction(backgroundTasks);
-  const canShowBackground = hasComposer && backgroundTasks.length > 0 && !backgroundNeedsAction;
+  // Work waiting on the user always shows its own line; the toggle is for the rest.
+  const canShowBackground =
+    hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
   const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
   if (
@@ -1370,6 +1394,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       });
     }
 
+    const lastUserMessage = listed.findLast((item) => item.type === "user-message");
+    // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
+    if (openAnchorKey === undefined && presented.length > 0) {
+      const anchor = openAtLastUserMessage ? lastUserMessage : undefined;
+      // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its first rows decide the opening anchor once.
+      setOpenAnchorKey(anchor?.key ?? null);
+      // The anchor reaches the list before its first rows, so it never paints the end first.
+      if (anchor) return;
+    } else if (
+      typeof openAnchorKey === "string" &&
+      lastUserMessage !== undefined &&
+      lastUserMessage.key !== openAnchorKey
+    ) {
+      // A message sent after opening takes the anchor, so its turn comes into view.
+      setOpenAnchorKey(lastUserMessage.key);
+    }
     // Retaining row versions alone still queues a UIKit snapshot.
     if (
       rows.itemCount !== listed.length ||
@@ -1422,10 +1462,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           !entry.message.streaming &&
           entry.message.text.trim().length > 0
         ) {
-          prewarmMarkdown(entry.message.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmMarkdown(entry.message.text, theme, m, {
+            splitImages: true,
+            width: embedWidth,
+            windowsDrivePaths,
+          });
           prewarmed += 1;
         } else if (entry.type === "sent-message" && entry.text.trim().length > 0) {
-          prewarmMarkdown(entry.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmMarkdown(entry.text, theme, m, {
+            splitImages: true,
+            width: embedWidth,
+            windowsDrivePaths,
+          });
           prewarmed += 1;
         }
       }
@@ -1447,6 +1495,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     historyError,
     historyLoading,
     items,
+    openAnchorKey,
+    openAtLastUserMessage,
     latestRun,
     locale,
     m,
@@ -1461,6 +1511,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     theme,
     threadId,
     toolCallVisibility,
+    windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,
   ]);
@@ -1525,6 +1576,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
+        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSides.left,
@@ -1535,7 +1587,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         layout={{ flex: 1 }}
       />
     ),
-    [rows, contentSides.left, contentSides.right],
+    [rows, openAnchorKey, contentSides.left, contentSides.right],
   );
 
   const providerSubagentProvider =
@@ -1746,10 +1798,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     sideChats={accessory === "side-chats" ? sideChats : pendingSideChats}
                     onClose={accessory === "side-chats" ? hideAccessory : null}
                   />
-                  <BackgroundWorkLine
+                  <BackgroundWorkLines
                     threadRef={threadRef}
                     canOperate={canOperate}
-                    visible={backgroundNeedsAction || accessory === "background"}
+                    showBackground={accessory === "background"}
                     onClose={accessory === "background" ? hideAccessory : null}
                   />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
