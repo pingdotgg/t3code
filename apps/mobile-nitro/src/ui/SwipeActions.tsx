@@ -108,9 +108,9 @@ export function SwipeActions(
 ) {
   const theme = useTheme();
   const lazy = typeof props.actions === "function";
-  const stateRef = useRef({ onAction: props.onAction, actions: props.actions, theme });
+  const stateRef = useRef({ onAction: props.onAction, actions: props.actions });
   useLayoutEffect(() => {
-    stateRef.current = { onAction: props.onAction, actions: props.actions, theme };
+    stateRef.current = { onAction: props.onAction, actions: props.actions };
   });
   const ref = useCallback(
     (view: SwipeActionsView | null) => {
@@ -127,8 +127,8 @@ export function SwipeActions(
       });
       if (lazy) {
         view.setActionProvider(() => {
-          const { actions, theme: currentTheme } = stateRef.current;
-          return toNativeActions(typeof actions === "function" ? actions() : actions, currentTheme);
+          const { actions } = stateRef.current;
+          return toNativeActions(typeof actions === "function" ? actions() : actions, theme);
         });
       }
       return () => {
@@ -136,7 +136,7 @@ export function SwipeActions(
         view.setOnAction(undefined);
       };
     },
-    [lazy],
+    [lazy, theme],
   );
   return (
     <NativeSwipeActions
