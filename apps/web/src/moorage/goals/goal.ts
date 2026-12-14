@@ -194,7 +194,13 @@ export function goalRows({ goal, product }: GoalView, { project }: WorkScope) {
 export function changeAfter(measure: NumberMeasure, landed: number): string {
   const before = measure.readings.findLast((reading) => reading.hoursAgo > landed);
   const after = measure.readings.find((reading) => reading.hoursAgo <= landed);
-  const show = (value: number) => (hasShortUnit(measure) ? amount(measure, value) : written(value));
+  // A row has little room, so a long number is shortened: 21.5K.
+  const show = (value: number) =>
+    Math.abs(value) >= 10_000
+      ? value.toLocaleString("en", { notation: "compact", maximumFractionDigits: 1 })
+      : hasShortUnit(measure)
+        ? amount(measure, value)
+        : written(value);
   if (!after) return "Not measured since";
   if (!before) return `${show(after.value)} after`;
   return before.value === after.value

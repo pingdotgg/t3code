@@ -237,7 +237,7 @@ function ProjectPageFor({
           />
         )}
       </PageSidebar>
-      <PageTopBar scope={scope} view={view} onLeave={() => undefined} onNewThread={newThread} />
+      <PageTopBar scope={scope} view={view} onNewThread={newThread} />
 
       <div className="relative flex min-h-0 flex-1">
         {/* Kept behind an item that covers it, so it comes back where it was left. */}

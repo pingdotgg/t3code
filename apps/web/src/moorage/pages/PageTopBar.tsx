@@ -14,13 +14,10 @@ import { useCutTooltip } from "../sidebar/cutTooltip";
 export function PageTopBar({
   scope,
   view,
-  onLeave,
   onNewThread,
 }: {
   readonly scope: WorkScope;
   readonly view: "work" | "goals" | "milestones";
-  /** Before another page is chosen, so an item open on a phone does not cover it. */
-  readonly onLeave: () => void;
   readonly onNewThread: () => void;
 }) {
   const nav = useScopeNavigation(view);
@@ -31,13 +28,7 @@ export function PageTopBar({
         <ScopeItems scope={scope} onPick={nav.switchProject} />
         <WorkspaceBreadcrumbItem current className="shrink-0">
           <h1 className="flex min-w-0">
-            <PageCrumb
-              page={view}
-              onPick={(target) => {
-                onLeave();
-                nav.goToPage(target, scope.slug);
-              }}
-            />
+            <PageCrumb page={view} onPick={(target) => nav.goToPage(target, scope.slug)} />
           </h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
