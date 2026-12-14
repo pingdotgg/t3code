@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { DEFAULT_USAGE_PREFERENCES, usagePreferences } from "../../../domain/usage/usageModel.ts";
 import { I18n } from "../../../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../../../i18n/messages.ts";
 import { formatUpcomingTimestamp } from "../../../lib/time.ts";
@@ -460,6 +461,15 @@ const providersOf = (config: AsyncResult.AsyncResult<ServerConfigSchema, never>)
     (): ServerProviders => [],
   );
 
+/** apps/web: a usage row opens the Usage page on Limits, which the page reads as it opens. */
+const ShowUsageLimits = Command.make("t3/thread/details/ShowUsageLimits", { args: {} }, () =>
+  Effect.gen(function* () {
+    const current = Option.getOrElse(yield* usagePreferences.get, () => DEFAULT_USAGE_PREFERENCES);
+    yield* usagePreferences.set({ ...current, metric: "limits" });
+    return Component.noop;
+  }),
+);
+
 class ReadNow extends Command.Service<ReadNow>()("t3/thread/details/ReadNow", {
   args: {},
   success: UsageSectionMessage,
@@ -507,7 +517,8 @@ export const UsageSection = Html.component({
     update: {
       ReceivedConfig: ($) => $.run(ReadNow.make()),
       ReadClock: ($, { nowMs }) => $.evolve({ nowMs }),
-      PressedRow: ($) => $.run(Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop)),
+      PressedRow: ($) =>
+        $.run(ShowUsageLimits.make(), Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop)),
       ReceivedCanAnswerAccess: ($, { canAnswer }) => $.evolve({ canAnswerAccess: canAnswer }),
       PressedSetUpAccess: ($) => $.evolve({ accessOpen: true, accessDeclined: [] }),
       RequestedCloseAccess: ($) => $.evolve({ accessOpen: false }),
