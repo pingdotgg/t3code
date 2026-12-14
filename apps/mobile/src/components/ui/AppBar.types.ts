@@ -47,6 +47,8 @@ export interface AppBarMenu {
   readonly icon: AppSymbolName;
   readonly status?: string;
   readonly separateBackground?: boolean;
+  /** The native bottom search toolbar opens its menu upward and lists items bottom-first. */
+  readonly bottomFirstInSearchToolbar?: boolean;
   readonly items: ReadonlyArray<AppBarMenuItem>;
 }
 

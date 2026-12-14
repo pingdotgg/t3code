@@ -9,6 +9,7 @@ import {
   type EnvironmentId,
   type ProviderInstanceMutation,
   type ProviderInstanceId,
+  type ProviderOptionSelection,
   ServerSettings,
   type ServerSettingsPatch,
   sessionGrantsScope,
@@ -18,6 +19,7 @@ import {
   type ClientSettings,
   DEFAULT_CLIENT_SETTINGS,
   type EnvironmentIdentificationMode,
+  type ModelPin,
   type UnifiedSettings,
 } from "@t3tools/contracts/settings";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
@@ -348,6 +350,7 @@ export function mergeEnvironmentSettings(
 
 const selectLegacyModelPreferences = (settings: ClientSettings) => ({
   favorites: settings.favorites,
+  pins: settings.pins,
   providerModelPreferences: settings.providerModelPreferences,
 });
 
@@ -447,7 +450,11 @@ export async function prepareModelPreferencesPatch(
   settings: ServerSettings,
   patch: ServerSettingsPatch,
 ): Promise<ServerSettingsPatch> {
-  if (settings.favorites === null || settings.providerModelPreferences === null) {
+  if (
+    settings.favorites === null ||
+    settings.pins === null ||
+    settings.providerModelPreferences === null
+  ) {
     await ensureClientSettingsHydrated();
   }
   return { ...modelPreferencesMigrationPatch(settings, getClientSettings()), ...patch };
@@ -535,6 +542,94 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
         pendingFavorites.current.delete(key);
       }
     }
+  };
+}
+
+export function useAddEnvironmentModelPin(environmentId: EnvironmentId | null) {
+  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  return async (pin: ModelPin) => {
+    if (!environmentId) return;
+    const normalizedOptions = pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+    const trimmed = pin.label?.trim() ?? "";
+    await save({
+      setModelPins: [
+        {
+          ...(pin.id ? { id: pin.id } : {}),
+          provider: pin.provider,
+          model: pin.model,
+          ...(normalizedOptions ? { options: normalizedOptions } : {}),
+          ...(trimmed.length > 0 ? { label: trimmed } : {}),
+          pin: true,
+        },
+      ],
+    });
+  };
+}
+
+/** Unpin is a removal, so it stays one when another client already removed the pin. */
+export function useRemoveEnvironmentModelPin(environmentId: EnvironmentId | null) {
+  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  return async (pin: ModelPin) => {
+    if (!environmentId) return;
+    const normalizedOptions = pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+    await save({
+      setModelPins: [
+        {
+          ...(pin.id ? { id: pin.id } : {}),
+          provider: pin.provider,
+          model: pin.model,
+          ...(normalizedOptions ? { options: normalizedOptions } : {}),
+          pin: false,
+        },
+      ],
+    });
+  };
+}
+
+export function useRenameEnvironmentModelPin(environmentId: EnvironmentId | null) {
+  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  return async (
+    provider: ProviderInstanceId,
+    model: string,
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+    label: string | null,
+    id?: string,
+  ) => {
+    if (!environmentId) return;
+    const normalizedOptions = options && options.length > 0 ? [...options] : undefined;
+    const trimmed = label?.trim() ?? "";
+    await save({
+      setModelPins: [
+        {
+          ...(id ? { id } : {}),
+          provider,
+          model,
+          ...(normalizedOptions ? { options: normalizedOptions } : {}),
+          label: trimmed.length > 0 ? trimmed : null,
+          pin: true,
+          renameOnly: true,
+        },
+      ],
+    });
+  };
+}
+
+export function useReorderEnvironmentModelPins(environmentId: EnvironmentId | null) {
+  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  return async (pins: ReadonlyArray<ModelPin>) => {
+    if (!environmentId) return;
+    return save({
+      setModelPinOrder: pins.map((pin) => {
+        const normalizedOptions =
+          pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+        return {
+          ...(pin.id ? { id: pin.id } : {}),
+          provider: pin.provider,
+          model: pin.model,
+          ...(normalizedOptions ? { options: normalizedOptions } : {}),
+        };
+      }),
+    });
   };
 }
 

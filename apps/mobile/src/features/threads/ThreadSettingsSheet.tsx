@@ -1,4 +1,5 @@
 import {
+  getPinPromptChange,
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
@@ -8,8 +9,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import type { ModelPin } from "@t3tools/contracts/settings";
 import {
   modelFavoriteChanges,
+  modelPinsEqual,
   modelPreferencesMigrationPatch,
   resolveModelFavoriteSlug,
   resolveModelPreferences,
@@ -63,6 +66,7 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { withUniwind } from "uniwind";
 import { cn } from "../../lib/cn";
+import { uuidv4 } from "../../lib/uuid";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import {
   buildModelOptions,
@@ -109,6 +113,12 @@ import {
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
+import {
+  buildEffectivePinOptions,
+  resolveVisiblePinnedModels,
+  ThreadSettingsPinnedModelsSection,
+  type ResolvedPinnedModel,
+} from "./ThreadSettingsPinnedModels";
 import {
   compatibleRuntimeModeForChoices,
   runtimeModeChoicesForSupportedModes,
@@ -301,10 +311,15 @@ type ThreadSettingsSessionProps = {
   readonly prompt: string;
   readonly onPromptChange: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
-  readonly onSelectModel: (option: ModelOption) => void;
+  readonly onSelectModel: (option: ModelOption, remember?: boolean) => void;
+  /** A queued message's model is its own, so its picks never feed the remembered per-model options. */
+  readonly editingQueuedRun?: boolean;
   readonly onClose: () => void;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
-  readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
+  readonly onUpdateOptionSelections: (
+    selections: ReadonlyArray<ProviderOptionSelection>,
+    remember?: boolean,
+  ) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
 };
@@ -322,12 +337,19 @@ type ThreadSettingsSessionValue = {
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
+  readonly modelPins: ReadonlyArray<ModelPin>;
+  readonly pinsLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
+  readonly pinCurrentModel: () => void;
+  readonly renamePin: (pin: ModelPin, label: string | null) => void;
+  readonly unpinModel: (pin: ModelPin) => void;
+  readonly selectPinnedModel: (item: ResolvedPinnedModel) => void;
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
+  readonly displayedModel: ModelOption | null;
   readonly displayedModelSelection: ModelSelection | null;
   readonly currentModelLabel: string | undefined;
   readonly reportedModelSelection: ModelSelection | null;
@@ -388,6 +410,14 @@ function ThreadSettingsSessionProvider(
   const modelFavorites = resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, {
     favorites: legacyFavorites,
   }).favorites;
+  const [optimisticPins, setOptimisticPins] = useState<{
+    readonly basePins: ServerSettings["pins"] | undefined;
+    readonly pins: ReadonlyArray<ModelPin>;
+  } | null>(null);
+  const serverPins = resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS).pins;
+  const modelPins =
+    optimisticPins && optimisticPins.basePins === settings?.pins ? optimisticPins.pins : serverPins;
+  const pinsLoaded = settings !== undefined && props.environmentId !== null;
   const saveSettings = useAtomCommand(serverEnvironment.updateSettings, "model favorites update");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the one-time legacy model favorites migration to server settings once per connection
   useEffect(() => {
@@ -518,6 +548,153 @@ function ThreadSettingsSessionProvider(
     runtimeModeChoices,
   );
 
+  const pinCurrentModel = () => {
+    const environmentId = props.environmentId;
+    const currentSelection = props.selectedModel;
+    if (
+      !pinsLoaded ||
+      !environmentId ||
+      !appliedModel ||
+      !currentSelection ||
+      appliedModel.isUnavailable ||
+      appliedModel.isHidden
+    ) {
+      return;
+    }
+    const explicitOptions = buildEffectivePinOptions(
+      displayedDescriptors,
+      currentSelection.options,
+    );
+    const nextPin: ModelPin = {
+      id: uuidv4(),
+      provider: currentSelection.instanceId,
+      model: appliedModel.slug,
+      ...(explicitOptions.length > 0 ? { options: [...explicitOptions] } : {}),
+    };
+    const nextPins = [...modelPins, nextPin];
+    const basePins = settings?.pins;
+    setOptimisticPins({ basePins, pins: nextPins });
+    void Haptics.selectionAsync();
+    void saveSettings({
+      environmentId,
+      input: {
+        patch: {
+          setModelPins: [{ ...nextPin, pin: true }],
+        },
+      },
+    }).then((result) => {
+      if (!AsyncResult.isSuccess(result)) {
+        setOptimisticPins((current) => (current?.pins === nextPins ? null : current));
+      }
+    });
+  };
+
+  const unpinModel = (pin: ModelPin) => {
+    const environmentId = props.environmentId;
+    if (!pinsLoaded || !environmentId) return;
+    const normalizedOptions = pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+    const nextPins = modelPins.filter((candidate) => !modelPinsEqual(candidate, pin));
+    const basePins = settings?.pins;
+    setOptimisticPins({ basePins, pins: nextPins });
+    void Haptics.selectionAsync();
+    void saveSettings({
+      environmentId,
+      input: {
+        patch: {
+          setModelPins: [
+            {
+              ...(pin.id ? { id: pin.id } : {}),
+              provider: pin.provider,
+              model: pin.model,
+              ...(normalizedOptions ? { options: normalizedOptions } : {}),
+              pin: false,
+            },
+          ],
+        },
+      },
+    }).then((result) => {
+      if (!AsyncResult.isSuccess(result)) {
+        setOptimisticPins((current) => (current?.pins === nextPins ? null : current));
+      }
+    });
+  };
+
+  const renamePin = (pin: ModelPin, label: string | null) => {
+    const environmentId = props.environmentId;
+    if (!pinsLoaded || !environmentId) return;
+    const normalizedOptions = pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+    const trimmed = label?.trim() ?? "";
+    const nextPins = modelPins.map((candidate) => {
+      if (!modelPinsEqual(candidate, pin)) return candidate;
+      const { label: _existingLabel, ...rest } = candidate;
+      return trimmed.length > 0 ? { ...rest, label: trimmed } : rest;
+    });
+    const basePins = settings?.pins;
+    setOptimisticPins({ basePins, pins: nextPins });
+    void saveSettings({
+      environmentId,
+      input: {
+        patch: {
+          setModelPins: [
+            {
+              ...(pin.id ? { id: pin.id } : {}),
+              provider: pin.provider,
+              model: pin.model,
+              ...(normalizedOptions ? { options: normalizedOptions } : {}),
+              label: trimmed.length > 0 ? trimmed : null,
+              pin: true,
+              renameOnly: true,
+            },
+          ],
+        },
+      },
+    }).then((result) => {
+      if (!AsyncResult.isSuccess(result)) {
+        setOptimisticPins((current) => (current?.pins === nextPins ? null : current));
+      }
+    });
+  };
+
+  const selectPinnedModel = (item: ResolvedPinnedModel) => {
+    if (!canCommitPendingModel(item.option, props.providerGroups)) {
+      Dialog.alert(
+        gt`Model unavailable`,
+        gt`Set up this provider on web or desktop, or select another model.`,
+      );
+      return;
+    }
+    const promptChange = getPinPromptChange(props.prompt);
+    if (!promptChange) {
+      Dialog.alert(
+        gt`Reasoning controlled by prompt`,
+        gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+      );
+      return;
+    }
+    void Haptics.selectionAsync();
+    if (promptChange.prompt !== props.prompt) {
+      props.onPromptChange(promptChange.prompt);
+    }
+    const remember = props.editingQueuedRun !== true;
+    if (isApplied(item.option)) {
+      props.onUpdateOptionSelections([...item.explicitOptions], remember);
+    } else {
+      props.onSelectModel(
+        {
+          ...item.option,
+          selection: { ...item.option.selection, options: [...item.explicitOptions] },
+        },
+        remember,
+      );
+      const mode = compatibleRuntimeModeForChoices(
+        props.runtimeMode,
+        runtimeModeChoicesForSupportedModes(item.option.supportedRuntimeModes),
+      );
+      if (mode !== props.runtimeMode) props.onUpdateRuntimeMode(mode);
+    }
+    props.onClose();
+  };
+
   const applyOptionChange = (id: string, value: string | boolean) => {
     const descriptor = displayedDescriptors.find((entry) => entry.id === id);
     const change =
@@ -591,11 +768,14 @@ function ThreadSettingsSessionProvider(
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
     promptTraits,
+    displayedModel: appliedModel,
     displayedModelSelection: props.selectedModel,
     currentModelLabel: appliedModel?.shortName ?? props.selectedModel?.model,
     reportedModelSelection: props.reportedModelSelection ?? null,
     favoriteKeys,
     favoritesLoaded,
+    modelPins,
+    pinsLoaded,
     providerExpansionOverrides,
     searchQuery,
     applyOptionChange,
@@ -606,6 +786,10 @@ function ThreadSettingsSessionProvider(
     setSearchQuery,
     toggleProvider,
     toggleFavorite,
+    pinCurrentModel,
+    renamePin,
+    unpinModel,
+    selectPinnedModel,
     workspaceScan,
   } satisfies ThreadSettingsSessionValue;
 
@@ -643,6 +827,11 @@ function useThreadSettingsSession() {
 }
 
 type ThreadSettingsCatalogItem =
+  | {
+      readonly kind: "pinnedModelsContent";
+      readonly key: "pinned-models:content";
+      readonly resolvedPins: ReadonlyArray<ResolvedPinnedModel>;
+    }
   | { readonly kind: "header"; readonly key: string; readonly group?: ProviderGroup }
   | { readonly kind: "legacy"; readonly key: string; readonly expanded: boolean }
   | {
@@ -776,6 +965,10 @@ function buildThreadSettingsCatalogItems(
   const searching = session.searchQuery.trim().length > 0;
   const groups = session.providerGroups;
   const items: ThreadSettingsCatalogItem[] = [];
+  const resolvedPins = resolveVisiblePinnedModels(session.modelPins, groups);
+  if (!searching && (resolvedPins.length > 0 || session.displayedModel !== null)) {
+    items.push({ kind: "pinnedModelsContent", key: "pinned-models:content", resolvedPins });
+  }
   if (searching || session.rail === FAVORITES_SECTION_KEY) {
     const models = searching
       ? searchCatalogModels(groups, session.searchQuery, session.favoriteKeys)
@@ -812,7 +1005,7 @@ function buildThreadSettingsCatalogItems(
       if (text) items.push({ kind: "notice", key: `notice:${group.providerKey}`, text });
     }
   }
-  if (!items.some((item) => item.kind !== "header"))
+  if (!items.some((item) => item.kind !== "header" && item.kind !== "pinnedModelsContent"))
     return [...items, { kind: "empty", key: "empty" }];
   return items;
 }
@@ -1106,6 +1299,23 @@ function ThreadSettingsMainContent(props: {
   // showed it half transparent. The list's item layout animation still moves rows on filter changes.
   const renderCatalogItem = (itemProps: LegendListRenderItemProps<ThreadSettingsCatalogItem>) => {
     const item = itemProps.item;
+    if (item.kind === "pinnedModelsContent") {
+      return (
+        <ThreadSettingsPinnedModelsSection
+          resolvedPins={item.resolvedPins}
+          displayedModel={session.displayedModel}
+          displayedModelSelection={session.displayedModelSelection}
+          reportedModelSelection={session.reportedModelSelection}
+          displayedDescriptors={session.displayedDescriptors}
+          promptTraits={session.promptTraits}
+          canEditPins={session.pinsLoaded}
+          onSelectPin={session.selectPinnedModel}
+          onPinCurrentModel={session.pinCurrentModel}
+          onRenamePin={session.renamePin}
+          onUnpin={session.unpinModel}
+        />
+      );
+    }
     if (item.kind === "header") {
       const model = item.group?.models[0];
       return (
@@ -1196,7 +1406,12 @@ function ThreadSettingsMainContent(props: {
               contentInsetAdjustmentBehavior="never"
               data={listItems}
               estimatedItemSize={50}
-              extraData={animationsReady}
+              extraData={{
+                animationsReady,
+                displayedModel: session.displayedModel,
+                displayedModelSelection: session.displayedModelSelection,
+                displayedDescriptors: session.displayedDescriptors,
+              }}
               getItemType={(item) =>
                 item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
               }
@@ -1335,14 +1550,19 @@ export function ExistingThreadSettingsRouteScreen({
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
-      onSelectModel={(option) => {
+      editingQueuedRun={draftKey !== threadKey}
+      onSelectModel={(option, remember = true) => {
         const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
-        rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+        if (remember) {
+          rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+        }
         updateModelSelection(selection);
       }}
       restoreSelection={withRememberedModelOptions}
-      onUpdateOptionSelections={(options) => {
-        rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
+      onUpdateOptionSelections={(options, remember = true) => {
+        if (remember) {
+          rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
+        }
         updateModelSelection({ ...modelSelection, options });
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
