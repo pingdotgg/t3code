@@ -3901,14 +3901,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               if (knownIds.has(file.id)) {
                 continue;
               }
-              const duplicate = options?.allowDuplicates
-                ? undefined
-                : (existing.files.find(
-                    (candidate) =>
-                      composerFileNeedsReattach(candidate) &&
-                      !replacements.has(candidate.id) &&
-                      composerFileMatchesReattachMarker(candidate, file),
-                  ) ?? knownFiles.get(key));
+              // Different takes can have identical WAV names and sizes when question drafts move.
+              const duplicate =
+                options?.allowDuplicates || (file.nativeAudio && file.file)
+                  ? undefined
+                  : (existing.files.find(
+                      (candidate) =>
+                        composerFileNeedsReattach(candidate) &&
+                        !replacements.has(candidate.id) &&
+                        composerFileMatchesReattachMarker(candidate, file),
+                    ) ?? knownFiles.get(key));
               if (duplicate) {
                 if (composerFileNeedsReattach(duplicate) && !replacements.has(duplicate.id)) {
                   replacements.set(duplicate.id, file);

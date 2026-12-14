@@ -10,6 +10,8 @@ The clip stays on this device until you send or transcribe it. **… → Transcr
 
 Sending a clip saves it as a thread attachment on the selected environment. T3 passes the audio directly to Codex. Other providers receive a WAV file through their regular attachment flow. Send or transcribe before reloading the app, since unsent recordings are temporary.
 
+When a question accepts file attachments, you can record an answer with the same mic menu. The clip appears above the answer and uploads when you submit the answers. For live Codex questions, the agent receives a path to the WAV file. Choose **Transcribe** if you want the answer delivered as text.
+
 The composer remembers your choice on this device. To switch back, right-click or long-press the waveform and choose **Dictate text**. Changing modes leaves the microphone off. The shortcut follows the selected mode in the composer and always dictates in other text fields.
 
 ## Choose where dictation audio goes

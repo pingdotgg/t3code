@@ -46,6 +46,8 @@ import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import type { ComposerContextActions } from "../composerContextActions";
+import { ComposerAudioChip } from "./ComposerAudioChip";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { fileFitsUploadLimit } from "./composerAttachmentFiles";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -457,6 +459,7 @@ export function ComposerAttachmentMediaRow({
 /** Non-media file attachments, listed under the media row. */
 export function ComposerAttachmentFileList({
   files,
+  recording,
   resolvedTheme,
   supportsAttachmentUploads,
   maxFileAttachmentBytes,
@@ -468,6 +471,7 @@ export function ComposerAttachmentFileList({
   onRemoveFile,
 }: {
   readonly files: ReadonlyArray<ComposerFileAttachment>;
+  readonly recording: NonNullable<ComposerContextActions["recording"]>;
   readonly resolvedTheme: "light" | "dark";
   readonly supportsAttachmentUploads: boolean;
   readonly maxFileAttachmentBytes: number | null;
@@ -485,6 +489,18 @@ export function ComposerAttachmentFileList({
   return (
     <div className="mb-3 flex flex-col gap-1">
       {files.map((file) => {
+        if (file.nativeAudio && file.file) {
+          return (
+            <div key={file.id} className="flex">
+              <ComposerAudioChip
+                file={file.file}
+                disabled={recording.disabled}
+                onRemove={() => recording.remove(file, undefined)}
+                onTranscribe={() => recording.transcribe(file, undefined)}
+              />
+            </div>
+          );
+        }
         const fileCanUpload =
           supportsAttachmentUploads &&
           fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);

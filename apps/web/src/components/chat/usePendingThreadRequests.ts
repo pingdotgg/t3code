@@ -31,6 +31,8 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
+  startAttachmentUpload,
+  releaseRecordingUploads,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { composerDraftContentChanged } from "./composerSend.logic";
@@ -121,6 +123,7 @@ const selectQuestionUploadsBlocked =
         return [
           key,
           attachments.some((attachment) => {
+            if (attachment.type === "file" && attachment.nativeAudio) return false;
             const upload = state.uploadsByImageId[attachment.id];
             return upload?.status !== "ready" || upload.environmentId !== environmentId;
           }),
@@ -414,6 +417,8 @@ export function usePendingThreadRequests(input: {
     setRespondingUserInputRequestIds((existing) =>
       existing.includes(requestId) ? existing : [...existing, requestId],
     );
+    const recordings: ComposerThreadDraftState["files"] = [];
+    let submitted = false;
     const prepareAndRespond = async () => {
       const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
       const providerAnswers = { ...answers };
@@ -439,6 +444,12 @@ export function usePendingThreadRequests(input: {
         }
         const attachments = draft ? [...draft.images, ...draft.files] : [];
         if (attachments.length === 0) continue;
+        // Start mic uploads only on final Submit, never while moving between questions.
+        for (const file of draft?.files ?? []) {
+          if (!file.nativeAudio) continue;
+          recordings.push(file);
+          startAttachmentUpload({ environmentId, image: file, draftTarget: target });
+        }
         await refreshExpiredAttachmentUploads({
           environmentId,
           images: attachments,
@@ -501,9 +512,11 @@ export function usePendingThreadRequests(input: {
           thrownErrorMessage(error, m) ?? m(msg("Failed to submit user input.")),
         );
       }
+      submitted = result._tag === "Success";
       return result;
     };
     return prepareAndRespond().finally(() => {
+      if (!submitted) releaseRecordingUploads(recordings);
       userInputResponsesInFlight.current.delete(responseKey);
       setRespondingUserInputRequestIds((existing) => existing.filter((id) => id !== requestId));
     });

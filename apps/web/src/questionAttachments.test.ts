@@ -85,6 +85,25 @@ it("keeps question files separate from the normal draft and other questions", ()
   revoke.mockRestore();
 });
 
+it("keeps both equal-length recordings when a choice moves a clip back to chat", () => {
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const question = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  const clip = (id: string) => ({
+    type: "file" as const,
+    id,
+    nativeAudio: true as const,
+    name: "recording.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 3,
+    file: new File([id], "recording.wav", { type: "audio/wav" }),
+  });
+  store.addFiles(thread, [clip("one")]);
+  store.addFiles(question, [clip("two")]);
+  expect(setQuestionAttachmentsAside(question, thread, thread)).toEqual(["two"]);
+  expect(store.getComposerDraft(thread)?.files.map((file) => file.id)).toEqual(["one", "two"]);
+});
+
 it("keeps a download held before its attachments were set aside out of the next answer", () => {
   const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
   const stale = holdQuestionAttachmentPreparation(key);
