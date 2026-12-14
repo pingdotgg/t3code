@@ -3612,7 +3612,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.type},
                 ${event.payload.status},
                 ${updatedAt},
-                ${encoded === undefined ? payloadJson : insertedPayload},
+                ${ordinal === undefined ? payloadJson : insertedPayload},
                 ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
               )
               ON CONFLICT(turn_item_id)

@@ -449,7 +449,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // First, so the head never borrows a prompt from an anchor already deleted below.
         yield* sql`
           UPDATE orchestration_events
-          SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}'
+          SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}', stream_text = NULL
           WHERE sequence = (
               SELECT MAX(sequence) FROM orchestration_events
               WHERE application_event_version = 2

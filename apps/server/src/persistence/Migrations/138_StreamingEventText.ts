@@ -45,13 +45,19 @@ export default Effect.gen(function* () {
     END
   `;
 
-  // Age-based pruning and thread deletion remove events in opposite orders.
-  yield* sql`
-    CREATE TRIGGER orchestration_event_text_delete AFTER DELETE ON orchestration_events
-    WHEN OLD.stream_text IS NOT NULL
+  // Thread deletion rewrites the head as a tombstone and deletes earlier events.
+  const release = sql`
     BEGIN
       UPDATE orchestration_event_texts SET refs = refs - 1 WHERE id = OLD.stream_text;
       DELETE FROM orchestration_event_texts WHERE id = OLD.stream_text AND refs = 0;
     END
+  `;
+  yield* sql`
+    CREATE TRIGGER orchestration_event_text_delete AFTER DELETE ON orchestration_events
+    WHEN OLD.stream_text IS NOT NULL ${release}
+  `;
+  yield* sql`
+    CREATE TRIGGER orchestration_event_text_clear AFTER UPDATE OF stream_text ON orchestration_events
+    WHEN OLD.stream_text IS NOT NULL AND NEW.stream_text IS NULL ${release}
   `;
 });
