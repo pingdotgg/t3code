@@ -2175,6 +2175,16 @@ function hastClassName(node: HastElement): string | undefined {
   return Array.isArray(className) ? className.join(" ") : (className as string | undefined);
 }
 
+// User messages wrap typed leading whitespace in a span (`data-leading-whitespace`); it must not
+// end the opening paragraph's leading-slash window.
+function isLeadingWhitespaceSpan(node: HastElement): boolean {
+  return (
+    node.tagName === "span" &&
+    (node.properties as Record<string, unknown> | undefined)?.dataLeadingWhitespace !== undefined &&
+    hastPlainTextDeep(node).trim().length === 0
+  );
+}
+
 // Paragraphs and list items turn skill and model mentions in their text into chips, except in
 // code and links, as SkillInlineText does.
 function hastTextHasChip(
@@ -2196,6 +2206,9 @@ function hastTextHasChip(
           ).next().done) ||
         collectComposerModelMentions(child.value).length > 0
       );
+    }
+    if (child.type === "element" && isLeadingWhitespaceSpan(child)) {
+      return false;
     }
     isLeading = false;
     return (

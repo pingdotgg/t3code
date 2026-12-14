@@ -45,4 +45,26 @@ describe("matchInlineSkills", () => {
       ...matchInlineSkills("See /ponytail-review", [review], { leadingSlash: true }),
     ]).toEqual([]);
   });
+
+  it("matches leading /skill after 0-3 spaces but not 4 spaces or a leading tab", () => {
+    const review = { name: "ponytail-review", displayName: "Ponytail Review" };
+    const design = { name: "design", displayName: "Design" };
+
+    expect([
+      ...matchInlineSkills("   /ponytail-review check", [review], { leadingSlash: true }),
+    ]).toEqual([{ start: 3, end: 19, skill: review, rawText: "/ponytail-review" }]);
+    expect([
+      ...matchInlineSkills("\n  /ponytail-review", [review], { leadingSlash: true }),
+    ]).toEqual([{ start: 3, end: 19, skill: review, rawText: "/ponytail-review" }]);
+    expect([
+      ...matchInlineSkills("    /ponytail-review", [review], { leadingSlash: true }),
+    ]).toEqual([]);
+    expect([...matchInlineSkills("\t/ponytail-review", [review], { leadingSlash: true })]).toEqual(
+      [],
+    );
+
+    for (const text of ["/design.ts", "/design@v2", "/design#top"]) {
+      expect([...matchInlineSkills(text, [design], { leadingSlash: true })], text).toEqual([]);
+    }
+  });
 });

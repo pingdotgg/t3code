@@ -10,7 +10,7 @@ import { useUiTranslation } from "../hooks/useUiTranslation";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { findUserInvocableProviderSkill } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
   Extension,
@@ -503,16 +503,7 @@ function composerSkillMeta(
   name: string,
   options?: { readonly caseInsensitive?: boolean },
 ): SkillMeta | null {
-  let skill = skills.find(
-    (candidate) => candidate.name === name && isProviderSkillUserInvocable(candidate),
-  );
-  if (!skill && options?.caseInsensitive) {
-    const lower = name.toLowerCase();
-    skill = skills.find(
-      (candidate) =>
-        candidate.name.toLowerCase() === lower && isProviderSkillUserInvocable(candidate),
-    );
-  }
+  const skill = findUserInvocableProviderSkill(skills, name, options);
   if (!skill) return null;
   const shortDescription = skill.shortDescription?.trim();
   return {
@@ -527,9 +518,7 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
   const skills = use(RichComposerSkillsContext);
   const skillName = (node.attrs.skillName as string) ?? "";
   const skillDescription = (node.attrs.skillDescription as string | null) ?? null;
-  const skill = skills.find(
-    (candidate) => candidate.name === skillName && isProviderSkillUserInvocable(candidate),
-  );
+  const skill = findUserInvocableProviderSkill(skills, skillName);
   // The node outlives a provider switch, so its stored label can be another provider's.
   const skillLabel = skill
     ? formatProviderSkillDisplayName(skill)

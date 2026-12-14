@@ -98,6 +98,29 @@ describe("collectComposerInlineTokens", () => {
       },
     ]);
     expect(
+      collectComposerInlineTokens("   /ponytail-review check this", {
+        isLeadingSlashSkill: isSkill,
+      }),
+    ).toEqual([
+      {
+        type: "skill",
+        value: "ponytail-review",
+        source: "/ponytail-review",
+        start: 3,
+        end: 19,
+      },
+    ]);
+    expect(
+      collectComposerInlineTokens("    /ponytail-review check this", {
+        isLeadingSlashSkill: isSkill,
+      }),
+    ).toEqual([]);
+    expect(
+      collectComposerInlineTokens("\t/ponytail-review check this", {
+        isLeadingSlashSkill: isSkill,
+      }),
+    ).toEqual([]);
+    expect(
       collectComposerInlineTokens("/ponytail-review", { isLeadingSlashSkill: isSkill }),
     ).toEqual([]);
     expect(collectComposerInlineTokens("/compact now", { isLeadingSlashSkill: isSkill })).toEqual(
@@ -109,6 +132,14 @@ describe("collectComposerInlineTokens", () => {
     expect(
       collectComposerInlineTokens("run /ponytail-review now", { isLeadingSlashSkill: isSkill }),
     ).toEqual([]);
+    for (const text of ["/design.ts now", "/design@v2 now", "/design#top now"]) {
+      expect(
+        collectComposerInlineTokens(text, {
+          isLeadingSlashSkill: (name) => name.toLowerCase() === "design",
+        }),
+        text,
+      ).toEqual([]);
+    }
   });
 
   it("preserves a confirmed pill when only its trailing delimiter is removed", () => {
@@ -434,6 +465,19 @@ describe("restoreTrailingTokenSpace", () => {
     );
     expect(restoreTrailingTokenSpace("Check ~~[a.md](a.md)~~", collect)).toBe(
       "Check ~~[a.md](a.md)~~ ",
+    );
+  });
+
+  it("gives a bare leading /skill back the space that confirms its chip", () => {
+    const collect = (text: string) =>
+      collectComposerInlineTokens(text, {
+        isLeadingSlashSkill: (name) => name.toLowerCase() === "ponytail-review",
+      });
+    expect(restoreTrailingTokenSpace("/ponytail-review", collect)).toBe("/ponytail-review ");
+    expect(restoreTrailingTokenSpace("/Ponytail-Review", collect)).toBe("/Ponytail-Review ");
+    expect(restoreTrailingTokenSpace("/ponytail-review ", collect)).toBe("/ponytail-review ");
+    expect(restoreTrailingTokenSpace("/ponytail-review check", collect)).toBe(
+      "/ponytail-review check",
     );
   });
 });

@@ -1,9 +1,8 @@
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
-import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
+import { composerContextEditorTokens, composerSkillLabelForToken } from "../lib/composerContext";
+import { useComposerEditorInlineTokens } from "./useComposerEditorInlineTokens";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
@@ -170,27 +169,7 @@ export function ComposerEditor({
   const nativeResetGenerationRef = useRef(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
-  const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
-  const isLeadingSlashSkill = (name: string) => skillLabels.has(name);
-  // Tokens advance from the previous committed value; render-phase state keeps
-  // an abandoned render from leaking a trailing token into the next one.
-  const [confirmedTokens, setConfirmedTokens] = useState(() => ({
-    value: props.value,
-    skillLabels,
-    tokens: collectComposerInlineTokens(props.value, {
-      findMath: markdownMathRanges,
-      isLeadingSlashSkill,
-    }),
-  }));
-  let tokens = confirmedTokens.tokens;
-  if (confirmedTokens.value !== props.value || confirmedTokens.skillLabels !== skillLabels) {
-    tokens = collectComposerInlineTokens(props.value, {
-      findMath: markdownMathRanges,
-      preserveTrailingFrom: confirmedTokens.tokens,
-      isLeadingSlashSkill,
-    });
-    setConfirmedTokens({ value: props.value, skillLabels, tokens });
-  }
+  const { skillLabels, tokens } = useComposerEditorInlineTokens(props.value, skills);
   const bodyText = useComposerTextRole();
   const theme = useUniwindTheme();
   const fontFamily = useAppearancePreferences().fontFamilies.regular;
@@ -229,7 +208,7 @@ export function ComposerEditor({
           ),
           label:
             token.type === "skill"
-              ? (skillLabels.get(token.value) ?? token.value)
+              ? (composerSkillLabelForToken(skillLabels, token) ?? token.value)
               : model
                 ? model.label
                 : token.type === "context"

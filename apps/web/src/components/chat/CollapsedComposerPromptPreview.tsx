@@ -1,4 +1,4 @@
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { findUserInvocableProviderSkill } from "@t3tools/client-runtime/providerSkills";
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
@@ -64,17 +64,8 @@ export function CollapsedComposerPromptPreview(props: {
   contextRecords: ComposerDraftContextRecords;
   theme: Theme;
 }) {
-  const findUserInvocableSkill = (name: string, caseInsensitive = false) => {
-    const exact = props.skills.find(
-      (candidate) => candidate.name === name && isProviderSkillUserInvocable(candidate),
-    );
-    if (exact || !caseInsensitive) return exact;
-    const lower = name.toLowerCase();
-    return props.skills.find(
-      (candidate) =>
-        candidate.name.toLowerCase() === lower && isProviderSkillUserInvocable(candidate),
-    );
-  };
+  const findUserInvocableSkill = (name: string, caseInsensitive = false) =>
+    findUserInvocableProviderSkill(props.skills, name, { caseInsensitive });
   let offset = 0;
   return splitPromptIntoComposerSegments(props.prompt, {
     isLeadingSlashSkill: (name) => findUserInvocableSkill(name, true) !== undefined,

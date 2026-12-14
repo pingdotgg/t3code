@@ -3,6 +3,7 @@ import {
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-react-native";
@@ -132,16 +133,61 @@ export function environmentComposerContext(
   };
 }
 
-export function composerSkillLabels(
-  skills: ReadonlyArray<
-    Pick<ServerProviderSkill, "name" | "displayName" | "enabled" | "userInvocable">
-  >,
-) {
+export type ComposerSkill = Pick<
+  ServerProviderSkill,
+  "name" | "displayName" | "enabled" | "userInvocable"
+>;
+
+export function composerSkillLabels(skills: ReadonlyArray<ComposerSkill>) {
   return new Map(
     skills
       .filter(isProviderSkillUserInvocable)
-      .map((skill) => [skill.name, skill.displayName?.trim() || skill.name]),
+      .map((skill) => [skill.name, formatProviderSkillDisplayName(skill)]),
   );
+}
+
+function findComposerSkillLabel(
+  skillLabels: ReadonlyMap<string, string>,
+  name: string,
+  options?: { readonly caseInsensitive?: boolean },
+): string | undefined {
+  const exact = skillLabels.get(name);
+  if (exact !== undefined || !options?.caseInsensitive) return exact;
+  const lower = name.toLowerCase();
+  for (const [skillName, label] of skillLabels) {
+    if (skillName.toLowerCase() === lower) return label;
+  }
+  return undefined;
+}
+
+/** `/skill` resolves case-insensitively; `$skill` stays exact. */
+export function composerSkillLabelForToken(
+  skillLabels: ReadonlyMap<string, string>,
+  token: Pick<ComposerInlineToken, "value" | "source">,
+): string | undefined {
+  return findComposerSkillLabel(skillLabels, token.value, {
+    caseInsensitive: token.source.startsWith("/"),
+  });
+}
+
+export function isComposerLeadingSlashSkill(
+  skillLabels: ReadonlyMap<string, string>,
+  name: string,
+): boolean {
+  return findComposerSkillLabel(skillLabels, name, { caseInsensitive: true }) !== undefined;
+}
+
+/** Composer editor tokens, confirming a leading `/skill` regardless of its typed case. */
+export function collectComposerEditorInlineTokens(
+  text: string,
+  skillLabels: ReadonlyMap<string, string>,
+  preserveTrailingFrom?: ReadonlyArray<ComposerInlineToken>,
+): ReadonlyArray<ComposerInlineToken> {
+  return collectComposerInlineTokens(text, {
+    findMath: markdownMathRanges,
+    ...(preserveTrailingFrom ? { preserveTrailingFrom } : {}),
+    isLeadingSlashSkill: (name) => isComposerLeadingSlashSkill(skillLabels, name),
+  });
 }
 
 /**
@@ -166,7 +212,7 @@ export function collectComposerModelTokens(
 export function composerContextEditorTokens(
   text: string,
   tokens: readonly ComposerInlineToken[],
-  knownSkills: { has(name: string): boolean },
+  skillLabels: ReadonlyMap<string, string>,
   modelTokens: ReadonlyArray<ComposerModelMentionOccurrence> = [],
 ) {
   const references = collectComposerContextReferences(text);
@@ -174,7 +220,7 @@ export function composerContextEditorTokens(
   const inlineTokens = tokens.filter(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
-      (token.type !== "skill" || knownSkills.has(token.value)) &&
+      (token.type !== "skill" || composerSkillLabelForToken(skillLabels, token) !== undefined) &&
       !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
       !citations.some((ref) => token.start < ref.end && token.end > ref.start),
   );

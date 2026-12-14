@@ -49,13 +49,15 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
-// Native slash-skill invocations only occur at the start of a user prompt.
+// Native slash-skill invocations only occur at the start of a user prompt, after optional blank
+// lines and CommonMark's 0-3 leading spaces (4+ spaces or a leading tab start an indented code block).
+const LEADING_SLASH_SKILL_PREFIX = String.raw`((?:[ \t]*\r?\n)*[ ]{0,3})`;
 export const LEADING_SLASH_SKILL_PATTERN = new RegExp(
-  `^(\\s*)/${SKILL_NAME_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
+  `^${LEADING_SLASH_SKILL_PREFIX}/${SKILL_NAME_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "u",
 );
 const LEADING_SLASH_SKILL_TOKEN_REGEX = new RegExp(
-  `^(\\s*)/${SKILL_NAME_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
+  `^${LEADING_SLASH_SKILL_PREFIX}/${SKILL_NAME_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
   "u",
 );
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;

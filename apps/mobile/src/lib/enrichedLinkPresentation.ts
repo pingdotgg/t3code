@@ -23,6 +23,7 @@ import {
   parseAssistantCitationHref,
 } from "@t3tools/shared/assistantCitations";
 import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
+import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 
 export function enrichedContextLinkPresentation(
   href: string,
@@ -110,39 +111,87 @@ export function enrichedLinkVariantPattern(url: string) {
 
 export const ENRICHED_INLINE_FILE_LINK_REGEX = INLINE_CODE_FILE_LINK_REGEX;
 
-export function enrichedSkillLinkRegex(
+const LEADING_SLASH_SKILL_HREF_PREFIX = "t3-slash-skill://v1/";
+const LEADING_PARAGRAPH_PREFIX = /^(?:[ \t]*\r?\n)*[ ]{0,3}$/;
+
+/** Synthetic link URL for a leading slash skill, so native markdown can render it as a chip. */
+export function formatLeadingSlashSkillHref(rawText: string): string {
+  return `${LEADING_SLASH_SKILL_HREF_PREFIX}${encodeURIComponent(rawText)}`;
+}
+
+/** The original `/skill` text from a synthetic link URL, or undefined for any other URL. */
+export function parseLeadingSlashSkillHref(url: string): string | undefined {
+  if (!url.startsWith(LEADING_SLASH_SKILL_HREF_PREFIX)) return undefined;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(url.slice(LEADING_SLASH_SKILL_HREF_PREFIX.length));
+  } catch {
+    return undefined;
+  }
+  return decoded.startsWith("/") && decoded.length > 1 ? decoded : undefined;
+}
+
+/**
+ * Rewrites a user prompt's opening `/skill` into an explicit markdown link with a synthetic URL.
+ * Native markdown only recognizes links, not a leading slash, and the rewrite stays limited to the
+ * opening paragraph so slash text in later paragraphs, lists, quotes and code stays literal.
+ */
+export function rewriteLeadingSlashSkillForMarkdown(
+  markdown: string,
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
-  options?: { readonly leadingSlash?: boolean },
-) {
+): string {
+  if (!skills?.length) return markdown;
+  const inlineSkills = skills.map((skill) => ({
+    name: skill.name,
+    ...(skill.displayName ? { displayName: skill.displayName } : {}),
+  }));
+  for (const match of matchInlineSkills(markdown, inlineSkills, { leadingSlash: true })) {
+    if (!match.rawText.startsWith("/")) continue;
+    if (!LEADING_PARAGRAPH_PREFIX.test(markdown.slice(0, match.start))) continue;
+    const escaped = match.rawText.replace(/[\\[\]]/g, "\\$&");
+    const replacement = `[${escaped}](${formatLeadingSlashSkillHref(match.rawText)})`;
+    return markdown.slice(0, match.start) + replacement + markdown.slice(match.end);
+  }
+  return markdown;
+}
+
+/** Restores synthetic slash-skill markdown links in copied text back to their original `/skill`. */
+export function restoreLeadingSlashSkillLinks(text: string): string {
+  return text.replace(
+    /\[([^\]]*)\]\((?:<)?(t3-slash-skill:\/\/v1\/[^)\s>]+)(?:>)?\)/g,
+    (link, _label: string, url: string) => parseLeadingSlashSkillHref(url) ?? link,
+  );
+}
+
+export function enrichedSkillLinkRegex(skills?: ReadonlyArray<SelectableMarkdownSkill>) {
   const names = [...new Set(skills?.map((skill) => skill.name) ?? [])].filter(Boolean);
   if (names.length === 0) return null;
   names.sort((a, b) => b.length - a.length);
   const alternatives = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const body = `(?:${alternatives.join("|")})`;
-  const dollarPattern = `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}${body}(?![A-Za-z0-9_-])`;
-  if (!options?.leadingSlash) {
-    return new RegExp(dollarPattern, "u");
-  }
-  return new RegExp(`${dollarPattern}|^/${body}(?![A-Za-z0-9_:/-])`, "u");
+  return new RegExp(`(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}${body}(?![A-Za-z0-9_-])`, "u");
 }
 
 export function enrichedSkillReference(
   url: string,
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
-  options?: { readonly leadingSlash?: boolean },
 ) {
   const dollarMatch = /^\p{Sc}(.+)$/u.exec(url);
   if (dollarMatch) {
     return skills?.find((skill) => skill.name === dollarMatch[1]);
   }
-  if (!options?.leadingSlash) return undefined;
-  const slashMatch = /^\/([^/]+)$/u.exec(url);
-  if (!slashMatch) return undefined;
-  const name = slashMatch[1]!;
+  const rawText = parseLeadingSlashSkillHref(url);
+  if (!rawText) return undefined;
+  const name = rawText.slice(1);
   const exact = skills?.find((skill) => skill.name === name);
   if (exact) return exact;
   const lower = name.toLowerCase();
   return skills?.find((skill) => skill.name.toLowerCase() === lower);
+}
+
+/** What a skill chip copies: the original `/skill` text, or `$name` for `$skill` chips. */
+export function enrichedSkillCopyText(url: string, skill: SelectableMarkdownSkill): string {
+  return parseLeadingSlashSkillHref(url) ?? `$${skill.name}`;
 }
 
 export function enrichedSkillInstructionsPath(skill: SelectableMarkdownSkill) {
@@ -220,9 +269,8 @@ export function enrichedModelDetails(model: SelectableMarkdownModel) {
 export function enrichedTextLinkRegex(
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
   models?: ReadonlyArray<SelectableMarkdownModel>,
-  options?: { readonly leadingSlash?: boolean },
 ) {
-  const patterns = [enrichedSkillLinkRegex(skills, options), enrichedModelLinkRegex(models)]
+  const patterns = [enrichedSkillLinkRegex(skills), enrichedModelLinkRegex(models)]
     .filter((pattern) => pattern !== null)
     .map((pattern) => `(?:${pattern.source})`);
   return patterns.length ? new RegExp(patterns.join("|"), "u") : null;

@@ -234,4 +234,11 @@ it("searches leading /skill chips only at the opening of a user message", () => 
       skills,
     ),
   ).toEqual(["/ponytail-review"]);
+  expect(
+    searchableMessageSegments(
+      { role: "user", text: "  /ponytail-review check PR", streaming: false },
+      undefined,
+      skills,
+    ),
+  ).toEqual(["  Ponytail Review check PR"]);
 });

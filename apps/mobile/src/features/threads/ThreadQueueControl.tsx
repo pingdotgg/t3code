@@ -13,6 +13,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  findUserInvocableProviderSkill,
+  resolveProviderSkillsForCwd,
+} from "@t3tools/client-runtime/providerSkills";
+import {
   type ChatAttachment,
   type EnvironmentId,
   type RunId,
@@ -46,6 +50,7 @@ import { useAssetUrl } from "../../state/assets";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { useThreadCwd } from "../../state/use-selected-thread-worktree";
 import { serverEnvironment } from "../../state/server";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -145,6 +150,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
+  const threadCwd = useThreadCwd(target);
   const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
@@ -190,17 +196,27 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (editBlockedReason !== null) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
+      const followsThreadSelection = entry.message?.followsThreadSelection === true;
+      const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))
+        ?.projection.thread;
+      const modelSelection = followsThreadSelection
+        ? (thread?.modelSelection ?? entry.run.modelSelection)
+        : entry.run.modelSelection;
+      const serverConfig = appAtomRegistry.get(
+        serverEnvironment.configValueAtom(target.environmentId),
+      );
+      const provider = serverConfig?.providers.find(
+        (candidate) => candidate.instanceId === modelSelection.instanceId,
+      );
+      const skills = provider ? resolveProviderSkillsForCwd(provider, threadCwd) : [];
       beginQueuedRunEdit(
         threadKey,
         {
           runId,
           messageId: entry.messageId,
           originalText: entry.text,
-          modelSelection: entry.message?.followsThreadSelection
-            ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                .thread.modelSelection ?? entry.run.modelSelection)
-            : entry.run.modelSelection,
-          followsThreadSelection: entry.message?.followsThreadSelection === true,
+          modelSelection,
+          followsThreadSelection,
           existingAttachments: entry.attachments,
           ...(entry.context ? { context: entry.context } : {}),
         },
@@ -212,6 +228,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
           ),
         }),
+        (name) =>
+          findUserInvocableProviderSkill(skills, name, { caseInsensitive: true }) !== undefined,
       );
       navigation.goBack();
       return;

@@ -267,6 +267,7 @@ export async function rewindToMessage(input: {
   readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly composerHasPendingAttachments: boolean;
+  readonly isLeadingSlashSkill?: (name: string) => boolean;
   readonly onPromptRestored?: (prompt: string) => void;
   readonly createAssetUrl: Parameters<
     typeof prepareRevertedMessageAttachments
@@ -308,7 +309,7 @@ export async function rewindToMessage(input: {
       recall?.messageId === message.id &&
       (composerDraftHasUserContent(draft) ||
         ((message.attachments ?? []).some((item) => referencedAttachments.has(item.id)) &&
-          recallComposerMessage(message).prompt === ""));
+          recallComposerMessage(message, new Map(), input.isLeadingSlashSkill).prompt === ""));
     if (
       !isRetry &&
       (draft?.images.length ?? 0) +
@@ -366,7 +367,11 @@ export async function rewindToMessage(input: {
           formatInlineContextReference(terminalContextReference(restored)),
         );
       }
-      const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
+      const { prompt: restoredPrompt, mentions } = recallComposerMessage(
+        message,
+        attachmentChips,
+        input.isLeadingSlashSkill,
+      );
       const nextPrompt =
         restoredPrompt.length === 0
           ? currentPrompt

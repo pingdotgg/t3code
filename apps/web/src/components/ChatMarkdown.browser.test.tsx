@@ -792,6 +792,35 @@ describe("ChatMarkdown leading slash skills", () => {
     expect(chips[0]?.getAttribute("data-markdown-copy")).toBe("/ponytail-review");
   });
 
+  it("renders a leading /skill after typed leading whitespace in user messages", async () => {
+    setup();
+    await using screen = await renderText("  /ponytail-review check PR", {
+      skills,
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    const chips = buttonsLabelled(screen.container, "Skill ponytail-review. Show details");
+    expect(chips).toHaveLength(1);
+    expect(chips[0]?.getAttribute("data-markdown-copy")).toBe("/ponytail-review");
+  });
+
+  it("keeps /skill literal inside prose", async () => {
+    setup();
+    await using screen = await renderText("hello /ponytail-review", {
+      skills,
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    expect(buttonsLabelled(screen.container, "Skill ponytail-review. Show details")).toHaveLength(
+      0,
+    );
+    expect(screen.container.textContent).toContain("hello /ponytail-review");
+  });
+
   it("keeps /skill literal in assistant messages, later paragraphs, and inline code", async () => {
     setup();
     await using assistantScreen = await renderText("/ponytail-review", { skills });

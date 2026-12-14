@@ -68,10 +68,7 @@ export function withChipIcon(
 
 function presentation(
   url: string,
-  props: Pick<
-    SelectableMarkdownTextProps,
-    "linkCustomization" | "skills" | "models" | "textStyle" | "userMessage"
-  >,
+  props: Pick<SelectableMarkdownTextProps, "linkCustomization" | "skills" | "models" | "textStyle">,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
   if (custom) return custom;
@@ -84,9 +81,7 @@ function presentation(
     };
   const context = enrichedContextLinkCustomization(url);
   if (context) return context;
-  const skill = enrichedSkillReference(url, props.skills, {
-    leadingSlash: props.userMessage === true,
-  });
+  const skill = enrichedSkillReference(url, props.skills);
   if (skill)
     return {
       label: formatProviderSkillDisplayName(skill),
@@ -127,7 +122,7 @@ export function useEnrichedLinkVariants(
   props: SelectableMarkdownTextProps,
   fileHrefs: ReadonlySet<string>,
 ) {
-  const { linkCustomization, skills, models, textStyle, fileEmbedLabel, userMessage } = props;
+  const { linkCustomization, skills, models, textStyle, fileEmbedLabel } = props;
   const theme = useUniwindTheme();
   const { fontFamilies } = useAppearancePreferences();
   const links = useMemo(() => {
@@ -141,11 +136,11 @@ export function useEnrichedLinkVariants(
             color: textStyle.fileTextColor,
             icon: markdownFileIconSource(resolveMarkdownFileIcon(label)),
           }
-        : presentation(url, { linkCustomization, skills, models, textStyle, userMessage });
+        : presentation(url, { linkCustomization, skills, models, textStyle });
       if (value) byUrl.set(url, value);
     }
     return byUrl;
-  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel, userMessage]);
+  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel]);
   const chipForegrounds = useMemo(
     () =>
       new Map(

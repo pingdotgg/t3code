@@ -3,9 +3,14 @@ import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contra
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import {
   enrichedContextLinkPresentation,
+  enrichedSkillCopyText,
   enrichedSkillLinkRegex,
   enrichedSkillReference,
   ENRICHED_INLINE_FILE_LINK_REGEX,
+  formatLeadingSlashSkillHref,
+  parseLeadingSlashSkillHref,
+  restoreLeadingSlashSkillLinks,
+  rewriteLeadingSlashSkillForMarkdown,
   threadChipTargets,
 } from "./enrichedLinkPresentation";
 
@@ -108,22 +113,72 @@ describe("Enriched link presentation", () => {
     expect(threadChipTargets(here, "No links here.")).toEqual([]);
   });
 
-  it("matches leading /skill only when leadingSlash is enabled", () => {
-    const skills = [{ name: "ponytail-review", path: "/skills/ponytail-review/SKILL.md" }];
-    const defaultRegex = enrichedSkillLinkRegex(skills)!;
-    const userRegex = enrichedSkillLinkRegex(skills, { leadingSlash: true })!;
+  it("rewrites a leading /skill into an explicit synthetic link only at the opening paragraph", () => {
+    const skills = [
+      { name: "ponytail-review", displayName: "Ponytail Review" },
+      { name: "design", displayName: "Design" },
+    ];
+    const href = (raw: string) => formatLeadingSlashSkillHref(raw);
 
-    expect(defaultRegex.exec("/ponytail-review")).toBeNull();
-    expect(userRegex.exec("/ponytail-review")?.[0]).toBe("/ponytail-review");
-    expect(userRegex.exec("/ponytail-review/SKILL.md")).toBeNull();
-    expect(userRegex.exec("see /ponytail-review")).toBeNull();
+    expect(rewriteLeadingSlashSkillForMarkdown("/ponytail-review", skills)).toBe(
+      `[/ponytail-review](${href("/ponytail-review")})`,
+    );
+    expect(rewriteLeadingSlashSkillForMarkdown("/Ponytail-Review check", skills)).toBe(
+      `[/Ponytail-Review](${href("/Ponytail-Review")}) check`,
+    );
+    expect(rewriteLeadingSlashSkillForMarkdown("  /ponytail-review", skills)).toBe(
+      `  [/ponytail-review](${href("/ponytail-review")})`,
+    );
+    expect(rewriteLeadingSlashSkillForMarkdown("   /ponytail-review please", skills)).toBe(
+      `   [/ponytail-review](${href("/ponytail-review")}) please`,
+    );
+    expect(rewriteLeadingSlashSkillForMarkdown("hello\n\n/ponytail-review", skills)).toBe(
+      "hello\n\n/ponytail-review",
+    );
+    for (const unchanged of [
+      "- /ponytail-review",
+      "> /ponytail-review",
+      "    /ponytail-review",
+      "\t/ponytail-review",
+      "hello /ponytail-review",
+      "/design.ts",
+      "/design@v2",
+      "/design#top",
+      "[docs](/design)",
+      "/unknown",
+    ]) {
+      expect(rewriteLeadingSlashSkillForMarkdown(unchanged, skills), unchanged).toBe(unchanged);
+    }
+  });
 
-    expect(enrichedSkillReference("/ponytail-review", skills)).toBeUndefined();
-    expect(enrichedSkillReference("/ponytail-review", skills, { leadingSlash: true })).toBe(
+  it("resolves $skill exactly and synthetic slash-skill links exactly or case-insensitively", () => {
+    const skills = [
+      { name: "ponytail-review", path: "/skills/ponytail-review/SKILL.md" },
+      { name: "design", path: "/skills/design/SKILL.md" },
+    ];
+    expect(enrichedSkillLinkRegex(skills)?.exec("/ponytail-review")).toBeNull();
+    expect(enrichedSkillLinkRegex(skills)?.exec("$ponytail-review")?.[0]).toBe("$ponytail-review");
+
+    expect(enrichedSkillReference(formatLeadingSlashSkillHref("/ponytail-review"), skills)).toBe(
       skills[0],
     );
+    expect(enrichedSkillReference(formatLeadingSlashSkillHref("/Ponytail-Review"), skills)).toBe(
+      skills[0],
+    );
+    expect(enrichedSkillReference("$ponytail-review", skills)).toBe(skills[0]);
+    expect(enrichedSkillReference("$Ponytail-Review", skills)).toBeUndefined();
+    expect(enrichedSkillReference("/design", skills)).toBeUndefined();
+    expect(enrichedSkillReference("/ponytail-review/SKILL.md", skills)).toBeUndefined();
+    expect(parseLeadingSlashSkillHref("t3-slash-skill://v1/%E0%A4%A")).toBeUndefined();
+
+    expect(enrichedSkillCopyText(formatLeadingSlashSkillHref("/Ponytail-Review"), skills[0]!)).toBe(
+      "/Ponytail-Review",
+    );
+    expect(enrichedSkillCopyText("$design", skills[1]!)).toBe("$design");
     expect(
-      enrichedSkillReference("/ponytail-review/SKILL.md", skills, { leadingSlash: true }),
-    ).toBe(undefined);
+      restoreLeadingSlashSkillLinks(
+        `See [Ponytail-Review](${formatLeadingSlashSkillHref("/Ponytail-Review")}) and $design.`,
+      ),
+    ).toBe("See /Ponytail-Review and $design.");
   });
 });

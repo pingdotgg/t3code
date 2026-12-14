@@ -16,7 +16,9 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  collectComposerEditorInlineTokens,
   composerContextEditorTokens,
+  composerSkillLabelForToken,
   composerSkillLabels,
   composerContextSendBlockReason,
   createComposerContextHistory,
@@ -248,6 +250,36 @@ describe("mobile composer context", () => {
       referencedComposerContext(formatComposerContextReference(annotation), context)?.records,
     ).toEqual([annotation, image]);
     expect(referencedComposerContext("plain text", context)).toBeUndefined();
+  });
+
+  it("confirms mixed-case leading /skill case-insensitively while $skill stays exact", () => {
+    const review: ServerProviderSkill = {
+      name: "ponytail-review",
+      displayName: "Ponytail Review",
+      path: "/skills/ponytail-review/SKILL.md",
+      enabled: true,
+    };
+    const skillLabels = composerSkillLabels([review]);
+    const text = "/Ponytail-Review check";
+    const tokens = collectComposerEditorInlineTokens(text, skillLabels);
+    expect(tokens).toEqual([
+      {
+        type: "skill",
+        value: "Ponytail-Review",
+        source: "/Ponytail-Review",
+        start: 0,
+        end: 16,
+      },
+    ]);
+    expect(composerSkillLabelForToken(skillLabels, tokens[0]!)).toBe("Ponytail Review");
+    expect(
+      composerContextEditorTokens(text, tokens, skillLabels).map((token) => token.source),
+    ).toEqual(["/Ponytail-Review"]);
+
+    const dollar = "$Ponytail-Review check";
+    const dollarTokens = collectComposerInlineTokens(dollar, { findMath: markdownMathRanges });
+    expect(dollarTokens.map((token) => token.source)).toEqual(["$Ponytail-Review"]);
+    expect(composerContextEditorTokens(dollar, dollarTokens, skillLabels)).toEqual([]);
   });
 
   it("binds uploaded files to their wire ids and preserves terminal payloads for every provider", () => {

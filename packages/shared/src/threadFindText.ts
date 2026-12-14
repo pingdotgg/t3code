@@ -105,6 +105,7 @@ interface TextTree {
     readonly className?: unknown;
     readonly href?: unknown;
     readonly dataInlineCode?: unknown;
+    readonly dataLeadingWhitespace?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
 }
@@ -291,7 +292,12 @@ function markdownThreadFindText(
       const allowLeadingSlash = childLeadingSlash;
       if (child.type === "text" || (userMessage && child.type === "raw")) {
         if ((child.value ?? "").trim().length > 0) childLeadingSlash = false;
-      } else {
+      } else if (!(
+        child.type === "element" &&
+        child.tagName === "span" &&
+        child.properties?.dataLeadingWhitespace !== undefined &&
+        labelText(child).trim().length === 0
+      )) {
         childLeadingSlash = false;
       }
       const [prev, next] = [children[i - 1], children[i + 1]];
