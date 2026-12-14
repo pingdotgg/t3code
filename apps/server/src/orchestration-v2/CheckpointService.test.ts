@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -252,6 +253,26 @@ it.effect.each([
       assert.deepEqual(yield* Ref.get(calls), row.calls);
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+it.effect("a parent checkpoint never sends Git exclusions inside its submodules", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const lib = `${root}/vendor/lib`;
+    yield* fs.makeDirectory(`${lib}/core`, { recursive: true });
+    yield* fs.makeDirectory(`${lib}-local`);
+    yield* fs.writeFileString(`${root}/.gitmodules`, '[submodule "lib"]\n\tpath = vendor/lib\n');
+    yield* fs.writeFileString(`${lib}/.gitmodules`, '[submodule "core"]\n\tpath = core\n');
+
+    const exclusions = yield* CheckpointService.nestedScopePaths(
+      [root, lib, `${lib}/core`, `${lib}-local`].map((cwd) => ({
+        id: CheckpointScopeId.make(cwd),
+        cwd,
+      })),
+    );
+    assert.deepEqual([...exclusions], [[root, ["vendor/lib-local"]]]);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
