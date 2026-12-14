@@ -162,7 +162,7 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
     .pipe(
       Effect.ensuring(Effect.sync(progress.finish)),
       Effect.onError(() =>
-        status.installed ? Effect.void : Console.error("The background service was not installed."),
+        status.installed ? Effect.void : Console.error("Background service setup did not finish."),
       ),
     );
   return {
