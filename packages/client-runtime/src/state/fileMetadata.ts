@@ -14,6 +14,7 @@ import {
   isAbsolutePath,
   isHostPath,
   isNetworkPath,
+  isWindowsDrivePath,
   normalizeFileMetadataPath,
   resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
@@ -42,6 +43,7 @@ const METADATA_CACHE_LIMIT = 1024;
 interface CachedMetadata {
   value: FilesystemEntryMetadata | null;
   expires: number;
+  partial?: boolean;
 }
 
 type RetainedMetadata = Map<string, CachedMetadata>;
@@ -60,6 +62,7 @@ interface MarkdownFileLinkContext {
   readonly environmentId: EnvironmentId;
   readonly threadId?: ThreadId | undefined;
   readonly cwd?: string | null | undefined;
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 class FileMetadataRequest extends Request.Class<
@@ -121,7 +124,7 @@ export function createFileMetadataAtoms<R, E>(
     }
     const key = normalizeFileMetadataPath(path);
     entries.delete(key);
-    const entry = { value, expires: now + METADATA_STALE_TIME_MS };
+    const entry = { value, expires: now + METADATA_STALE_TIME_MS, partial };
     entries.set(key, entry);
     for (const thread of retainedThreads.values()) {
       const retained = thread.sessions.get(session);
@@ -222,11 +225,18 @@ export function createFileMetadataAtoms<R, E>(
       }
       const retainedEntry = retained?.get(input.path);
       const now = yield* Clock.currentTimeMillis;
+      // A read seed can supply the kind and size of a home-relative entry without its host path.
+      const complete = (entry: CachedMetadata) =>
+        !entry.partial || isAbsolutePath(input.path) || entry.value?.resolvedPath !== undefined;
       // Agents mention paths before creating them, so misses must still expire within a thread.
-      if (retainedEntry && (retainedEntry.value !== null || retainedEntry.expires > now))
+      if (
+        retainedEntry &&
+        complete(retainedEntry) &&
+        (retainedEntry.value !== null || retainedEntry.expires > now)
+      )
         return retainedEntry.value;
       const cached = knownEntry(session.value, input.path, now);
-      if (cached) {
+      if (cached && complete(cached)) {
         retained?.set(input.path, cached);
         return cached.value;
       }
@@ -307,7 +317,8 @@ export function createFileMetadataAtoms<R, E>(
       if (!context) return Atom.make(markdown);
       const spans = scanInlineCode(markdown).flatMap((span) => {
         const position = resolveInlineCodeFilePath(span.code, context.cwd ?? undefined);
-        if (!position) return [];
+        if (!position || (context.windowsDrivePaths === false && isWindowsDrivePath(position.path)))
+          return [];
         const target = confirmedFileEntry(context.environmentId, position.path, context.threadId);
         return target ? [{ ...span, position, target }] : [];
       });

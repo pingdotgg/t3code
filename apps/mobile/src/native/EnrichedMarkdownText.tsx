@@ -249,7 +249,12 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [props.markdown],
   );
   const source = useAtomValue(
-    markdownFileLinks(normalizedMarkdown, canReadFiles ? props.fileLinkContext : null),
+    markdownFileLinks(
+      normalizedMarkdown,
+      canReadFiles && props.fileLinkContext
+        ? { ...props.fileLinkContext, windowsDrivePaths: props.windowsDrivePaths }
+        : null,
+    ),
   );
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();

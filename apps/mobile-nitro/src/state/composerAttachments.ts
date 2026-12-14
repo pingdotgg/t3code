@@ -17,6 +17,8 @@ import {
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
+import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { encodeSpeechWav, voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
@@ -381,9 +383,11 @@ export function takeDraftAttachments(
     environmentId,
     readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
   );
-  return () => {
-    for (const release of releases) release();
-  };
+  // A failed send releases before it restores, so let go only once the restored draft holds them.
+  return () =>
+    queueMicrotask(() => {
+      for (const release of releases) release();
+    });
 }
 
 /** apps/mobile's composerAttachmentUploadBlockReason: a failed upload blocks send until retried. */
@@ -494,6 +498,62 @@ function pickerOptions(selectionLimit: number, includeVideos: boolean) {
 }
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
+
+export async function addVoiceRecording(input: {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly pcm: ArrayBuffer;
+  readonly signal: AbortSignal;
+  readonly maxBytes: number;
+  readonly existingCount: number;
+}): Promise<void> {
+  if (input.signal.aborted) return;
+  const pcm = new Uint8Array(input.pcm);
+  if (!pcm.length || pcm.length % 2) {
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: mNow(msg("This recording couldn’t be read. Try recording again.")),
+    });
+  }
+  const wav = encodeSpeechWav({ s16le: pcm });
+  const name = `recording-${Date.now()}.wav`;
+  const limit = clampFileAttachmentUploadBytes(input.maxBytes);
+  if (wav.byteLength > limit) {
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
+    });
+  }
+  const id = randomUUID();
+  const path = `composer-attachments/${id}-${name}`;
+  await t3Platform().writeCacheFileBytes(path, wav.buffer);
+  const existing = readDraftAttachments(input.key);
+  if (
+    input.signal.aborted ||
+    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+  ) {
+    await t3Platform().removeCacheFiles(path);
+    if (input.signal.aborted) return;
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: mNow(ATTACHMENT_LIMIT_MESSAGE),
+    });
+  }
+  setDraft(input.key, input.environmentId, [
+    ...existing,
+    {
+      id,
+      kind: "file",
+      path,
+      name,
+      mimeType: "audio/wav",
+      sizeBytes: wav.byteLength,
+      width: 0,
+      height: 0,
+      thumbnailPath: "",
+    },
+  ]);
+}
 
 /** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */
 export async function addPastedImages(input: {
@@ -609,7 +669,9 @@ export function previewDraftAttachments(
   picker ??= new T3UIKit();
   picker.previewCacheFiles(
     attachments.map((attachment) => attachment.path),
-    attachments.map((attachment) => attachment.name),
+    attachments.map((attachment) =>
+      voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
+    ),
     Math.max(
       0,
       attachments.findIndex((attachment) => attachment.id === id),

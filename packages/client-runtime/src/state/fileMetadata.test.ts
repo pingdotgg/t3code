@@ -140,6 +140,9 @@ describe("file metadata", () => {
       const source = "Inspect `./known`, `repo/.lake`, and `~/notes.md:7`.";
       h.values.set("/workspace/known", { kind: "directory" });
       h.values.set("~/notes.md", { kind: "file", resolvedPath: "/actual-home/notes.md" });
+      yield* h.atoms
+        .rememberFile("/workspace", { relativePath: "~/notes.md", byteLength: 40 })
+        .pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, h.supervisor));
       const markdownFileLinks = h.atoms.createMarkdownFileLinks(markdownInlineCodeSpans);
       const local = markdownFileLinks(source, {
         environmentId: ENVIRONMENT_ID,
@@ -153,6 +156,27 @@ describe("file metadata", () => {
         "Inspect [./known](</workspace/known#t3-inline-directory>), " +
           "`repo/.lake`, and [\\~/notes.md:7](</actual-home/notes.md:7#t3-inline-code>).",
       );
+    }),
+  );
+
+  it.effect("keeps drive paths literal when the environment cannot open them", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const path = String.raw`C:\notes.md`;
+      h.values.set("C:\\notes.md", { kind: "file" });
+      h.values.set("/workspace/notes.md", { kind: "file" });
+      const markdown = `See \`${path}\` and \`./notes.md\`.`;
+      const atom = h.atoms.createMarkdownFileLinks(markdownInlineCodeSpans)(markdown, {
+        environmentId: ENVIRONMENT_ID,
+        cwd: "/workspace",
+        windowsDrivePaths: false,
+      });
+      expect(h.registry.get(atom)).toBe(markdown);
+      yield* h.read("/workspace/notes.md");
+      expect(h.registry.get(atom)).toBe(
+        `See \`${path}\` and [./notes.md](</workspace/notes.md#t3-inline-code>).`,
+      );
+      expect(h.batches).toEqual([["/workspace/notes.md"]]);
     }),
   );
 
