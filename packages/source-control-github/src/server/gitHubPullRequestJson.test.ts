@@ -900,7 +900,7 @@ describe("ReviewThreads", () => {
     expect(match).not.toBeNull();
     expect(comments).not.toBeNull();
     if (match === null || comments === null) throw new Error("expected review-thread connections");
-    expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(100);
+    expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(1_000);
   });
 });
 

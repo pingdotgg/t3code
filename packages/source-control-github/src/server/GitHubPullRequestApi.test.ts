@@ -3314,7 +3314,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       assert(later.kind === "graphql");
       expect(later).toMatchObject({
         operationName: "ReviewThreadPages",
-        variables: { after: "Y3Vyc29yOjE", first: 10 },
+        variables: { after: "Y3Vyc29yOjE" },
       });
       for (const field of ["reviewRequests", "commits(", "reviewDismissals", "latestReviews"])
         expect(later.query).not.toContain(field);

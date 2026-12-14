@@ -2481,6 +2481,19 @@ export const make = Effect.gen(function* () {
               dismissalsAfter,
             })
             .pipe(graphql(target), Effect.map(toConversationPage), Effect.flatMap(found(target)));
+          if (
+            read.missingCursor ||
+            (commentsAfter !== null && read.commentsAfter === commentsAfter) ||
+            (reviewsAfter !== null && read.reviewsAfter === reviewsAfter) ||
+            (threadsAfter !== null && read.threadsAfter === threadsAfter) ||
+            (dismissalsAfter !== null && read.dismissalsAfter === dismissalsAfter)
+          ) {
+            return yield* readError(
+              input.cwd,
+              target.operation,
+              new Error("Invalid conversation cursor."),
+            );
+          }
           remarks.push(...read.remarks);
           entries.push(...read.threads);
           for (const [id, message] of read.dismissals) dismissals.set(id, message);
@@ -2713,36 +2726,25 @@ export const make = Effect.gen(function* () {
         const dismissalsByReviewId = new Map(first.dismissalsByReviewId);
         const dismissalCursor = first.nextDismissalCursor;
         let cursor = first.nextCursor;
-        let loaded = first.rawCount;
-        let total = first.totalThreads;
-        // Hidden threads consume rows too. Keep the old 1,000-row limit and trust a cursor
-        // past the reported count when a conversation grows during the read.
-        const limit = 100 * REVIEW_THREAD_PAGES;
-        for (
-          let page = 0;
-          cursor !== null && loaded < limit && page < REVIEW_THREAD_PAGES;
-          page++
-        ) {
-          const later: NonNullable<ReturnType<typeof toLaterReviewThreadPage>> = yield* client
-            .ReviewThreadPages({
-              owner,
-              name,
-              number: input.number,
-              after: cursor,
-              first: Math.min(100, limit - loaded, Math.max(10, total - loaded)),
-            })
+        let page = 1;
+        // Later pages carry the threads alone; the PR-wide fields above come from the first.
+        while (cursor !== null && page < REVIEW_THREAD_PAGES) {
+          const later: Pick<
+            GitHubReviewThreadPage,
+            "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"
+          > = yield* client
+            .ReviewThreadPages({ owner, name, number: input.number, after: cursor })
             .pipe(
               graphql(target),
               Effect.map(toLaterReviewThreadPage),
               Effect.flatMap(found(target)),
             );
-          loaded += later.rawCount;
-          total = later.totalThreads;
           entries.push(...later.threads);
           for (const login of later.botLogins) botLogins.add(login);
           for (const [login, avatarUrl] of later.avatarsByLogin)
             avatarsByLogin.set(login, avatarUrl);
           cursor = later.nextCursor;
+          page += 1;
         }
 
         if (dismissalCursor !== null) {

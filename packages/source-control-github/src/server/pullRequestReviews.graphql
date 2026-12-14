@@ -26,24 +26,18 @@ fragment Reactions on Reactable {
   }
 }
 
-fragment ConversationComment on PullRequestReviewComment {
+fragment ThreadComment on PullRequestReviewComment {
   id
   author {
+    __typename
     login
+    avatarUrl
   }
   body
   createdAt
   lastEditedAt
   url
   isMinimized
-}
-
-fragment ThreadComment on PullRequestReviewComment {
-  ...ConversationComment
-  author {
-    __typename
-    avatarUrl
-  }
   # A review link names the review, not its comments; this lets it find the comments it posted.
   pullRequestReview {
     url
@@ -51,8 +45,9 @@ fragment ThreadComment on PullRequestReviewComment {
   ...Reactions
 }
 
-# GitHub charges for the requested thread and comment limits even on empty PRs.
-# Keep both small on the first page. Longer threads have their own comment cursor.
+# One page of review threads. Only ten comments ride with each thread. A hundred threads times a
+# hundred comments made GitHub reserve 10,000 nested rows and charge 104 points; unfinished threads
+# are paged from their own cursor by `ReviewThreadComments`.
 fragment ReviewThreadPage on PullRequestReviewThreadConnection {
   totalCount
   pageInfo {
@@ -99,7 +94,7 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 10) {
+      reviewThreads(first: 100) {
         ...ReviewThreadPage
       }
       viewerCanUpdate
@@ -209,19 +204,13 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
 
 # The review threads past the first page. Everything else `ReviewThreads` asks for describes the
 # whole pull request and arrived with that page, so later pages carry the threads alone.
-query ReviewThreadPages(
-  $owner: String!
-  $name: String!
-  $number: Int!
-  $after: String!
-  $first: Int!
-) {
+query ReviewThreadPages($owner: String!, $name: String!, $number: Int!, $after: String!) {
   viewer {
     login
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: $first, after: $after) {
+      reviewThreads(first: 100, after: $after) {
         ...ReviewThreadPage
       }
     }
@@ -285,6 +274,18 @@ query ReviewDismissals($owner: String!, $name: String!, $number: Int!, $after: S
       }
     }
   }
+}
+
+fragment ConversationComment on PullRequestReviewComment {
+  id
+  author {
+    login
+  }
+  body
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
 }
 
 # Agents and watches need remarks and their links. Without a reactors connection per

@@ -41,6 +41,7 @@ import * as Stream from "effect/Stream";
 import {
   type ProviderChangeRequestActivity,
   type ProviderChangeRequestWatchFingerprint,
+  type ProviderRemarkCursor,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -117,7 +118,17 @@ interface WatchGroup {
   readonly fingerprint: string;
 }
 
+interface PendingRemarks {
+  readonly startedAt: number;
+  readonly fingerprint: string;
+  readonly next: ProviderRemarkCursor;
+  readonly seen: Set<string>;
+  readonly comments: Map<string, PullRequestComment>;
+  readonly reviewThreads: ProviderChangeRequestActivity["reviewThreads"];
+}
+
 interface LastRead {
+  readonly pending?: PendingRemarks;
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
@@ -419,31 +430,17 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     function* (
       key: string,
       reference: PullRequestRef,
-      activity: ProviderChangeRequestActivity,
+      comments: ReadonlyArray<PullRequestComment>,
+      reviewThreads: ProviderChangeRequestActivity["reviewThreads"],
       now: number,
       rereadMs: number,
     ) {
-      // Reply cursors cannot recover missing threads.
-      if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
-
-      const remarks = [...activity.comments];
-      let next = activity.nextRemarks;
-      const seen = new Set<string>();
-      while (next !== undefined) {
-        const cursor = [next.commentsAfter, next.reviewsAfter].join("\n");
-        if (seen.has(cursor)) return null;
-        seen.add(cursor);
-        const page = yield* pullRequests.activity(reference, next);
-        remarks.push(...page.comments);
-        next = page.nextRemarks;
-      }
+      const remarks = [...comments];
       const visibleThrough = remarks.reduce(
         (latest, comment) => Math.max(latest, Date.parse(comment.editedAt ?? comment.createdAt)),
         0,
       );
-      const paginated = activity.reviewThreads.filter(
-        (thread) => thread.nextCommentsCursor != null,
-      );
+      const paginated = reviewThreads.filter((thread) => thread.nextCommentsCursor != null);
       const cached = threadTails.get(key);
       // All tails share one watermark, so newer visible remarks or a changed thread must
       // refresh the entire group before any remarks can advance it.
@@ -687,11 +684,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const last = lastReads.get(group.key);
     const plan = planRead(group, last, fingerprint, now);
     if (!plan.detail) return;
-    if (
-      last === undefined ||
-      group.targets.some((target) => !last.watches.has(watchKey(target))) ||
-      (fingerprint !== null && last.remarks !== fingerprint.remarks)
-    ) {
+    const newWatch =
+      last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
+    let pending = newWatch ? undefined : last.pending;
+    if (newWatch || (fingerprint !== null && last.remarks !== fingerprint.remarks)) {
       // A new watch or changed host remarks needs a fresh view of every tail.
       threadTails.delete(group.key);
     }
@@ -703,7 +699,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
         Effect.exit(
           plan.activity
-            ? pullRequests.activity(reference, "conversation").pipe(Effect.asSome)
+            ? pullRequests.activity(reference, pending?.next ?? "conversation").pipe(Effect.asSome)
             : Effect.succeed(Option.none<ProviderChangeRequestActivity>()),
         ),
       ],
@@ -712,7 +708,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     if (Exit.isFailure(detailRead)) {
       if (Cause.hasInterruptsOnly(detailRead.cause))
         return yield* Effect.failCause(detailRead.cause);
-      lastReads.delete(group.key);
+      if (!pending) lastReads.delete(group.key);
       const unended = yield* endMergedSnapshots(group);
       if (unended.targets.length === 0) {
         readFailures.delete(group.key);
@@ -765,21 +761,64 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         );
       }
     }
-    const activity = Exit.isSuccess(activityRead)
-      ? activityRead.value
-      : Option.none<ProviderChangeRequestActivity>();
-
-    // Never advance the remark watermark past comments an incomplete read could have missed.
-    const remarks = Option.isSome(activity)
-      ? yield* readRemarks(
+    const page = Exit.isSuccess(activityRead)
+      ? Option.getOrUndefined(activityRead.value)
+      : undefined;
+    let remarks: ReadonlyArray<PullRequestComment> | null = null;
+    let reread = false;
+    // Only top-level remarks have continuation cursors. Missing threads require a fresh read.
+    if (page && (!page.commentsTruncated || page.reviewThreadsTruncated === false)) {
+      const next = page.nextRemarks;
+      const stamp = fingerprint?.remarks ?? group.fingerprint;
+      if (next && !pending) {
+        pending = {
+          startedAt: now,
+          fingerprint: stamp,
+          next,
+          seen: new Set(),
+          comments: new Map(),
+          reviewThreads: page.reviewThreads,
+        };
+      }
+      // One batch per sweep. A failed or cyclic page leaves the last good cursor in place.
+      const cursor = [next?.commentsAfter, next?.reviewsAfter].join("\n");
+      if (pending && !pending.seen.has(cursor)) {
+        const since = Math.min(
+          ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
+        );
+        for (const comment of page.comments) {
+          if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
+            pending.comments.set(comment.id, comment);
+          }
+        }
+        if (next) {
+          pending.seen.add(cursor);
+          pending = { ...pending, next };
+        }
+      }
+      if (!next) {
+        remarks = yield* readRemarks(
           group.key,
           reference,
-          activity.value,
+          pending ? [...pending.comments.values()] : page.comments,
+          pending?.reviewThreads ?? page.reviewThreads,
           now,
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
-        )
-      : null;
+        );
+        if (pending && remarks) {
+          // A newer tail must not advance past an edit to a page read in an earlier sweep.
+          const { startedAt } = pending;
+          const snapshot = remarks.filter(
+            (comment) => Date.parse(comment.editedAt ?? comment.createdAt) <= startedAt,
+          );
+          reread = snapshot.length !== remarks.length || pending.fingerprint !== stamp;
+          remarks = snapshot;
+          pending = undefined;
+        }
+      }
+    }
     lastReads.set(group.key, {
+      ...(pending && { pending }),
       at:
         plan.activity || last === undefined
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
@@ -788,7 +827,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
+      remarksComplete: plan.activity
+        ? remarks !== null && !reread
+        : (last?.remarksComplete ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,

@@ -1429,8 +1429,6 @@ export interface GitHubReviewThreadEntry {
 }
 
 export interface GitHubReviewThreadPage {
-  readonly totalThreads: number;
-  readonly rawCount: number;
   readonly threads: ReadonlyArray<GitHubReviewThreadEntry>;
   readonly nextCursor: string | null;
   readonly reactions: ReadonlyArray<PullRequestReaction>;
@@ -1563,20 +1561,16 @@ function collectActors(raws: ReadonlyArray<ActorFields | null | undefined>) {
   return { avatarsByLogin, botLogins };
 }
 
-export function toLaterReviewThreadPage(result: ReviewThreadPages.Result) {
+export function toLaterReviewThreadPage(
+  result: ReviewThreadPages.Result,
+): Pick<GitHubReviewThreadPage, "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"> | null {
   const threads = result.repository?.pullRequest?.reviewThreads;
   if (threads === undefined) return null;
   const { entries, nextCursor, authors } = toReviewThreadEntries(
     threads,
     trimmed(result.viewer.login),
   );
-  return {
-    threads: entries,
-    rawCount: threads.nodes?.length ?? 0,
-    totalThreads: threads.totalCount,
-    nextCursor,
-    ...collectActors(authors),
-  };
+  return { threads: entries, nextCursor, ...collectActors(authors) };
 }
 
 export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewThreadPage | null {
@@ -1628,8 +1622,6 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
     if (reactions.length > 0) reactionsById.set(id, reactions);
   }
   return {
-    totalThreads: pullRequest.reviewThreads.totalCount,
-    rawCount: pullRequest.reviewThreads.nodes?.length ?? 0,
     threads: page.entries,
     nextCursor: page.nextCursor,
     reactions: toReactions(pullRequest.reactionGroups, viewer),
@@ -1649,6 +1641,9 @@ export function toConversationPage(result: PullRequestConversation.Result) {
   const pr = result.repository?.pullRequest;
   if (pr == null) return null;
   return {
+    missingCursor: [pr.comments, pr.reviews, pr.reviewThreads, pr.reviewDismissals].some(
+      (connection) => connection?.pageInfo.hasNextPage && !trimmed(connection.pageInfo.endCursor),
+    ),
     remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
     threads: pr.reviewThreads ? toReviewThreadEntries(pr.reviewThreads, null).entries : [],
     dismissals: toDismissalEntries(pr.reviewDismissals),
