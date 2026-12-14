@@ -44,7 +44,7 @@ import {
   setPendingConnectionError,
 } from "./use-remote-environment-registry";
 import { useAtomCommand } from "./use-atom-command";
-import type { GitRepositoryTarget } from "./thread-git-target";
+import { worktreePromotionActionId, type GitRepositoryTarget } from "./thread-git-target";
 import {
   noteRepositoryGitAction,
   showGitActionResult,
@@ -279,10 +279,14 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         project: selectedThreadProject,
         cwd: selectedThreadCwd,
       });
+    const action =
+      operation === "create_worktree" && supportsWorktreePromotion
+        ? { operation, label, actionId: worktreePromotionActionId(selectedThread.id) }
+        : { operation, label };
     const result =
       options?.managedExternally === true
         ? await run()
-        : await vcsActionManager.track(appAtomRegistry, target, { operation, label }, run);
+        : await vcsActionManager.track(appAtomRegistry, target, action, run);
     if (AsyncResult.isFailure(result)) {
       if (isAtomCommandInterrupted(result)) {
         return null;

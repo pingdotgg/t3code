@@ -73,6 +73,7 @@ import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
+import { worktreePromotionActionId } from "../../state/thread-git-target";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatWorktreePromotionDescription } from "../../state/use-selected-thread-git-actions";
@@ -551,7 +552,11 @@ export function CommandPalette(props: {
               .track(
                 appAtomRegistry,
                 vcsTarget,
-                { operation: "create_worktree", label: m(msg("Moving to worktree")) },
+                {
+                  operation: "create_worktree",
+                  label: m(msg("Moving to worktree")),
+                  actionId: worktreePromotionActionId(targetThread.id),
+                },
                 async () => {
                   const result = await runAtomCommand(
                     appAtomRegistry,
