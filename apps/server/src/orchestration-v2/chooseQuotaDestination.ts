@@ -927,7 +927,7 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
         claim && seat && eligibleAccounts.every((account) => account.routes.length === 0)
           ? workflowRefusal(
               "no_route",
-              `Auto found no eligible route for workflow participant "${seat.id}", which permits: ${workflowTargetsText(seat, assigned ?? new Map())}.${dependentsText(seat.id, demand.dependent ?? [])}`,
+              `Auto found no eligible route for workflow participant "${seat.id}", which permits: ${workflowTargetsText(seat, assigned ?? new Map())}.${dependentsText(seat.id, demand.dependent ?? [], options.retryWorkflowAssignment?.expectedDriver)}`,
             )
           : undefined,
       ...(limitedDriver !== null && limitedAccounts.length > 0

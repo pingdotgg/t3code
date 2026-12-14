@@ -90,7 +90,7 @@ function solve(
 ) {
   const remaining = new Map(original);
   const waivers = new Map(rounds.map((work) => [work.workflow, workflowWaivers(work.workflow)]));
-  // Only a seat some target names can have a dependent, and a seat credited in this branch has its route here.
+  // Only a seat some target names can have a dependent.
   const named = new Map(
     rounds.map((work) => [
       work.workflow,
@@ -102,9 +102,6 @@ function solve(
         ),
       ),
     ]),
-  );
-  const credited = new Map(
-    rounds.map((work) => [work.workflow, new Map<string, AcceptedWorkflowRoute>()]),
   );
   let best: Score | null = null;
   const minimumDebit = new Map<string, number>();
@@ -208,8 +205,7 @@ function solve(
     }
     // Seats are visited in declaration order, so a reference this branch skipped is waived here.
     const bound = bindWorkflowParticipant(seat, assigned, waivers.get(work.workflow)!);
-    const taken = credited.get(work.workflow)!;
-    // A participant that took a target naming this seat while the reference was waived needs a different driver.
+    // A target names only earlier participants, so a dependent is one accepted while this seat's reference was waived.
     const independentOf = named.get(work.workflow)!.has(seat.id)
       ? new Set(
           workflowDependents(
@@ -218,16 +214,15 @@ function solve(
             new Map(
               [...assigned].map(([id, driver]) => [
                 id,
-                taken.get(id) ?? work.workflow.members?.get(id) ?? { driver },
+                work.workflow.members?.get(id) ?? { driver },
               ]),
             ),
             waivers.get(work.workflow)!,
           ).map((dependent) => dependent.driver),
         )
       : undefined;
-    const credit = (route: WorkflowChargeRoute, targetRank: number) => {
-      assigned.set(seat.id, route.driver);
-      taken.set(seat.id, route);
+    const credit = (driver: ProviderDriverKind, targetRank: number) => {
+      assigned.set(seat.id, driver);
       visit(roundIndex, seatIndex + 1, assigned, score, {
         required: inRound.required + Number(!seat.maySkip),
         optional: inRound.optional + Number(!!seat.maySkip),
@@ -235,7 +230,6 @@ function solve(
         fallbackRank: inRound.fallbackRank + targetRank,
       });
       assigned.delete(seat.id);
-      taken.delete(seat.id);
     };
     if (
       prepaid &&
@@ -255,7 +249,7 @@ function solve(
         rank !== null &&
         !independentOf?.has(route.driver)
       ) {
-        credit(route, rank);
+        credit(route.driver, rank);
         return;
       }
     }
@@ -296,7 +290,7 @@ function solve(
       )
         continue;
       spend(route, -1);
-      credit(route, rank);
+      credit(route.driver, rank);
       spend(route, 1);
       if (!completed) return;
     }

@@ -602,9 +602,13 @@ it.effect(
       });
       // Without the peer's route, any of its targets may name the author, so only the original driver is safe.
       yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_remove(payload_json,'$.modelSelection') WHERE subagent_id='peer'`;
-      expect((yield* select({ ...retry, accepts: (p) => p.driver !== b })).kind).toBe(
-        "unavailable",
-      );
+      expect(yield* select({ ...retry, accepts: (p) => p.driver !== b })).toMatchObject({
+        kind: "unavailable",
+        workflowRefusal: {
+          reason: "no_route",
+          message: expect.stringContaining(`A reassignment keeps ${b}`),
+        },
+      });
       yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed' WHERE subagent_id=${source}`;
       expect((yield* select(retry)).kind).toBe("unavailable");
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

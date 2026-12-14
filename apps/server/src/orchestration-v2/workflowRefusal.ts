@@ -102,10 +102,18 @@ export function bounded(items: readonly string[]) {
 }
 
 /** Why a participant may not take some drivers: accepted peers whose targets need it elsewhere. */
-export function dependentsText(participantId: string, dependents: readonly WorkflowDependent[]) {
-  return dependents.length === 0
-    ? ""
-    : ` It also needs a driver other than those of the accepted participants whose target names "${participantId}" in differentDriverFrom: ${bounded(dependents.map((d) => `${d.participant} (${d.driver})`))}.`;
+export function dependentsText(
+  participantId: string,
+  dependents: readonly WorkflowDependent[],
+  keptDriver?: ProviderDriverKind,
+) {
+  if (dependents.length === 0) return "";
+  const unknown = keptDriver ? dependents.filter((d) => d.unknown).map((d) => d.participant) : [];
+  const kept =
+    unknown.length === 0
+      ? ""
+      : ` A reassignment keeps ${keptDriver}, because Auto cannot tell which target ${bounded(unknown)} was accepted with.`;
+  return ` It also needs a driver other than those of the accepted participants whose target names "${participantId}" in differentDriverFrom: ${bounded(dependents.map((d) => `${d.participant} (${d.driver})`))}.${kept}`;
 }
 
 function rosterText(roster: readonly WorkflowRosterEntry[]) {

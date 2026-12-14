@@ -250,25 +250,4 @@ describe("workflow allowance", () => {
     });
     expect(pressure.get(a)?.protectedTurns?.get("weekly")).toBe(0);
   });
-
-  it("keeps a seat off the driver an earlier seat of the same plan took with a target naming it", () => {
-    const a = route("alpha", 10);
-    const workflow = makeWorkflow([
-      {
-        id: "check",
-        participants: [
-          { id: "critic", targets: [{ differentDriverFrom: ["scout"] }] },
-          { id: "scout", maySkip: true, targets: [{ driverKind: a.driver }] },
-        ],
-      },
-    ]);
-
-    const pressure = autoWorkflowPressure([a], [a], [workflow]);
-
-    expect(pressure.get(a)).toMatchObject({
-      acceptedContributionsLost: 0,
-      prospectiveContributionsLost: 0,
-    });
-    expect(pressure.get(a)?.protectedTurns?.get("weekly")).toBe(1);
-  });
 });

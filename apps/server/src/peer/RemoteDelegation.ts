@@ -840,7 +840,7 @@ const make = Effect.gen(function* () {
           : seat.excludedDrivers.includes(observed.driver)
             ? WorkflowRefusal.workflowRefusal(
                 "diversity",
-                `${offered}, but workflow participant "${seat.participant.id}" needs a driver other than ${WorkflowRefusal.bounded(seat.excludedDrivers)} to reach its round's provider diversity.`,
+                `${offered}, but workflow participant "${seat.participant.id}" needs a driver other than ${WorkflowRefusal.bounded(seat.excludedDrivers.filter((driver) => !dependents.some((peer) => peer.driver === driver)))} to reach its round's provider diversity.${WorkflowRefusal.dependentsText(seat.participant.id, dependents)}`,
               ).message
             : misses !== undefined
               ? WorkflowRefusal.workflowRefusal(
