@@ -4419,6 +4419,18 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       `turn-item:${continuedRunId}:0`,
     );
     assert.isDefined(continued.historyGapCursor);
+
+    // A window that opens exactly on the notification starting its run is that run's turn.
+    const wakeRunId = RunId.make("run:notification-gap:wake");
+    yield* turn(wakeRunId, 4, THREAD_HISTORY_PAGE_POLICY.maxItems - 1, 2_000, "notification");
+    const wake = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
+    );
+    assert.notStrictEqual(
+      wake.projection.visibleTurnItems[0]?.sourceItemId,
+      `turn-item:${continuedRunId}:0`,
+    );
+    assert.isUndefined(wake.historyGapCursor);
   }).pipe(Effect.provide(layerTest)),
 );
 

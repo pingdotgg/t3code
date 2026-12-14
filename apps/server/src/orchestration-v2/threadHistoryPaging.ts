@@ -1527,12 +1527,16 @@ function withDetachedPrompt(
   readonly gapCursor?: string;
 } {
   const oldest = window.items[0];
+  // The store checks turn starts against its wider window; this window can start later, on
+  // another run's opening notification, so the prompt must share the window's first run.
+  const windowRunId = window.items.find((row) => row.item.runId !== null)?.item.runId;
   if (
     prompt === undefined ||
     promptRow === undefined ||
     oldest === undefined ||
     oldest.visibility !== "local" ||
     prompt.item.ordinal >= oldest.item.ordinal ||
+    windowRunId !== prompt.item.runId ||
     window.items.some((row) => isThreadHistoryUserTurn(row.item))
   ) {
     return window;

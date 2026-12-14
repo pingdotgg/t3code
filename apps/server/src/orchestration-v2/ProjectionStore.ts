@@ -10832,7 +10832,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
         )`;
       // The prompt must start the turn the window is inside. A later turn start, such as a
-      // wake's notification or another user turn, means the window belongs to a different turn.
+      // wake's notification or another user turn, means the window belongs to a different turn,
+      // including one that starts at the window's first row.
       const rows = yield* sql<
         PayloadRow & {
           readonly has_earlier: number;
@@ -10855,7 +10856,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             JOIN orchestration_v2_projection_runs AS boundary_run
               ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'notification'
-              AND boundary.ordinal > item.ordinal AND boundary.ordinal < ${first.item.ordinal}
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
               AND boundary_run.status NOT IN ('rolled_back', 'queued')
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items AS prior_input
@@ -10869,7 +10870,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LEFT JOIN orchestration_v2_projection_runs AS boundary_run
               ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'user_message'
-              AND boundary.ordinal > item.ordinal AND boundary.ordinal < ${first.item.ordinal}
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
               AND json_extract(boundary.payload_json, '$.inputIntent')
                 IN ('turn_start', 'queued_turn')
               AND ${visibleRow(sql`boundary`, sql`boundary_run`)}
