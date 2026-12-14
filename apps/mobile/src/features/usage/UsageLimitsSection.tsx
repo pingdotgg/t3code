@@ -355,16 +355,18 @@ export function useRefreshLimits(
     ([environmentId]) =>
       selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId),
   );
-  const connectedIds = selected
-    .filter(([, presentation]) => presentation.connection.phase === "connected")
-    .map(([environmentId]) => environmentId);
+  const connected = selected.filter(
+    ([, presentation]) => presentation.connection.phase === "connected",
+  );
+  const connectedIds = connected.map(([environmentId]) => environmentId);
   const connectedKey = environmentIdsKey(connectedIds);
   useAtomMount(
     active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
   );
-  const displayedKey = connectedKey || environmentIdsKey(selected.map(([id]) => id));
-  const failedIds = new Set(useAtomValue(limitsRefreshFailuresAtom(displayedKey)));
-  const failedLabels = selected
+  const selectedKey = environmentIdsKey(selected.map(([id]) => id));
+  const failedIds = new Set(useAtomValue(limitsRefreshFailuresAtom(selectedKey)));
+  const displayed = connected.length > 0 ? connected : selected;
+  const failedLabels = displayed
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
