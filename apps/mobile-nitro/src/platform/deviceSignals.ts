@@ -1,6 +1,7 @@
 import type { NetworkPath } from "app-t3platform";
 
 import { t3Platform } from "./native.ts";
+import { markPerf } from "./startupTrace.ts";
 
 // T3Platform takes one native listener per signal; these fan each out to every subscriber.
 
@@ -25,6 +26,8 @@ export function currentNetworkPath(): NetworkPath {
 export function onAppStateChange(listener: Listener<string>): () => void {
   if (appStateListeners.size === 0) {
     t3Platform().setAppStateListener((state) => {
+      // Once per change, however many subscribers there are.
+      if (state !== "inactive") markPerf(`app:${state}`);
       for (const each of appStateListeners) each(state);
     });
   }

@@ -5,8 +5,10 @@ import type {
 import {
   CommandId,
   type EnvironmentId,
+  isProviderNativeSubagentThread,
   isRuntimeModeAbove,
   OrchestratorMcpFailure,
+  orchestratorMcpReadOnlySubagentSend,
   type ProjectId,
   type ProviderInstanceId,
   type ProviderInteractionMode,
@@ -139,15 +141,18 @@ export const dispatchFailure = (
   error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
   error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
-    : (error._tag === "OrchestratorDispatchError" ||
-          error._tag === "OrchestratorCommandRejectedError") &&
-        typeof error.cause === "string" &&
-        error.cause.length > 0
-      ? new OrchestratorMcpFailure({
-          code: "orchestration_error",
-          message: Array.from(error.cause).slice(0, 1000).join(""),
-        })
-      : unavailable();
+    : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
+        error._tag === "OrchestratorSubagentThreadReadOnlyError"
+      ? new OrchestratorMcpFailure({ code: "thread_not_sendable", message: error.message })
+      : (error._tag === "OrchestratorDispatchError" ||
+            error._tag === "OrchestratorCommandRejectedError") &&
+          typeof error.cause === "string" &&
+          error.cause.length > 0
+        ? new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: Array.from(error.cause).slice(0, 1000).join(""),
+          })
+        : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
@@ -229,6 +234,24 @@ export const assertTargetWithinLimits = (
         }),
     ),
   );
+
+/** Sends refuse provider-run subagents before any dispatch or claim, so the refusal can name the parent. */
+export const assertSendableThread = (
+  target: Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "creationSource">,
+  callerId: ThreadId | undefined,
+) =>
+  isProviderNativeSubagentThread(target)
+    ? Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "thread_not_sendable",
+          message: orchestratorMcpReadOnlySubagentSend({
+            threadId: target.id,
+            parentThreadId: target.lineage.parentThreadId,
+            callerIsParent: callerId === target.lineage.parentThreadId,
+          }),
+        }),
+      )
+    : Effect.void;
 
 /** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
 export const isLiveCallerShell = (
@@ -334,6 +357,33 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
     );
   return { ...context, projection };
 });
+
+// Return recoverable handles before common MCP client timeouts and T3 Connect's ~100 s idle drop.
+export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
+export const MAX_WAIT_TIMEOUT_MS = 45_000;
+
+export const validateThreadWaitTimeoutMs = (
+  timeoutMs: number | undefined,
+): Effect.Effect<number, OrchestratorMcpFailure> => {
+  if (timeoutMs === undefined) return Effect.succeed(DEFAULT_WAIT_TIMEOUT_MS);
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 1) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `timeoutMs (${timeoutMs}) must be between 1 and ${MAX_WAIT_TIMEOUT_MS} ms for t3_thread_wait (default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
+      }),
+    );
+  }
+  if (timeoutMs > MAX_WAIT_TIMEOUT_MS) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TIMEOUT_MS} ms maximum for t3_thread_wait. Pass timeoutMs <= ${MAX_WAIT_TIMEOUT_MS} (default ${DEFAULT_WAIT_TIMEOUT_MS}) and call again on timeout.`,
+      }),
+    );
+  }
+  return Effect.succeed(timeoutMs);
+};
 
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {
   const random = yield* SecureRandom.SecureRandom;

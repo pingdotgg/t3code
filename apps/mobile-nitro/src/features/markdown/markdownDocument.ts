@@ -82,7 +82,7 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
   }
   // Track fenced code block byte ranges so multiline spans inside fenced code are never rewritten.
   const fencedRanges: Array<readonly [number, number]> = [];
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   let fenceStart = 0;
   let offset = 0;
   while (offset <= markdown.length) {
@@ -91,9 +91,13 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
       lineEnd += 1;
     }
     const line = markdown.slice(offset, lineEnd);
+    if (fence !== null && fenceSurvives(line, fence) === null) {
+      fencedRanges.push([fenceStart, offset]);
+      fence = null;
+    }
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fencedRanges.push([fenceStart, lineEnd]);
         fence = null;
       }
@@ -224,15 +228,48 @@ export type MarkdownPart =
       readonly image: MarkdownImage;
     };
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+// A backtick fence's info string can't hold backticks, else the line is an inline code span.
+const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{3,}))/;
+const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
-const HTML_IMG_TAG = /<img\b([^>]*?)\/?>/gi;
+const HTML_IMG_OPEN = /<img\b/iy;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
-function fenceMarker(line: string, fence: string | null) {
-  return (fence === null ? FENCE : CLOSING_FENCE).exec(line)?.[1];
+/** `indent` is the content column of the list item a fence opened in. */
+interface OpenFence {
+  readonly marker: string;
+  readonly indent: number;
+}
+
+/** Tabs advance to the next multiple of four, as CommonMark measures indentation. */
+function columnWidth(text: string): number {
+  let column = 0;
+  for (const char of text) column = char === "\t" ? column + 4 - (column % 4) : column + 1;
+  return column;
+}
+
+/** A nonblank line left of a list fence's content column ends its list item, and the fence with it. */
+function fenceSurvives(line: string, fence: OpenFence | null): OpenFence | null {
+  if (fence === null || fence.indent === 0 || line.trim().length === 0) return fence;
+  return columnWidth(/^[ \t]*/.exec(line)![0]) < fence.indent ? null : fence;
+}
+
+/** The fence `line` opens when none is open, or `fence` itself when `line` closes it. */
+function fenceMarker(line: string, fence: OpenFence | null): OpenFence | undefined {
+  if (fence === null) {
+    const open = FENCE.exec(line);
+    if (open === null) return undefined;
+    const marker = open[2] ?? open[3]!;
+    return { marker, indent: open[1] ? columnWidth(open[0].slice(0, -marker.length)) : 0 };
+  }
+  const close = CLOSING_FENCE.exec(line);
+  return close !== null &&
+    close[1]!.length <= fence.indent + 3 &&
+    close[2]![0] === fence.marker[0] &&
+    close[2]!.length >= fence.marker.length
+    ? fence
+    : undefined;
 }
 
 function normalizeRefLabel(label: string): string {
@@ -269,6 +306,30 @@ function decodeHtmlAttr(value: string): string {
       }
     },
   );
+}
+
+/**
+ * The `<img>` tag starting at `start`, through the `>` that closes it. A quoted attribute value
+ * may hold `>`, and a quote only opens a value right after `=`: `alt=it's` is one bare value.
+ */
+function htmlImgTagAt(text: string, start: number): string | null {
+  HTML_IMG_OPEN.lastIndex = start;
+  if (!HTML_IMG_OPEN.test(text)) return null;
+  let quote: string | null = null;
+  let afterEquals = false;
+  for (let index = HTML_IMG_OPEN.lastIndex; index < text.length; index += 1) {
+    const ch = text[index]!;
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === ">") {
+      return text.slice(start, index + 1);
+    } else if ((ch === '"' || ch === "'") && afterEquals) {
+      quote = ch;
+    } else if (ch !== " " && ch !== "\t") {
+      afterEquals = ch === "=";
+    }
+  }
+  return null;
 }
 
 function parseHtmlImgTag(tag: string): MarkdownImage | null {
@@ -453,11 +514,12 @@ function parseMarkdownImageAt(
 /** Collects link reference definitions outside fenced code blocks. */
 function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, string> {
   const definitions = new Map<string, string>();
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   for (const line of lines) {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fence = null;
       }
       continue;
@@ -526,17 +588,14 @@ function findLineImages(
         continue;
       }
     }
-    if (ch === "<" && /^<img\b/i.test(line.slice(pos))) {
-      HTML_IMG_TAG.lastIndex = pos;
-      const match = HTML_IMG_TAG.exec(line);
-      if (match !== null && match.index === pos) {
-        const parsed = parseHtmlImgTag(match[0]);
-        if (parsed !== null) {
-          tokens.push({ start: pos, end: pos + match[0].length, image: parsed });
-        }
-        pos += match[0].length;
-        continue;
+    const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
+    if (tag !== null) {
+      const parsed = parseHtmlImgTag(tag);
+      if (parsed !== null) {
+        tokens.push({ start: pos, end: pos + tag.length, image: parsed });
       }
+      pos += tag.length;
+      continue;
     }
     pos += 1;
   }
@@ -588,7 +647,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   const flush = () => {
     const text = lines.join("\n");
     if (text.trim().length > 0) parts.push({ kind: "markdown", line: start, text });
@@ -596,9 +655,10 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   };
   for (const [index, line] of rawLines.entries()) {
     if (lines.length === 0) start = index;
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fence = null;
       }
     } else if (marker !== undefined) {
@@ -639,11 +699,12 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
     : new Map<string, string>();
   const urls: string[] = [];
   const seen = new Set<string>();
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   for (const line of rawLines) {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fence = null;
       }
       continue;
@@ -663,26 +724,43 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
 }
 
 /**
+ * An HTML `<img>` as a Markdown image; `|` is escaped so it stays inside a table cell. The
+ * destination keeps `&` bare: parseMarkdownImageAt and the Android renderer read it verbatim.
+ */
+function htmlImageMarkdown(alt: string, url: string): string {
+  const escapedAlt = alt.replace(/[\\[\]&|]/g, "\\$&");
+  const destination = url
+    .replace(/[\r\n]/g, "")
+    .replace(/</g, "%3C")
+    .replace(/>/g, "%3E")
+    .replace(/\|/g, "%7C");
+  return `![${escapedAlt}](<${destination}>)`;
+}
+
+/**
  * Rewrites inline markdown image destinations inside a markdown text part using `replacements`
- * (e.g. substituting local host paths in lists/tables/blockquotes with signed server asset URLs).
+ * (e.g. substituting local host paths in lists/tables/blockquotes with signed server asset URLs),
+ * and turns every HTML `<img>` into a Markdown image, which the native renderer would show as text.
  */
 export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
 ): string {
-  if (replacements.size === 0 || (!markdown.includes("![") && !/<img\b/i.test(markdown))) {
+  const hasHtmlImage = /<img\b/i.test(markdown);
+  if (!hasHtmlImage && (replacements.size === 0 || !markdown.includes("!["))) {
     return markdown;
   }
   const rawLines = markdown.split(/\r?\n/);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(rawLines)
     : new Map<string, string>();
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   let changed = false;
   const rewritten = rawLines.map((line) => {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fence = null;
       }
       return line;
@@ -730,22 +808,17 @@ export function rewriteInlineMarkdownImageUrls(
           continue;
         }
       }
-      if (ch === "<" && /^<img\b/i.test(line.slice(pos))) {
-        HTML_IMG_TAG.lastIndex = pos;
-        const match = HTML_IMG_TAG.exec(line);
-        if (match !== null && match.index === pos) {
-          const parsed = parseHtmlImgTag(match[0]);
-          const replacement = parsed ? replacements.get(parsed.url) : undefined;
-          if (parsed !== null && replacement !== undefined) {
-            changed = true;
-            const escapedAlt = parsed.alt.replace(/[\\[\]]/g, "\\$&");
-            out += line.slice(cursor, pos);
-            out += `![${escapedAlt}](<${replacement}>)`;
-            cursor = pos + match[0].length;
-          }
-          pos += match[0].length;
-          continue;
+      const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
+      if (tag !== null) {
+        const parsed = parseHtmlImgTag(tag);
+        if (parsed !== null) {
+          changed = true;
+          out += line.slice(cursor, pos);
+          out += htmlImageMarkdown(parsed.alt, replacements.get(parsed.url) ?? parsed.url);
+          cursor = pos + tag.length;
         }
+        pos += tag.length;
+        continue;
       }
       pos += 1;
     }
@@ -754,3 +827,10 @@ export function rewriteInlineMarkdownImageUrls(
   });
   return changed ? rewritten.join("\n") : markdown;
 }
+
+const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
+
+/** The document with its inline HTML `<img>` tags as Markdown images. */
+export const markdownWithHtmlImages = cached((markdown: string): string =>
+  rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
+);

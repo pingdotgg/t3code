@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- shell and PATH probing is synchronous: execFileSync, accessSync and win32/posix path rules
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
@@ -837,7 +837,7 @@ async function listResolverPathDirectory(
   if (cached?.modified === modified) return cached.listing;
   resolverPathDirectoryListings.delete(directory);
   // This resolver runs outside Effect, so it has no Clock to read.
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date
   const listedAtMs = Date.now();
   let listing: ResolverPathDirectoryListing;
   try {
