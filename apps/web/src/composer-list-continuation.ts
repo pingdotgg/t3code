@@ -365,15 +365,19 @@ function editSelectedLines(
   const shifts = new Map<number, number>();
   // Children follow their parent's content column, which moves further than its indent when
   // renumbering widens or narrows the marker (9. -> 10.).
-  const contentColumnAt = (lineStart: number) =>
-    parseListMarker(currentLine(next, lineStart).text)?.contentColumn ?? 0;
+  const contentColumnAt = (text: string, lineStart: number) =>
+    parseListMarker(currentLine(text, lineStart).text)?.contentColumn ?? 0;
+  // Shifts are measured from the original text, where children's widths were recorded, because
+  // an earlier edit can already have moved a line by renumbering its siblings.
+  const shiftAt = (index: number) =>
+    contentColumnAt(next, lineStartAt(next, index)) -
+    contentColumnAt(value, lineStartAt(value, index));
   const editAt = (index: number) => {
     const lineStart = lineStartAt(next, index);
-    const before = contentColumnAt(lineStart);
     const edit = editLine(next, lineStart);
     if (!edit) return;
     next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
-    shifts.set(index, contentColumnAt(lineStart) - before);
+    shifts.set(index, shiftAt(index));
   };
   const moveChild = (child: (typeof children)[number]) => {
     const shift = shifts.get(child.parent);
@@ -386,7 +390,6 @@ function editSelectedLines(
       return;
     }
     const lineStart = lineStartAt(next, child.index);
-    const before = contentColumnAt(lineStart);
     const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
     next =
       next.slice(0, lineStart) +
@@ -394,7 +397,7 @@ function editSelectedLines(
       next.slice(indentEnd);
     // Tab padding after the marker can widen or narrow as the line moves, so descendants
     // follow this line's own content column rather than its parent's shift.
-    shifts.set(child.index, contentColumnAt(lineStart) - before);
+    shifts.set(child.index, shiftAt(child.index));
   };
   // Children follow a root moved deeper at once, so a later sibling does not take one for
   // its previous sibling; after a root moves shallower they wait, so none looks like a parent.

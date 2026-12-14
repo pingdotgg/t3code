@@ -136,6 +136,12 @@ describe("composer list indentation", () => {
     expect(applyEdit(value, edit)).toBe("1. a\n2. b\n   1. c\n   2. e\n3. d");
   });
 
+  it("keeps a selected grandchild under its parent when lifting renumbers that parent", () => {
+    const value = "1. a\n   1. b\n   10. c\n       - d\n2. e";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("d") + 1)!;
+    expect(applyEdit(value, edit)).toBe("1. a\n2. b\n3. c\n   - d\n4. e");
+  });
+
   it("keeps the caret off a renumbered marker when the selection ends at a line start", () => {
     const value = "8. a\n   1. b\n9. c";
     const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("9"))!;
