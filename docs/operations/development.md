@@ -36,7 +36,7 @@ live under the dev home.
 ## Checks
 
 Keep every line of this page within 240 characters, a new sentence on a new line, so two changes to it rarely conflict.
-A commit that stages Markdown and `check:changed` both fail a longer line ([doc-lines.cjs](../../.github/scripts/doc-lines.cjs)).
+A commit that stages this page and `check:changed` both fail a longer line ([doc-lines.cjs](../../.github/scripts/doc-lines.cjs)).
 
 `vp run check:changed` runs CI's fast checks for your branch's changes: format and lint of the
 changed files, `knip:check` when code or a manifest changes, the third-party license notices, the generated GraphQL checks, typecheck
@@ -250,10 +250,10 @@ A lander pushes the commit its checks passed for, stops if its checkout moved to
 
 When a rebase stops only because main and the branch both appended migrations to `apps/server/src/persistence/Migrations.ts`,
 the lander renumbers the branch's new ones after main's last in their registry, upstream's `Migrations/` or the fork's `CodeShipMigrations/`, and goes on.
-What names them moves too: their files, imports and entries, and the paths to those files in any tracked text file.
+What names them moves too: their files, imports and entries, and in any tracked text file the paths written `/Migrations/NNN_Name.`, `/CodeShipMigrations/NNN_Name.` or, beside them, `./NNN_Name.`.
 So do the stop points written as `toMigrationInclusive: N` or `toCodeShipMigrationInclusive: N` in TypeScript files at the migrations renumbered so far, on the lines the branch added since the previous renumbering.
 A stop point the rewriting misses, such as one a commit after the last renumbering adds, keeps its old number, so the landing stops instead when the rebased branch still names an old number or file.
-A number held in a variable or computed, or a path without its extension, is neither rewritten nor seen by those checks: only the landing's typecheck and tests catch it.
+A number held in a variable or computed, or a path written another way, such as without its extension, is neither rewritten nor seen by those checks: only the landing's typecheck and tests catch it.
 Any other conflict still stops the landing too.
 
 ### Lease lifetime

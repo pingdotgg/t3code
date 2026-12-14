@@ -202,11 +202,12 @@ export default defineConfig({
     // In order, so lint reads the formatted file. CI lint failures cost a full round trip.
     // Each command gets only the staged files. A whole-repo check such as knip belongs in
     // check:changed, which the landing runs within the memory budget it shares across worktrees
-    // (scripts/pre-commit.test.ts).
-    "*": ["vp fmt --no-error-on-unmatched-pattern", "vp lint --no-error-on-unmatched-pattern"],
-    // The script reads its own list of docs, so the list stays in one place; a long line there
-    // otherwise fails only the landing's check:changed.
-    "*.md": ["node .github/scripts/doc-lines.cjs"],
+    // (scripts/pre-commit.test.ts). doc-lines checks the staged docs on its own list, after fmt.
+    "*": [
+      "vp fmt --no-error-on-unmatched-pattern",
+      "vp lint --no-error-on-unmatched-pattern",
+      "node .github/scripts/doc-lines.cjs",
+    ],
   },
   fmt: {
     ignorePatterns: [

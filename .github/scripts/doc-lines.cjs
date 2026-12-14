@@ -1,5 +1,5 @@
 // Short lines in the docs that every landing change edits: a paragraph on one line makes any two edits to it
-// conflict. check:changed runs this when such a doc changes.
+// conflict. check:changed runs this when such a doc changes, and the pre-commit hook with the staged files.
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -31,9 +31,15 @@ function longLines(markdown) {
   });
 }
 
-function main(root = path.resolve(__dirname, "../..")) {
+/** Checks the docs on the list among `files`, or all of them without any. */
+function main(root = path.resolve(__dirname, "../.."), files = []) {
+  const given = new Set(
+    files.map((file) => path.relative(root, path.resolve(root, file)).replaceAll("\\", "/")),
+  );
+  const docs =
+    files.length === 0 ? SHORT_LINE_DOCS : SHORT_LINE_DOCS.filter((doc) => given.has(doc));
   let status = 0;
-  for (const file of SHORT_LINE_DOCS) {
+  for (const file of docs) {
     for (const { line, length } of longLines(fs.readFileSync(path.join(root, file), "utf8"))) {
       status = 1;
       console.error(
@@ -44,6 +50,10 @@ function main(root = path.resolve(__dirname, "../..")) {
   return status;
 }
 
-if (require.main === module) process.exitCode = main();
+if (require.main === module) {
+  // The pre-commit hook passes the staged files; an option is a mistake.
+  const { positionals } = require("node:util").parseArgs({ allowPositionals: true });
+  process.exitCode = main(undefined, positionals);
+}
 
 module.exports = { MAX_LINE_LENGTH, SHORT_LINE_DOCS, longLines, main };
