@@ -150,6 +150,7 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
     await find.fill(" ");
     await expect.element(screen.getByRole("status")).toHaveTextContent("0/0");
+    await vi.waitFor(() => expect(region.querySelector(".pdf-find-match")).toBeNull());
   } finally {
     URL.revokeObjectURL(url);
   }
