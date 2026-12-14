@@ -579,24 +579,30 @@ function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
   }
 }
 
+type AgentActivitySnapshotRead =
+  | { readonly kind: "unconfigured" }
+  | { readonly kind: "ok"; readonly snapshot: RelayAgentActivitySnapshotResponse }
+  | { readonly kind: "failed" };
+
 const readAgentActivitySnapshot: () => Effect.Effect<
-  RelayAgentActivitySnapshotResponse | null,
+  AgentActivitySnapshotRead,
   never,
   ManagedRelay.ManagedRelayClient
 > = Effect.fn("remoteRegistration.readAgentActivitySnapshot")(
   function* () {
-    if (!readRelayConfig()) return null;
+    if (!readRelayConfig()) return { kind: "unconfigured" as const };
     const token = yield* relayToken("read-live-activity-registration-relay-token");
     if (!token) {
-      return null;
+      return { kind: "failed" as const };
     }
     const client = yield* ManagedRelay.ManagedRelayClient;
-    return yield* client.getAgentActivitySnapshot({ clerkToken: token });
+    const snapshot = yield* client.getAgentActivitySnapshot({ clerkToken: token });
+    return { kind: "ok" as const, snapshot };
   },
   Effect.catch((error) =>
     Effect.sync(() => {
       logRegistrationError("agent activity snapshot read failed", error);
-      return null;
+      return { kind: "failed" as const };
     }),
   ),
 );
@@ -817,6 +823,13 @@ function ensureAppStateListener(): void {
   }
 
   appStateSubscription = AppState.addEventListener("change", (state) => {
+    if (state === "background") {
+      if (activeLiveActivityRegistrationRetry) {
+        clearTimeout(activeLiveActivityRegistrationRetry);
+        activeLiveActivityRegistrationRetry = null;
+      }
+      return;
+    }
     if (state !== "active") {
       return;
     }
@@ -1051,7 +1064,11 @@ const registerLiveActivityPushTokenValue = Effect.fn(
 });
 
 function scheduleActiveLiveActivityRegistrationRetry(): void {
-  if (activeLiveActivityRegistrationRetry || !relayTokenProvider) {
+  if (
+    activeLiveActivityRegistrationRetry ||
+    !relayTokenProvider ||
+    AppState.currentState === "background"
+  ) {
     return;
   }
 
@@ -1086,16 +1103,16 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
       return undefined;
     }
     read = ++widgetSnapshotReads;
-    const snapshot = yield* readAgentActivitySnapshot();
+    const snapshotRead = yield* readAgentActivitySnapshot();
     if (!isNewestRead()) {
       return undefined;
     }
-    if (snapshot) {
-      publishWidget({ kind: "snapshot", aggregate: snapshot.aggregate });
+    if (snapshotRead.kind === "ok") {
+      publishWidget({ kind: "snapshot", aggregate: snapshotRead.snapshot.aggregate });
     } else {
       publishWidget({ kind: "unavailable" });
     }
-    return { snapshot };
+    return { snapshotRead };
   });
 
   dismissEndedLocalLiveActivities();
@@ -1127,6 +1144,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     activities = activities.slice(0, 1);
   }
 
+  let shouldRetryPrime = false;
   // Activities are only ever created here, in the foreground, where the
   // update token can be observed and registered immediately — the relay never
   // remote-starts one (background push-to-start wakes proved too unreliable
@@ -1136,7 +1154,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     if (!widgetRead) {
       return;
     }
-    const { snapshot } = widgetRead;
+    const { snapshotRead } = widgetRead;
     const preferencesStore = yield* MobilePreferencesStore;
     const preferences = yield* preferencesStore.load.pipe(
       Effect.mapError(
@@ -1162,8 +1180,12 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
       }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<LiveActivity<AgentActivityProps>>));
       if (armedMeanwhile.length > 0) {
         activities = [...armedMeanwhile];
-      } else if (snapshot?.aggregate && snapshot.aggregate.activeCount > 0) {
-        const aggregate = snapshot.aggregate;
+      } else if (
+        snapshotRead.kind === "ok" &&
+        snapshotRead.snapshot.aggregate &&
+        snapshotRead.snapshot.aggregate.activeCount > 0
+      ) {
+        const aggregate = snapshotRead.snapshot.aggregate;
         const primed = yield* Effect.try({
           try: () =>
             startAgentLiveActivity(
@@ -1196,6 +1218,9 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
         if (primed) {
           activities = [primed];
         }
+      } else if (snapshotRead.kind === "failed") {
+        // A transient network or token error on foreground return must not abandon priming.
+        shouldRetryPrime = true;
       }
     }
   }
@@ -1212,7 +1237,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     ),
   );
 
-  if (registrationResults.some(Boolean)) {
+  if (shouldRetryPrime || registrationResults.some(Boolean)) {
     scheduleActiveLiveActivityRegistrationRetry();
   }
 
