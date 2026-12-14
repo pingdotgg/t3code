@@ -1222,7 +1222,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.set(deferTurnsDisabled, true);
           const reloadResult = yield* snapshotLoader.load(preparedOption.value, threadId, {
             deferTurns: false,
-            historyGap,
+            ...(historyGap ? { historyGap } : {}),
           });
           if (reloadResult._tag === "present") {
             const applied = yield* applyLock.withPermits(1)(
@@ -1611,10 +1611,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           );
           const allowDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
           const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
-            yield* snapshotLoader.load(prepared, threadId, {
-              historyGap,
-              ...(allowDeferredTurns ? {} : { deferTurns: false }),
-            });
+            yield* snapshotLoader.load(
+              prepared,
+              threadId,
+              allowDeferredTurns && !historyGap
+                ? undefined
+                : {
+                    ...(historyGap ? { historyGap } : {}),
+                    ...(allowDeferredTurns ? {} : { deferTurns: false }),
+                  },
+            );
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;
