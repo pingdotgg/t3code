@@ -325,12 +325,36 @@ function toPersistenceSqlOrDecodeError(sqlOperation: string, decodeOperation: st
       : toPersistenceSqlError(sqlOperation)(cause);
 }
 
+function streamingText(event: OrchestrationV2DomainEvent) {
+  if (
+    event.type === "message.updated" &&
+    event.payload.role === "assistant" &&
+    event.payload.streaming
+  ) {
+    return event.payload.text;
+  }
+  if (
+    event.type === "turn-item.updated" &&
+    event.payload.status === "running" &&
+    (event.payload.type === "assistant_message" || event.payload.type === "reasoning") &&
+    event.payload.streaming
+  ) {
+    return event.payload.text;
+  }
+}
+
 const makeEventStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
   const shellChanges = makeShellChangeLog();
   const promptHints = new Map<string, number>();
   const restoredPayloadJson = sql`CASE
+    WHEN orchestration_events.stream_text IS NOT NULL THEN json_set(
+      orchestration_events.payload_json, '$.text',
+      (SELECT CAST(substr(text, 1, json_extract(orchestration_events.payload_json, '$.text')) AS TEXT)
+       FROM orchestration_event_texts WHERE id = orchestration_events.stream_text
+         AND length(text) >= json_extract(orchestration_events.payload_json, '$.text'))
+    )
     WHEN orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'
     THEN json_set(
@@ -485,9 +509,9 @@ const makeEventStore = Effect.gen(function* () {
     event: OrchestrationV2DomainEvent,
     commandId: CommandId | undefined,
     prompts: Set<string> | undefined,
-    ordinal?: Statement.Fragment,
-    skipUnchangedNode = false,
+    progress?: { ordinal: Statement.Fragment | undefined; skipUnchangedNode: boolean | undefined },
   ) {
+    const ordinal = progress?.ordinal;
     const subagent =
       event.type === "subagent.updated"
         ? event.payload
@@ -502,7 +526,12 @@ const makeEventStore = Effect.gen(function* () {
     }
     const encoded = yield* encodeV2EventJson(event);
     const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
-    const payloadJson = yield* encodeJson(encoded.payload);
+    const text = streamingText(event);
+    // Small replies fit inline. Keep split surrogate pairs in JSON until they form valid UTF-8.
+    const share = text !== undefined && text.length >= 4096 && text.isWellFormed();
+    const payloadJson = yield* encodeJson(
+      share ? { ...encoded.payload, text: Buffer.byteLength(text) } : encoded.payload,
+    );
     // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
     const storedPayload =
       hint !== undefined && subagent !== undefined
@@ -517,7 +546,7 @@ const makeEventStore = Effect.gen(function* () {
                 ELSE ${payloadJson} END`
         : sql`${payloadJson}`;
     const compareNode =
-      skipUnchangedNode && event.type === "node.updated" ? event.payload.id : undefined;
+      progress?.skipUnchangedNode && event.type === "node.updated" ? event.payload.id : undefined;
     const statement = sql<{
       readonly sequence: number;
       readonly stores_full_prompt?: number;
@@ -536,7 +565,8 @@ const makeEventStore = Effect.gen(function* () {
         actor_kind,
         payload_json,
         metadata_json,
-        application_event_version
+        application_event_version,
+        stream_text
       )
       SELECT
         ${event.id},
@@ -558,7 +588,8 @@ const makeEventStore = Effect.gen(function* () {
         ${event.rawEventId === undefined ? "server" : "provider"},
         ${compareNode !== undefined ? sql`incoming.payload` : ordinal ? sql`json_set(${storedPayload}, '$.ordinal', ${ordinal})` : storedPayload},
         ${yield* encodeJson(metadataForV2Event(event))},
-        2
+        2,
+        ${share ? sql`CAST(${text} AS BLOB)` : sql`NULL`}
       ${
         compareNode === undefined
           ? sql``
@@ -574,7 +605,13 @@ const makeEventStore = Effect.gen(function* () {
           : sql`, json_type(payload_json, '$.promptSequence') IS NULL AS stores_full_prompt`
       }
     `;
-    return { statement, promptKey, hint, event, payloadJson };
+    return {
+      statement,
+      promptKey,
+      hint,
+      event,
+      payloadJson: share && progress ? yield* encodeJson(encoded.payload) : payloadJson,
+    };
   });
 
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] =
@@ -849,7 +886,7 @@ const makeEventStore = Effect.gen(function* () {
     appendProjectEvent,
     prepareProgressInsert: Effect.fnUntraced(
       function* (event, ordinal, skipUnchangedNode) {
-        return (yield* prepareInsert(event, undefined, undefined, ordinal, skipUnchangedNode))!;
+        return (yield* prepareInsert(event, undefined, undefined, { ordinal, skipUnchangedNode }))!;
       },
       Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareProgressInsert")),
     ),

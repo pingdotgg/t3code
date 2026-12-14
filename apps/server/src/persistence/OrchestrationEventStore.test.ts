@@ -1,5 +1,7 @@
 import {
+  CommandId,
   EventId,
+  MessageId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -281,6 +283,100 @@ layer("OrchestrationEventStore", (it) => {
       assert.deepEqual(applicationEvents, [...appended]);
     }),
   );
+
+  it.effect("shares growing text without losing an interleaved snapshot at a replay boundary", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:long-stream");
+      const reasoning = (index: number, text: string, streaming = true) =>
+        ({
+          id: EventId.make(`event:long-stream:${index}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:long-stream"),
+            type: "reasoning",
+            threadId,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: streaming ? "running" : "completed",
+            title: null,
+            text,
+            streaming,
+            startedAt: now,
+            completedAt: streaming ? null : now,
+            updatedAt: now,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+      const afterSequence = yield* store.latestApplicationSequence;
+      const prefix = 'Checking "🦊".\n'.repeat(400);
+      const message = {
+        id: EventId.make("event:long-stream:message"),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: MessageId.make("message:long-stream"),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "assistant",
+          createdBy: "agent",
+          creationSource: "provider",
+          text: prefix,
+          streaming: true,
+          attachments: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      const commandId = CommandId.make("command:long-stream");
+      const first = yield* store.appendAgentEvents({
+        commandId,
+        events: [reasoning(0, prefix), message, reasoning(1, prefix + "A")],
+      });
+      const throughSequence = first.at(-1)!.sequence;
+      const growth = yield* store.appendAgentEvents({
+        events: Array.from({ length: 20 }, (_, i) =>
+          reasoning(i + 2, prefix + "A" + ".".repeat(i)),
+        ),
+      });
+      const [bytes] = yield* sql<{ retained: number }>`
+        SELECT (SELECT SUM(octet_length(payload_json)) FROM orchestration_events WHERE stream_id = ${threadId})
+          + (SELECT SUM(length(text)) FROM orchestration_event_texts WHERE thread_id = ${threadId}) AS retained
+      `;
+      assert.isBelow(bytes!.retained, 4 * Buffer.byteLength(prefix));
+      const tail = yield* store.appendAgentEvents({
+        events: [reasoning(22, "Revised " + prefix), reasoning(23, "Final", false)],
+      });
+      const range = { afterSequence, throughSequence };
+      assert.deepEqual(yield* store.readApplicationEvents(range).pipe(Stream.runCollect), [
+        ...first,
+      ]);
+      assert.deepEqual(yield* store.readAgentEvents({ commandId }).pipe(Stream.runCollect), first);
+      const stats = yield* store.getAgentReplayStats({ ...range, threadId, maxEvents: 3 });
+      assert.isAbove(stats.rawPayloadBytes, 3 * Buffer.byteLength(prefix));
+
+      yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${threadId} AND sequence <= ${throughSequence}`;
+      assert.deepEqual(yield* store.readAgentEvents({ threadId }).pipe(Stream.runCollect), [
+        ...growth,
+        ...tail,
+      ]);
+      yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${threadId}`;
+      assert.isEmpty(
+        yield* sql`SELECT id FROM orchestration_event_texts WHERE thread_id = ${threadId}`,
+      );
+    }),
+  );
+
   it.effect("measures only a bounded thread replay before decoding its payloads", () =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
