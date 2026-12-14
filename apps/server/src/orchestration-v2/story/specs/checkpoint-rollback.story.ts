@@ -122,4 +122,31 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       );
     },
   );
+
+  it.effect("completes a side chat run with a missing checkpoint without snapshotting git", () => {
+    const parent = Thread.ref("side-chat-parent");
+    const side = Thread.ref("side-chat-child");
+    return story(
+      Story.runningTurn(parent, "parent turn"),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "quick question")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      Story.call(Provider.startTurn, { threadId: side, text: /quick question/ }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(side)),
+      Story.emit(Provider.assistantMessage(side, "quick answer")),
+      Story.emit(Provider.turnCompleted(side)),
+
+      Story.runs(side, ["completed"]),
+      Story.projection(side, (p) => {
+        const run = p.runs[0];
+        assert.isNotNull(run?.checkpointId ?? null);
+        const checkpoint = p.checkpoints.find((cp) => cp.id === run?.checkpointId);
+        assert.equal(checkpoint?.status, "missing");
+      }),
+    );
+  });
 });
