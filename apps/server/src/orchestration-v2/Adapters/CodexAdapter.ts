@@ -6680,12 +6680,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               );
               const artifacts = yield* buildCommandExecutionArtifacts(context, payload.item);
-              const turnDrained = yield* clearRunningCommandItem(payload.turnId, payload.item.id, {
-                ...artifacts,
-                sessionScoped: settledUnknown,
-              });
-              if (settled) {
+              const item = payload.item;
+              // Untracking can let an update close this dispatch fiber. Hand the wake to
+              // the server queue before accepting an interruption.
+              yield* Effect.gen(function* () {
+                const turnDrained = yield* clearRunningCommandItem(payload.turnId, item.id, {
+                  ...artifacts,
+                  sessionScoped: settledUnknown,
+                });
                 if (
+                  settled &&
                   context.subagent === null &&
                   continuationRequests !== undefined &&
                   !userStopped &&
@@ -6695,12 +6699,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     offeredContinuationItemsByTurn,
                     (current) => {
                       const items = current.get(payload.turnId);
-                      if (items !== undefined && items.has(payload.item.id)) {
+                      if (items !== undefined && items.has(item.id)) {
                         return [true, current] as const;
                       }
                       const updated = new Map(current);
                       const updatedItems = new Set(items ?? []);
-                      updatedItems.add(payload.item.id);
+                      updatedItems.add(item.id);
                       updated.set(payload.turnId, updatedItems);
                       return [false, updated] as const;
                     },
@@ -6712,30 +6716,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       driver: CODEX_PROVIDER,
                       // Codex starts a new turn from this text, so nothing is buffered.
                       delivery: "message_text",
-                      detail: codexBackgroundCommandDetail(payload.item),
+                      detail: codexBackgroundCommandDetail(item),
                       notification: {
                         ...backgroundWorkNotification([
                           {
                             kind: "command",
-                            label: payload.item.command,
+                            label: item.command,
                             outcome:
-                              payload.item.exitCode === 0
+                              item.exitCode === 0
                                 ? "completed"
-                                : payload.item.exitCode == null
+                                : item.exitCode == null
                                   ? "unknown"
                                   : "failed",
-                            exitCode: payload.item.exitCode ?? undefined,
+                            exitCode: item.exitCode ?? undefined,
                           },
                         ]),
-                        detail: payload.item.command,
+                        detail: item.command,
                       },
                     });
                   }
                 }
-                if (turnDrained) {
+                if (settled && turnDrained) {
                   yield* releaseSettledTurnIfIdle(payload.turnId);
                 }
-              }
+              }).pipe(Effect.uninterruptible);
               return;
             }
 
