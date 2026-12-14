@@ -1,6 +1,7 @@
 import {
   BOT_ROUTER_INBOX_KIND_LABELS,
   compareBotSupervisionLanes,
+  formatBotSupervisionLaneHeadline,
   hasQueueDockContent,
   resolveBotSupervisionLaneHeadline,
   summarizeBotSupervisionLanes,
@@ -85,39 +86,7 @@ export function BotQueueDock({
           },
         )}`
       : null,
-    laneHeadline === null
-      ? null
-      : laneHeadline.state === "running"
-        ? gt`${plural(
-            { count: laneHeadline.count },
-            {
-              one: part`${{ count: laneHeadline.count }} task running`,
-              other: part`${{ count: laneHeadline.count }} tasks running`,
-            },
-          )}`
-        : laneHeadline.state === "failed"
-          ? gt`${plural(
-              { count: laneHeadline.count },
-              {
-                one: part`${{ count: laneHeadline.count }} task failed`,
-                other: part`${{ count: laneHeadline.count }} tasks failed`,
-              },
-            )}`
-          : laneHeadline.state === "attention"
-            ? gt`${plural(
-                { count: laneHeadline.count },
-                {
-                  one: part`${{ count: laneHeadline.count }} task needs input`,
-                  other: part`${{ count: laneHeadline.count }} tasks need input`,
-                },
-              )}`
-            : gt`${plural(
-                { count: laneHeadline.count },
-                {
-                  one: part`${{ count: laneHeadline.count }} supervised task`,
-                  other: part`${{ count: laneHeadline.count }} supervised tasks`,
-                },
-              )}`,
+    laneHeadline === null ? null : formatBotSupervisionLaneHeadline(laneHeadline, m),
   ].filter((value): value is string => value !== null);
 
   const summary =

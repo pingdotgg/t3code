@@ -1,10 +1,11 @@
 import {
   compareBotSupervisionLanes,
+  formatBotSupervisionLaneHeadline,
   resolveBotSupervisionLaneHeadline,
   summarizeBotSupervisionLanes,
 } from "@t3tools/client-runtime/bot-inbox";
 import type { BotSupervisionLaneSummary, ThreadId } from "@t3tools/contracts";
-import { useGT, plural, part } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, BookMarkedIcon } from "lucide-react";
 
 import { BOT_LANE_DOT_CLASS, botLaneDotClass } from "../../lib/bot";
@@ -23,45 +24,13 @@ function ActiveLanesPill({
   readonly lanes: ReadonlyArray<BotSupervisionLaneSummary>;
   readonly onOpenLane: (laneThreadId: ThreadId) => void;
 }) {
-  const gt = useGT();
-  if (lanes.length === 0) return null;
+  const m = useMessages();
   const headline = resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes(lanes));
   if (headline === null) return null;
   const sortedLanes = [...lanes].toSorted(compareBotSupervisionLanes);
   const { count } = headline;
   const dotClass = BOT_LANE_DOT_CLASS[headline.state];
-  const label =
-    headline.state === "running"
-      ? gt`${plural(
-          { count },
-          {
-            one: part`${{ count }} task running`,
-            other: part`${{ count }} tasks running`,
-          },
-        )}`
-      : headline.state === "failed"
-        ? gt`${plural(
-            { count },
-            {
-              one: part`${{ count }} task failed`,
-              other: part`${{ count }} tasks failed`,
-            },
-          )}`
-        : headline.state === "attention"
-          ? gt`${plural(
-              { count },
-              {
-                one: part`${{ count }} task needs input`,
-                other: part`${{ count }} tasks need input`,
-              },
-            )}`
-          : gt`${plural(
-              { count },
-              {
-                one: part`${{ count }} supervised task`,
-                other: part`${{ count }} supervised tasks`,
-              },
-            )}`;
+  const label = formatBotSupervisionLaneHeadline(headline, m);
   return (
     <Menu>
       <MenuTrigger

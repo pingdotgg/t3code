@@ -13,6 +13,7 @@ import {
   BOT_SUPERVISION_VIEWS,
   compareBotSupervisionLanes,
   formatBotInboxSubject,
+  formatBotSupervisionLaneHeadline,
   hasQueueDockContent,
   parseBotInstructionBullets,
   parseBotMemoryEntries,
@@ -419,5 +420,24 @@ describe("bot supervision lane state", () => {
       count: 2,
     });
     expect(resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes([]))).toBeNull();
+  });
+
+  it("formats one headline label per state with correct pluralization", () => {
+    expect(formatBotSupervisionLaneHeadline({ state: "running", count: 1 })).toBe("1 task running");
+    expect(formatBotSupervisionLaneHeadline({ state: "running", count: 2 })).toBe(
+      "2 tasks running",
+    );
+    expect(formatBotSupervisionLaneHeadline({ state: "failed", count: 1 })).toBe("1 task failed");
+    expect(formatBotSupervisionLaneHeadline({ state: "failed", count: 2 })).toBe("2 tasks failed");
+    expect(formatBotSupervisionLaneHeadline({ state: "attention", count: 1 })).toBe(
+      "1 task needs input",
+    );
+    expect(formatBotSupervisionLaneHeadline({ state: "attention", count: 3 })).toBe(
+      "3 tasks need input",
+    );
+    expect(formatBotSupervisionLaneHeadline({ state: "idle", count: 1 })).toBe("1 supervised task");
+    expect(formatBotSupervisionLaneHeadline({ state: "idle", count: 4 })).toBe(
+      "4 supervised tasks",
+    );
   });
 });
