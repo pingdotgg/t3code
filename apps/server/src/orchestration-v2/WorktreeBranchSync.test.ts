@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { ThreadId, type OrchestrationV2ServerCommand } from "@t3tools/contracts";
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -91,6 +92,7 @@ it.effect.each([true])(
   (conflict) =>
     Effect.gen(function* () {
       const reconciled = yield* Deferred.make<void>();
+      const quiescence = Quiescence.makeController();
       const commands: OrchestrationV2ServerCommand[] = [];
       const now = yield* DateTime.now;
 
@@ -129,6 +131,7 @@ it.effect.each([true])(
       const layer = Layer.mergeAll(
         baseRuntime,
         decoratedThreads,
+        Layer.succeed(Quiescence.Quiescence, quiescence.tracker),
         FileSystem.layerNoop({
           realPath: (path) => Effect.succeed(path === "/link/worktree" ? "/worktree" : path),
         }),
@@ -176,6 +179,7 @@ it.effect.each([true])(
 
         yield* Layer.build(WorktreeBranchSync.layer);
         yield* Deferred.await(reconciled);
+        yield* quiescence.awaitIdle;
         assert.deepEqual(
           commands.map((command) => {
             assert.equal(command.type, "thread.metadata.update");
