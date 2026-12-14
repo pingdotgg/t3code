@@ -14,6 +14,7 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
@@ -74,6 +75,22 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threa
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
+);
+export const olderSettledThreads = createOlderSettledThreadAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
+/** Each environment's older settled thread counts, by newline-joined environment ids. */
+export const olderSettledByEnvironmentAtom = Atom.family((environmentIds: string) =>
+  Atom.make(
+    (get) =>
+      new Map(
+        environmentIds.split("\n").map((id) => {
+          const environmentId = id as EnvironmentId;
+          return [environmentId, get(olderSettledThreads.olderSettledAtom(environmentId))] as const;
+        }),
+      ),
+  ),
 );
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,

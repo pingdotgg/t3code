@@ -12,6 +12,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { unloadedOlderSettledCount } from "@t3tools/client-runtime/state/threads";
 import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -22,7 +23,7 @@ import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentThreadShells, olderSettledByEnvironmentAtom } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import {
   ActionRow,
@@ -116,6 +117,11 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const members = props.group.members.map((member) => member.project);
+  const olderSettled = useAtomValue(
+    olderSettledByEnvironmentAtom(
+      [...new Set(members.map((member) => member.environmentId))].sort().join("\n"),
+    ),
+  );
   const displayName = deriveProjectGroupLabel({
     groupKey: props.group.key,
     representative: members[0]!,
@@ -164,15 +170,21 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         input: { projectId: member.id, ...input },
       }),
     );
-  const remove = (targets: ReadonlyArray<EnvironmentProject>) =>
+  const remove = (targets: ReadonlyArray<EnvironmentProject>) => {
+    const { memberThreadCounts } = plan(targets);
     void runAll(targets, (member) =>
       runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
         environmentId: member.environmentId,
-        input: { projectId: member.id, force: true },
+        input: {
+          projectId: member.id,
+          force: true,
+          expectedThreadCount: memberThreadCounts[targets.indexOf(member)]!,
+        },
       }),
     ).then((removed) => {
       if (removed && targets.length === members.length) navigation.goBack();
     });
+  };
   const plan = (targets: ReadonlyArray<EnvironmentProject>) =>
     planProjectRemoval(
       {
@@ -181,6 +193,15 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         hasOtherMembers: false,
         displayName,
         threads,
+        unloadedThreadCount: (member) =>
+          unloadedOlderSettledCount({
+            olderSettled: (environmentId) => olderSettled.get(environmentId) ?? null,
+            scopes: [{ environmentId: member.environmentId, projectIds: [member.id] }],
+            threads: threads.filter(
+              (thread) =>
+                thread.environmentId === member.environmentId && thread.projectId === member.id,
+            ),
+          }),
       },
       m,
     );

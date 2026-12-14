@@ -6,10 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import {
-  countListedProjectThreads,
-  planProjectRemoval,
-} from "@t3tools/client-runtime/state/projects";
+import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -250,13 +247,9 @@ function ProjectOverviewContent(props: {
         hasOtherMembers: props.hasOtherMembers,
         displayName,
         threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        unloadedThreadCount: (member) => readUnloadedThreadCount([member], threads),
       },
       m,
-    );
-    const expectedThreadCounts = members.map(
-      (member) =>
-        countListedProjectThreads(threads, member) + readUnloadedThreadCount([member], threads),
     );
     Dialog.confirm({
       title: plan.targetKind === "checkout" ? gt`Remove checkout` : gt`Remove project`,
@@ -275,7 +268,7 @@ function ProjectOverviewContent(props: {
               input: {
                 projectId: member.id,
                 force: true,
-                expectedThreadCount: expectedThreadCounts[index]!,
+                expectedThreadCount: plan.memberThreadCounts[index]!,
               },
             });
             if (result._tag === "Failure") {

@@ -6,10 +6,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  countListedProjectThreads,
-  planProjectRemoval,
-} from "@t3tools/client-runtime/state/projects";
+import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
   checkProjectAccess,
@@ -366,21 +363,18 @@ function ProjectDetail({
     if (!api) return;
 
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval(
-      {
-        members,
-        groupMemberCount: group.memberProjects.length,
-        hasOtherMembers,
-        displayName: group.displayName,
-        threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
-      },
-      resolveMessage,
-    );
-    const expectedThreadCounts = members.map(
-      (member) =>
-        countListedProjectThreads(threads, member) + readUnloadedThreadCount([member], threads),
-    );
+    const { projectThreads, memberThreadCounts, isWholeGroup, confirmationMessage } =
+      planProjectRemoval(
+        {
+          members,
+          groupMemberCount: group.memberProjects.length,
+          hasOtherMembers,
+          displayName: group.displayName,
+          threads,
+          unloadedThreadCount: (member) => readUnloadedThreadCount([member], threads),
+        },
+        resolveMessage,
+      );
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
@@ -406,7 +400,7 @@ function ProjectDetail({
           input: {
             projectId: member.id,
             force: true,
-            expectedThreadCount: expectedThreadCounts[index]!,
+            expectedThreadCount: memberThreadCounts[index]!,
           },
         }),
         () => undefined,
