@@ -249,6 +249,8 @@ export async function startNewChat(input: {
       attachments: input.attachments.map((attachment) => ({
         type: attachment.kind === "image" ? "image" : "file",
         name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
       })),
     },
     mNow,
