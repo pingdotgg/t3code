@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
@@ -1417,6 +1418,7 @@ function DictionaryEditor(
           .attr("maxlength", "5100")
           .attr("disabled", disabled ? "" : undefined)
           .attr("placeholder", m(msg("Add words, separated by commas")))
+          .attr("dir", "auto")
           .attr("aria-label", m(msg`Add a word or phrase to the ${{ label }}`))
           .value(termDraft)
           .on("input", ({ value }) => CoreFormMessage.UpdatedDraft({ id: draftId, value }))
@@ -1448,9 +1450,17 @@ function DictionaryEditor(
                   "flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs",
                 )
                 .children(
-                  h.span.class("font-medium").children(term),
+                  h.bdi.attr("dir", textDirection(term)).class("font-medium").children(term),
                   aliases.length > 0
-                    ? h.span.class("text-muted-foreground").children(`← ${aliases.join(", ")}`)
+                    ? h.span
+                        .class("text-muted-foreground")
+                        .children(
+                          "← ",
+                          ...aliases.flatMap((alias, index) => [
+                            index > 0 ? ", " : null,
+                            h.bdi.attr("dir", textDirection(alias)).children(alias),
+                          ]),
+                        )
                     : null,
                   aliasTerm === term
                     ? Input(h, {
@@ -1479,6 +1489,7 @@ function DictionaryEditor(
                         onPress: CoreFormMessage.UpdatedDraft({ id: aliasTermId, value: term }),
                       })
                         .attr("aria-label", m(msg`Add an alias for ${{ term }}`))
+                        .attr("dir", "auto")
                         .class("ms-auto")
                         .children(m(msg("Alias"))),
                   Button(h, {
@@ -1951,6 +1962,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                                 h.div.class("mt-3 pb-2").children(
                                   Textarea(h, { size: "sm" })
                                     .attr("aria-label", m(msg("Custom cleanup instructions")))
+                                    .attr("dir", "auto")
                                     .attr("maxlength", "10000")
                                     .attr("rows", "6")
                                     .value(prompt.customInstructions)
@@ -2023,6 +2035,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                           .attr("maxlength", "50")
                           .attr("placeholder", "sorry")
                           .attr("aria-label", m(msg("Correction cue")))
+                          .attr("dir", "auto")
                           .on("change", ({ value }) =>
                             value.trim() !== client.speechCorrectionWord
                               ? setClient({ speechCorrectionWord: value.trim() })
