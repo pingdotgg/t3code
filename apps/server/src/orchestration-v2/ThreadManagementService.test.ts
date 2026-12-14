@@ -35,6 +35,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as NativeHistorySync from "./NativeHistorySync.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -58,6 +59,7 @@ const makeLayer = (options?: {
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
+  readonly nativeHistory?: Layer.Layer<NativeHistorySync.NativeHistorySync>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
 }) => {
@@ -76,6 +78,7 @@ const makeLayer = (options?: {
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
   const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
+    Layer.provide(options?.nativeHistory ?? NativeHistorySync.layerNoop),
     Layer.provide(
       options?.worktreeRestore === undefined
         ? Layer.mergeAll(layerCore, layerReceipts, layerSettings)
@@ -137,6 +140,60 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
 });
+
+it.effect(
+  "a slow read of turns made outside T3 holds a send briefly and an open not at all",
+  () => {
+    const threadId = ThreadId.make("thread:thread-management:native-history");
+    const synced: Array<ThreadId> = [];
+    const layer = makeLayer({
+      nativeHistory: Layer.succeed(NativeHistorySync.NativeHistorySync, {
+        sync: (id) => Effect.sync(() => synced.push(id)).pipe(Effect.andThen(Effect.never)),
+      }),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("command:native-history:create"),
+        threadId,
+        projectId: ProjectId.make("project:native-history"),
+        title: "Native history",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* threads.dispatch({
+        type: "thread.visit",
+        commandId: CommandId.make("command:native-history:open"),
+        threadId,
+        visitedAt: "2026-01-01T00:00:00.000Z",
+        opened: true,
+      });
+      const send = yield* threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:native-history:send"),
+          threadId,
+          messageId: MessageId.make("message:native-history:send"),
+          text: "Sent by an agent.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(send);
+      expect(synced).toEqual([threadId, threadId]);
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 it.effect(
   "refuses continuation dispatch on a project-disabled instance but allows replaying an accepted command",

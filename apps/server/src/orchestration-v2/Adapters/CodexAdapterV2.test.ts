@@ -29,6 +29,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import * as CodexError from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
+import type * as CodexClient from "effect-codex-app-server/client";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -2552,6 +2553,62 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
         assert.equal(compactingStart.config?.["features.async_compaction"], true);
         assert.equal(compactingStart.config?.["suppress_unstable_features_warning"], true);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reads completed exchanges after a turn across pages without opening a session", () =>
+    Effect.gen(function* () {
+      const exchange = (id: string): CodexSchema.V2ThreadTurnsListResponse__Turn => ({
+        id,
+        status: "completed",
+        items: [
+          { id: "prompt", type: "userMessage", content: [{ type: "text", text: "Again" }] },
+          { id: "thinking", type: "reasoning", summary: [], content: [] },
+          { id: "reply", type: "agentMessage", text: id },
+        ],
+      });
+      const request = (_method: string, params: CodexSchema.V2ThreadTurnsListParams) =>
+        Effect.succeed<CodexSchema.V2ThreadTurnsListResponse>(
+          params.itemsView === "notLoaded"
+            ? { data: [{ ...exchange("second"), items: [] }] }
+            : params.cursor === "older"
+              ? { data: [exchange("first"), exchange("t3")], nextCursor: null }
+              : {
+                  data: [{ ...exchange("pending"), status: "inProgress" }, exchange("second")],
+                  nextCursor: "older",
+                },
+        );
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        clientFactory: { open: () => Effect.die("A read must not open a session.") },
+        digest: yield* Digest.Digest,
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig("codex-outside").pipe(
+          Effect.orDie,
+        ),
+        withHelperClient: (use) =>
+          use({ request } as unknown as CodexClient.CodexAppServerClient["Service"]),
+      });
+      const appThreadId = ThreadId.make("thread-codex-outside");
+      const read = (afterNativeTurnId: string) =>
+        adapter.readMessagesAfterTurn!({
+          providerThread: {
+            id: ProviderThreadId.make("provider-thread-codex-outside"),
+            appThreadId,
+            nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
+          } as OrchestrationV2ProviderThread,
+          afterNativeTurnId,
+        });
+      const messages = yield* read("t3");
+      assert.deepEqual(
+        messages.map((message) => message.text),
+        ["Again", "first", "Again", "second"],
+      );
+      assert.equal(new Set(messages.map((message) => message.id)).size, 4);
+      assert.deepEqual(yield* read("rewound"), []);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("resumes a provider thread without requesting history and reports startup phases", () =>

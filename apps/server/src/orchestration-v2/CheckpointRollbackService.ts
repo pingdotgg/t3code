@@ -602,6 +602,20 @@ export const layer: Layer.Layer<
               }),
             );
           }
+          // Every reader hides a rolled-back run's items, so these leave the transcript with it.
+          const firstRolledBack = runsToRollback[0];
+          if (firstRolledBack !== undefined) {
+            for (const item of context.discardedRunlessTurnItems ?? []) {
+              events.push(
+                yield* makeEvent({
+                  type: "turn-item.updated",
+                  threadId: input.threadId,
+                  occurredAt: now,
+                  payload: { ...item, runId: firstRolledBack.id },
+                }),
+              );
+            }
+          }
           for (const run of runsToRollback) {
             const rootNode = context.rootNodes.find((candidate) => candidate.id === run.rootNodeId);
             events.push(
