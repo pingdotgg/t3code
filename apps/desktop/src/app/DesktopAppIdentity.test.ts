@@ -190,15 +190,12 @@ describe("DesktopAppIdentity", () => {
     },
   );
 
-  it.effect("names the update feed in the About panel", () => {
+  it.effect("names the fork repository in the About panel", () => {
     const calls: ElectronAppCalls = { setAboutPanelOptions: [], setDockIcon: [], setName: [] };
     return withIdentity(
       Effect.gen(function* () {
         yield* (yield* DesktopAppIdentity.DesktopAppIdentity).configure;
-        assert.equal(
-          calls.setAboutPanelOptions[0]?.credits,
-          "Updates from github.com/kargnas/t3code",
-        );
+        assert.equal(calls.setAboutPanelOptions[0]?.credits, "Fork version · kargnas/t3code");
       }),
       { calls, appUpdateYml: "owner: kargnas\nrepo: t3code\nprovider: github\n" },
     );

@@ -94,8 +94,8 @@ export const make = Effect.gen(function* () {
       Effect.map(
         Option.map((feed) =>
           feed.provider === "github"
-            ? `Updates from github.com/${feed.owner}/${feed.repo}`
-            : `Updates from ${feed.url ?? feed.provider}`,
+            ? `Fork version · ${feed.owner}/${feed.repo}`
+            : `Fork version · ${feed.url ?? feed.provider}`,
         ),
       ),
     );
