@@ -319,7 +319,7 @@ it.live(
       const key = makeDpopKey();
       const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1000);
 
-      const tokenRequest = (includeTicket?: "rpc") =>
+      const tokenRequest = (includeTicket?: "rpc" | "media") =>
         new Request(url, {
           method: "POST",
           headers: {
@@ -348,14 +348,16 @@ it.live(
         ),
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
-      const { withoutTicket, withTicket } = yield* Effect.acquireUseRelease(
+      const { withoutTicket, mediaRejectedBySchema, withTicket } = yield* Effect.acquireUseRelease(
         Effect.sync(() => HttpRouter.toWebHandler(sharedRoutes, { disableLogger: true })),
         (environment) =>
           Effect.promise(async () => {
             const r1 = await environment.handler(tokenRequest(), services);
+            const rMedia = await environment.handler(tokenRequest("media"), services);
             const r2 = await environment.handler(tokenRequest("rpc"), services);
             return {
               withoutTicket: { status: r1.status, body: (await r1.json()) as unknown },
+              mediaRejectedBySchema: rMedia.status,
               withTicket: { status: r2.status, body: (await r2.json()) as unknown },
             };
           }),
@@ -364,6 +366,7 @@ it.live(
 
       expect(withoutTicket.status).toBe(200);
       expect(withoutTicket.body).not.toHaveProperty("websocket_ticket");
+      expect(mediaRejectedBySchema).toBe(400);
 
       expect(withTicket.status).toBe(200);
       const body = withTicket.body as {

@@ -123,7 +123,7 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   readonly credentialType?: typeof AuthEnvironmentBootstrapTokenType | typeof AuthAccessTokenType;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
-  readonly includeWebSocketTicket?: AuthWebSocketTicketUse;
+  readonly includeWebSocketTicket?: "rpc";
   readonly dpopProof: string;
   readonly timeoutMs?: number;
 }) {

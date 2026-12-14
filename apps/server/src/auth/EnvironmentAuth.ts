@@ -537,7 +537,7 @@ export class EnvironmentAuth extends Context.Service<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
         >;
-        readonly includeWebSocketTicket?: AuthWebSocketTicketUse;
+        readonly includeWebSocketTicket?: "rpc";
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -551,7 +551,7 @@ export class EnvironmentAuth extends Context.Service<
       proofKeyThumbprint: string,
       consumeProof: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError>,
       input?: {
-        readonly includeWebSocketTicket?: AuthWebSocketTicketUse;
+        readonly includeWebSocketTicket?: "rpc";
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -1142,7 +1142,7 @@ export const make = Effect.gen(function* () {
 
   const toAccessTokenResult = Effect.fnUntraced(function* (
     session: SessionStore.IssuedSession,
-    includeWebSocketTicket?: AuthWebSocketTicketUse,
+    includeWebSocketTicket?: "rpc",
   ) {
     const now = yield* DateTime.now;
     const websocketTicket =

@@ -253,7 +253,8 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
   client_os: Schema.optionalKey(TrimmedNonEmptyString),
-  include_websocket_ticket: Schema.optionalKey(AuthWebSocketTicketUse),
+  /** Only RPC tickets may piggyback on /oauth/token so DPoP sessions never mint unbound media tickets. */
+  include_websocket_ticket: Schema.optionalKey(Schema.Literal("rpc")),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
 export type AuthTokenExchangeRequest = typeof AuthTokenExchangeRequest.Type;
 
