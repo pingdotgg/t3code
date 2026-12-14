@@ -72,6 +72,7 @@ import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -332,6 +333,7 @@ interface OpenAcpOptions {
   readonly testHooks?: AcpAdapterV2Options["testHooks"];
   readonly continuation?: boolean;
   readonly ensureThread?: boolean;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly runtime?:
     | FakeAcpRuntimeOptions
     | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
@@ -398,6 +400,9 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.promptSuggestions === undefined
+      ? {}
+      : { promptSuggestions: options.promptSuggestions }),
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
@@ -1621,6 +1626,57 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "keeps a named pre-tool assistant message out of final_answer when a new named reply follows",
+    () =>
+      Effect.gen(function* () {
+        const items = yield* runScriptedTextTurn([
+          u.msg("Neither follow-up has landed on main yet. Checking the branch.", "msg-pre-tool"),
+          u.tc("tool-1", "jj status", "execute", "in_progress", {
+            rawInput: { command: "jj status" },
+          }),
+          u.done("tool-1"),
+          u.msg("Both follow-ups are ready to merge.", "msg-post-tool"),
+        ]);
+        const latest = [...new Map(items.map((i) => [String(i.id), i])).values()].toSorted(
+          (a, b) => a.ordinal - b.ordinal,
+        );
+        const assistants = latest.flatMap((i) => (i.type === "assistant_message" ? [i] : []));
+        assert.equal(assistants.length, 2);
+        assert.equal(assistants[0]?.phase, undefined);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "reopens a named assistant message intact when an interleaved tool call runs mid-message",
+    () =>
+      Effect.gen(function* () {
+        const items = yield* runScriptedTextTurn([
+          u.msg("First part. ", "msg-same"),
+          { advance: "1 second" as const },
+          u.tc("interleaved-1", "ls", "execute", "in_progress", {
+            rawInput: { command: "ls" },
+          }),
+          u.done("interleaved-1"),
+          u.msg("Second part.", "msg-same"),
+        ]);
+        const history = new Map<
+          string,
+          Array<Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>>
+        >();
+        for (const item of items) {
+          if (item.type !== "assistant_message") continue;
+          history.set(String(item.id), [...(history.get(String(item.id)) ?? []), item]);
+        }
+        assert.equal(history.size, 1);
+        const snaps = [...history.values()][0]!;
+        assert.equal(new Set(snaps.map((i) => i.ordinal)).size, 1);
+        assert.equal(new Set(snaps.map((i) => DateTime.formatIso(i.startedAt!))).size, 1);
+        assert.equal(snaps.at(-1)?.text, "First part. Second part.");
+        assert.equal(snaps.at(-1)?.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("replaces and removes identified ACP plans across turns", () =>
     Effect.gen(function* () {
       let ordinal = 0;
@@ -2167,6 +2223,42 @@ describe("AcpAdapterV2", () => {
         "interrupted",
       );
       assert.isFalse(items.some((i) => i.threadId === acp.threadId && i.type === "dynamic_tool"));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
+    Effect.gen(function* () {
+      const enabled = yield* Ref.make(true);
+      const acp = yield* openAcpHarness({ promptSuggestions: Ref.get(enabled) });
+      const suggest = (...prompts: ReadonlyArray<ReadonlyArray<EffectAcpSchema.ContentBlock>>) =>
+        acp.controller().emitSessionUpdate({
+          sessionUpdate: "prompt_suggestions_update",
+          suggestions: prompts.map((prompt) => ({ prompt })),
+        });
+      assert.deepEqual(acp.runtimeInputs[0]?.clientCapabilities?.session, {
+        promptSuggestions: {},
+      });
+      const { turn } = yield* acp.thread.turn("Add a subtract function.");
+      yield* suggest(
+        [{ type: "resource_link", uri: "file:///a.ts", name: "a.ts" }],
+        [{ type: "text", text: "  add tests for subtract\n" }],
+      );
+      assert.deepEqual(yield* acp.harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: ACP_TEST_DRIVER,
+        threadId: acp.threadId,
+        runId: turn.runId,
+        text: "add tests for subtract",
+      });
+      yield* suggest([]);
+      yield* Ref.set(enabled, false);
+      yield* suggest([{ type: "text", text: "run the tests" }]);
+      // The next turn's terminal drains the suggestions queued before it.
+      yield* acp.thread.turn("Run the tests.");
+      assert.deepEqual(
+        acp.eventsOf("prompt_suggestion.updated").map((event) => event.text),
+        ["add tests for subtract", ""],
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
