@@ -276,11 +276,13 @@ function ActionLine(props: {
 export function SourceControlSections(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  /** Several environments are selected, so the providers heading names the one it edits. */
+  readonly named: boolean;
 }) {
   // One page block, so it spaces its own sections like SettingsPage does.
   return (
     <View layout={{ gap: 28 }}>
-      <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
+      <EnvironmentProviders target={props.target} canWrite={props.canWrite} named={props.named} />
       {props.target.serverConfig.environment.capabilities.issues === true ? (
         <EnvironmentTrackers target={props.target} />
       ) : null}
@@ -291,9 +293,13 @@ export function SourceControlSections(props: {
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  readonly named: boolean;
 }) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
+  const title = props.named
+    ? `${m(msg("Source control providers"))} · ${props.target.label}`
+    : m(msg("Source control providers"));
   const { environmentId } = props.target;
   const discovery = useQuery(sourceControlEnvironment.discovery({ environmentId, input: {} }));
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
@@ -303,7 +309,7 @@ function EnvironmentProviders(props: {
   const disabled = !props.canWrite || !canUpdate;
   if (items.length === 0) {
     return discovery.error ? (
-      <GroupedSection title={m(msg("Source control providers"))} footer={discovery.error}>
+      <GroupedSection title={title} footer={discovery.error}>
         <ActionLine
           icon="arrow.clockwise"
           title={m(msg("Scan again"))}
@@ -328,7 +334,7 @@ function EnvironmentProviders(props: {
   };
   return (
     <>
-      <GroupedSection title={m(msg("Source control providers"))}>
+      <GroupedSection title={title}>
         {items.map((item) => {
           const definition = sourceControlClients.find(item.kind);
           return (

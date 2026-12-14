@@ -605,7 +605,14 @@ export function SourceControlSettingsPanel() {
             }
             headerAction={scanButton}
           />
-          <SourceControlSectionSkeleton title={gt`Source control providers`} />
+          <SourceControlSectionSkeleton
+            title={
+              <>
+                {gt`Source control providers`}
+                {environmentSuffix}
+              </>
+            }
+          />
         </>
       ) : hasDiscoveryItems ? (
         <>
@@ -630,14 +637,10 @@ export function SourceControlSettingsPanel() {
             <SettingsSection
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
               title={
-                hasVersionControlSystems ? (
-                  gt`Source control providers`
-                ) : (
-                  <>
-                    {gt`Source control providers`}
-                    {environmentSuffix}
-                  </>
-                )
+                <>
+                  {gt`Source control providers`}
+                  {environmentSuffix}
+                </>
               }
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
