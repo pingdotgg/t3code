@@ -9,7 +9,7 @@ import { composerTargetKey, type DraftId } from "~/composerDraftStore";
 import { cn } from "~/lib/utils";
 import { useDebouncedValue } from "~/state/queries";
 import { ArtifactPicture } from "../ArtifactPicture";
-import { useArtifactList, useThreadSummary } from "../data";
+import { useArtifactList, useKeepsArtifacts } from "../data";
 import { labelOf, type Artifact, type ArtifactAt } from "../kinds";
 import { ArtifactDialog } from "./ArtifactDialog";
 import { artifactFiles, draggedArtifact } from "./artifactFiles";
@@ -31,11 +31,10 @@ function ArtifactPicker({
 }) {
   const [query, setQuery] = useState("");
   const words = useDebouncedValue(query.trim().slice(0, 200), 200);
-  const { artifacts, loading } = useArtifactList(
-    environmentId,
-    words === "" ? { threadId } : { threadId, words },
-  );
-  const items = artifacts.map((artifact): CommandPaletteActionItem => ({
+  const filter = words === "" ? {} : { words };
+  const own = useArtifactList(environmentId, { ...filter, threadId });
+  const all = useArtifactList(environmentId, filter);
+  const itemOf = (artifact: Artifact): CommandPaletteActionItem => ({
     kind: "action",
     value: `artifact:${artifact.number}`,
     searchTerms: [artifact.title],
@@ -49,15 +48,29 @@ function ArtifactPicker({
       />
     ),
     run: async () => onPick(artifact),
-  }));
+  });
+  const groups = [
+    { value: "own", label: "In this thread", items: own.artifacts.map(itemOf) },
+    {
+      value: "others",
+      label: "Other artifacts",
+      items: all.artifacts.filter(({ thread }) => thread?.id !== threadId).map(itemOf),
+    },
+  ].filter(({ items }) => items.length > 0);
   return (
     <ArtifactDialog
       title="Attach an artifact"
       placeholder="Find an artifact…"
       action="Attach"
-      empty={loading || words !== query.trim() ? "Loading…" : "No artifact has that name."}
+      empty={
+        own.loading || all.loading || words !== query.trim()
+          ? "Loading…"
+          : words === ""
+            ? "There are no artifacts yet."
+            : "No artifact has that name."
+      }
       query={query}
-      groups={items.length > 0 ? [{ value: "artifacts", label: "In this thread", items }] : []}
+      groups={groups}
       onQuery={setQuery}
       onClose={onClose}
     />
@@ -94,7 +107,7 @@ export function useComposerArtifacts({
     options: { readonly selection: { start: number; end: number } },
   ) => Promise<boolean>;
 }) {
-  const { total } = useThreadSummary(threadRef);
+  const keeps = useKeepsArtifacts(threadRef.environmentId);
   const [picking, setPicking] = useState(false);
   const targetKey = composerTargetKey(target);
   const waiting = useWaitingArtifacts(targetKey);
@@ -136,7 +149,7 @@ export function useComposerArtifacts({
       attach(artifact);
       return true;
     },
-    onPick: total > 0 ? () => setPicking(true) : undefined,
+    onPick: keeps ? () => setPicking(true) : undefined,
     picker: picking ? (
       <ArtifactPicker
         threadRef={threadRef}
