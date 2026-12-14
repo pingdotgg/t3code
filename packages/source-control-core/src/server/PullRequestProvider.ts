@@ -288,9 +288,14 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
 }
 
+export interface ProviderRemarkCursor {
+  readonly commentsAfter: string | null;
+  readonly reviewsAfter: string | null;
+}
+
 export interface ProviderChangeRequestActivity extends PullRequestActivity {
-  /** Missing top-level comments or reviews cannot be recovered from thread cursors. */
-  readonly topLevelCommentsTruncated?: boolean;
+  /** Watches finish top-level remarks before advancing their watermark. */
+  readonly nextRemarks?: ProviderRemarkCursor;
 }
 
 export interface ProviderDiffSlice {
@@ -489,7 +494,7 @@ export interface PullRequestProviderApi {
   /** Conversation readers only use remarks and threads. Hosts may omit timeline metadata. */
   readonly getChangeRequestActivity: (
     input: ProviderRepositoryRef & { readonly number: number },
-    mode?: "conversation",
+    mode?: "conversation" | ProviderRemarkCursor,
   ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestProviderError>;
 
   readonly getReviewThreadComments?: (

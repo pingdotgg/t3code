@@ -1001,15 +1001,30 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeCrypto.layer,
             layerWatchSource({
               detail: () => Effect.succeed(detail),
-              activity: () =>
-                Effect.succeed({
+              activity: (_, read) => {
+                const overflow = mode === "top-level truncated";
+                if (typeof read === "object" && recovering) {
+                  assert.equal(read.commentsAfter, "next");
+                  return Effect.succeed({
+                    comments: [remark],
+                    commentCount: 1,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    commits: [],
+                  });
+                }
+                return Effect.succeed({
                   comments:
                     mode === "single page"
                       ? [remark]
-                      : [...firstTen, { ...remark, kind: "issue-comment" }],
+                      : overflow
+                        ? firstTen
+                        : [...firstTen, { ...remark, kind: "issue-comment" }],
                   commentCount: mode === "single page" ? 1 : 13,
                   commentsTruncated: mode !== "single page",
-                  topLevelCommentsTruncated: mode === "top-level truncated" && !recovering,
+                  ...(overflow
+                    ? { nextRemarks: { commentsAfter: "next", reviewsAfter: null } }
+                    : {}),
                   reviewThreadsTruncated: mode === "thread list truncated" && !recovering,
                   reviewThreads:
                     mode === "single page"
@@ -1028,7 +1043,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                           },
                         ],
                   commits: [],
-                }),
+                });
+              },
               threadComments: (input) => {
                 pagesRead += 1;
                 assert.equal(input.threadId, "review-thread");

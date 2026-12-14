@@ -96,6 +96,7 @@ import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderChangeRequestActivity,
+  type ProviderRemarkCursor,
   type ProviderCheckLog,
   type ProviderCheckRerun,
   type ProviderDiffFilePaths,
@@ -264,7 +265,7 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
     readonly activity: (
       input: PullRequestRef,
-      mode?: "conversation",
+      mode?: "conversation" | ProviderRemarkCursor,
     ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
@@ -4046,6 +4047,7 @@ export const make = Effect.gen(function* () {
     );
   };
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
+    if (typeof mode === "object") return activityUncached(input, mode);
     const key = refCacheKey(input);
     return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
   };

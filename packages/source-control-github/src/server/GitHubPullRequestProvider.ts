@@ -589,9 +589,9 @@ export const make = Effect.gen(function* () {
       ),
 
     getChangeRequestActivity: (input, mode) => {
-      if (mode === "conversation") {
+      if (mode !== undefined) {
         return cli
-          .getPullRequestConversation(input)
+          .getPullRequestConversation(input, mode === "conversation" ? undefined : mode)
           .pipe(Effect.mapError(fail("getChangeRequestActivity")));
       }
       const threadRead = cli.listReviewThreadComments(input).pipe(

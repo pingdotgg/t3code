@@ -145,6 +145,7 @@ import {
   tailLogLines,
   type ProviderAcrossListCursor,
   type ProviderChangeRequestActivity,
+  type ProviderRemarkCursor,
   type ProviderChangeRequestSummary,
   type ProviderCheckLog,
   type ProviderCheckReference,
@@ -676,12 +677,15 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestStack | null, GitHubPullRequestApiError>;
 
-    readonly getPullRequestConversation: (input: {
-      readonly cwd: string;
-      readonly repository: string;
-      readonly host: string;
-      readonly number: number;
-    }) => Effect.Effect<ProviderChangeRequestActivity, GitHubPullRequestApiError>;
+    readonly getPullRequestConversation: (
+      input: {
+        readonly cwd: string;
+        readonly repository: string;
+        readonly host: string;
+        readonly number: number;
+      },
+      cursor?: ProviderRemarkCursor,
+    ) => Effect.Effect<ProviderChangeRequestActivity, GitHubPullRequestApiError>;
 
     readonly getPullRequestActivity: (input: {
       readonly cwd: string;
@@ -2449,29 +2453,31 @@ export const make = Effect.gen(function* () {
     }),
 
     getPullRequestConversation: Effect.fn("GitHubPullRequestApi.getPullRequestConversation")(
-      function* (input) {
+      function* (input, cursor) {
         const { owner, name } = parseRepositorySelector(input.repository);
         const target = { ...input, operation: "getPullRequestConversation" };
         const remarks: PullRequestComment[] = [];
         const entries: GitHubReviewThreadEntry[] = [];
         const dismissals = new Map<string, string>();
-        let commentsAfter: string | null = null;
-        let reviewsAfter: string | null = null;
+        let commentsAfter: string | null = cursor?.commentsAfter ?? null;
+        let reviewsAfter: string | null = cursor?.reviewsAfter ?? null;
         let threadsAfter: string | null = null;
         let dismissalsAfter: string | null = null;
         for (let page = 0; page < REVIEW_THREAD_PAGES; page++) {
+          const initial = page === 0 && cursor === undefined;
           const read: NonNullable<ReturnType<typeof toConversationPage>> = yield* client
             .PullRequestConversation({
               owner,
               name,
               number: input.number,
-              withComments: page === 0 || commentsAfter !== null,
+              withComments: initial || commentsAfter !== null,
               commentsAfter,
-              withReviews: page === 0 || reviewsAfter !== null,
+              withReviews: initial || reviewsAfter !== null,
               reviewsAfter,
-              withThreads: page === 0 || threadsAfter !== null,
+              withThreads: initial || threadsAfter !== null,
               threadsAfter,
-              withDismissals: page === 0 || dismissalsAfter !== null,
+              withDismissals:
+                initial || (page === 0 && reviewsAfter !== null) || dismissalsAfter !== null,
               dismissalsAfter,
             })
             .pipe(graphql(target), Effect.map(toConversationPage), Effect.flatMap(found(target)));
@@ -2490,7 +2496,7 @@ export const make = Effect.gen(function* () {
           ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
           commentCount: remarks.length + threads.commentCount,
           commentsTruncated: topLevelCommentsTruncated || threads.truncated,
-          topLevelCommentsTruncated,
+          ...(topLevelCommentsTruncated ? { nextRemarks: { commentsAfter, reviewsAfter } } : {}),
           reviewThreads: threads.reviewThreads,
           reviewThreadsTruncated: threads.reviewThreadsTruncated,
           commits: [],

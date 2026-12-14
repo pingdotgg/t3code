@@ -423,11 +423,21 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       now: number,
       rereadMs: number,
     ) {
-      // Reply cursors cannot recover missing threads, issue comments or reviews.
-      if (activity.topLevelCommentsTruncated) return null;
+      // Reply cursors cannot recover missing threads.
       if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
 
-      const visibleThrough = activity.comments.reduce(
+      const remarks = [...activity.comments];
+      let next = activity.nextRemarks;
+      const seen = new Set<string>();
+      while (next !== undefined) {
+        const cursor = [next.commentsAfter, next.reviewsAfter].join("\n");
+        if (seen.has(cursor)) return null;
+        seen.add(cursor);
+        const page = yield* pullRequests.activity(reference, next);
+        remarks.push(...page.comments);
+        next = page.nextRemarks;
+      }
+      const visibleThrough = remarks.reduce(
         (latest, comment) => Math.max(latest, Date.parse(comment.editedAt ?? comment.createdAt)),
         0,
       );
@@ -449,7 +459,6 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         string,
         { count: number; comments: ReadonlyArray<PullRequestComment> }
       >();
-      const remarks = [...activity.comments];
       for (const thread of paginated) {
         let cursor = thread.nextCommentsCursor ?? null;
         const count = thread.commentCount ?? 0;
