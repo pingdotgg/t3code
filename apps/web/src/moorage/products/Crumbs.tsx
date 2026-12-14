@@ -24,6 +24,13 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "~/components/ui/menu";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { cn } from "~/lib/utils";
 import type { ProjectEntry } from "./data";
 import { useLocalProject } from "./model";
@@ -42,6 +49,7 @@ export function CrumbIcon({
 }) {
   return (
     <span
+      aria-hidden
       className={cn(
         "grid size-5 shrink-0 place-items-center rounded-sm text-3xs font-semibold",
         tone === "product" ? "bg-foreground/10 text-foreground/70" : "bg-primary/12 text-primary",
@@ -131,7 +139,7 @@ export function ProductCrumb({
           onClick={() =>
             void navigate({
               to: "/settings/products",
-              hash: productName === ALL ? "" : `product-${encodeURIComponent(productName)}`,
+              search: { product: products.find((product) => product.name === productName)?.slug },
             })
           }
         >
@@ -200,11 +208,17 @@ export function ProjectCrumb({
           <MenuSeparator />
           <MenuItem onClick={() => setAdding(true)}>
             <PlusIcon />
-            <MenuItemLabel>Add Project…</MenuItemLabel>
+            <MenuItemLabel>Add project…</MenuItemLabel>
           </MenuItem>
           <MenuItem
             onClick={() =>
-              void navigate({ to: "/settings/products", hash: `project-${project.slug}` })
+              void navigate({
+                to: "/settings/products",
+                search: {
+                  product: products.find((product) => product.name === project.product)?.slug,
+                  productProject: project.slug,
+                },
+              })
             }
           >
             <SettingsIcon />
@@ -235,13 +249,19 @@ export function AddProjectDialog({
 }) {
   const products = useProducts();
   const [repository, setRepository] = useState("");
-  const [product, setProduct] = useState(defaultProduct);
+  const [picked, setPicked] = useState<string | null>(null);
+  const product = picked ?? defaultProduct;
+  const close = () => {
+    setRepository("");
+    setPicked(null);
+    onOpenChange(false);
+  };
   const valid = /^(https?:\/\/)?[\w.-]+\/[\w.-]+\/[\w.-]+$/.test(repository.trim());
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add Project</DialogTitle>
+          <DialogTitle>Add project</DialogTitle>
           <DialogDescription>
             Name its repository. The checkout is made for you the first time you start work on it.
           </DialogDescription>
@@ -257,24 +277,25 @@ export function AddProjectDialog({
                 onChange={(event) => setRepository(event.target.value)}
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
+            <div className="flex flex-col gap-1 text-sm">
               <span className="text-muted-foreground">Product</span>
-              <select
-                className="h-8 rounded-md border bg-background px-2 text-sm"
-                value={product}
-                onChange={(event) => setProduct(event.target.value)}
-              >
-                {products.map((entry) => (
-                  <option key={entry.name} value={entry.name}>
-                    {entry.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <Select value={product} onValueChange={setPicked}>
+                <SelectTrigger aria-label="Product">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {products.map((entry) => (
+                    <SelectItem key={entry.slug} hideIndicator value={entry.name}>
+                      {entry.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
           </div>
         </DialogPanel>
         <DialogFooter>
-          <Button size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button size="sm" variant="outline" onClick={close}>
             Cancel
           </Button>
           <Button
@@ -282,12 +303,11 @@ export function AddProjectDialog({
             disabled={!valid}
             onClick={() => {
               const added = addProject({ product, repository: repository.trim() });
-              setRepository("");
-              onOpenChange(false);
+              close();
               onAdded(added.slug);
             }}
           >
-            Add Project
+            Add project
           </Button>
         </DialogFooter>
       </DialogPopup>

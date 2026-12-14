@@ -48,6 +48,8 @@ export interface ProjectEntry {
 }
 
 export interface ProductEntry {
+  /** Stays the same when the Product is renamed. */
+  readonly slug: string;
   readonly name: string;
   readonly areas: ReadonlyArray<string>;
   readonly projects: ReadonlyArray<ProjectEntry>;
@@ -221,6 +223,7 @@ const API_ITEMS: ReadonlyArray<WorkRow> = [
 
 export const PRODUCTS: ReadonlyArray<ProductEntry> = [
   {
+    slug: "wayfarer",
     name: "Wayfarer",
     areas: ["planning", "sharing", "photos", "operations"],
     projects: [
@@ -273,6 +276,7 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
     ],
   },
   {
+    slug: "lantern",
     name: "Lantern",
     areas: ["reader"],
     projects: [

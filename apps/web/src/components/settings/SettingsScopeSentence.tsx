@@ -70,6 +70,8 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/connections",
   // Access picks its environment on the page itself.
   "/settings/access",
+  // Products picks its Product and Project on the page itself.
+  "/settings/products",
   "/settings/about",
   "/settings/open-source-licenses",
 ]);
@@ -223,7 +225,7 @@ function ScopeOptionLabel({
   );
 }
 
-function ScopeMenu({
+export function ScopeMenu({
   ariaLabel,
   icon,
   label,

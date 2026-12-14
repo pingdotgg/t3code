@@ -6,7 +6,7 @@ import { PRODUCTS, type ProductEntry, type ProjectEntry } from "./data";
  * Prototype stand-in for Moorage Next keeping Products and Projects itself: edits and new
  * Projects are kept in this browser, starting from the sample list.
  */
-const KEY = "moorage:products:v2";
+const KEY = "moorage:products:v3";
 const LAST_PROJECT = "moorage:last-project";
 /** The scope over every Project, in the place a Project's slug takes. */
 export const ALL_SCOPE = "all";
@@ -77,12 +77,12 @@ export function updateProject(slug: string, patch: ProjectFields) {
 }
 
 export function updateProduct(
-  name: string,
+  slug: string,
   patch: { name?: string; areas?: ReadonlyArray<string> },
 ) {
   commit(
     products.map((product) =>
-      product.name === name
+      product.slug === slug
         ? {
             ...product,
             ...patch,
@@ -127,9 +127,18 @@ export function addProject(input: { product: string; repository: string }): Proj
   return project;
 }
 
-export function addProduct(name: string) {
-  if (products.some((product) => product.name === name)) return;
-  commit([...products, { name, areas: [], projects: [] }]);
+/** Projects name their Product, so two can't share a name. */
+export function productNameTaken(name: string): boolean {
+  return products.some((product) => product.name.toLowerCase() === name.toLowerCase());
+}
+
+export function addProduct(name: string): ProductEntry {
+  const base = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-");
+  let slug = base;
+  for (let n = 2; products.some((product) => product.slug === slug); n++) slug = `${base}-${n}`;
+  const product: ProductEntry = { slug, name, areas: [], projects: [] };
+  commit([...products, product]);
+  return product;
 }
 
 export function lastProjectSlug(): string {
