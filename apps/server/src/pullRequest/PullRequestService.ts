@@ -2209,6 +2209,15 @@ export const make = Effect.gen(function* () {
 
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
+      // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
+      // own copy can be nearly as old again, kept warm by the checks reads that share it.
+      Effect.tap(
+        (project) =>
+          project.api.forgetChangeRequestReads?.({
+            repository: project.repository,
+            number: input.number,
+          }) ?? Effect.void,
+      ),
       Effect.flatMap((project) =>
         Effect.all(
           [
@@ -4528,6 +4537,9 @@ export const make = Effect.gen(function* () {
     // change request reached through another repository, and no epoch may move until those
     // reads are gone, or a reader in between keeps the old one under the new epoch.
     yield* forgetProviderReads();
+    // The epochs below move only this project's repositories, and the pull request a turn
+    // edited with the host's CLI can be in any other, also one this project has no remote for.
+    yield* Cache.invalidateAll(detailCache);
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
