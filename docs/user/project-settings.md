@@ -430,20 +430,23 @@ memory. A scheduled run is skipped, and **Run history** names the reading. A
 **Once** task tries again 5 minutes later; a repeating task waits for its next
 time. Memory is read again after a run condition answers, and a run that waited
 for the network to read its prompt file fails if memory went short meanwhile.
-A task an agent delegates is refused, so the agent does the work in its own
-chat, and an emulator or simulator an agent asks to start stays off. A command
-an agent runs with `t3_command_run` is never refused: it waits its turn and
-starts once memory frees up, in the order the commands were asked for, and
-`task_status` reports it as queued with the reason. Its time limit counts from
-when it starts, and it keeps its place through a restart. Chats you start,
-**Run now** and webhook runs always start.
+An emulator or simulator an agent asks to start stays off. A command an agent
+runs with `t3_command_run` is never refused: it waits its turn and starts once
+memory frees up, in the order the commands were asked for, and `task_status`
+reports it as queued with the reason. Its time limit counts from when it
+starts, and it keeps its place through a restart. Chats you start, **Run now**
+and webhook runs always start.
 
 Chats that continue by themselves after a restart, a network outage or a usage
 limit resume one at a time, each once the one before it has reached its agent,
 the chat that stopped first first, and none resumes while memory is short. A
+task an agent delegates while memory is short waits in the same line from when
+it was asked for, and `task_status` reports it as queued with the reason. A
 waiting chat says **Waiting for memory** and keeps its place through another
 restart. A message you send in a waiting chat starts it at once; one an agent
-sends waits behind it.
+sends waits behind it. **Stop**, or `task_cancel` for a delegated task, takes a
+waiting chat out of the line. A task another machine delegates here is refused
+instead, so that machine can run it elsewhere.
 
 - On macOS, memory is short once compressed memory takes 35% of it, or when
   macOS reports memory pressure. On Linux and Windows, memory is short once

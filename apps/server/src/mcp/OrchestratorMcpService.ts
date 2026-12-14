@@ -18,6 +18,7 @@ import {
   isOrchestrationV2TerminalRunStatus,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
+  orchestrationV2RunAwaitsMemory,
   type OrchestrationV2ReviewAssignment,
   type OrchestrationV2ReviewSubject,
   type OrchestrationV2Run,
@@ -920,41 +921,23 @@ const isAdmissionRefusal = (error: OrchestratorMcpFailure) =>
   error.code === "repo_capacity_full" || error.code === "memory_short";
 
 /**
- * Refuses a delegated child before anything is created while this machine's memory reads short:
- * an automated start then can push the machine into a kernel panic. A chat the user starts is
- * never held back.
+ * Refuses another machine's delegated child before anything is created while this machine's
+ * memory reads short, so the asking machine can place it elsewhere. A delegation made here waits
+ * in the memory admission queue instead, and a chat the user starts is never held back.
  */
 export const requireMemoryForDelegation = Effect.fn(
   "OrchestratorMcpService.requireMemoryForDelegation",
-)(function* (
-  admission: MemoryAdmission.MemoryAdmission["Service"],
-  peers?: PeerLinks.PeerLinks["Service"],
-) {
+)(function* (admission: MemoryAdmission.MemoryAdmission["Service"]) {
   const shortage = yield* admission.shortage;
   if (shortage === null) return;
-  // Heavy work left inline stays on the machine that is out of memory, so name a linked one with room.
-  const linked =
-    peers === undefined
-      ? []
-      : yield* peers.list.pipe(
-          Effect.map((links) =>
-            links.filter((link) => link.status === "reachable" && link.access === "full-access"),
-          ),
-          Effect.orElseSucceed(() => []),
-        );
-  const advice =
-    linked.length > 0
-      ? `Delegate it to a linked machine instead (${linked
-          .map((link) => `${link.label}, environmentId ${link.environmentId}`)
-          .join(
-            "; ",
-          )}): pass target.environmentId, no isolation, on a pushed branch. Another delegation here is refused the same way until memory frees up.`
-      : "Do the work inline in this thread instead; another delegation is refused the same way until memory frees up.";
   return yield* failure(
     "memory_short",
-    `Memory is short on the machine that would run the task: ${MemoryAdmission.describeMemoryShortage(shortage)}. The task was not started. ${advice}`,
+    `Memory is short on the machine that would run the task: ${MemoryAdmission.describeMemoryShortage(shortage)}. The task was not started; delegate it to another machine, or retry once memory frees up there.`,
   );
 });
+
+const MEMORY_QUEUED_REASON =
+  "Memory is short on this machine, so the task waits its turn and starts by itself once memory frees up.";
 
 /** The selection as its model runs it, with its options checked as requireOfferedOptions does. */
 const requireModelSelection = Effect.fn("OrchestratorMcpService.requireModelSelection")(function* (
@@ -1075,8 +1058,11 @@ export const requireModelPreferences = Effect.fn("OrchestratorMcpService.require
 );
 
 function taskStatusForRun(
-  run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork"> | undefined,
+  run:
+    | Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork" | "memoryAdmission">
+    | undefined,
 ): OrchestratorMcpDelegateTaskResult["status"] {
+  if (run !== undefined && orchestrationV2RunAwaitsMemory(run)) return "queued";
   switch (run === undefined ? undefined : runOutcome(run)) {
     case "queued":
       return "queued";
@@ -1143,9 +1129,16 @@ function isTerminalTaskStatus(
   );
 }
 
-/** The child's session has opened, or its launch already ended: nothing more to learn about a refusal. */
+/**
+ * The child's session has opened, its launch already ended, or it waits for a reason that outlasts
+ * the refusal wait: nothing more to learn about a refusal.
+ */
 function launchSettled(result: OrchestratorMcpDelegateTaskResult): boolean {
-  return endsTaskWait(result) || (result.status !== "queued" && result.status !== "starting");
+  return (
+    endsTaskWait(result) ||
+    result.queuedReason !== undefined ||
+    (result.status !== "queued" && result.status !== "starting")
+  );
 }
 
 function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
@@ -2992,7 +2985,8 @@ const make = Effect.gen(function* () {
       ).text;
     const workState =
       task.result !== null ? "result_available" : heldForRestart ? "working" : taskWorkState;
-    const runStatus = taskStatusForRun(taskResultRun ?? childRun);
+    const statusRun = taskResultRun ?? childRun;
+    const runStatus = taskStatusForRun(statusRun);
     const status =
       task.result !== null
         ? taskStatusForRun(
@@ -3011,6 +3005,8 @@ const make = Effect.gen(function* () {
           : runStatus === "queued" || runStatus === "starting"
             ? runStatus
             : "running";
+    const waitsForMemory =
+      status === "queued" && statusRun !== undefined && orchestrationV2RunAwaitsMemory(statusRun);
     const derivedResult =
       task.result !== null
         ? task.result
@@ -3068,6 +3064,7 @@ const make = Effect.gen(function* () {
       childRunId: childRun?.id ?? null,
       childNodeId: task.id,
       status,
+      ...(waitsForMemory ? { queuedReason: MEMORY_QUEUED_REASON } : {}),
       workState,
       hasPendingChildRuns: hasPendingChildRuns(childProjection, childRun),
       providerInstanceId: modelSelection.instanceId,
@@ -5494,8 +5491,10 @@ const make = Effect.gen(function* () {
                 },
                 accountRouting,
               );
-              yield* requireMemoryForDelegation(memoryAdmission, peerLinks);
             }
+            // Memory short here: the child waits its turn in the memory admission queue.
+            const waitForMemory =
+              !isRetryOfAcceptedDelegation && (yield* memoryAdmission.shortage) !== null;
             const runtimeMode =
               reviewAssignment === undefined
                 ? yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode, target)
@@ -5645,6 +5644,7 @@ const make = Effect.gen(function* () {
                 // delegations deliver through the blocking tool call until `awaitTask`
                 // gives up the wait (timeout, cancelled call) and upgrades the wake.
                 completionWake: input.mode === "wait" ? "settled_only" : "always",
+                ...(waitForMemory ? { waitForMemory: true as const } : {}),
                 ...(reviewForDispatch === undefined ? {} : { review: reviewForDispatch }),
                 ...(serverNote === ""
                   ? {}

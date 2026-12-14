@@ -176,17 +176,57 @@ const continueCutRun = (cut: { readonly threadId: ThreadId; readonly cutRunId: R
     return (yield* orchestrator.getThreadProjection(cut.threadId)).runs.at(-1)!.id;
   });
 
-/** Which of `runs` have been started: their provider turn is in the outbox. */
-const started = (runs: ReadonlyArray<{ readonly name: string; readonly runId: RunId }>) =>
+/** Which of `runs` have been started: their provider turn, or workspace setup, is in the outbox. */
+const started = (
+  runs: ReadonlyArray<{ readonly name: string; readonly runId: RunId }>,
+  effectType: "provider-turn.start" | "workspace.prepare" = "provider-turn.start",
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ readonly run_id: string }>`
       SELECT json_extract(payload_json, '$.runId') AS run_id
       FROM orchestration_v2_effect_outbox
-      WHERE effect_type = 'provider-turn.start'
+      WHERE effect_type = ${effectType}
     `;
     const startedIds = new Set(rows.map((row) => row.run_id));
     return runs.filter((run) => startedIds.has(run.runId)).map((run) => run.name);
+  });
+
+/** A task an agent delegates while memory is short, as the MCP server asks for it. */
+const delegateWhileShort = (
+  parent: { readonly threadId: ThreadId; readonly runId: RunId },
+  task: string,
+  workspaceStrategy?: { readonly type: "worktree"; readonly baseRef: string },
+) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentRun = (yield* orchestrator.getThreadProjection(parent.threadId)).runs.find(
+      (run) => run.id === parent.runId,
+    )!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make(`delegate:${task}`),
+      parentThreadId: parent.threadId,
+      parentRunId: parent.runId,
+      parentNodeId: parentRun.rootNodeId!,
+      task,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      completionWake: "always",
+      waitForMemory: true,
+      ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+      ...fromAgent,
+    });
+    const projection = yield* orchestrator.getThreadProjection(parent.threadId);
+    const threadId = projection.subagents.find(
+      (candidate) => candidate.prompt === task,
+    )!.childThreadId!;
+    return {
+      name: task,
+      threadId,
+      runId: (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id,
+    };
   });
 
 /** The run reached its provider, as the provider turn's start reports. */
@@ -533,5 +573,63 @@ it.effect("an automatic retry of a failed workspace setup waits for memory, set 
 
     assert.deepEqual(whileShort, []);
     assert.deepEqual(yield* started([{ name: "setup", runId }]), ["setup"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { start: "at once", effectType: "provider-turn.start", workspace: undefined },
+  {
+    start: "after its worktree setup",
+    effectType: "workspace.prepare",
+    workspace: { type: "worktree", baseRef: "main" },
+  },
+] as const)(
+  "a task delegated while memory is short, to start $start, waits its turn and then starts",
+  ({ effectType, workspace }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const memory = yield* Ref.make<MemoryShortage | null>(short);
+      const queue = yield* queueReading(memory);
+      const parent = yield* startThread("parent");
+      const child = yield* delegateWhileShort(parent, "Summarize the diff.", workspace);
+      yield* queue.queueChanged;
+      const whileShort = yield* started([child], effectType);
+      const notices = (yield* orchestrator.getThreadProjection(child.threadId)).turnItems.filter(
+        (item) => item.type === "system_notice" && item.title === "Waiting for memory",
+      ).length;
+
+      yield* Ref.set(memory, null);
+      yield* TestClock.adjust(MemoryAdmission.SHORTAGE_RECHECK_MS);
+      yield* queue.sweep;
+
+      assert.deepEqual(whileShort, []);
+      assert.equal(notices, 1);
+      assert.deepEqual(yield* started([child], effectType), [child.name]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a cancelled task that waits for memory leaves the queue to the next one", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const memory = yield* Ref.make<MemoryShortage | null>(short);
+    const queue = yield* queueReading(memory);
+    const parent = yield* startThread("parent");
+    const cancelled = yield* delegateWhileShort(parent, "Cancelled task.");
+    yield* TestClock.adjust("1 second");
+    const next = yield* delegateWhileShort(parent, "Next task.");
+    yield* queue.queueChanged;
+
+    // What task_cancel sends.
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop:cancelled-task"),
+      threadId: cancelled.threadId,
+      stopDelegatedTasks: false,
+    });
+    yield* Ref.set(memory, null);
+    yield* TestClock.adjust(MemoryAdmission.SHORTAGE_RECHECK_MS);
+    yield* queue.sweep;
+
+    assert.deepEqual(yield* started([cancelled, next]), [next.name]);
   }).pipe(Effect.provide(layerTest)),
 );

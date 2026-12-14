@@ -1564,6 +1564,15 @@ const memoryAdmissionAfter = (
         },
       };
 
+/** A delegation asked for while memory was short waits from when it was asked for. */
+const waitingForMemorySince = (now: DateTime.Utc) => ({ memoryAdmission: { waitingSince: now } });
+
+interface DispatchMessageOptions {
+  readonly bypassUpdateDrain?: boolean;
+  /** Its run waits in the memory admission queue instead of starting. */
+  readonly waitsForMemory?: boolean;
+}
+
 /**
  * A run an automatic retry starts over waits for memory again, in the place it first waited in, or
  * else from when it stopped.
@@ -9956,7 +9965,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    options?: { readonly bypassUpdateDrain?: boolean },
+    options?: DispatchMessageOptions,
   ) {
     // A compacted thread reads every run and turn item, but attempts, nodes, messages and provider
     // turns only for its recent runs and the runs this command names. An idle compaction reads
@@ -11947,9 +11956,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...readOnlyGuestRun,
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
-        ...(dispatchMode.type === "defer_start"
-          ? {}
-          : memoryAdmissionAfter(projection.runs, automaticSourceRunId, now)),
+        ...(options?.waitsForMemory === true
+          ? waitingForMemorySince(now)
+          : dispatchMode.type === "defer_start"
+            ? {}
+            : memoryAdmissionAfter(projection.runs, automaticSourceRunId, now)),
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -12832,7 +12843,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...readOnlyGuestRun,
       ...wakeWorkStartedAt(projection, command),
-      ...memoryAdmissionAfter(projection.runs, automaticSourceRunId, now),
+      ...(options?.waitsForMemory === true
+        ? waitingForMemorySince(now)
+        : memoryAdmissionAfter(projection.runs, automaticSourceRunId, now)),
       ...output,
     };
     const attempt: OrchestrationV2RunAttempt = {
@@ -13310,7 +13323,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    options?: { readonly bypassUpdateDrain?: boolean },
+    options?: DispatchMessageOptions,
   ) {
     return yield* dispatchMessageRun(command, events, effects, options);
   });
@@ -13654,9 +13667,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(asksVerdict ? { outputSchema: verdictSchema } : {}),
       } satisfies Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>;
       // `mode: "wait"` children (`completionWake: "settled_only"`) block an already-running parent
-      // turn, so they must run even while draining. `mode: "async"` children queue until drain clears.
+      // turn, so they must run even while draining. `mode: "async"` children queue until drain clears,
+      // unless they wait for memory: that queue pauses for the drain, and the drain's queue would later
+      // start them without asking for memory.
       yield* dispatchMessage(childMessageCommand, events, effects, {
-        bypassUpdateDrain: command.completionWake !== "always",
+        bypassUpdateDrain: command.completionWake !== "always" || command.waitForMemory === true,
+        waitsForMemory: command.waitForMemory === true,
       });
 
       const childProjection = yield* getProjectionWithPendingEvents(childThreadId, events);

@@ -4710,81 +4710,24 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  const peer = (status: PeerLinkSummary["status"], access: PeerLinkSummary["access"]) =>
-    ({
-      environmentId: EnvironmentId.make("env-vps"),
-      label: "Zoro-VPS",
-      status,
-      access,
-    }) as PeerLinkSummary;
+  const memoryShortage = {
+    kind: "available",
+    totalBytes: 8 * 1024 ** 3,
+    availableBytes: 1024 ** 3,
+    reserveBytes: 2 * 1024 ** 3,
+  } as const;
 
-  it.effect.each([
-    {
-      name: "names a reachable full-access linked machine",
-      links: [peer("reachable", "full-access")],
-      includes: ["Zoro-VPS, environmentId env-vps", "target.environmentId"],
-      excludes: ["Do the work inline"],
-    },
-    {
-      name: "advises inline work when no linked machine can take it",
-      links: [peer("unreachable", "full-access"), peer("reachable", "read-only")],
-      includes: ["Do the work inline in this thread instead"],
-      excludes: ["env-vps"],
-    },
-  ])("refuses a delegated task while memory is short and $name", ({ links, includes, excludes }) =>
+  it.effect("refuses another machine's delegated task while memory is short here", () =>
     Effect.gen(function* () {
-      const layerDependencies = Layer.mergeAll(
-        NodeServices.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadEventSequence: () => Effect.succeed(0),
-          hasReceipt: () => Effect.succeed(false),
-          getThreadRecords: () => Effect.succeed(parentProjection([])),
-        }),
-        ServerSettings.layerTest(),
-        providerRegistryLayer([
-          providerSnapshot({
-            instanceId: codexInstanceId,
-            driver: ProviderDriverKind.make("codex"),
-            model: "gpt-5.4",
-          }),
-        ]),
-        adapterRegistryLayer([codexInstanceId]),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(CommandRunner.CommandRunner)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-      );
-      const shortage = {
-        kind: "available",
-        totalBytes: 8 * 1024 ** 3,
-        availableBytes: 1024 ** 3,
-        reserveBytes: 2 * 1024 ** 3,
-      } as const;
+      const admission = yield* MemoryAdmission.MemoryAdmission;
 
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        // Nothing that creates a thread is mocked, so a start past the check would die.
-        const refused = yield* service
-          .delegateTask(scope, {
-            task: "Summarize the diff.",
-            target: { providerInstanceId: codexInstanceId },
-            mode: "async",
-            clientRequestId: "delegate-memory-1",
-          })
-          .pipe(Effect.flip);
-        assert.equal(refused.code, "memory_short");
-        assert.include(refused.message, "1 GiB of 8 GiB is available, under the 2 GiB reserve");
-        for (const text of includes) assert.include(refused.message, text);
-        for (const text of excludes) assert.notInclude(refused.message, text);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorServiceWithGit({}, MemoryAdmission.layerTest(shortage), links).pipe(
-            Layer.provide(layerDependencies),
-          ),
-        ),
+      const refused = yield* OrchestratorMcpService.requireMemoryForDelegation(admission).pipe(
+        Effect.flip,
       );
-    }),
+
+      assert.equal(refused.code, "memory_short");
+      assert.include(refused.message, "1 GiB of 8 GiB is available, under the 2 GiB reserve");
+    }).pipe(Effect.provide(MemoryAdmission.layerTest(memoryShortage))),
   );
 
   it.effect.each([
@@ -5338,6 +5281,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     readonly dispatchDelay?: Duration.Input;
     /** Completes when the first dispatch starts, before its delay. */
     readonly dispatchStarted?: Deferred.Deferred<void>;
+    readonly childRuns?: ReadonlyArray<Record<string, unknown>>;
   }) =>
     Layer.mergeAll(
       NodeServices.layer,
@@ -5354,7 +5298,11 @@ describe("OrchestratorMcpService provider resolution", () => {
                   } as OrchestrationV2ThreadProjection;
                 }),
               )
-            : Effect.succeed(childProjection),
+            : Effect.succeed(
+                input.childRuns === undefined
+                  ? childProjection
+                  : ({ ...childProjection, runs: input.childRuns } as never),
+              ),
         getThreadShell: (id) => Effect.succeed(liveThreadShell(id)),
         hasReceipt: () => Effect.succeed(false),
         isProviderInstanceEnabledForProject: () => Effect.succeed(true),
@@ -5429,6 +5377,59 @@ describe("OrchestratorMcpService provider resolution", () => {
       Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
       ServerSettings.layerTest(),
     );
+
+  it.effect.each([
+    { memory: "short", waitForMemory: true, status: "queued", reason: "Memory is short" },
+    { memory: "free", waitForMemory: undefined, status: "running", reason: undefined },
+  ] as const)(
+    "a delegation asked for while memory is $memory is sent with waitForMemory $waitForMemory",
+    ({ memory, waitForMemory, status, reason }) =>
+      Effect.gen(function* () {
+        const tasks = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
+        const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        // The run the orchestrator makes of each: held in the memory admission queue, or started.
+        const childRun = {
+          id: RunId.make("run:mcp-memory-child"),
+          threadId: childThreadId,
+          ordinal: 1,
+          status: memory === "short" ? "starting" : "running",
+          ...(memory === "short"
+            ? { memoryAdmission: { waitingSince: DateTime.makeUnsafe(0) } }
+            : {}),
+          providerInstanceId: codexInstanceId,
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          rootNodeId: NodeId.make("node:mcp-memory-child-root"),
+          activeAttemptId: null,
+          startedAt: null,
+          completedAt: null,
+        };
+
+        const result = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { providerInstanceId: codexInstanceId },
+            mode: "async",
+            clientRequestId: `delegate-memory-${memory}`,
+          });
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorServiceWithGit(
+              {},
+              MemoryAdmission.layerTest(memory === "short" ? memoryShortage : null),
+            ).pipe(Layer.provide(spawnDependencies({ tasks, dispatched, childRuns: [childRun] }))),
+          ),
+        );
+
+        const [command] = yield* Ref.get(dispatched);
+        assert.equal(command?.type, "delegated_task.request");
+        if (command?.type !== "delegated_task.request") return;
+        assert.equal(command.waitForMemory, waitForMemory);
+        assert.equal(result.status, status);
+        if (reason === undefined) assert.isUndefined(result.queuedReason);
+        else assert.include(result.queuedReason, reason);
+      }),
+  );
 
   it.effect("a delegation naming the work of a running task returns that task", () =>
     Effect.gen(function* () {

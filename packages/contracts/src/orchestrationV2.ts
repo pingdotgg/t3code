@@ -1221,7 +1221,7 @@ export const OrchestrationV2Run = Schema.Struct({
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
-/** An automatic start still waiting for its turn to start; nothing has started its work yet. */
+/** A start held for memory, still waiting for its turn; nothing has started its work yet. */
 export function orchestrationV2RunAwaitsMemory(
   run: Pick<OrchestrationV2Run, "status" | "memoryAdmission">,
 ): boolean {
@@ -4674,6 +4674,8 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    // Memory was short when it was asked for: its run waits in the memory admission queue.
+    waitForMemory: Schema.optional(Schema.Literal(true)),
     // A review task: the parent counts its review rounds and refuses one past the limit.
     review: Schema.optional(OrchestrationV2DelegatedReviewRequest),
     tags: Schema.optional(Schema.Array(ThreadTag)),
