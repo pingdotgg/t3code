@@ -679,23 +679,17 @@ function claudeDescendants(
 }
 
 /**
- * What started at `sinceSeconds` or later and could outlive a Stop that keeps `cli` running.
- * `orphaned` is in the CLI's group but no longer under the CLI, so only the group's end stops it.
- * `outside` left the group; whether the CLI started it is the caller's to tell. What still runs
- * under the CLI in its group is its MCP servers and the tasks it reports, which the adapter sees.
+ * What could outlive a Stop that keeps `cli` running. `orphaned` is in the CLI's group but no
+ * longer under the CLI, so only the group's end stops it. `outside` left the group; whether the
+ * CLI started it is the caller's to tell. What still runs under the CLI in its group is its MCP
+ * servers and the tasks it reports, which the adapter sees.
  */
-function claudeStartedSince(
-  table: ClaudeProcessTable,
-  cli: ClaudeProcessRow,
-  sinceSeconds: number,
-) {
+function claudeBeyondCli(table: ClaudeProcessTable, cli: ClaudeProcessRow) {
   const underCli = new Set(claudeDescendants(table, [cli.pid]).map((row) => row.pid));
-  const started = [...table.byPid.values()].filter(
-    (row) => row.pid !== cli.pid && row.startTimeSeconds >= sinceSeconds,
-  );
+  const others = [...table.byPid.values()].filter((row) => row.pid !== cli.pid);
   return {
-    orphaned: started.filter((row) => row.pgid === cli.pgid && !underCli.has(row.pid)),
-    outside: started.filter((row) => row.pgid !== cli.pgid),
+    orphaned: others.filter((row) => row.pgid === cli.pgid && !underCli.has(row.pid)),
+    outside: others.filter((row) => row.pgid !== cli.pgid),
   };
 }
 
@@ -795,21 +789,20 @@ export function makeClaudeDescendantPoll(
           return exited ? Effect.void : refresh;
         }),
         /**
-         * Reads the table while the CLI runs: `jobs` is what it started at `sinceSeconds` or later
-         * that a Stop keeping it would leave running, `unknown` what else left its group since,
-         * which a job that left its tree may be among. Undefined when the read failed.
+         * Reads the table while the CLI runs: `jobs` is what it started, on any turn, that a Stop
+         * keeping it would leave running, `unknown` what else started since the CLI did, which a
+         * job that left its tree may be among. Undefined when the read failed.
          */
-        startedSinceWhileRunning: (sinceSeconds: number) =>
-          read((rows) => {
-            const cli = rows.byPid.get(cliPid);
-            if (exited || cli === undefined) return undefined;
-            tracker.record(rows, true);
-            const { orphaned, outside } = claudeStartedSince(rows, cli, sinceSeconds);
-            return {
-              jobs: [...orphaned, ...outside.filter((row) => tracker.tracked.has(row.pid))],
-              unknown: outside.filter((row) => !tracker.tracked.has(row.pid)),
-            };
-          }),
+        beyondRunningCli: read((rows) => {
+          const cli = rows.byPid.get(cliPid);
+          if (exited || cli === undefined) return undefined;
+          tracker.record(rows, true);
+          const { orphaned, outside } = claudeBeyondCli(rows, cli);
+          return {
+            jobs: [...orphaned, ...outside.filter((row) => tracker.tracked.has(row.pid))],
+            unknown: tracker.startedSince(rows).filter((row) => row.pgid !== cli.pgid),
+          };
+        }),
         /**
          * Reads the table after the CLI exited: what it left that is still the same process, and
          * what else started since the CLI did, which a job that left its tree may be among.
@@ -1049,10 +1042,10 @@ export interface ClaudeAgentSdkQuerySession {
   >;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /**
-   * Whether a process the CLI started at `since` or later runs on where only closing the CLI ends
-   * it, such as a job a Bash call detached. True when that cannot be told.
+   * Whether a process the CLI started, on any turn, runs on where only closing the CLI ends it,
+   * such as a job a Bash call detached. True when that cannot be told.
    */
-  readonly jobsRunSince: (since: DateTime.Utc) => Effect.Effect<boolean>;
+  readonly runsJobs: Effect.Effect<boolean>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
@@ -2034,23 +2027,20 @@ export const makeLayerQueryRunner = (
           }),
         );
         // Found as `stop` would find it. A failed table or marker read is a job that may run.
-        const jobsSince = (sinceSeconds: number) =>
-          tracker
-            .startedSinceWhileRunning(sinceSeconds)
-            .pipe(
-              Effect.flatMap((found) =>
-                found === undefined || found.jobs.length > 0
-                  ? Effect.succeed(true)
-                  : scanMarker(found.unknown, marker).pipe(
-                      Effect.map((scan) => !scan.complete || scan.marked.length > 0),
-                    ),
-              ),
-            );
-        return { refresh: tracker.refresh, work, settle: tracker.settle, stop, jobsSince };
+        const runsJobs = tracker.beyondRunningCli.pipe(
+          Effect.flatMap((found) =>
+            found === undefined || found.jobs.length > 0
+              ? Effect.succeed(true)
+              : scanMarker(found.unknown, marker).pipe(
+                  Effect.map((scan) => !scan.complete || scan.marked.length > 0),
+                ),
+          ),
+        );
+        return { refresh: tracker.refresh, work, settle: tracker.settle, stop, runsJobs };
       };
       // A scope holds every process its CLI started, whatever group or session it moved to.
-      const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSince")(
-        function* (cliPid: number, sinceSeconds: number) {
+      const scopeRunsJobs = Effect.fn("ClaudeAgentSdkQueryRunner.scopeRunsJobs")(
+        function* (cliPid: number) {
           const membership = yield* fileSystem.readFileString(`/proc/${cliPid}/cgroup`);
           const scopePath = /^0::(\/.*)$/m.exec(membership)?.[1];
           if (scopePath === undefined) return true;
@@ -2063,7 +2053,7 @@ export const makeLayerQueryRunner = (
           const table = indexClaudeProcessTable(yield* readProcessTable);
           const cli = table.byPid.get(cliPid);
           if (cli === undefined) return true;
-          const { orphaned, outside } = claudeStartedSince(table, cli, sinceSeconds);
+          const { orphaned, outside } = claudeBeyondCli(table, cli);
           return orphaned.length > 0 || outside.some((row) => members.has(row.pid));
         },
         Effect.orElseSucceed(() => true),
@@ -2622,17 +2612,11 @@ export const makeLayerQueryRunner = (
               }),
             ),
           ),
-          jobsRunSince: (since) =>
-            Effect.suspend(() => {
-              // Linux derives start times from a whole-second boot time, so `ps` can read a job a
-              // second early. The bound moves back by that second, toward closing the CLI.
-              const sinceSeconds = Math.floor(DateTime.toEpochMillis(since) / 1_000) - 1;
-              if (processExited) return Effect.succeed(true);
-              if (descendants !== undefined) return descendants.jobsSince(sinceSeconds);
-              return scopedCliPid === undefined
-                ? Effect.succeed(true)
-                : scopeJobsSince(scopedCliPid, sinceSeconds);
-            }),
+          runsJobs: Effect.suspend(() => {
+            if (processExited) return Effect.succeed(true);
+            if (descendants !== undefined) return descendants.runsJobs;
+            return scopedCliPid === undefined ? Effect.succeed(true) : scopeRunsJobs(scopedCliPid);
+          }),
           // A job started since the last poll is recorded before the CLI is told to exit.
           close: Effect.suspend(() =>
             processExited || descendants === undefined ? Effect.void : descendants.refresh,
@@ -16804,9 +16788,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 !(yield* Deferred.isDone(existing.closed)) &&
                 (yield* Ref.get(queryContext)) === existing &&
                 !existing.stopping &&
-                // A job a Bash call detached is in no record. Read after the result, once the
-                // stopped call has ended.
-                !(yield* existing.query.jobsRunSince(currentTurn.startedAt))
+                // A job a Bash call detached, on this turn or an earlier one, is in no record.
+                // Read after the result, once the stopped call has ended.
+                !(yield* existing.query.runsJobs)
               ) {
                 return;
               }

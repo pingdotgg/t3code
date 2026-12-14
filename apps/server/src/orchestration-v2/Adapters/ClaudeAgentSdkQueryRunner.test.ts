@@ -8,7 +8,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -493,8 +492,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // What a Stop asks before it keeps the CLI, read while the CLI runs. Start times are
-  // wall-clock, so the turn starts on the wall clock too, and a bound past now finds nothing.
+  // What a Stop asks before it keeps the CLI, read while the CLI runs. No turn bounds it: a job
+  // an earlier turn left is as much the CLI's as one the stopped turn started.
   const jobDir = (cli: string) => {
     const dir = NodePath.dirname(cli);
     // `echo` is a shell builtin, so the CLI says it is ready without starting a process.
@@ -542,8 +541,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       runs: true,
     },
     {
-      // A stdio MCP server starts after the turn that launched its CLI, and is no turn's work.
-      title: "finds no job in what a CLI launched for the turn still runs itself",
+      // A stdio MCP server lives with its CLI, and is no turn's work.
+      title: "finds no job in what the CLI still runs itself",
       job: `${quietSleep} & echo $! > "$dir/job.pid"`,
       runs: false,
     },
@@ -562,28 +561,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         );
         const { ready, cleanup } = jobDir(cli);
         yield* Effect.addFinalizer(() => cleanup);
-        const turnStart = DateTime.nowUnsafe();
         const session = yield* openFakeCli(cli).pipe(Effect.provide(runner));
         yield* Effect.promise(() => ready);
-        const found = yield* session.jobsRunSince(turnStart);
-        const later = yield* session.jobsRunSince(
-          DateTime.add(DateTime.nowUnsafe(), { seconds: 3 }),
-        );
+        const found = yield* session.runsJobs;
         yield* session.close;
-        return { found, later };
+        return found;
       });
-      assert.deepStrictEqual(yield* open(realQueryRunner), { found: runs, later: false });
+      assert.strictEqual(yield* open(realQueryRunner), runs);
       if (runsWhenUnread !== undefined && HostProcess.Platform.defaultValue() === "linux") {
-        const unread = yield* open(makeTestQueryRunner({}, environUnreadable));
-        assert.strictEqual(unread.found, runsWhenUnread);
+        assert.strictEqual(yield* open(makeTestQueryRunner({}, environUnreadable)), runsWhenUnread);
       }
     }),
   );
 
-  // In a scope the CLI's cgroup answers. The test's CLI shares the runner's cgroup, so only a
-  // bound past every process proves the read; a failed read would answer true.
+  // In a scope the CLI's cgroup answers, as the scope's stop would end everything in it.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "reads the jobs of a scoped CLI from its cgroup",
+    "finds a job that left a scoped CLI's group in its cgroup",
     () =>
       Effect.gen(function* () {
         const cli = fakeClaudeCli(
@@ -596,7 +589,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         );
         const { ready, cleanup } = jobDir(cli);
         yield* Effect.addFinalizer(() => cleanup);
-        const turnStart = DateTime.nowUnsafe();
         const session = yield* openFakeCli(cli).pipe(
           Effect.provide(
             realQueryRunner.pipe(
@@ -611,10 +603,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           ),
         );
         yield* Effect.promise(() => ready);
-        assert.isTrue(yield* session.jobsRunSince(turnStart));
-        assert.isFalse(
-          yield* session.jobsRunSince(DateTime.add(DateTime.nowUnsafe(), { seconds: 3 })),
-        );
+        assert.isTrue(yield* session.runsJobs);
         yield* session.close;
       }),
   );

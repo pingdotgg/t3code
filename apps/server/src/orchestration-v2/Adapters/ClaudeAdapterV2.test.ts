@@ -6725,7 +6725,7 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
       leaves: "a detached job",
       closes: true,
       onInterrupt: answersStop,
-      onJobsRunSince: () => Effect.succeed(true),
+      runsJobs: true,
     },
   ])("a Stop that leaves $leaves closes the CLI: $closes", ({ closes, ...query }) =>
     Effect.gen(function* () {
