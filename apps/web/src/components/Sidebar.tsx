@@ -1343,11 +1343,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Older settled rows load per project, so Projects asks for every known project but scratch.
   const settledScopeProjectKeys = scopedProjectKeys ?? projectsTabKeys;
   const excludeAgentCreated = inNoProjectTab && !showAgentStartedThreads;
+  const viewedThread = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
   const setThreadTab = useStableCallback((tab: ThreadListTab) => {
     if (tab === threadTab) return;
     clearSelection();
     setPersistedThreadTab(tab);
     scrollSidebarToTop(sidebarContentRef.current);
+    if (
+      tab === "no-project" &&
+      (viewedThread == null ||
+        !noProjectTabKeys.has(`${viewedThread.environmentId}:${viewedThread.projectId}`))
+    ) {
+      startScratchThreadNear(viewedThread?.environmentId ?? null);
+    }
   });
   const awaitingUserCount = (tab: ThreadListTab) =>
     countThreadsAwaitingUser(threads, {
@@ -3630,11 +3638,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     if (inNoProjectTab && !(event?.shiftKey ?? false)) {
       if (isMobile) setOpenMobile(false);
-      startScratchThreadNear(
-        newThreadContext.activeThread?.environmentId ??
-          newThreadContext.activeDraftThread?.environmentId ??
-          null,
-      );
+      startScratchThreadNear(viewedThread?.environmentId ?? null);
       return;
     }
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
