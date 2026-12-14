@@ -27,7 +27,7 @@ import {
   type PullRequestActivity,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
-  type PullRequestDetail,
+  PullRequestDetail,
   type PullRequestPreview,
   type PullRequestChecks,
   type PullRequestDiffFileContentsInput,
@@ -150,6 +150,7 @@ const DIFF_SWEEP_INTERVAL = Duration.minutes(1);
 const VIEWER_CACHE_TTL = Duration.minutes(10);
 const STALE_DETAIL_WINDOW = Duration.minutes(10);
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
+const sameDetail = Schema.toEquivalence(PullRequestDetail);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
@@ -3983,7 +3984,16 @@ export const make = Effect.gen(function* () {
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
+        const held = lastGoodDetail.peek(key);
+        // Readers were served the held detail; tell them when the host now says otherwise.
+        const changed =
+          held !== undefined && !sameDetail({ ...held, observedAt: value.observedAt }, value);
         return noteDetailReading(input, summary).pipe(
+          Effect.andThen(
+            changed
+              ? emitRefresh({ projectId: input.projectId, reference: refreshReference(input) })
+              : Effect.void,
+          ),
           Effect.andThen(
             shouldReplaceHeldSummary(key, summary)
               ? lastGoodSummary.record(key, summary)
