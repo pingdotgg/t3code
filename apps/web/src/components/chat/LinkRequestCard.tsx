@@ -9,6 +9,9 @@ import {
   linkRequestFailureMessage,
   linkRequestInitialMachine,
   type LinkRequestItem,
+  type LinkPairingInput,
+  linkPairing,
+  staleLinkChoices,
   linkRequestTarget,
   linkRequestTargetName,
   rankMachinesByHint,
@@ -29,14 +32,22 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, LinkIcon, MinusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  usePreparedConnection,
+} from "../../state/session";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
-import { LinkAddressWarning, LinkMachineBadge } from "../settings/LinkMachineSelect";
+import {
+  LinkAddressWarning,
+  LinkMachineBadge,
+  LinkPairingWait,
+} from "../settings/LinkMachineSelect";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -191,7 +202,10 @@ function LinkRequestDialog(props: {
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
-  const [pairingCode, setPairingCode] = useState("");
+  // Kept with the target it was pasted for, so it never goes to another machine or address.
+  const [pasted, setPasted] = useState({ key: "", code: "" });
+  // The target the user chose to paste a code for while this app could not create one.
+  const [manualFor, setManualFor] = useState<string | null>(null);
   const [step, setStep] = useState<LinkStep>("machine");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -217,19 +231,34 @@ function LinkRequestDialog(props: {
       machines.some((machine) => machine.environmentId === target.environmentId)
     );
   const targetId = target.kind === "machine" ? target.environmentId : null;
-  const connected = usePreparedConnection(targetId);
+  const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
+  const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   const needsAddress =
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
-  // This client mints a code there when it is connected with a session that may
-  // create pairing links, and only for its own addresses: anything can answer
-  // as that machine at one typed in, so that one gets a code the user fetched.
-  const canMint =
-    targetId !== null &&
-    !needsAddress &&
-    Option.isSome(connected) &&
-    mayMint &&
-    !mintFailed.has(targetId);
+  const machine = machines.find((candidate) => candidate.environmentId === targetId);
+  const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
+  const pairingCode = pasted.key === targetKey ? pasted.code : "";
+  const failedHere = targetId !== null && mintFailed.has(targetId);
+  const pairingInput = {
+    machine,
+    needsAddress,
+    prepared: Option.isSome(prepared),
+    access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
+    mintFailed: failedHere,
+    pasted: pairingCode.trim().length > 0,
+    pasteChosen: manualFor === targetKey,
+  } satisfies LinkPairingInput;
+  const pairing = linkPairing(pairingInput);
+  // Dropped during render, keyed off the machine's own state rather than the form shown.
+  const stale = staleLinkChoices(pairingInput);
+  if (stale.mintFailed) {
+    setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
+    setError(null);
+  }
+  if (stale.pasteChosen) setManualFor(null);
+  const canMint = pairing.kind === "mint";
+  const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   // An address the agent gave is already filled in; only one the user must type is asked for.
   const asksAddress = needsAddress && item.url === undefined;
   const useExisting = target.kind === "machine" && target.linked;
@@ -245,7 +274,9 @@ function LinkRequestDialog(props: {
     setChoice(null);
     setAddress(item.url ?? "");
     setAccess(linkRequestDefaultAccess(item));
-    setPairingCode("");
+    setPasted({ key: "", code: "" });
+    setManualFor(null);
+    setMintFailed(new Set());
     setStep("machine");
     setError(null);
   };
@@ -395,6 +426,10 @@ function LinkRequestDialog(props: {
                     ) : null}
                   </label>
                 ) : null}
+                {/* Reconnecting may find an address, so it is offered before one is asked for. */}
+                {asksAddress && !machineReady && waiting !== null && machine !== undefined ? (
+                  <LinkPairingWait machine={machine} pairing={waiting} disabled={busy} />
+                ) : null}
               </>
             ) : (
               <>
@@ -404,20 +439,36 @@ function LinkRequestDialog(props: {
                 {useExisting ? null : (
                   <>
                     {needsAddress ? <LinkAddressWarning address={address} /> : null}
-                    {canMint ? null : (
+                    {canMint ? null : waiting !== null && machine !== undefined ? (
+                      <LinkPairingWait
+                        machine={machine}
+                        pairing={waiting}
+                        disabled={busy}
+                        onUseCode={() => setManualFor(targetKey)}
+                      />
+                    ) : (
                       <label className="block space-y-1.5">
                         <span className="block text-xs font-medium text-foreground">
                           <T>Pairing code</T>
                         </span>
                         <Input
                           value={pairingCode}
-                          onChange={(event) => setPairingCode(event.target.value)}
+                          onChange={(event) =>
+                            setPasted({ key: targetKey, code: event.target.value })
+                          }
                           placeholder={gt`Paste the code`}
                           disabled={busy}
                           autoComplete="one-time-code"
                           nativeInput
                           spellCheck={false}
                         />
+                        {pairing.kind === "manual" && pairing.denied ? (
+                          <span className="block text-xs text-muted-foreground">
+                            <T>
+                              Your session on <Var>{targetName}</Var> cannot create pairing codes.
+                            </T>
+                          </span>
+                        ) : null}
                         <span className="block text-xs text-muted-foreground">
                           {unnamed ? (
                             <T>

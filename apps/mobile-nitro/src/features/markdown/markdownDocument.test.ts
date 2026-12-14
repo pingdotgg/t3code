@@ -5,6 +5,7 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
+  markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
 
@@ -27,6 +28,26 @@ describe("markdownParts", () => {
         text: "```\n![code](./code.png)\n```\n- ![listed](./listed.png)",
       },
     ]);
+
+    const listedExample = [
+      "- ```markdown",
+      "  ![code](./code.png)",
+      "  ```",
+      "![after](./after.png)",
+    ].join("\n");
+    expect(markdownParts(listedExample).map((part) => part.kind)).toEqual(["markdown", "image"]);
+
+    // A fence left of the item's content column ends the item and opens a new code block.
+    const outdentedFence = ["- ```", "  sample", "```", "![code](./code.png)", "```"].join("\n");
+    expect(markdownParts(outdentedFence).map((part) => part.kind)).toEqual(["markdown"]);
+
+    // An unclosed list fence ends with its list item.
+    const leftList = ["- ```md", "    example", "", "![outside](./outside.png)"].join("\n");
+    expect(markdownParts(leftList).map((part) => part.kind)).toEqual(["markdown", "image"]);
+    expect(extractInlineMarkdownImageUrls(leftList)).toEqual(["./outside.png"]);
+    expect(
+      rewriteInlineMarkdownImageUrls(leftList, new Map([["./outside.png", "https://signed"]])),
+    ).toContain("![outside](<https://signed>)");
   });
 
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
@@ -57,7 +78,7 @@ describe("markdownParts", () => {
     const markdown = [
       "![Before](/tmp/before.png) ![After](/tmp/after.png)",
       "Result: ![Shot](file:///Users/julius/shot(1).png)",
-      '<img src="/Users/julius/html.png" alt="HTML Shot" />',
+      '<img title="More > less" src="/Users/julius/html.png" alt="HTML Shot" />',
     ].join("\n");
     expect(markdownParts(markdown)).toEqual([
       { kind: "image", line: 0, image: { alt: "Before", url: "/tmp/before.png" } },
@@ -66,6 +87,23 @@ describe("markdownParts", () => {
       { kind: "image", line: 1, image: { alt: "Shot", url: "file:///Users/julius/shot(1).png" } },
       { kind: "image", line: 2, image: { alt: "HTML Shot", url: "/Users/julius/html.png" } },
     ]);
+
+    // A `>` inside a quoted attribute does not end the tag, in a list item either.
+    const listed = `- <img title='a > b' src="/tmp/a.png" data-by=it's alt="Shot"> after`;
+    expect(extractInlineMarkdownImageUrls(listed)).toEqual(["/tmp/a.png"]);
+    expect(
+      rewriteInlineMarkdownImageUrls(listed, new Map([["/tmp/a.png", "https://signed"]])),
+    ).toBe("- ![Shot](<https://signed>) after");
+
+    // In a table cell the native renderer would show the raw tag.
+    expect(
+      markdownWithHtmlImages(
+        '| <img src="https://x.dev/a.png?a=1&amp;b=2" width="180"> | <img alt="B|C" src="/b.png"> |',
+      ),
+    ).toBe("| ![](<https://x.dev/a.png?a=1&b=2>) | ![B\\|C](</b.png>) |");
+    expect(
+      markdownParts(markdownWithHtmlImages('<img src="https://x.dev/a.png?a=1&amp;b=2">')),
+    ).toEqual([{ kind: "image", line: 0, image: { alt: "", url: "https://x.dev/a.png?a=1&b=2" } }]);
   });
 
   it("resolves reference-style images and preserves linked badges and mid-sentence inline images", () => {
@@ -148,14 +186,15 @@ describe("markdownLinksJson", () => {
   it("turns file links and file path code spans into pills, leaving web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(
-        "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts` and [docs](https://example.com).",
+        "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts`, [report](sandbox:C:/Users/test/report.md#L7) and [docs](https://example.com).",
         "#0096af",
       ),
     );
     expect(
       entries.map((entry: { url: string; pill: { label: string } }) => entry.pill.label),
-    ).toEqual(["View.tsx · L12", "path.ts"]);
+    ).toEqual(["View.tsx · L12", "report.md · L7", "path.ts"]);
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
+    expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
   it("uses the default file icon for filenames matching Object.prototype keys", () => {

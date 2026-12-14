@@ -12,8 +12,10 @@ const harness = vi.hoisted(() => ({
   loadImage: (_event: { source: { width: number; height: number } }) => {},
   Passthrough: ({ children }: { children?: unknown }) => children,
   pressable: {} as HandlerProps,
+  pressablesByLabel: {} as Record<string, HandlerProps>,
   gestures: {} as Record<string, GestureHandlers>,
   contentStyle: () => ({}) as { transform?: Transform },
+  presentationSources: [] as string[],
 }));
 
 vi.mock("react-native", () => {
@@ -24,6 +26,8 @@ vi.mock("react-native", () => {
     Platform: { OS: "ios" },
     Pressable: (props: HandlerProps & { children?: ReactNode; style?: unknown }) => {
       harness.pressable = props;
+      const label = (props as { accessibilityLabel?: string }).accessibilityLabel;
+      if (label) harness.pressablesByLabel[label] = props;
       return <View style={props.style}>{props.children}</View>;
     },
     StyleSheet: { absoluteFill: {} },
@@ -86,11 +90,23 @@ vi.mock("../../components/ui/AppText", () => ({
 }));
 vi.mock("../../components/MediaActionsMenu", () => ({ MediaActionsMenu: harness.Passthrough }));
 vi.mock("../../components/ui/NativePresentation", () => ({
-  PresentationSource: harness.Passthrough,
+  PresentationSource: ({ identifier, children }: { identifier: string; children?: unknown }) => {
+    harness.presentationSources.push(identifier);
+    return children;
+  },
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
-vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
-import { MarkdownImageAvailableWidthContext, ThreadMarkdownImageView } from "./ThreadMarkdownImage";
+vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+
+import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
+import { useImageAssetUrlState } from "../../state/assets";
+import {
+  MarkdownImageAvailableWidthContext,
+  ThreadMarkdownImage,
+  ThreadMarkdownImageView,
+} from "./ThreadMarkdownImage";
 
 it("keeps the frame size when the same image reports a different decoded width", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -293,6 +309,102 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
       await act(async () => harness.gestures.pan!.onUpdate!({ translationX: 20, translationY: 0 }));
       expect(zoom()).toEqual({ scale: 3, x: 10, y: 0 });
     }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("gives each occurrence of a repeated image its own presentation source", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
+    _tag: "Success",
+    url: "https://example.test/photo.png",
+  } as ReturnType<typeof useImageAssetUrlState>);
+  harness.presentationSources = [];
+  const root = createRoot(document.createElement("div"));
+  const onPressPreview = vi.fn();
+  const occurrence = (alt: string) => (
+    <ThreadMarkdownImage
+      environmentId={"env" as EnvironmentId}
+      resource={{ _tag: "media-file", threadId: "thread" as ThreadId, path: "photo.png" }}
+      alt={alt}
+      onPressPreview={onPressPreview}
+    />
+  );
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          {occurrence("First copy")}
+          {occurrence("Second copy")}
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    // Each copy also sits in a shared `preview:` source, which only swiped-to gallery pages resolve.
+    const [first, second] = new Set(
+      harness.presentationSources.filter((identifier) => !identifier.startsWith("preview:")),
+    );
+    // The native viewer animates from whichever registered view has the identifier it is given.
+    expect(second).not.toBe(first);
+
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(onPressPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceIdentifier: second }),
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("opens a repeated message image from the tapped copy, inside the message gallery", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
+    _tag: "Success",
+    url: "https://example.test/photo.png",
+  } as ReturnType<typeof useImageAssetUrlState>);
+  harness.presentationSources = [];
+  harness.pressablesByLabel = {};
+  const root = createRoot(document.createElement("div"));
+  const onPressPreview = vi.fn();
+  const resource = {
+    _tag: "media-file",
+    threadId: "thread" as ThreadId,
+    path: "photo.png",
+  } as const;
+  // The thread feed wraps each message in a gallery of its images, deduplicated by resource.
+  const page = { kind: "image", environmentId: "env" as EnvironmentId, resource } as const;
+  const occurrence = (alt: string) => (
+    <ThreadMarkdownImage
+      environmentId={page.environmentId}
+      resource={resource}
+      alt={alt}
+      onPressPreview={onPressPreview}
+    />
+  );
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          <FilePreviewGallery value={[page]}>
+            {occurrence("First copy")}
+            {occurrence("Second copy")}
+          </FilePreviewGallery>
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    const galleryIdentifier = filePreviewSourceIdentifier(page);
+    const [first, second] = new Set(
+      harness.presentationSources.filter((identifier) => identifier !== galleryIdentifier),
+    );
+    expect(first).toBeDefined();
+    expect(second).not.toBe(first);
+    // A page swiped to without a tapped copy still closes into a thumbnail.
+    expect(harness.presentationSources).toContain(galleryIdentifier);
+
+    await act(async () => harness.pressablesByLabel["First copy"]!.onPress?.({ nativeEvent: {} }));
+    expect(onPressPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sourceIdentifier: first }),
+    );
   } finally {
     await act(async () => root.unmount());
   }
