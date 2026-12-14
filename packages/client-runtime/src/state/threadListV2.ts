@@ -529,7 +529,13 @@ export function resolveProjectFolderDot(
   let hasWorking = false;
   for (const thread of threads) {
     const status = resolveThreadListRowStatus(thread);
-    if (status === "input" || status === "approval" || status === "request" || status === "limited")
+    if (
+      status === "input" ||
+      status === "action" ||
+      status === "approval" ||
+      status === "request" ||
+      status === "limited"
+    )
       return "attention";
     if (status === "failed") hasFailed = true;
     else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
