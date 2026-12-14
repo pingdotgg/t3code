@@ -8,6 +8,7 @@ import { isElectron } from "~/env";
 import { ScopeItems } from "../products/Crumbs";
 import type { WorkScope } from "../products/data";
 import { PageCrumb, useScopeNavigation } from "../products/PageCrumb";
+import { useCutTooltip } from "../sidebar/cutTooltip";
 
 /** Where you are, and New thread. Run is on the Milestone and Start on the item. */
 export function PageTopBar({
@@ -23,12 +24,13 @@ export function PageTopBar({
   readonly onNewThread: () => void;
 }) {
   const nav = useScopeNavigation(view);
+  const tooltip = useCutTooltip("New thread", "bottom");
   return (
-    <WorkspacePageHeader electron={isElectron} className="gap-2 border-b">
+    <WorkspacePageHeader electron={isElectron} className="@container/top-bar gap-2">
       <WorkspaceBreadcrumb ariaLabel="Project" className="min-w-0">
         <ScopeItems scope={scope} onPick={nav.switchProject} />
-        <WorkspaceBreadcrumbItem current>
-          <h1 className="min-w-0">
+        <WorkspaceBreadcrumbItem current className="shrink-0">
+          <h1 className="flex min-w-0">
             <PageCrumb
               page={view}
               onPick={(target) => {
@@ -40,9 +42,11 @@ export function PageTopBar({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       <div className="min-w-0 flex-1" />
-      <Button size="xs" onClick={onNewThread}>
+      <Button size="sm" onClick={onNewThread} {...tooltip}>
         <PlusIcon />
-        <span className="max-md:sr-only">New thread</span>
+        <span data-cut-name className="@max-xl/top-bar:sr-only">
+          New thread
+        </span>
       </Button>
     </WorkspacePageHeader>
   );

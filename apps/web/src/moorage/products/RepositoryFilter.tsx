@@ -35,27 +35,22 @@ const keysOf = (choices: ReadonlyArray<RepositoryChoice>) => choices.map((choice
 function RepositoryRows({ list }: { readonly list: ListScope }) {
   const [query, setQuery] = useState("");
   const { choices, hidden } = list;
-  const fixed = list.scope?.projects.length === 1;
   const searchable = choices.length > SEARCH_THRESHOLD;
   const needle = query.trim().toLowerCase();
   const shown = choices.filter((choice) => choice.name.toLowerCase().includes(needle));
   const severalHosts = new Set(choices.map((choice) => choice.host)).size > 1;
   const rows = (
     <>
-      {fixed ? null : (
-        <>
-          <MenuCheckboxItem
-            checked={hidden.length === 0}
-            onCheckedChange={(next) => chooseRepositories(keysOf(choices), next)}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <LayersIcon aria-hidden className="size-3.5" />
-              <span className="min-w-0 flex-1 truncate">Show all</span>
-            </span>
-          </MenuCheckboxItem>
-          <MenuSeparator />
-        </>
-      )}
+      <MenuCheckboxItem
+        checked={hidden.length === 0}
+        onCheckedChange={(next) => chooseRepositories(keysOf(choices), next)}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <LayersIcon aria-hidden className="size-3.5" />
+          <span className="min-w-0 flex-1 truncate">Show all</span>
+        </span>
+      </MenuCheckboxItem>
+      <MenuSeparator />
       {shown.length === 0 ? <MenuItem disabled>No matching repositories.</MenuItem> : null}
       {shown.map((choice) => {
         const { Icon } = getSourceControlPresentationForKind(choice.provider ?? "unknown");
@@ -65,7 +60,6 @@ function RepositoryRows({ list }: { readonly list: ListScope }) {
           <MenuCheckboxItem
             key={choice.key}
             checked={!hidden.includes(choice.key)}
-            disabled={fixed}
             onCheckedChange={(next) => chooseRepositories([choice.key], next)}
           >
             <span className="flex min-w-0 items-center gap-2">
@@ -82,12 +76,6 @@ function RepositoryRows({ list }: { readonly list: ListScope }) {
           </MenuCheckboxItem>
         );
       })}
-      {fixed ? (
-        <>
-          <MenuSeparator />
-          <MenuItem disabled>Always shown: it is chosen at the top of the page.</MenuItem>
-        </>
-      ) : null}
     </>
   );
   if (!searchable) return rows;
@@ -109,7 +97,10 @@ function RepositoryRows({ list }: { readonly list: ListScope }) {
 /** Which repositories the Pull requests and Issues pages read: one choice for both pages. */
 export function RepositoriesSubmenu() {
   const list = useListScope();
-  if (list.choices.length === 0) return null;
+  // One Project at the top of the page is one repository, so nothing is left to choose. The line
+  // T3 Code's menus draw after this entry goes with it.
+  if (list.choices.length === 0 || list.scope?.projects.length === 1)
+    return <span hidden className="[&+[data-slot=menu-separator]]:hidden" />;
   const submenu = (
     <MenuSub>
       <MenuSubTrigger>
@@ -165,15 +156,16 @@ export function EveryRepositoryHidden({ list }: { readonly list: ListScope }) {
   );
 }
 
-/** The quiet line under a list that leaves repositories out. */
+/** The quiet line above a list that leaves repositories out. */
 export function HiddenRepositories({ list }: { readonly list: ListScope }) {
   const hidden = list.choices.filter((choice) => list.hidden.includes(choice.key));
   if (hidden.length === 0) return null;
   const names = hidden.slice(0, 3).map((choice) => choice.name);
   const more = hidden.length - names.length;
   return (
-    <p className="flex flex-wrap items-center justify-center gap-x-1.5 px-3 pb-2 text-xs text-muted-foreground">
-      <span className="min-w-0 text-center break-words">
+    <p className="flex min-w-0 items-center gap-x-1.5 px-3 text-xs text-muted-foreground">
+      <EyeOffIcon aria-hidden className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">
         {countOf(hidden.length)} hidden: {names.join(", ")}
         {more > 0 ? ` and ${more} more` : null}
       </span>
