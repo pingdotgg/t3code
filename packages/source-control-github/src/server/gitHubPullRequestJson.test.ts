@@ -909,20 +909,6 @@ describe("review thread decoding", () => {
   });
 });
 
-describe("ReviewThreads", () => {
-  it("caps the initial query after the 104-point rate-limit regression", () => {
-    const match = ReviewThreads.document.match(
-      /reviewThreads\(first:(\d+)[\s\S]*?\.\.\.ThreadComment[\s\S]*$/u,
-    );
-    const comments = ReviewThreads.document.match(/comments\(first:(\d+)\)\{totalCount/u);
-
-    expect(match).not.toBeNull();
-    expect(comments).not.toBeNull();
-    if (match === null || comments === null) throw new Error("expected review-thread connections");
-    expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(1_000);
-  });
-});
-
 describe("reviewer candidate decoding", () => {
   const candidatesJson = (input: {
     readonly assignable: ReadonlyArray<Record<string, unknown> | null>;

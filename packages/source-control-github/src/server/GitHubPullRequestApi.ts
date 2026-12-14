@@ -457,6 +457,10 @@ const FILES_VIEWED_PER_REQUEST = 100;
 const NODE_ID_CACHE_CAPACITY = 128;
 
 const REVIEW_THREAD_PAGES = 10;
+// GitHub prices nested comment and reaction connections from the requested page size.
+const REVIEW_THREADS_FIRST_PAGE_SIZE = 25;
+const REVIEW_THREADS_PAGE_SIZE = 100;
+const REVIEW_THREADS_LIMIT = 1_000;
 
 const CHECK_CONTEXT_PAGES = 10;
 
@@ -2569,7 +2573,13 @@ export const make = Effect.gen(function* () {
           input,
           50,
           (requestedReviewers) =>
-            client.ReviewThreads({ owner, name, number: input.number, requestedReviewers }),
+            client.ReviewThreads({
+              owner,
+              name,
+              number: input.number,
+              requestedReviewers,
+              threadPageSize: REVIEW_THREADS_FIRST_PAGE_SIZE,
+            }),
         ).pipe(graphql(target), Effect.map(toReviewThreadPage), Effect.flatMap(found(target)));
         const entries: GitHubReviewThreadEntry[] = [...first.threads];
         const avatarsByLogin = new Map(first.avatarsByLogin);
@@ -2578,14 +2588,15 @@ export const make = Effect.gen(function* () {
         const dismissalsByReviewId = new Map(first.dismissalsByReviewId);
         const dismissalCursor = first.nextDismissalCursor;
         let cursor = first.nextCursor;
-        let page = 1;
+        let remaining = REVIEW_THREADS_LIMIT - REVIEW_THREADS_FIRST_PAGE_SIZE;
         // Later pages carry the threads alone; the PR-wide fields above come from the first.
-        while (cursor !== null && page < REVIEW_THREAD_PAGES) {
+        while (cursor !== null && remaining > 0) {
+          const threadPageSize = Math.min(remaining, REVIEW_THREADS_PAGE_SIZE);
           const later: Pick<
             GitHubReviewThreadPage,
             "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"
           > = yield* client
-            .ReviewThreadPages({ owner, name, number: input.number, after: cursor })
+            .ReviewThreadPages({ owner, name, number: input.number, after: cursor, threadPageSize })
             .pipe(
               graphql(target),
               Effect.map(toLaterReviewThreadPage),
@@ -2596,7 +2607,7 @@ export const make = Effect.gen(function* () {
           for (const [login, avatarUrl] of later.avatarsByLogin)
             avatarsByLogin.set(login, avatarUrl);
           cursor = later.nextCursor;
-          page += 1;
+          remaining -= threadPageSize;
         }
 
         if (dismissalCursor !== null) {

@@ -3123,7 +3123,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("follows the cursor to the review threads the first page left behind", () =>
+  it.effect("follows review-thread cursors within the nested comment budget", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(
@@ -3162,14 +3162,28 @@ layer("GitHubPullRequestApi.layer", (it) => {
         number: 7,
       });
 
-      expect(callAt(0)).toMatchObject({ operationName: "ReviewThreads" });
+      const first = callAt(0);
+      assert(first.kind === "graphql");
+      expect(first).toMatchObject({
+        operationName: "ReviewThreads",
+        variables: { threadPageSize: 25 },
+      });
       // Later pages ask for the threads alone and keep the first page's PR-wide fields.
       const later = callAt(1);
       assert(later.kind === "graphql");
       expect(later).toMatchObject({
         operationName: "ReviewThreadPages",
-        variables: { after: "Y3Vyc29yOjE" },
+        variables: { after: "Y3Vyc29yOjE", threadPageSize: 100 },
       });
+      // The nested connection bound protects the previous 104-point query regression.
+      for (const page of [first, later]) {
+        expect(page.query).toMatch(/reviewThreads\(first:\$threadPageSize\b/u);
+        const comments = page.query.match(/comments\(first:(\d+)\)\{totalCount/u);
+        assert(comments !== null);
+        expect(
+          Number(page.variables?.["threadPageSize"]) * Number(comments[1]),
+        ).toBeLessThanOrEqual(1_000);
+      }
       for (const field of ["reviewRequests", "commits(", "reviewDismissals", "latestReviews"])
         expect(later.query).not.toContain(field);
       expect(conversation.comments.map((comment) => comment.id)).toEqual(["c1", "c2"]);
@@ -3209,6 +3223,32 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
       assert.isTrue(conversation.truncated);
       assert.isFalse(conversation.reviewThreadsTruncated);
+    }),
+  );
+
+  it.effect("keeps the review-thread limit after a smaller first page", () =>
+    Effect.gen(function* () {
+      let start = 0;
+      for (const pageSize of [25, ...Array.from({ length: 9 }, () => 100), 75]) {
+        const nodes = Array.from({ length: pageSize }, (_, index) =>
+          thread(`PRRT_${start + index}`, `comment-${start + index}`),
+        );
+        start += pageSize;
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(output(reviewThreadsPage(nodes, `cursor-${start}`))),
+        );
+      }
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const conversation = yield* cli.listReviewThreadComments(pullRequestInput);
+
+      expect(conversation.reviewThreads).toHaveLength(1_000);
+      expect(conversation.reviewThreads.at(-1)?.id).toBe("PRRT_999");
+      expect(conversation.reviewThreadsTruncated).toBe(true);
+      expect(variablesOf("ReviewThreadPages").at(-1)).toMatchObject({
+        after: "cursor-925",
+        threadPageSize: 75,
+      });
     }),
   );
 

@@ -88,13 +88,19 @@ fragment ReviewThreadPage on PullRequestReviewThreadConnection {
 #
 # `viewerCanUpdate` and `viewerDidAuthor` belong to the pull request this query is already
 # standing on, so what the reader may do with it arrives with the conversation.
-query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedReviewers: Int!) {
+query ReviewThreads(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $requestedReviewers: Int!
+  $threadPageSize: Int!
+) {
   viewer {
     login
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
+      reviewThreads(first: $threadPageSize) {
         ...ReviewThreadPage
       }
       viewerCanUpdate
@@ -204,13 +210,19 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
 
 # The review threads past the first page. Everything else `ReviewThreads` asks for describes the
 # whole pull request and arrived with that page, so later pages carry the threads alone.
-query ReviewThreadPages($owner: String!, $name: String!, $number: Int!, $after: String!) {
+query ReviewThreadPages(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $after: String!
+  $threadPageSize: Int!
+) {
   viewer {
     login
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100, after: $after) {
+      reviewThreads(first: $threadPageSize, after: $after) {
         ...ReviewThreadPage
       }
     }
