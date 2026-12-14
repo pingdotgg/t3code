@@ -4,6 +4,8 @@ import {
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2LinkedSender,
+  type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
@@ -96,9 +98,13 @@ interface SendOptions {
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
-  readonly creationSource?: "web" | "mcp" | "provider";
+  readonly creationSource?: "web" | "mcp" | "provider" | "server";
+  readonly senderThreadId?: ThreadId;
+  readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly notification?: OrchestrationV2Notification;
 }
 
 const dispatchMessage = (
@@ -119,8 +125,12 @@ const dispatchMessage = (
   text,
   attachments: [...(options.attachments ?? [])],
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
+  ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
+  ...(options.linkedSender === undefined ? {} : { linkedSender: options.linkedSender }),
+  ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
+  ...(options.notification === undefined ? {} : { notification: options.notification }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -220,7 +230,7 @@ export const Thread = {
     }),
   }),
 
-  restart: (threadId: ThreadId, text: string): CommandBuilder => ({
+  restart: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `restart ${quote(text)}`,
     threadId,
@@ -235,7 +245,7 @@ export const Thread = {
         "restart",
         text,
         { type: "restart_active", targetRunId: runId },
-        {},
+        options,
       );
     }),
   }),
@@ -248,7 +258,10 @@ export const Thread = {
       Effect.succeed({ type: "thread.stop", commandId: ctx.nextCommandId("stop"), threadId: tid }),
   }),
 
-  interrupt: (threadId: ThreadId): CommandBuilder => ({
+  interrupt: (
+    threadId: ThreadId,
+    options: { readonly holdQueue?: boolean } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "run.interrupt",
     threadId,
@@ -262,6 +275,7 @@ export const Thread = {
         commandId: ctx.nextCommandId("interrupt"),
         threadId: tid,
         runId,
+        ...(options.holdQueue === undefined ? {} : { holdQueue: options.holdQueue }),
       };
     }),
   }),
@@ -306,6 +320,127 @@ export const Thread = {
         targetRunId,
       };
     }),
+  }),
+
+  resumeQueue: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "queue.resume",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "queue.resume",
+        commandId: ctx.nextCommandId("resume-queue"),
+        threadId: tid,
+      }),
+  }),
+
+  editQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId,
+    input: {
+      readonly text: string;
+      readonly modelSelection?: ModelSelection;
+      readonly attachments?: ReadonlyArray<ChatAttachment>;
+    },
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `queued-run.edit (${String(indexOrRunId)})`,
+    threadId,
+    build: Effect.fn("Story.Thread.editQueued")(function* (ctx, tid) {
+      const runId = yield* orFail(
+        queuedRunId(yield* projectionOf(ctx.orchestrator, tid), indexOrRunId),
+        `Thread.editQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
+      );
+      return {
+        type: "queued-run.edit" as const,
+        commandId: ctx.nextCommandId("edit-queued"),
+        threadId: tid,
+        runId,
+        text: input.text,
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
+      };
+    }),
+  }),
+
+  cancelQueued: (threadId: ThreadId, indexOrRunId: number | RunId = 0): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `queued-run.cancel (${String(indexOrRunId)})`,
+    threadId,
+    build: Effect.fn("Story.Thread.cancelQueued")(function* (ctx, tid) {
+      const runId = yield* orFail(
+        queuedRunId(yield* projectionOf(ctx.orchestrator, tid), indexOrRunId),
+        `Thread.cancelQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
+      );
+      return {
+        type: "queued-run.cancel" as const,
+        commandId: ctx.nextCommandId("cancel-queued"),
+        threadId: tid,
+        runId,
+      };
+    }),
+  }),
+
+  reorderQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId,
+    beforeIndexOrRunId: number | RunId,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `queued-run.reorder (${String(indexOrRunId)} before ${String(beforeIndexOrRunId)})`,
+    threadId,
+    build: Effect.fn("Story.Thread.reorderQueued")(function* (ctx, tid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
+      const runId = yield* orFail(
+        queuedRunId(projection, indexOrRunId),
+        `Thread.reorderQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
+      );
+      const beforeRunId = yield* orFail(
+        queuedRunId(projection, beforeIndexOrRunId),
+        `Thread.reorderQueued: no queued run ${String(beforeIndexOrRunId)} on ${tid}`,
+      );
+      return {
+        type: "queued-run.reorder" as const,
+        commandId: ctx.nextCommandId("reorder-queued"),
+        threadId: tid,
+        runId,
+        beforeRunId,
+      };
+    }),
+  }),
+
+  settle: (
+    threadId: ThreadId,
+    options: { readonly expectedLatestRunIndex?: number } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.settle",
+    threadId,
+    build: Effect.fn("Story.Thread.settle")(function* (ctx, tid) {
+      const expectedLatestRunId =
+        options.expectedLatestRunIndex === undefined
+          ? undefined
+          : (yield* projectionOf(ctx.orchestrator, tid)).runs[options.expectedLatestRunIndex]?.id;
+      return {
+        type: "thread.settle" as const,
+        commandId: ctx.nextCommandId("settle"),
+        threadId: tid,
+        ...(expectedLatestRunId === undefined ? {} : { expectedLatestRunId }),
+      };
+    }),
+  }),
+
+  unsettle: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.unsettle",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.unsettle",
+        commandId: ctx.nextCommandId("unsettle"),
+        threadId: tid,
+        reason: "user",
+      }),
   }),
 
   /** `as` names the child thread so later steps can address it before its id is known. */
@@ -562,18 +697,30 @@ export const Thread = {
       readonly branch?: string | null;
       readonly worktreePath?: string | null;
       readonly expectedWorktreePath?: string | null;
+      readonly expectedEmpty?: boolean;
+      readonly continuation?: { readonly text: string };
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.metadata.update",
     threadId,
-    build: (ctx, tid) =>
-      Effect.succeed({
+    build: (ctx, tid) => {
+      const { continuation, ...rest } = fields;
+      return Effect.succeed({
         type: "thread.metadata.update",
         commandId: ctx.nextCommandId("metadata"),
         threadId: tid,
-        ...fields,
-      }),
+        ...rest,
+        ...(continuation === undefined
+          ? {}
+          : {
+              continuation: {
+                messageId: ctx.nextMessageId("continuation"),
+                text: continuation.text,
+              },
+            }),
+      });
+    },
   }),
 };
 
