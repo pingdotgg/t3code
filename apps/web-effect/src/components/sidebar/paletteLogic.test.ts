@@ -116,6 +116,23 @@ describe("command palette rows", () => {
     assert.deepStrictEqual(row?.action, { _tag: "CopyPanelReference" });
   });
 
+  it("offer the thread link beside a copy-reference row that copies something else, as apps/web", () => {
+    const open = thread("Open");
+    const rows = (panelCopy: PaletteInput["panelCopy"]) =>
+      buildPaletteGroups(input({ activeThread: open.ref, threads: [open], panelCopy }))
+        .flatMap((group) => group.items)
+        .filter(
+          (item) =>
+            item.id.startsWith("action:copy-thread") || item.id === "thread-action:copy-thread",
+        )
+        .map((item) => item.id);
+    assert.deepStrictEqual(rows(undefined), ["action:copy-thread-reference"]);
+    assert.deepStrictEqual(
+      rows({ title: "Copy file path", description: "src/app.ts", keywords: ["copy"] }),
+      ["action:copy-thread-reference", "action:copy-thread-link"],
+    );
+  });
+
   it("offer Open WSL folder for the desktop's WSL backend, browsing a path on it", () => {
     assert.notInclude(ids(input()), "action:add-project:wsl-folder");
     const wslId = EnvironmentId.make("wsl-ubuntu");

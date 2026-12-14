@@ -880,7 +880,9 @@ function currentThreadMenu(input: PaletteContext): ReadonlyArray<SidebarMenuItem
         : {}),
     },
     input.m,
-  ).filter((item) => item.id !== "rename" && item.id !== "project-settings");
+  ).filter(
+    (item) => item.id !== "rename" && item.id !== "project-settings" && item.id !== "copy-thread",
+  );
 }
 
 function currentThreadItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
@@ -933,6 +935,25 @@ export function copyReferenceItem(
   };
 }
 
+/** The thread menu's Copy link, kept findable when the copy-reference row copies something else. */
+function copyThreadLinkItem(
+  thread: SidebarThread,
+  input: Pick<PaletteContext, "m" | "panelCopy">,
+): PaletteItem | null {
+  if ((input.panelCopy ?? null) === null && currentPullRequestUrl(thread) === null) return null;
+  const target = threadCopyTarget(
+    threadChipCopyTarget(thread.ref, thread.title, HOSTED_APP_URL, input.m),
+    input.m,
+  );
+  return {
+    id: "action:copy-thread-link",
+    label: target.paletteTitle,
+    description: thread.title,
+    keywords: [...target.keywords],
+    action: { _tag: "CopyReference", target },
+  };
+}
+
 /** apps/web's rows about the open thread that come before its context-menu actions. */
 function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   const thread = findThread(input, input.activeThread);
@@ -956,6 +977,7 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
       action: { _tag: "CopyPromptLink", link: links.withContext },
     },
     copyReferenceItem(thread, input) ?? false,
+    copyThreadLinkItem(thread, input) ?? false,
     input.linkPullRequestAvailable === true && {
       id: "action:link-pull-request",
       label: input.m(msg("Link pull request to thread")),

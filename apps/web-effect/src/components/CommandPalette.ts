@@ -2021,6 +2021,7 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
   "action:find-current-thread": TextSearch,
   "action:find-in-browser-page": TextSearch,
   "action:copy-thread-reference": Link,
+  "action:copy-thread-link": Link,
   "action:restart-agent-session": RotateCcw,
   "action:link-pull-request": Link2,
   "action:open-thread-pull-requests": Link2,

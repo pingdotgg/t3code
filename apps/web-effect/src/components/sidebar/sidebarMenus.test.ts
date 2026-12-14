@@ -20,7 +20,7 @@ const state = {
   confirmsDelete: true,
 };
 
-it("groups the sidebar's thread menu into 11 items, as apps/web", () => {
+it("groups the sidebar's thread menu into 12 items, as apps/web", () => {
   const items = buildSidebarThreadMenuItems(state);
   expect(items.map((item) => item.id)).toEqual([
     "pin",
@@ -31,10 +31,13 @@ it("groups the sidebar's thread menu into 11 items, as apps/web", () => {
     "regenerate-title",
     "organize",
     "hand-off",
+    "copy-thread",
     "copy",
     "archive",
     "delete",
   ]);
+  expect(items.find((item) => item.id === "copy-thread")?.label).toBe("Copy link");
+  expect(items.find((item) => item.id === "copy")?.label).toBe("Copy other");
   expect(items.filter((item) => item.separatorBefore).map((item) => item.id)).toEqual([
     "rename",
     "hand-off",
@@ -50,6 +53,7 @@ it("keeps copying and guest sharing open to a read-only session, as apps/web", (
   expect(disabled(items)).not.toContain("hand-off");
   expect(disabled(items)).not.toContain("share-guest");
   expect(disabled(items)).not.toContain("copy");
+  expect(disabled(items)).not.toContain("copy-thread");
   expect(disabled(items)).toContain("organize");
   expect(disabled(items)).toContain("delete");
 });
@@ -71,6 +75,7 @@ it("offers a thread its own window before Hand off while pop-outs are on, as app
   expect(ids(items).slice(ids(items).indexOf("popout"))).toEqual([
     "popout",
     "hand-off",
+    "copy-thread",
     "copy",
     "archive",
     "delete",
