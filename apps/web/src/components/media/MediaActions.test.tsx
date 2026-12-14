@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   download: vi.fn(),
   png: vi.fn(),
   blob: vi.fn(),
+  toPng: vi.fn(),
   showMenu: vi.fn(),
   openFile: vi.fn(),
   clipboard: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock("../../rpc/atomRegistry", () => ({
 }));
 vi.mock("./mediaContent", () => ({
   downloadMedia: state.download,
+  imageBlobToPng: state.toPng,
   readMediaBlob: state.blob,
   readMediaPng: state.png,
 }));
@@ -117,6 +119,7 @@ beforeEach(() => {
   state.download.mockReset().mockResolvedValue(undefined);
   state.png.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   state.blob.mockReset().mockResolvedValue(new Blob(["GIF89a"], { type: "image/gif" }));
+  state.toPng.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   state.showMenu.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
   state.copyText.mockReset().mockResolvedValue(true);
@@ -149,8 +152,9 @@ it("saves the original image and copies the decoded preview", async () => {
 });
 
 it("copies through the desktop main process, which works while the window is unfocused", async () => {
-  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  const writeClipboardImage = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardImage } });
+  state.blob.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   const { copyImage } = useMediaActions({
     kind: "image",
     name: "image.png",
@@ -159,13 +163,14 @@ it("copies through the desktop main process, which works while the window is unf
 
   await copyImage();
 
-  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
-  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(state.blob).toHaveBeenCalledWith("https://host.test/image.png");
+  expect(writeClipboardImage).toHaveBeenCalledWith({ png: new TextEncoder().encode("png") });
   expect(state.clipboard).not.toHaveBeenCalled();
 });
 
 it("copies an animated GIF on desktop without flattening it to a PNG frame", async () => {
-  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng: vi.fn() } });
+  const writeClipboardImage = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardImage } });
   const { copyImage } = useMediaActions({
     kind: "image",
     name: "party.gif",
@@ -175,6 +180,10 @@ it("copies an animated GIF on desktop without flattening it to a PNG frame", asy
   await copyImage().catch(() => {});
 
   expect(state.png).not.toHaveBeenCalled();
+  expect(writeClipboardImage).toHaveBeenCalledWith({
+    png: new TextEncoder().encode("png"),
+    gif: new TextEncoder().encode("GIF89a"),
+  });
 });
 
 it.each(["workspace-file"] as const)(

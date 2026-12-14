@@ -34,7 +34,7 @@ import { m } from "../../i18n/messages";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import { downloadMedia, imageBlobToPng, readMediaBlob, readMediaPng } from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
 export interface MediaActionSource {
@@ -109,8 +109,13 @@ export function useMediaActions(source: MediaActionSource) {
     assertCanReadMedia();
     const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
     if (desktop) {
-      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
-      await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+      const image = await readMediaBlob(source.copyImageSrc ?? (await actionUrl()));
+      const bytes = new Uint8Array(await image.arrayBuffer());
+      const png = new Uint8Array(await (await imageBlobToPng(image)).arrayBuffer());
+      // The GIF rides along so a paste keeps its animation; the PNG is for apps that only take stills.
+      await desktop.writeClipboardImage(
+        imageMimeTypeFromBytes(bytes) === "image/gif" ? { png, gif: bytes } : { png },
+      );
       return;
     }
     if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {

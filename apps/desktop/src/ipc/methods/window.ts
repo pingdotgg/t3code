@@ -55,6 +55,7 @@ import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import { m } from "../../i18n/messages.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
+import { writeClipboardImage as writeImageToClipboard } from "../../window/ContextMenuImage.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
@@ -524,18 +525,13 @@ export const readMedia = DesktopIpc.makeIpcMethod({
   }),
 });
 
-export const writeClipboardPng = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
-  payload: Schema.Uint8Array,
+export const writeClipboardImage = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.WRITE_CLIPBOARD_IMAGE_CHANNEL,
+  payload: Schema.Struct({ png: Schema.Uint8Array, gif: Schema.optionalKey(Schema.Uint8Array) }),
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
-    yield* Effect.promise(() =>
-      Electron.clipboard.write([
-        new Electron.ClipboardItem({
-          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-        }),
-      ]),
-    );
+  handler: Effect.fn("desktop.ipc.window.writeClipboardImage")(function* ({ png, gif }) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    yield* Effect.promise(() => writeImageToClipboard(environment.platform, png, gif));
   }),
 });
 

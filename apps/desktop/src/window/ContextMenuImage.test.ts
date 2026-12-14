@@ -44,6 +44,7 @@ const copyImage = (overrides: Partial<typeof params> = {}) =>
   copyContextMenuImage(
     contents as unknown as Electron.WebContents,
     { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
+    "linux",
   );
 
 beforeEach(() => {
@@ -122,5 +123,25 @@ it("rejects large decoded dimensions before image allocation", async () => {
   await expect(copyImage()).rejects.toThrow("size limit");
   expect(native.createFromBuffer).not.toHaveBeenCalled();
   expect(native.image.toPNG).not.toHaveBeenCalled();
+  expect(native.write).not.toHaveBeenCalled();
+});
+
+it("keeps a main-frame GIF's original bytes next to its PNG frame", async () => {
+  const gif = Buffer.from("R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=", "base64");
+  native.fetch.mockResolvedValue(new Response(Uint8Array.from(gif)));
+  native.image.isEmpty.mockReturnValue(true);
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
+  await copyImage({ frame: mainFrame });
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  const blobs = native.write.mock.calls[0]?.[0][0].blobs as Record<string, Blob>;
+  expect(Buffer.from(await blobs["image/png"]!.arrayBuffer())).toEqual(sourcePng);
+  const copied = blobs['electron application/osclipboard;format="image/gif"'];
+  expect(Buffer.from(await copied!.arrayBuffer())).toEqual(gif);
+});
+
+it("leaves a main-frame image that is not a GIF to Chromium", async () => {
+  await copyImage({ frame: mainFrame });
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  expect(native.createFromBuffer).not.toHaveBeenCalled();
   expect(native.write).not.toHaveBeenCalled();
 });
