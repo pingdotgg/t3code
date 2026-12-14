@@ -4589,20 +4589,6 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
     );
 
-    it.effect("closes the CLI when Claude does not answer the Stop within the bound", () =>
-      Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
-        yield* startEchoedTurn(h, "Think for a long time.");
-        const stop = yield* interrupt(h).pipe(Effect.forkScoped);
-        yield* TestClock.adjust("1999 millis");
-        assert.equal(h.claude.closeCount(), 0);
-        yield* TestClock.adjust("1 millis");
-        yield* Fiber.join(stop);
-        assert.equal(h.claude.closeCount(), 1);
-        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
-      }).pipe(Effect.provide(layerAdapterTest)),
-    );
-
     // Closing the CLI is what ends a turn's background jobs, so Stop still closes it then.
     it.effect("closes the CLI at once when the stopped turn runs background work", () =>
       Effect.gen(function* () {

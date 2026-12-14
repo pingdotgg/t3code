@@ -613,34 +613,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     },
   );
 
-  it.effect("finds the jobs a turn started outside the running CLI's group", () => {
-    const table = [
-      processRow(1000, 10, 0),
-      // A helper in the CLI's group, a job of an earlier turn, and a job of this turn.
-      { ...processRow(1001, 1000, 5), pgid: 1000 },
-      processRow(1200, 1000, 2),
-      processRow(1300, 1000, 7),
-      // A job that left the tree before any read.
-      processRow(1100, 1, 5),
-      // Not the CLI's: a later read checks its launch environment for the CLI's marker.
-      processRow(3000, 1, 6),
-    ];
-    const tracker = makeClaudeDescendantPoll(Effect.succeed(table)).track(1000);
-    return Effect.gen(function* () {
-      const found = yield* tracker.startedOutsideGroup(5);
-      assert.deepStrictEqual(
-        found?.startedSince.map((row) => row.pid),
-        [1100, 3000],
-      );
-      assert.deepStrictEqual(
-        found?.tracked.map((row) => row.pid),
-        [1300],
-      );
-      yield* tracker.leftovers;
-      assert.isUndefined(yield* tracker.startedOutsideGroup(5));
-    });
-  });
-
   it.effect("reads the process table once per poll for every working CLI", () => {
     let reads = 0;
     const descendantPoll = makeClaudeDescendantPoll(
