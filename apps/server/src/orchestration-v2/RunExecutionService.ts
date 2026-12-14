@@ -2503,7 +2503,8 @@ export const layer: Layer.Layer<
                 mcpAppModelContext,
                 input.run.threadId,
               );
-              // Ingestion can settle the run during the context read.
+              // Ingestion can settle the run during the context read. A failed
+              // ownership read fails the start below.
               const shouldStart =
                 input.shouldStartProviderTurn === undefined
                   ? Exit.succeed(true)
