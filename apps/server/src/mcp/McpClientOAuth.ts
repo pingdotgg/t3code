@@ -202,14 +202,22 @@ const grantMatches = (
 };
 
 function discoveryFrom(
-  issuer: string,
+  fetchedFor: string,
+  pinned: string | undefined,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
 ): Discovery | null {
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
-  // stand in for it (RFC 8414 §3.3).
+  // stand in for it (RFC 8414 §3.3). Settings may pin the issuer it names instead, as NetSuite's
+  // API host serves metadata for its app host.
   const named = stringOf(authServer?.issuer);
-  if (named === undefined || !sameIdentifier(named, issuer)) return null;
+  if (named === undefined) return null;
+  const issuer = sameIdentifier(named, fetchedFor)
+    ? fetchedFor
+    : pinned !== undefined && sameIdentifier(named, pinned)
+      ? pinned
+      : null;
+  if (issuer === null) return null;
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
   // same policy as the server itself; a discovery document can name any address.
   const endpoint = (value: unknown) => {
@@ -302,6 +310,9 @@ const make = Effect.gen(function* () {
       .pipe(Effect.map((hex) => `mcp-client-oauth-${hex.slice(0, 32)}`));
   const urlOf = (server: ResolvedMcpServer) =>
     server.transport.type === "http" ? server.transport.url : undefined;
+  // What discovery accepts depends on the pinned issuer too.
+  const discoveryKey = (server: ResolvedMcpServer) =>
+    `${urlOf(server) ?? ""}\u0000${configuredOAuth(server)?.issuer ?? ""}`;
   const fail = (server: ResolvedMcpServer, detail: string) =>
     new McpClientOAuthError({ server: server.name, detail });
   const refuseTrust = (server: ResolvedMcpServer) =>
@@ -358,9 +369,13 @@ const make = Effect.gen(function* () {
     );
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
-  const discover = Effect.fn("McpClientOAuth.discover")(function* (url: string) {
+  const discover = Effect.fn("McpClientOAuth.discover")(function* (server: ResolvedMcpServer) {
+    const url = urlOf(server);
+    if (url === undefined) return null;
+    const pinned = configuredOAuth(server)?.issuer;
+    const cacheKey = discoveryKey(server);
     const now = yield* Clock.currentTimeMillis;
-    const cached = discovered.get(url);
+    const cached = discovered.get(cacheKey);
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
@@ -372,7 +387,7 @@ const make = Effect.gen(function* () {
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
-      discovered.set(url, { at: now, value: null });
+      discovered.set(cacheKey, { at: now, value: null });
       return null;
     }
     const servers = protectedResource?.authorization_servers;
@@ -388,8 +403,8 @@ const make = Effect.gen(function* () {
       (issuerPath === ""
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
-    discovered.set(url, { at: now, value });
+    const value = discoveryFrom(issuer.toString(), pinned, protectedResource, authServer);
+    discovered.set(cacheKey, { at: now, value });
     return value;
   });
 
@@ -504,7 +519,7 @@ const make = Effect.gen(function* () {
     if (url === undefined) {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
     }
-    const discovery = yield* discover(url);
+    const discovery = yield* discover(server);
     if (discovery === null) {
       return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in.`);
     }
@@ -807,10 +822,10 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    if ((yield* discover(server)) !== null) return "signedOut" as const;
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
-    discovered.delete(url);
+    discovered.delete(discoveryKey(server));
     return "unreachable" as const;
   });
 
