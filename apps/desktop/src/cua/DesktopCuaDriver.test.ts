@@ -4,6 +4,7 @@ import {
   DesktopHostTelemetryMessage,
   type DesktopCuaDriverReport,
   type DesktopCuaDriverRequest,
+  type DesktopMacPermissionStates,
 } from "@t3tools/contracts";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
@@ -43,7 +44,7 @@ const environmentLayer = (platform: NodeJS.Platform = "linux") =>
 
 const fixture = Effect.fn(function* (
   failStart = false,
-  denyPermissions = false,
+  macPermissions?: DesktopMacPermissionStates,
   control: { holdStart?: boolean; holdStop?: boolean } = {},
 ) {
   const requests = yield* Queue.unbounded<DesktopCuaDriverRequest>();
@@ -57,11 +58,13 @@ const fixture = Effect.fn(function* (
   let starts = 0;
   let stops = 0;
   let destroys = 0;
+  const requestedPermissions: string[] = [];
   const dependencies: DesktopCuaDriverDependencies = {
-    loadElectron: async () => ({
-      requestMacOSPermissions: () => ({ accessibility: false, screenRecording: false }),
-      hasRequiredMacOSPermissions: () => false,
-    }),
+    readMacPermissions: async () =>
+      macPermissions ?? { accessibility: "granted", screenRecording: "granted" },
+    requestMacPermission: async (permission) => {
+      requestedPermissions.push(permission);
+    },
     loadEmbedded: async () => ({
       EmbeddedCuaDriverHost: class {
         static withOptions() {
@@ -120,7 +123,7 @@ const fixture = Effect.fn(function* (
   });
   const driver = yield* make(dependencies).pipe(
     Effect.provideService(DesktopTelemetryPublisher, publisher),
-    Effect.provide(environmentLayer(denyPermissions ? "darwin" : "linux")),
+    Effect.provide(environmentLayer(macPermissions ? "darwin" : "linux")),
   );
   yield* driver.listen;
   return {
@@ -134,6 +137,7 @@ const fixture = Effect.fn(function* (
     releaseStart: Effect.sync(() => startGate.resolve()),
     releaseStop: Effect.sync(() => stopGate.resolve()),
     exits,
+    requestedPermissions,
     counts: () => ({ starts, stops, destroys }),
   };
 });
@@ -219,15 +223,35 @@ describe("DesktopCuaDriver", () => {
     ),
   );
 
-  it.effect("reports missing permissions without constructing a native host", () =>
+  it.effect("names the missing or restart-pending permission without constructing a host", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const test = yield* fixture(false, true);
-        yield* test.request("permissions", true);
-        const report = yield* test.next;
-        assert.equal(report.status, "unavailable");
-        if (report.status !== "ready") assert.include(report.message ?? "", "Accessibility");
-        assert.deepEqual(test.counts(), { starts: 0, stops: 0, destroys: 0 });
+        const missing = yield* fixture(false, {
+          accessibility: "granted",
+          screenRecording: "denied",
+        });
+        yield* missing.request("missing", true);
+        const missingReport = yield* missing.next;
+        assert.equal(missingReport.status, "unavailable");
+        if (missingReport.status !== "ready") {
+          assert.include(missingReport.message ?? "", "needs Screen Recording");
+          assert.notInclude(missingReport.message ?? "", "Accessibility");
+        }
+        assert.deepEqual(missing.requestedPermissions, ["screen-recording"]);
+
+        const pending = yield* fixture(false, {
+          accessibility: "granted",
+          screenRecording: "restart-required",
+        });
+        yield* pending.request("pending", true);
+        const pendingReport = yield* pending.next;
+        assert.equal(pendingReport.status, "unavailable");
+        if (pendingReport.status !== "ready") {
+          assert.include(pendingReport.message ?? "", "Screen Recording is granted");
+          assert.include(pendingReport.message ?? "", "Restart T3 Code");
+        }
+        assert.deepEqual(pending.requestedPermissions, []);
+        assert.deepEqual(pending.counts(), { starts: 0, stops: 0, destroys: 0 });
       }),
     ),
   );
@@ -237,7 +261,7 @@ describe("DesktopCuaDriver", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const test = yield* fixture(false, false, { holdStart: true });
+          const test = yield* fixture(false, undefined, { holdStart: true });
           yield* test.request("hanging", true);
           yield* test.starting;
           yield* TestClock.adjust("33 seconds");
@@ -260,7 +284,7 @@ describe("DesktopCuaDriver", () => {
   it.effect("bounds a hanging stop and prevents another native host until cleanup settles", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const test = yield* fixture(false, false, { holdStop: true });
+        const test = yield* fixture(false, undefined, { holdStop: true });
         yield* test.request("start", true);
         yield* test.next;
         yield* test.request("stop", false);
@@ -282,7 +306,7 @@ describe("DesktopCuaDriver", () => {
   it.effect("closes its scope while start hangs and cleans up after late completion", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
-      const test = yield* fixture(false, false, { holdStart: true }).pipe(
+      const test = yield* fixture(false, undefined, { holdStart: true }).pipe(
         Effect.provideService(Scope.Scope, scope),
       );
       yield* test.request("start", true);

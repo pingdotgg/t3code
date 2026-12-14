@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import { CircleCheckIcon } from "lucide-react";
+import { CircleCheckIcon, RotateCwIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { Button } from "../ui/button";
 
@@ -9,6 +9,8 @@ export interface PermissionItem {
   title: string;
   description: string;
   granted: boolean;
+  /** Allowed in System Settings, but macOS applies it after T3 Code restarts. */
+  restartRequired?: boolean;
   onAllow: () => void;
 }
 
@@ -32,6 +34,11 @@ export function PermissionChecklist({
             <span role="status" className="flex items-center gap-1 text-xs text-success">
               <CircleCheckIcon className="size-4" aria-hidden="true" />
               <T context="permission status">Allowed</T>
+            </span>
+          ) : permission.restartRequired ? (
+            <span role="status" className="flex items-center gap-1 text-xs text-warning">
+              <RotateCwIcon className="size-4" aria-hidden="true" />
+              <T context="permission status">Restart to apply</T>
             </span>
           ) : (
             <Button size="xs" variant="outline" disabled={busy} onClick={permission.onAllow}>

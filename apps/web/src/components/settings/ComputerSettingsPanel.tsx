@@ -6,19 +6,12 @@ import {
   type ComputerApprovalDecision,
   type ComputerDefaultPreset,
   type CuaInstallStatus,
+  type DesktopMacPermissionStates,
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
-import {
-  CheckCircle2Icon,
-  CheckIcon,
-  DownloadIcon,
-  RefreshCwIcon,
-  RotateCwIcon,
-  ShieldAlertIcon,
-  XIcon,
-} from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { CheckIcon, DownloadIcon, RefreshCwIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { formatBytes } from "~/lib/formatBytes";
@@ -29,6 +22,9 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { MacAccessibilityIcon, MacScreenRecordingIcon } from "../Icons";
+import { PermissionChecklist } from "../permissions/PermissionChecklist";
+import { usePermissionStatus } from "../permissions/usePermissionStatus";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -56,6 +52,13 @@ const formatJournalTime = (iso: string): string => {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 };
 
+type MacPermissionsSummary = "ready" | "missing" | "restart-required";
+
+const UNCHECKED_MAC_PERMISSIONS: DesktopMacPermissionStates = {
+  screenRecording: "denied",
+  accessibility: "denied",
+};
+
 const resolveInstallSummary = (
   connected: boolean,
   hasSnapshot: boolean,
@@ -63,6 +66,7 @@ const resolveInstallSummary = (
   running: boolean,
   install: CuaInstallStatus | undefined,
   failure: string | undefined,
+  macPermissions: MacPermissionsSummary | undefined,
   gt: ReturnType<typeof useGT>,
 ): {
   readonly tone: SurfaceStatusTone;
@@ -115,6 +119,21 @@ const resolveInstallSummary = (
       tone: "attention",
       badge: gt`Unsupported`,
       description: install.detail ?? gt`Not available on this platform yet.`,
+    };
+  }
+  // This desktop's own permission check is current; the server's last failure may predate it.
+  if (enabled && macPermissions === "missing") {
+    return {
+      tone: "attention",
+      badge: gt`Needs permissions`,
+      description: gt`Allow Screen Recording and Accessibility below so agents can see and control apps.`,
+    };
+  }
+  if (enabled && macPermissions === "restart-required") {
+    return {
+      tone: "attention",
+      badge: gt`Restart required`,
+      description: gt`macOS applies the permissions you allowed after T3 Code restarts.`,
     };
   }
   if (failure || install?.state === "error") {
@@ -199,14 +218,8 @@ export function ComputerSettingsPanel() {
 
   const [openingPane, setOpeningPane] = useState<"screen-recording" | "accessibility" | null>(null);
   const [restartingDriver, setRestartingDriver] = useState(false);
-  const [macPermissions, setMacPermissions] = useState<{
-    readonly screenRecording: boolean | null;
-    readonly accessibility: boolean | null;
-  }>({ screenRecording: null, accessibility: null });
-  const prevMacPermissionsRef = useRef<{
-    screenRecording: boolean | null;
-    accessibility: boolean | null;
-  }>({ screenRecording: null, accessibility: null });
+  const [relaunching, setRelaunching] = useState(false);
+  const permissionsReadyRef = useRef<boolean | null>(null);
   const [busyInstall, setBusyInstall] = useState(false);
   const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null);
 
@@ -218,6 +231,46 @@ export function ComputerSettingsPanel() {
   const grants = snapshot?.grants;
   const recentJournal = snapshot?.recentJournal ?? [];
 
+  const isLocalMacDesktop =
+    host?.platform === "darwin" &&
+    isElectron &&
+    isLocalPrimary &&
+    window.desktopBridge?.getMacPermissionStates !== undefined;
+  const isInstalling =
+    busyInstall || host?.install?.state === "downloading" || host?.install?.state === "extracting";
+
+  const retryDriver = async () => {
+    if (environmentId === null) return;
+    await installDriver({ environmentId, input: { reinstall: false } });
+  };
+
+  const permissionStatus = usePermissionStatus(
+    async () => {
+      const next = await window.desktopBridge!.getMacPermissionStates();
+      const ready = next.screenRecording === "granted" && next.accessibility === "granted";
+      // The server keeps the last start failure until something retries, so retry once grants apply.
+      if (ready && permissionsReadyRef.current !== true && enabled && host?.failure !== undefined) {
+        void retryDriver();
+      }
+      permissionsReadyRef.current = ready;
+      return next;
+    },
+    UNCHECKED_MAC_PERMISSIONS,
+    isLocalMacDesktop,
+  );
+  const macPermissions =
+    isLocalMacDesktop && permissionStatus.checked ? permissionStatus.status : undefined;
+  const macPermissionValues = macPermissions
+    ? [macPermissions.screenRecording, macPermissions.accessibility]
+    : [];
+  const macPermissionsSummary: MacPermissionsSummary | undefined = !macPermissions
+    ? undefined
+    : macPermissionValues.includes("denied")
+      ? "missing"
+      : macPermissionValues.includes("restart-required")
+        ? "restart-required"
+        : "ready";
+
   const summary = resolveInstallSummary(
     environmentId !== null,
     snapshot !== null,
@@ -225,52 +278,20 @@ export function ComputerSettingsPanel() {
     host?.running === true,
     host?.install,
     host?.failure,
+    macPermissionsSummary,
     gt,
   );
 
-  const isLocalMacDesktop = host?.platform === "darwin" && isElectron && isLocalPrimary;
-  const isInstalling =
-    busyInstall || host?.install?.state === "downloading" || host?.install?.state === "extracting";
-
-  // Check real macOS TCC permissions via Electron desktopBridge when viewing local macOS settings.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Polls native Electron TCC permission state on mount and focus.
-  useEffect(() => {
-    if (!isLocalMacDesktop || !window.desktopBridge?.checkSystemPermission) return;
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const [screenRecording, accessibility] = await Promise.all([
-          window.desktopBridge!.checkSystemPermission("screen-recording"),
-          window.desktopBridge!.checkSystemPermission("accessibility"),
-        ]);
-        if (!cancelled) {
-          const next = {
-            screenRecording: Boolean(screenRecording),
-            accessibility: Boolean(accessibility),
-          };
-          const prev = prevMacPermissionsRef.current;
-          const newlyGranted =
-            (prev.screenRecording === false && next.screenRecording) ||
-            (prev.accessibility === false && next.accessibility);
-          prevMacPermissionsRef.current = next;
-          setMacPermissions(next);
-          // macOS caches TCC decisions per process, so restart the bundled helper once a permission is granted.
-          if (newlyGranted && window.desktopBridge?.restartCuaDriver) {
-            void window.desktopBridge.restartCuaDriver().catch(() => undefined);
-          }
-        }
-      } catch {
-        // Ignore bridge errors on older desktop shells.
-      }
-    };
-    void refresh();
-    const onFocus = () => void refresh();
-    window.addEventListener("focus", onFocus);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", onFocus);
-    };
-  }, [isLocalMacDesktop]);
+  const handleRelaunch = async () => {
+    if (!window.desktopBridge?.relaunchForMacPermissions || relaunching) return;
+    setRelaunching(true);
+    const relaunched = await window.desktopBridge
+      .relaunchForMacPermissions()
+      .then(() => true)
+      .catch(() => false);
+    setRelaunching(false);
+    if (!relaunched) toastManager.add({ type: "error", title: gt`Could not restart T3 Code` });
+  };
 
   const handleInstall = async (reinstall = false) => {
     if (environmentId === null || busyInstall) return;
@@ -354,9 +375,14 @@ export function ComputerSettingsPanel() {
         description={summary.description}
         progress={summary.progress}
         action={
-          snapshot !== null &&
-          host?.install?.state !== "bundled" &&
-          host?.install?.state !== "unsupported" ? (
+          enabled && macPermissionsSummary === "restart-required" ? (
+            <Button size="xs" disabled={relaunching} onClick={() => void handleRelaunch()}>
+              <RotateCwIcon className="size-3.5" />
+              <span>{gt`Restart T3 Code`}</span>
+            </Button>
+          ) : snapshot !== null &&
+            host?.install?.state !== "bundled" &&
+            host?.install?.state !== "unsupported" ? (
             <Button
               size="xs"
               variant={host?.install?.state === "installed" ? "outline" : "default"}
@@ -492,53 +518,50 @@ export function ComputerSettingsPanel() {
             title={gt`macOS permissions`}
             description={gt`Required by macOS so T3 Code can view and control app windows.`}
             control={
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  size="xs"
-                  variant={macPermissions.screenRecording === true ? "secondary" : "outline"}
-                  disabled={openingPane !== null}
-                  onClick={() => void handleOpenMacPane("screen-recording")}
-                >
-                  {macPermissions.screenRecording === true ? (
-                    <CheckCircle2Icon className="size-3.5 text-success" />
-                  ) : (
-                    <ShieldAlertIcon className="size-3.5" />
-                  )}
-                  <span>
-                    {macPermissions.screenRecording === true
-                      ? gt`Screen Recording · OK`
-                      : gt`Screen Recording`}
-                  </span>
-                </Button>
-                <Button
-                  size="xs"
-                  variant={macPermissions.accessibility === true ? "secondary" : "outline"}
-                  disabled={openingPane !== null}
-                  onClick={() => void handleOpenMacPane("accessibility")}
-                >
-                  {macPermissions.accessibility === true ? (
-                    <CheckCircle2Icon className="size-3.5 text-success" />
-                  ) : (
-                    <ShieldAlertIcon className="size-3.5" />
-                  )}
-                  <span>
-                    {macPermissions.accessibility === true
-                      ? gt`Accessibility · OK`
-                      : gt`Accessibility`}
-                  </span>
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={restartingDriver}
-                  onClick={() => void handleRestartDesktopDriver()}
-                  aria-label={gt`Restart desktop control`}
-                >
-                  <RotateCwIcon className="size-3.5" />
-                </Button>
-              </div>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={restartingDriver}
+                onClick={() => void handleRestartDesktopDriver()}
+                aria-label={gt`Restart desktop control`}
+              >
+                <RotateCwIcon className="size-3.5" />
+              </Button>
             }
-          />
+          >
+            {macPermissions ? (
+              <div className="space-y-2 pb-2 text-sm">
+                <PermissionChecklist
+                  busy={openingPane !== null}
+                  permissions={[
+                    {
+                      id: "screenRecording",
+                      icon: <MacScreenRecordingIcon className="size-8 shrink-0 drop-shadow-sm" />,
+                      title: gt`Screen Recording`,
+                      description: gt`See app windows so agents can follow what's on screen.`,
+                      granted: macPermissions.screenRecording === "granted",
+                      restartRequired: macPermissions.screenRecording === "restart-required",
+                      onAllow: () => void handleOpenMacPane("screen-recording"),
+                    },
+                    {
+                      id: "accessibility",
+                      icon: <MacAccessibilityIcon className="size-8 shrink-0 drop-shadow-sm" />,
+                      title: gt`Accessibility`,
+                      description: gt`Click and type in the apps you approve.`,
+                      granted: macPermissions.accessibility === "granted",
+                      restartRequired: macPermissions.accessibility === "restart-required",
+                      onAllow: () => void handleOpenMacPane("accessibility"),
+                    },
+                  ]}
+                />
+                {permissionStatus.error ? (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {permissionStatus.error}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </SettingsRow>
         ) : null}
       </SettingsSection>
 

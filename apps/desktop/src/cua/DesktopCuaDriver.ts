@@ -1,4 +1,8 @@
-import { CuaDriverMcpConfiguration, type DesktopCuaDriverRequest } from "@t3tools/contracts";
+import {
+  CuaDriverMcpConfiguration,
+  type DesktopCuaDriverRequest,
+  type DesktopMacPermissionStates,
+} from "@t3tools/contracts";
 import { cuaDriverHostOptions, releaseEmbeddedCuaHost } from "@t3tools/shared/cuaDriverHostOptions";
 import type {
   EmbeddedCuaDriverHost,
@@ -26,12 +30,10 @@ export interface DesktopCuaDriverDependencies {
       ) => Pick<EmbeddedCuaDriverHost, "start" | "stop" | "waitForExit" | "uniffiDestroy">;
     };
   }>;
-  readonly loadElectron: () => Promise<
-    Pick<
-      typeof import("@trycua/cua-driver/electron"),
-      "requestMacOSPermissions" | "hasRequiredMacOSPermissions"
-    >
-  >;
+  readonly readMacPermissions: () => Promise<DesktopMacPermissionStates>;
+  readonly requestMacPermission: (
+    permission: "accessibility" | "screen-recording",
+  ) => Promise<void>;
 }
 const decodeMcpConfiguration = Schema.decodeEffect(CuaDriverMcpConfiguration);
 
@@ -61,8 +63,42 @@ const defaultDependencies: DesktopCuaDriverDependencies = {
       },
     };
   },
-  loadElectron: () => import("@trycua/cua-driver/electron"),
+  readMacPermissions: async () =>
+    (await import("../permissions/macPermissionStatus.ts")).readMacPermissionStates(),
+  requestMacPermission: async (permission) =>
+    (await import("../permissions/macPermissionStatus.ts")).requestMacPermission(permission),
 };
+
+const MAC_PERMISSION_NAMES = {
+  accessibility: "Accessibility",
+  screenRecording: "Screen Recording",
+} as const;
+
+const joinPermissionNames = (names: readonly string[]) => names.join(" and ");
+
+/** Agent-facing reason Cua Driver cannot start yet, or null when both grants apply to this process. */
+function macPermissionRefusal(states: DesktopMacPermissionStates): string | null {
+  const keys = ["accessibility", "screenRecording"] as const;
+  const denied = keys
+    .filter((key) => states[key] === "denied")
+    .map((key) => MAC_PERMISSION_NAMES[key]);
+  const pending = keys
+    .filter((key) => states[key] === "restart-required")
+    .map((key) => MAC_PERMISSION_NAMES[key]);
+  const sentences = [
+    ...(denied.length > 0
+      ? [`Computer Use needs ${joinPermissionNames(denied)}. Allow T3 Code in Settings → Computer.`]
+      : []),
+    ...(pending.length > 0
+      ? [
+          pending.length > 1
+            ? `${joinPermissionNames(pending)} are granted, but macOS applies them only after T3 Code restarts. Restart T3 Code from Settings → Computer.`
+            : `${joinPermissionNames(pending)} is granted, but macOS applies it only after T3 Code restarts. Restart T3 Code from Settings → Computer.`,
+        ]
+      : []),
+  ];
+  return sentences.length > 0 ? sentences.join(" ") : null;
+}
 
 const resolveEmbeddedDriverPath = (
   environment: NodeJS.ProcessEnv,
@@ -214,19 +250,27 @@ export const make = Effect.fn("desktop.cuaDriver.make")(function* (
       return;
     }
     if (environment.platform === "darwin") {
-      const helpers = yield* Effect.tryPromise({
-        try: dependencies.loadElectron,
-        catch: hostStep("load-electron"),
-      });
-      const allowed = yield* Effect.try({
-        try: () => helpers.hasRequiredMacOSPermissions(helpers.requestMacOSPermissions()),
+      // The driver child inherits T3 Code's grants, so T3 Code's own TCC state decides readiness.
+      const permissions = yield* Effect.tryPromise({
+        try: dependencies.readMacPermissions,
         catch: hostStep("macos-permissions"),
       });
-      if (!allowed) {
-        yield* unavailable(
-          request.requestId,
-          "T3 Code needs Accessibility and Screen Recording access before Cua Driver can start.",
+      const refusal = macPermissionRefusal(permissions);
+      if (refusal !== null) {
+        // Prompting lists T3 Code in System Settings, so first use still finds the switch to flip.
+        yield* Effect.forEach(
+          [
+            ...(permissions.accessibility === "denied" ? (["accessibility"] as const) : []),
+            ...(permissions.screenRecording === "denied" ? (["screen-recording"] as const) : []),
+          ],
+          (permission) =>
+            Effect.tryPromise({
+              try: () => dependencies.requestMacPermission(permission),
+              catch: hostStep("macos-permission-request"),
+            }).pipe(Effect.ignore),
+          { discard: true },
         );
+        yield* unavailable(request.requestId, refusal);
         return;
       }
     }

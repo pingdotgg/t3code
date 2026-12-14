@@ -53,6 +53,7 @@ import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import {
+  isMacPermissionAllowed,
   isMacPermissionGranted,
   requestMacPermission,
 } from "../../permissions/macPermissionStatus.ts";
@@ -557,7 +558,11 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
     const opened = yield* shell.openSystemSettings(pane);
     if (opened && environment.isPackaged) {
       const permissions = yield* MacPermissions.MacPermissions;
-      const isGranted = pane === "full-disk-access" ? yield* safariPermissionCheck : undefined;
+      // A grant that needs a restart still finishes the helper; the caller shows the restart.
+      const isGranted =
+        pane === "full-disk-access"
+          ? yield* safariPermissionCheck
+          : () => isMacPermissionAllowed(pane);
       yield* permissions.showHelper(pane, owner, isGranted);
     }
     return opened;
