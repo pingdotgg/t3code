@@ -8,6 +8,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -18,6 +19,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
+  type ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -32,7 +34,9 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -46,6 +50,7 @@ import { resolveCommandPath } from "@t3tools/shared/shell";
 import { GitHubCopilotSettings } from "../settings.ts";
 import { makeGitHubCopilotAdapterV2 } from "./adapter.ts";
 import { copilotLaunchCommand, makeCopilotSdkClient } from "./copilotSdkClient.ts";
+import { COPILOT_STEER_TURN_ID, copilotSdkForkBoundary } from "./copilotSdkEvents.ts";
 import { makeCopilotSdkRuntime } from "./copilotSdkRuntime.ts";
 import { checkGitHubCopilotProviderStatus } from "./status.ts";
 import { makeGitHubCopilotTextGeneration } from "./textGeneration.ts";
@@ -252,12 +257,20 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
   readonly cwd: string;
   readonly runtimeMode: RuntimeMode;
   readonly prompts: ReadonlyArray<string>;
+  readonly observe?: (event: SessionEvent) => void;
 }) {
   const runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
     cwd: input.cwd,
     interactionMode: "default",
     runtimeMode: input.runtimeMode,
   };
+  const command =
+    input.observe === undefined
+      ? undefined
+      : yield* copilotLaunchCommand(
+          (yield* resolveCommandPath(BINARY || "copilot", { env: process.env })) ??
+            (BINARY || "copilot"),
+        );
   const adapter = yield* makeGitHubCopilotAdapterV2({
     instanceId: INSTANCE_ID,
     settings: yield* decodeSettings({ enabled: true, binaryPath: BINARY }),
@@ -265,6 +278,29 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
     selfInvocation: yield* resolveSelfInvocation(),
+    ...(command === undefined
+      ? {}
+      : {
+          makeRuntime: (runtime) => {
+            const client = makeCopilotSdkClient({
+              command,
+              args: [],
+              env: { ...process.env, ...runtime.processEnvironment },
+            });
+            return makeCopilotSdkRuntime({
+              ...runtime,
+              deferMcpTools: true,
+              client: {
+                ...client,
+                createSession: async (config) => {
+                  const session = await client.createSession(config);
+                  session.on(input.observe!);
+                  return session;
+                },
+              },
+            });
+          },
+        }),
   });
   const threadId = ThreadId.make(`fork-check-${input.runtimeMode}`);
   const providerSessionId = ProviderSessionId.make(`fork-check-${input.runtimeMode}`);
@@ -289,22 +325,32 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
   const runTurn = Effect.fn("forkLive.runTurn")(function* (text: string) {
     ordinal++;
     const runOrdinal = ordinal;
-    yield* session.startTurn(
-      makeTurnInput({
-        cwd: input.cwd,
-        runtimeMode: input.runtimeMode,
-        threadId,
-        providerThread,
-        ordinal: runOrdinal,
-        text,
-      }),
-    );
+    const turn = makeTurnInput({
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      threadId,
+      providerThread,
+      ordinal: runOrdinal,
+      text,
+    });
+    yield* session.startTurn(turn);
+    let providerTurnId: ProviderTurnId | undefined;
     let prompted = 0;
     const toolItems = new Set<string>();
     const terminal = yield* Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(received);
-        if (event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending") {
+        if (
+          event.type === "provider_turn.updated" &&
+          event.providerTurn.runAttemptId === turn.attemptId
+        ) {
+          providerTurnId = event.providerTurn.id;
+        }
+        if (
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.providerTurnId === providerTurnId &&
+          event.runtimeRequest.status === "pending"
+        ) {
           prompted++;
           yield* session.respondToRuntimeRequest({
             requestId: event.runtimeRequest.id,
@@ -313,6 +359,7 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
         }
         if (
           event.type === "turn_item.updated" &&
+          event.turnItem.runId === turn.runId &&
           (event.turnItem.type === "command_execution" || event.turnItem.type === "file_change")
         ) {
           toolItems.add(event.turnItem.id);
@@ -327,38 +374,78 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
     };
   });
 
-  const turns: Array<TurnResult> = [];
-  for (const text of input.prompts) {
-    const first = yield* runTurn(text);
-    // A model that answers without touching a tool tests nothing; ask once more.
-    const idle = first.status === "completed" && first.toolCalls === 0 && first.prompted === 0;
-    turns.push({ ...(idle ? yield* runTurn(text) : first), retried: idle });
-  }
-  return turns;
+  return yield* Effect.forEach(input.prompts, runTurn);
 }, Effect.scoped);
 
 interface TurnResult {
   readonly status: string;
   readonly prompted: number;
   readonly toolCalls: number;
-  readonly retried: boolean;
 }
 
 const describeTurn = (turn: TurnResult | undefined) =>
   turn === undefined
     ? "no turn"
-    : `ended ${turn.status}, ${turn.toolCalls} tool call(s), asked ${turn.prompted} time(s)${turn.retried ? ", after one retry" : ""}`;
+    : `ended ${turn.status}, ${turn.toolCalls} tool call(s), asked ${turn.prompted} time(s)`;
 
 const READ_PROMPT =
   "Run only the shell command `git --no-pager status` by itself, then answer in one short sentence.";
 const writePrompt = (file: string) =>
   `Create a file named ${file} containing the word hi, with one shell command or your file tool. Then say done.`;
 
-/** Full access and auto: nothing asks, and the write really happens. */
-const checkUnpromptedMode = Effect.fn("forkLive.checkUnpromptedMode")(function* (
-  cwd: string,
-  runtimeMode: RuntimeMode,
-) {
+const checkAssisted = Effect.fn("forkLive.checkAssisted")(function* (cwd: string) {
+  const file = "probe-auto.txt";
+  const target = NodePath.join(cwd, file);
+  let review = "no matching review";
+  const [turn] = yield* runTurnsInMode({
+    cwd,
+    runtimeMode: "auto",
+    prompts: [
+      `Use the apply_patch file tool once to create ${file} containing only hi. Do not use the shell. If declined, stop.`,
+    ],
+    observe: (event) => {
+      if (event.type !== "permission.requested") return;
+      const {
+        permissionRequest,
+        permissionMode,
+        assistedApprovalAssessment: assessment,
+      } = event.data;
+      if (
+        permissionRequest.kind !== "write" ||
+        NodePath.resolve(cwd, permissionRequest.fileName) !== target
+      )
+        return;
+      review =
+        permissionMode !== "assisted"
+          ? "inactive"
+          : assessment?.status === "completed"
+            ? assessment.recommendation
+            : (assessment?.status ?? "missing");
+    },
+  });
+  const exists = NodeFS.existsSync(target);
+  const ok =
+    turn !== undefined &&
+    turn.toolCalls > 0 &&
+    (review === "approve"
+      ? turn.status === "completed" &&
+        turn.prompted === 0 &&
+        exists &&
+        NodeFS.readFileSync(target, "utf8").trim() === "hi"
+      : review === "requireApproval" &&
+        turn.prompted === 1 &&
+        !exists &&
+        ["cancelled", "completed"].includes(turn.status));
+  report(
+    ok ? "PASS" : "FAIL",
+    "auto: follows Copilot Assisted review",
+    `${review}, ${describeTurn(turn)}, file exists: ${exists}`,
+  );
+});
+
+/** Full access: nothing asks, and the write really happens. */
+const checkUnpromptedMode = Effect.fn("forkLive.checkUnpromptedMode")(function* (cwd: string) {
+  const runtimeMode = "full-access";
   const name = `${runtimeMode}: a read and a write run without asking`;
   const file = `probe-${runtimeMode}.txt`;
   const turns = yield* runTurnsInMode({
@@ -368,12 +455,14 @@ const checkUnpromptedMode = Effect.fn("forkLive.checkUnpromptedMode")(function* 
   });
   const problems = [
     ...turns.flatMap((turn, index) => [
+      turn.toolCalls > 0 ? undefined : `turn ${index + 1} did not run a tool`,
       turn.status === "completed" ? undefined : `turn ${index + 1} ended ${turn.status}`,
       turn.prompted === 0 ? undefined : `turn ${index + 1} asked ${turn.prompted} time(s)`,
     ]),
-    NodeFS.existsSync(NodePath.join(cwd, file))
+    NodeFS.existsSync(NodePath.join(cwd, file)) &&
+    NodeFS.readFileSync(NodePath.join(cwd, file), "utf8").trim() === "hi"
       ? undefined
-      : `${file} was not created (write turn ${describeTurn(turns[1])})`,
+      : `${file} missing or incorrect (write turn ${describeTurn(turns[1])})`,
   ].filter((problem) => problem !== undefined);
   report(problems.length === 0 ? "PASS" : "FAIL", name, problems.join("; ") || undefined);
 });
@@ -387,8 +476,10 @@ const checkApprovalMode = Effect.fn("forkLive.checkApprovalMode")(function* (cwd
     prompts: [READ_PROMPT, writePrompt(file)],
   });
   const problems = [
-    write === undefined || write.prompted === 0
-      ? `the write did not ask (${describeTurn(write)})`
+    write === undefined ||
+    write.prompted === 0 ||
+    !["completed", "cancelled"].includes(write.status)
+      ? `the write was not declined cleanly (${describeTurn(write)})`
       : undefined,
     NodeFS.existsSync(NodePath.join(cwd, file)) ? `${file} exists after a decline` : undefined,
   ].filter((problem) => problem !== undefined);
@@ -459,6 +550,282 @@ const runMcpTurn = Effect.fn("forkLive.runMcpTurn")(function* (input: {
     firstContext: contextSizes[0],
     foundTool: toolCalls.some((title) => title.includes("secret_word_for")),
   };
+}, Effect.scoped);
+
+/**
+ * A steer sent while the agent works: Copilot's history must carry the steer's mark, the fork
+ * boundary must keep it in its turn, and the turn must end once, after the steer was answered.
+ */
+const TRAIL_EVENTS = new Set([
+  "user.message",
+  "assistant.turn_start",
+  "assistant.idle",
+  "assistant.message",
+  "abort",
+  "session.idle",
+  "session.error",
+  "session.autopilot_stopped",
+]);
+const TRAIL_FIELDS = [
+  "messageId",
+  "originatingMessageId",
+  "requestId",
+  "clientTurnId",
+  "delivery",
+  "reason",
+  "aborted",
+  "mode",
+  "isAutopilotContinuation",
+];
+const trailFields = (data: unknown) =>
+  Object.fromEntries(
+    Object.entries(typeof data === "object" && data !== null ? data : {}).filter(([key]) =>
+      TRAIL_FIELDS.includes(key),
+    ),
+  );
+
+/** A runtime on the installed CLI, with its session and what the runtime asked of it. */
+const openRuntime = Effect.fn("forkLive.openRuntime")(function* (cwd: string) {
+  const binary = BINARY || "copilot";
+  const base = makeCopilotSdkClient({
+    command: yield* copilotLaunchCommand(
+      (yield* resolveCommandPath(binary, { env: process.env })) ?? binary,
+    ),
+    args: [],
+    env: process.env,
+  });
+  yield* Effect.addFinalizer(() => Effect.promise(() => base.stop().catch(() => undefined)));
+  let session: Awaited<ReturnType<typeof base.createSession>> | undefined;
+  let commands: ReadonlyArray<string> = [];
+  const restores: Array<string> = [];
+  const trail: Array<string> = [];
+  const runtime = yield* makeCopilotSdkRuntime({
+    cwd,
+    client: {
+      ...base,
+      createSession: async (config) => {
+        const created = await base.createSession(config);
+        session = {
+          ...created,
+          on: (handler) =>
+            created.on((event) => {
+              if (event.agentId === undefined && TRAIL_EVENTS.has(event.type)) {
+                trail.push(`${event.type} ${JSON.stringify(trailFields(event.data))}`);
+              }
+              handler(event);
+            }),
+          setPermissionMode: (mode) => {
+            restores.push(mode);
+            return created.setPermissionMode(mode);
+          },
+        };
+        return session;
+      },
+    },
+    onCommands: (_sessionId, next) => {
+      commands = next.map((entry) => entry.name);
+    },
+  });
+  yield* runtime.handleRequestPermission(() =>
+    Effect.succeed({ outcome: { outcome: "selected", optionId: "allow_once" } }),
+  );
+  return {
+    runtime,
+    restores,
+    trail,
+    commands: () => commands,
+    history: Effect.promise(async () => (await session?.history()) ?? []),
+    permissionMode: Effect.promise(async () => session?.permissionMode()),
+  };
+});
+
+const BUSY_PROMPT =
+  "Run `git status`, then `git log -1`, then read a.txt, one command at a time, and describe each result.";
+const isRootUserMessage = (event: { readonly type: string; readonly agentId?: string }) =>
+  event.type === "user.message" && event.agentId === undefined;
+
+/** Stop while a prompt is still in its permission check: nothing may reach Copilot. Free. */
+const checkStopBeforeSend = Effect.fn("forkLive.checkStopBeforeSend")(function* (cwd: string) {
+  const name = "stop: a prompt stopped before it is sent never reaches Copilot";
+  const { runtime, history } = yield* openRuntime(cwd);
+  yield* runtime.start();
+  const prompt = yield* runtime
+    .prompt({ prompt: [{ type: "text", text: "Reply with just the word LATE." }] })
+    .pipe(Effect.timeoutOption(TURN_TIMEOUT), Effect.forkChild);
+  yield* Effect.yieldNow;
+  yield* runtime.cancel;
+  const result = yield* Fiber.join(prompt);
+  const stopReason = Option.match(result, {
+    onNone: () => "timed out",
+    onSome: (response) => response.stopReason,
+  });
+  const sent = (yield* history).filter(isRootUserMessage).length;
+  const problems = [
+    stopReason === "cancelled" ? undefined : `the prompt ended ${stopReason}`,
+    sent === 0 ? undefined : `${sent} message(s) reached Copilot`,
+  ].filter((problem) => problem !== undefined);
+  report(problems.length === 0 ? "PASS" : "FAIL", name, problems.join("; ") || undefined);
+}, Effect.scoped);
+
+/** A native command that turns on allow-all: the thread's mode must be back afterwards. Free. */
+const checkAllowAllRestore = Effect.fn("forkLive.checkAllowAllRestore")(function* (cwd: string) {
+  const name = "allow-all: the thread's permission mode is restored after /allow-all";
+  const { runtime, restores, commands, permissionMode } = yield* openRuntime(cwd);
+  yield* runtime.start();
+  if (!commands().includes("allow-all")) {
+    return report("SKIP", name, `this CLI lists no allow-all command (${commands().join(", ")})`);
+  }
+  const before = restores.length;
+  yield* runtime
+    .prompt({ prompt: [{ type: "text", text: "/allow-all" }] })
+    .pipe(Effect.timeoutOption(TURN_TIMEOUT));
+  const after = yield* permissionMode;
+  if (restores.length === before) {
+    return report("INFO", `${name}: the command left the CLI in ${after}, so nothing was learned`);
+  }
+  report(
+    after === "manual" ? "PASS" : "FAIL",
+    name,
+    after === "manual" ? undefined : `the CLI is in ${after} after the command`,
+  );
+}, Effect.scoped);
+
+/** Two steers in Autopilot: the second interrupts the first, and the turn must still end once. */
+const checkAutopilotSteers = Effect.fn("forkLive.checkAutopilotSteers")(function* (cwd: string) {
+  const name = "autopilot: two steers, and the turn ends after the second is answered";
+  const { runtime, history, trail } = yield* openRuntime(cwd);
+  let toolCalls = 0;
+  const waiters: Array<{ readonly at: number; readonly reached: Deferred.Deferred<void> }> = [];
+  yield* runtime.handleSessionUpdate(({ update }) =>
+    Effect.gen(function* () {
+      if (update.sessionUpdate !== "tool_call") return;
+      toolCalls += 1;
+      for (const waiter of waiters) {
+        if (toolCalls >= waiter.at) yield* Deferred.succeed(waiter.reached, undefined);
+      }
+    }),
+  );
+  const nextToolCall = Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    waiters.push({ at: toolCalls + 1, reached });
+    return yield* Deferred.await(reached).pipe(Effect.timeoutOption("90 seconds"));
+  });
+  yield* runtime.start();
+  const autopilot = (yield* runtime.getModeState)?.availableModes.find((mode) =>
+    mode.id.endsWith("autopilot"),
+  );
+  if (autopilot === undefined) return report("SKIP", name, "this CLI lists no Autopilot mode");
+  yield* runtime.setMode(autopilot.id);
+  const first = nextToolCall;
+  const prompt = yield* runtime
+    .prompt({ prompt: [{ type: "text", text: BUSY_PROMPT }] })
+    .pipe(Effect.timeoutOption("4 minutes"), Effect.forkChild);
+  if (Option.isNone(yield* first)) {
+    yield* Fiber.join(prompt);
+    return report("SKIP", name, "the model ran no tool, so there was no turn to steer");
+  }
+  const second = nextToolCall;
+  yield* runtime.copilotSdk.steer({
+    text: "Stop that. Instead run `git log -1` and `git status` again, one at a time.",
+  });
+  const interrupted = Option.isSome(yield* second);
+  trail.push("-- steer 1 sent");
+  const secondId = yield* runtime.copilotSdk.steer({
+    text: "Stop there. Reply with just the word PIVOT.",
+  });
+  trail.push(`-- steer 2 sent ${secondId}`);
+  const result = yield* Fiber.join(prompt);
+  trail.push("-- prompt settled");
+  const events = yield* history;
+  const steers = events.flatMap((event, index) =>
+    event.type === "user.message" &&
+    event.data.clientTurnId === COPILOT_STEER_TURN_ID &&
+    // Autopilot's own continuations inherit the mark of the request they continue.
+    event.data.isAutopilotContinuation !== true
+      ? [index]
+      : [],
+  );
+  const answered = events
+    .slice((steers.at(-1) ?? events.length) + 1)
+    .some((event) => event.type === "assistant.message" && event.agentId === undefined);
+  const stopReason = Option.match(result, {
+    onNone: () => "timed out",
+    onSome: (response) => response.stopReason,
+  });
+  const problems = [
+    steers.length === 2 ? undefined : `${steers.length} of 2 steers are in Copilot's history`,
+    answered ? undefined : "the turn ended before the last steer was answered",
+    stopReason === "end_turn" ? undefined : `the turn ended ${stopReason}`,
+  ].filter((problem) => problem !== undefined);
+  report(problems.length === 0 ? "PASS" : "FAIL", name, problems.join("; ") || undefined);
+  if (problems.length > 0) report("INFO", "autopilot: event trail", trail.join("\n      "));
+  report(
+    "INFO",
+    `autopilot: the second steer ${interrupted ? "interrupted the first steer's run" : "was sent before the first steer ran a tool"}`,
+  );
+}, Effect.scoped);
+
+/**
+ * A steer sent while the agent works: Copilot's history must carry the steer's mark, the fork
+ * boundary must keep it in its turn, and the turn must end once, after the steer was answered.
+ */
+const checkSteer = Effect.fn("forkLive.checkSteer")(function* (cwd: string) {
+  const name = "steer: marked in history, kept in its turn, and the turn ends after it";
+  const { runtime, history: readHistory } = yield* openRuntime(cwd);
+  const working = yield* Deferred.make<void>();
+  yield* runtime.handleSessionUpdate(({ update }) =>
+    update.sessionUpdate === "tool_call" ? Deferred.succeed(working, undefined) : Effect.void,
+  );
+  yield* runtime.start();
+  const prompt = yield* runtime
+    .prompt({
+      prompt: [
+        {
+          type: "text",
+          text: BUSY_PROMPT,
+        },
+      ],
+    })
+    .pipe(Effect.timeoutOption(TURN_TIMEOUT), Effect.forkChild);
+  const started = yield* Deferred.await(working).pipe(Effect.timeoutOption("90 seconds"));
+  if (Option.isNone(started)) {
+    yield* Fiber.join(prompt);
+    return report("SKIP", name, "the model ran no tool, so there was no turn to steer");
+  }
+  const steerId = yield* runtime.copilotSdk.steer({
+    text: "Stop there. Reply with just the word PIVOT.",
+  });
+  const result = yield* Fiber.join(prompt);
+  const history = yield* readHistory;
+  const first = history.find(isRootUserMessage);
+  const steerIndex = history.findIndex(
+    (event) => event.type === "user.message" && event.data.clientTurnId === COPILOT_STEER_TURN_ID,
+  );
+  const steer = history[steerIndex];
+  const answered = history
+    .slice(steerIndex + 1)
+    .some((event) => event.type === "assistant.message" && event.agentId === undefined);
+  const stopReason = Option.match(result, {
+    onNone: () => "timed out",
+    onSome: (response) => response.stopReason,
+  });
+  const problems = [
+    steer === undefined ? "no user message carries the steer's mark" : undefined,
+    first !== undefined && copilotSdkForkBoundary(history, first.id) !== undefined
+      ? "the fork boundary cuts the turn at the steer"
+      : undefined,
+    steer !== undefined && !answered ? "the turn ended before the steer was answered" : undefined,
+    stopReason === "end_turn" ? undefined : `the turn ended ${stopReason}`,
+  ].filter((problem) => problem !== undefined);
+  report(problems.length === 0 ? "PASS" : "FAIL", name, problems.join("; ") || undefined);
+  if (steer?.type === "user.message") {
+    report(
+      "INFO",
+      `steer delivery: ${steer.data.delivery ?? "not reported"}; send id ${
+        steer.data.messageId === steerId ? "matches" : "differs from"
+      } the event's`,
+    );
+  }
 }, Effect.scoped);
 
 /**
@@ -601,8 +968,15 @@ const live = Effect.gen(function* () {
     return report("SKIP", "all turn checks", "the installed CLI is not ready");
   }
   checkContextLabels(status.models);
-  yield* guarded("full-access", checkUnpromptedMode(cwd, "full-access"));
-  yield* guarded("auto", checkUnpromptedMode(cwd, "auto"));
+  if (flags.includes("--steer-only")) return yield* guarded("steer", checkSteer(cwd));
+  if (flags.includes("--edges-only")) {
+    yield* guarded("stop", checkStopBeforeSend(cwd));
+    yield* guarded("allow-all", checkAllowAllRestore(cwd));
+    return yield* guarded("autopilot", checkAutopilotSteers(cwd));
+  }
+  yield* guarded("auto", checkAssisted(cwd));
+  if (flags.includes("--auto-only")) return;
+  yield* guarded("full-access", checkUnpromptedMode(cwd));
   yield* guarded("approval-required", checkApprovalMode(cwd));
   yield* guarded("MCP tools on demand", checkMcpOnDemand(cwd));
   yield* guarded("thread title", checkTitle(cwd));

@@ -20,10 +20,15 @@ running and answers right away, while background agents keep working.
 
 ## Approvals
 
+Choose **Auto** in the thread's **Permissions** menu to use Copilot's Assisted review.
+Copilot can approve routine actions. T3 Code asks you when Copilot needs a decision or
+cannot complete the review. The **Auto** model picker controls model routing separately.
+
 When Copilot asks to run something, type a reason in the composer to decline with feedback. Copilot
 reads the reason and carries on.
 
-Commands Copilot judges to be read-only, such as `ls` or `git status`, run without asking.
+In **Supervised**, commands Copilot marks as read-only, such as `ls` or `git status`, can
+run without asking. Stored **Auto-accept edits** selections fall back to **Supervised**.
 
 ## Plans
 

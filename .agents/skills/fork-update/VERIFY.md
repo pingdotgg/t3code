@@ -42,7 +42,7 @@ re-test upstream's own changes.
 | --------- | ---------------------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `verify`  | Our commits are consistent and the changed code passes its own checks  | On Windows, tests outside the three commands in its how-to | Free, about 4 minutes         | Any file in the output                                                                    | `c7cd5305c0`; passed there, 2026-12-09                                           |
 | `dry`     | The runtime the SDK pin is built for starts and agrees on the protocol | The installed CLI, or a model reply                        | Free, about 1 minute          | Rebuild, or `package.json` in the output                                                  | `241ff12953`; passed there, 2026-12-14, SDK runtime 1.0.125                      |
-| `live`    | The installed CLI works with the pin: approvals, on-demand MCP, titles | Skills and whatever else config discovery loads            | 9 Copilot turns, 1 minute     | Any file in the output                                                                    | `c7cd5305c0`; passed at `0394a73604`, 2026-12-09, CLI 1.0.122                    |
+| `live`    | The installed CLI works with the pin: approvals, on-demand MCP, titles | Skills and whatever else config discovery loads            | Up to 8 prompts plus fallback | Any file in the output                                                                    | `fdfabfb18d`; passed there, 2026-12-14, CLI 1.0.125                              |
 | `skill`   | A skill picked as the first message of a new thread runs               | Plugin skills, unless one is installed                     | 1 Copilot turn, or the owner  | `adapter.ts` (either package), `copilotSdkEvents.ts`, `copilotSdkRuntime.ts`, `status.ts` | `77416ffd3d`; passed there, 2026-12-10, CLI 1.0.120                              |
 | `request` | What config discovery adds to a thread's first request                 | Another machine's Copilot home                             | 2 Copilot turns, or the owner | `copilotSdkRuntime.ts`, `copilotSdkClient.ts`                                             | `77416ffd3d`; measured there, 2026-12-10, CLI 1.0.120: 50.3k before, 59.0k after |
 | `app`     | The installed Windows build shows and does what `live` cannot reach    | Anything on a phone                                        | The owner, about 10 minutes   | Rebuild, SDK bump, or a commit of ours changes Settings or the composer                   | `77416ffd3d`; passed there, 2026-12-10, CLI 1.0.120                              |
@@ -70,8 +70,13 @@ re-test upstream's own changes.
 - **`live`**: `node scripts/fork-check.ts live` from the checkout (`--binary <path>` to name the
   CLI). It runs in a temporary repository and adds about six short sessions to the owner's
   Copilot history. Its on-demand MCP check uses a throwaway Copilot home that holds only a test
-  MCP server. About one run in ten fails at full access with the file missing; `HANDOVER.md`,
-  "`fork-check.ts`", says what to read before running it again. It cannot run one check alone.
+  MCP server. Use `live --auto-only` for one prompt with no retry. It checks the CLI's actual
+  Assisted verdict against T3's approval prompt and the file on disk. Use `live --steer-only`
+  for one prompt and one steer: it checks the steer's mark in Copilot's history, the fork
+  boundary and how the turn ends. Use `live --edges-only` for Stop before a prompt is sent and
+  the restore after `/allow-all` (both free), then one Autopilot prompt with two steers. All
+  three passed on 2026-12-14, CLI 1.0.125. A partial run leaves the
+  full row outstanding. A prompt can make multiple model calls. Report skipped cases separately.
 - **`skill`**: no script. In a dev build or the installed app, start a new Copilot thread, pick a
   skill from the `$` menu as the first message and send it. It passes when Copilot follows the
   skill.

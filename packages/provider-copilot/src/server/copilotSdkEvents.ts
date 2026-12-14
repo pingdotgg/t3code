@@ -24,6 +24,8 @@ export const PLAN_TOOL_CALL_PREFIX = "copilot-plan:";
 export const PLAN_DECLINED_FEEDBACK =
   "T3 Code is showing this plan to the user. Stop now and wait for their decision.";
 export const FORK_EVENT_META_KEY = "copilotForkEventId";
+/** Marks a steer in Copilot's history; how it was delivered depends on what the CLI was doing. */
+export const COPILOT_STEER_TURN_ID = "t3-code-steer";
 
 export const FORWARDED_SESSION_EVENTS: ReadonlySet<string> = new Set([
   "assistant.message_delta",
@@ -52,6 +54,7 @@ const INITIALIZE_RESULT = {
 } satisfies AcpSchema.InitializeResponse;
 
 const TOOL_KINDS: ReadonlyMap<string, AcpSchema.ToolKind> = new Map<string, AcpSchema.ToolKind>([
+  ["apply_patch", "edit"],
   ["bash", "execute"],
   ["create", "edit"],
   ["edit", "edit"],
@@ -272,6 +275,9 @@ export function makeCopilotSdkEventTranslator() {
             sessionUpdate: "tool_call_update",
             toolCallId: event.data.toolCallId,
             status: event.data.success ? "completed" : "failed",
+            ...(event.data.success && event.data.fileEdits?.length
+              ? { locations: event.data.fileEdits.map(({ path }) => ({ path })) }
+              : {}),
             ...(content.length === 0 ? {} : { content: [...content] }),
             rawOutput: event.data.result === undefined ? (event.data.error ?? null) : result,
             ...toolMeta(event.agentId, identity, uiResource),
@@ -412,14 +418,24 @@ const decodeUserMessageEventMeta = Schema.decodeUnknownOption(
   Schema.Struct({ [COPILOT_META_KEY]: Schema.Struct({ eventId: Schema.String }) }),
 );
 
-/** `toEventId` is exclusive, so a fork through a turn ends at the following user message. */
+/** The SDK's exclusive boundary must keep messages sent into the retained turn. */
 export function copilotSdkForkBoundary(
-  history: ReadonlyArray<Pick<SessionEvent, "id" | "type">>,
+  history: ReadonlyArray<SessionEvent>,
   turnEventId: string,
 ): string | undefined {
   const start = history.findIndex((event) => event.id === turnEventId);
   if (start < 0) return undefined;
-  return history.slice(start + 1).find((event) => event.type === "user.message")?.id;
+  return history
+    .slice(start + 1)
+    .find(
+      (event) =>
+        event.type === "user.message" &&
+        event.agentId === undefined &&
+        event.data?.delivery !== "steering" &&
+        event.data?.clientTurnId !== COPILOT_STEER_TURN_ID &&
+        event.data?.isAutopilotContinuation !== true &&
+        event.data?.parentAgentTaskId === undefined,
+    )?.id;
 }
 
 export const copilotSdkForkFromTurn = {
@@ -518,7 +534,7 @@ export function copilotSdkConfigOptions(input: {
   readonly reasoningEffort: string | undefined;
   readonly autoTier: string | undefined;
   readonly contextTier: string | undefined;
-  readonly allowAll: boolean;
+  readonly permissionMode: "assisted" | "manual";
 }): ReadonlyArray<AcpSchema.SessionConfigOption> {
   const model = input.models.find((candidate) => candidate.id === input.modelId);
   const efforts = model?.supportedReasoningEfforts ?? [];
@@ -605,23 +621,13 @@ export function copilotSdkConfigOptions(input: {
         ]),
     {
       type: "select",
-      id: "allow_all",
-      name: "Allow All",
+      id: "permission_mode",
+      name: "Permissions",
       category: "permissions",
-      description:
-        "Controls whether Copilot prompts for approval before using tools, accessing paths, or fetching URLs.",
-      currentValue: input.allowAll ? "on" : "off",
+      currentValue: input.permissionMode,
       options: [
-        {
-          value: "on",
-          name: "On",
-          description: "Automatically approve all tool, path, and URL requests",
-        },
-        {
-          value: "off",
-          name: "Off",
-          description: "Require approval for tool, path, and URL requests",
-        },
+        { value: "manual", name: "Manual" },
+        { value: "assisted", name: "Assisted" },
       ],
     },
   ];

@@ -57,6 +57,9 @@ function makeFakes() {
   let currentAutoTier: string | undefined;
   let currentContextTier: string | undefined;
   let currentMode: SdkMode = "interactive";
+  let lockedPermissions: "manual" | "allow-all" | undefined;
+  let assistedRefusedIn: "manual" | "allow-all" | undefined;
+  let permissionGate: { entered: () => void; released: Promise<void> } | undefined;
   let currentSessionId = "session-1";
   const makeSession = (sessionId: string): CopilotSdkSession => ({
     sessionId,
@@ -71,6 +74,7 @@ function makeFakes() {
         throw error;
       }
       calls.push(`send:${prompt}`);
+      listener(event("user.message", { messageId: `message:${prompt}` }));
       if (attachments !== undefined) sent.push(attachments);
       return `message:${prompt}`;
     },
@@ -92,9 +96,16 @@ function makeFakes() {
       ...(currentContextTier === undefined ? {} : { contextTier: currentContextTier }),
     }),
     currentMode: async () => currentMode,
-    switchModel: async (modelId) => {
+    switchModel: async ({ modelId, contextTier, reasoningEffort }) => {
+      if (modelId === "needs-confirmation") return { status: "confirmation_required" };
       currentModelId = modelId;
-      calls.push(`model:${modelId}`);
+      currentContextTier = contextTier;
+      calls.push(
+        contextTier === undefined
+          ? `model:${modelId}`
+          : `contextTier:${modelId}:${contextTier}:${reasoningEffort ?? ""}`,
+      );
+      return { modelId };
     },
     setReasoningEffort: async (reasoningEffort) => {
       calls.push(`effort:${reasoningEffort}`);
@@ -103,18 +114,22 @@ function makeFakes() {
       currentAutoTier = tier;
       calls.push(`autoTier:${tier}`);
     },
-    setContextTier: async (input) => {
-      currentContextTier = input.contextTier;
-      calls.push(
-        `contextTier:${input.modelId}:${input.contextTier}:${input.reasoningEffort ?? ""}`,
-      );
-    },
     setMode: async (mode) => {
       currentMode = mode;
       calls.push(`mode:${mode}`);
     },
-    setApproveAll: async (enabled) => {
-      calls.push(`approveAll:${enabled}`);
+    permissionMode: async () => {
+      permissionGate?.entered();
+      await permissionGate?.released;
+      return lockedPermissions ?? assistedRefusedIn ?? sessionConfig?.permissions?.mode ?? "manual";
+    },
+    setPermissionMode: async (mode) => {
+      if (lockedPermissions !== undefined) return { mode: lockedPermissions, success: false };
+      if (assistedRefusedIn === undefined) return { mode, success: true };
+      // A refused mode leaves the current one in place.
+      if (mode === "assisted") return { mode: assistedRefusedIn, success: false };
+      assistedRefusedIn = mode;
+      return { mode, success: true };
     },
     history: async () => history,
     disconnect: async () => undefined,
@@ -205,6 +220,18 @@ function makeFakes() {
     },
     setSessionId: (id: string) => {
       currentSessionId = id;
+    },
+    lockPermissions: (mode: "manual" | "allow-all") => {
+      lockedPermissions = mode;
+    },
+    refuseAssisted: (current: "manual" | "allow-all") => {
+      assistedRefusedIn = current;
+    },
+    holdPermissionChecks: () => {
+      const entered = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      permissionGate = { entered: entered.resolve, released: released.promise };
+      return { entered: entered.promise, release: released.resolve };
     },
     setSourceHistory: (events: ReadonlyArray<SessionEvent>) => {
       sourceHistory = events;
@@ -361,6 +388,19 @@ it.effect("cleans up activePrompt when send rejects so a subsequent prompt settl
   }).pipe(Effect.scoped),
 );
 
+it.effect("times out an unresponsive CLI before a thread can hang on startup", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: { ...fakes.client, start: () => new Promise<void>(() => undefined) },
+    });
+    const opening = yield* runtime.start().pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("60 seconds");
+    assert.include((yield* Fiber.join(opening)).message, "initialize");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("starts the client once across concurrent and subsequent session calls", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();
@@ -375,34 +415,53 @@ it.effect("starts the client once across concurrent and subsequent session calls
   }).pipe(Effect.scoped),
 );
 
-it.effect(
-  "syncs mode, resets allow_all on adopt, rejects prototype modes, and clears on close",
-  () =>
-    Effect.gen(function* () {
-      const fakes = makeFakes();
-      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
-      yield* runtime.start();
-      yield* runtime.setConfigOption("mode", `${MODE_URL}autopilot`);
-      yield* runtime.setConfigOption("allow_all", "on");
+it.effect("keeps Assisted review on resume, rejects prototype modes, and clears on close", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    yield* runtime.setConfigOption("mode", `${MODE_URL}autopilot`);
+    yield* runtime.setConfigOption("permission_mode", "assisted");
 
-      const invalidMode = yield* runtime.setConfigOption("mode", "toString").pipe(Effect.flip);
-      assert.include(invalidMode.message, "mode toString");
+    const invalidMode = yield* runtime.setConfigOption("mode", "toString").pipe(Effect.flip);
+    assert.include(invalidMode.message, "mode toString");
 
-      fakes.setMode("plan");
-      const loaded = yield* runtime.loadSession("session-2");
+    fakes.setMode("plan");
+    const loaded = yield* runtime.loadSession("session-2");
 
-      assert.strictEqual(loaded.sessionSetupResult.modes?.currentModeId, `${MODE_URL}plan`);
-      const allowAllOption = loaded.sessionSetupResult.configOptions?.find(
-        (option) => option.id === "allow_all",
-      );
-      assert.strictEqual(allowAllOption?.currentValue, "off");
+    assert.strictEqual(loaded.sessionSetupResult.modes?.currentModeId, `${MODE_URL}plan`);
+    assert.strictEqual(fakes.sessionConfig().permissions?.mode, "assisted");
+    fakes.lockPermissions("allow-all");
+    const unsafe = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "do not send" }] })
+      .pipe(Effect.flip);
+    assert.include(unsafe.message, "could not restore");
+    assert.notInclude(fakes.calls, "send:do not send");
 
-      yield* runtime.closeSession();
-      const afterClose = yield* runtime
-        .prompt({ prompt: [{ type: "text", text: "after close" }] })
-        .pipe(Effect.flip);
-      assert.include(afterClose.message, "has not started");
-    }).pipe(Effect.scoped),
+    fakes.lockPermissions("manual");
+    const fallback = yield* runtime.setConfigOption("permission_mode", "assisted");
+    assert.strictEqual(
+      fallback.configOptions.find((option) => option.id === "permission_mode")?.currentValue,
+      "assisted",
+    );
+    // Refused Assisted must not gain Manual's read-only shortcut: the request still asks.
+    const decision = yield* Effect.promise(async () =>
+      fakes.sessionConfig().permissions!.onRequest!(
+        { kind: "shell", toolCallId: "t1", readOnly: true } as PermissionRequest,
+        { sessionId: "session-2" },
+      ),
+    );
+    assert.deepEqual(decision, { kind: "reject" });
+    yield* runtime.setConfigOption("permission_mode", "manual");
+    yield* runtime.loadSession("session-3");
+    assert.strictEqual(fakes.sessionConfig().permissions?.mode, "manual");
+
+    yield* runtime.closeSession();
+    const afterClose = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "after close" }] })
+      .pipe(Effect.flip);
+    assert.include(afterClose.message, "has not started");
+  }).pipe(Effect.scoped),
 );
 
 it.effect("prefers httpMcpServers when non-empty and preserves user stdio servers", () =>
@@ -544,6 +603,7 @@ it.effect("offers the long context window only where a model has one, keeping it
           },
         } as Model,
         { id: "model-b", name: "B" } as Model,
+        { id: "needs-confirmation", name: "C" } as Model,
       ],
       "high",
     );
@@ -566,6 +626,12 @@ it.effect("offers the long context window only where a model has one, keeping it
       "long_context",
     );
 
+    const blocked = yield* runtime.setConfigOption("model", "needs-confirmation").pipe(Effect.flip);
+    assert.include(blocked.message, "compact");
+    assert.strictEqual(
+      (yield* runtime.getConfigOptions).find(({ id }) => id === "model")?.currentValue,
+      "model-a",
+    );
     const switched = yield* runtime.setConfigOption("model", "model-b");
     assert.isFalse(switched.configOptions.some(({ id }) => id === "context_tier"));
     const rejected = yield* runtime
@@ -648,6 +714,135 @@ it.effect("sends without interrupting once the main agent has finished", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect("holds a steer back while the CLI is in allow-all", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    fakes.lockPermissions("allow-all");
+
+    const failure = yield* runtime.copilotSdk.steer({ text: "change course" }).pipe(Effect.flip);
+
+    assert.include(failure.message, "could not restore");
+    assert.deepEqual(fakes.calls, ["send:go"]);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not send a prompt stopped during its permission check", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const gate = fakes.holdPermissionChecks();
+    const prompt = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "go" }] })
+      .pipe(Effect.forkChild);
+    yield* Effect.promise(() => gate.entered);
+
+    yield* runtime.cancel;
+    gate.release();
+
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+    assert.deepEqual(fakes.calls, ["abort"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("falls back to Manual when Assisted is refused while the CLI is in allow-all", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    fakes.refuseAssisted("allow-all");
+
+    yield* runtime.setConfigOption("permission_mode", "assisted");
+    const prompt = yield* startPrompt(runtime);
+
+    assert.deepEqual(fakes.calls, ["send:go"]);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not send a steer that Stop overtook during its permission check", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    const gate = fakes.holdPermissionChecks();
+    const steer = yield* runtime.copilotSdk
+      .steer({ text: "change course" })
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* Effect.promise(() => gate.entered);
+
+    yield* runtime.cancel;
+    gate.release();
+
+    assert.include((yield* Fiber.join(steer)).message, "before the steer was sent");
+    assert.deepEqual(fakes.calls, ["send:go", "abort"]);
+    fakes.emit(event("session.idle", { aborted: true }));
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not run a native command stopped during its permission check", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const gate = fakes.holdPermissionChecks();
+    const prompt = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "/usage" }] })
+      .pipe(Effect.forkChild);
+    yield* Effect.promise(() => gate.entered);
+
+    yield* runtime.cancel;
+    gate.release();
+
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+    assert.deepEqual(fakes.calls, ["abort"]);
+  }).pipe(Effect.scoped),
+);
+
+// Event order recorded from CLI 1.0.125: the steer's interrupt stops the first request as aborted.
+it.effect("keeps an Autopilot turn open while its steer runs", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    yield* runtime.copilotSdk.steer({ text: "change course" });
+
+    fakes.emit(event("abort", { reason: "user_abort" }));
+    fakes.emit(event("session.autopilot_stopped", { reason: "aborted", requestId: "message:go" }));
+    fakes.emit(event("assistant.turn_start"));
+    fakes.emit(
+      event("session.error", { originatingMessageId: "message:change course", message: "boom" }),
+    );
+
+    assert.include((yield* Fiber.join(prompt).pipe(Effect.flip)).message, "boom");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("fails the turn when a steer's own request fails", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    yield* runtime.copilotSdk.steer({ text: "change course" });
+
+    fakes.emit(
+      event("session.error", { originatingMessageId: "message:change course", message: "boom" }),
+    );
+
+    assert.include((yield* Fiber.join(prompt).pipe(Effect.flip)).message, "boom");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("reports a real cancel after an earlier steer finished", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();
@@ -671,6 +866,10 @@ it.effect("settles an Autopilot turn on session.autopilot_stopped", () =>
     const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
     const prompt = yield* startPrompt(runtime);
     fakes.emit(event("assistant.turn_start"));
+    fakes.emit(event("session.idle", { aborted: true }, "child"));
+    fakes.emit(event("session.idle", { aborted: true, mode: "autopilot" }));
+    fakes.emit(event("session.error", { originatingMessageId: "previous", message: "old error" }));
+    fakes.emit(event("session.autopilot_stopped", { requestId: "previous", reason: "error" }));
     fakes.emit(
       event("session.autopilot_stopped", { reason: "task_complete", requestId: "message:go" }),
     );
@@ -721,6 +920,38 @@ it.effect("settles a turn only after its output reached the adapter", () =>
     yield* Fiber.join(prompt);
 
     assert.strictEqual(seen.at(-1), "agent_message_chunk");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("discards queued output when replacing the session", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const received = yield* Deferred.make<void>();
+    const text: string[] = [];
+    yield* runtime.handleSessionUpdate(({ sessionId, update }) =>
+      Effect.gen(function* () {
+        if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text")
+          return;
+        if (update.content.text === "first") {
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(release);
+        }
+        text.push(`${sessionId}:${update.content.text}`);
+        if (update.content.text === "new") yield* Deferred.succeed(received, undefined);
+      }),
+    );
+    yield* runtime.start();
+    fakes.emit(event("assistant.message_delta", { deltaContent: "first" }));
+    yield* Deferred.await(entered);
+    fakes.emit(event("assistant.message_delta", { deltaContent: "stale" }));
+    yield* runtime.loadSession("session-2");
+    fakes.emit(event("assistant.message_delta", { deltaContent: "new" }));
+    yield* Deferred.succeed(release, undefined);
+    yield* Deferred.await(received);
+    assert.deepEqual(text, ["session-1:first", "session-2:new"]);
   }).pipe(Effect.scoped),
 );
 
@@ -926,7 +1157,12 @@ it("keeps background text sessions bare, with read-only tools only for an invest
     ...input,
     investigate: true,
     mcpServers: async () => Promise.reject(new Error("no list")),
-  });
+  }).then(
+    () => assert.fail("expected server discovery to fail"),
+    (error) => assert.include(String(error), "no list"),
+  );
+  assert.lengthOf(configs, 1);
+  await generateCopilotText(client, { ...input, investigate: true, mcpServers: async () => [] });
 
   assert.deepEqual(configs[0]?.tools?.availableTools, []);
   assert.deepEqual(configs[0]?.skills, { enabled: false });
@@ -1005,12 +1241,13 @@ it("asks the chosen model when the utility model catalog never answers", async (
       deleteSession: async () => undefined,
       stop: async () => [],
     };
+    const catalog = Promise.withResolvers<CopilotSdkModelCatalog>();
     let reply: string | undefined;
     void generateCopilotText(
       client,
       { cwd: "/repo", model: "m", prompt: "p", timeoutMs: 180_000 },
       {
-        list: () => new Promise<CopilotSdkModelCatalog>(() => undefined),
+        list: () => catalog.promise,
         accept: async () => true,
       },
     ).then((text) => {
@@ -1019,6 +1256,8 @@ it("asks the chosen model when the utility model catalog never answers", async (
 
     // The utility stage, catalog lookup included, gets no more than its 30 s.
     await vi.advanceTimersByTimeAsync(30_000);
+    catalog.resolve({ models: [{ id: "free", utility: true }] } as CopilotSdkModelCatalog);
+    await vi.runAllTimersAsync();
 
     assert.deepEqual(asked, ["m"]);
     assert.strictEqual(reply, "from m");

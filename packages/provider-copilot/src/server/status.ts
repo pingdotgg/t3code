@@ -74,7 +74,10 @@ class GitHubCopilotProbeError extends Schema.TaggedError<GitHubCopilotProbeError
 ) {}
 
 const DRIVER_KIND = ProviderDriverKind.make("githubCopilot");
-const PRESENTATION = { displayName: "GitHub Copilot" } as const;
+const PRESENTATION = {
+  displayName: "GitHub Copilot",
+  supportedRuntimeModes: ["approval-required", "auto", "full-access"],
+} as const;
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
   { slug: "auto", name: "Auto", isCustom: false, capabilities: EMPTY_CAPABILITIES },
