@@ -24,14 +24,17 @@ export function useInlineActionConfirm(scopeKey: string) {
         const controller = new AbortController();
         const { signal } = controller;
         const release = () => setArmed((current) => (current === entry ? null : current));
-        document.addEventListener(
+        // The button's own window: a thread pop-out is another one.
+        const doc = node.ownerDocument;
+        const view = doc.defaultView ?? window;
+        doc.addEventListener(
           "pointerdown",
           (event) => {
             if (event.target instanceof Node && !node.contains(event.target)) release();
           },
           { capture: true, signal },
         );
-        window.addEventListener(
+        view.addEventListener(
           "keydown",
           (event) => {
             if (event.key !== "Escape") return;
@@ -41,7 +44,7 @@ export function useInlineActionConfirm(scopeKey: string) {
           },
           { capture: true, signal },
         );
-        window.addEventListener("blur", release, { signal });
+        view.addEventListener("blur", release, { signal });
         const timeout = window.setTimeout(release, 3000);
         return () => {
           controller.abort();

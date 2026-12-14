@@ -5,6 +5,7 @@ import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
+import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
@@ -22,18 +23,12 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
+// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText leaves OSC.
 const NOTEBOOK_OSC_PATTERN =
   /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
 const notebookPlainText = (text: string) =>
   terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
-function base64Bytes(base64: string) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
 function base64ImageFits(base64: string) {
   if (
     !/^[a-z\d+/]*={0,2}$/i.test(base64) ||
@@ -55,7 +50,7 @@ function base64ImageFits(base64: string) {
 function htmlImagesFit(html: string) {
   // HTML attribute entities can obscure a data URL until the client parses it.
   for (const match of decodeHTMLAttribute(html).matchAll(
-    /(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image\/(?:png|jpeg|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image\/(?:png|jpeg|gif|webp);base64,([a-z\d+/]*={0,2})/gi,
+    /(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image\/(?:png|jpe?g|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image\/(?:png|jpe?g|gif|webp);base64,([a-z\d+/]*={0,2})/gi,
   ))
     if (!base64ImageFits(match[2]?.replaceAll(/[\t\n\f\r ]/g, "") ?? match[3]!)) return false;
   return true;
@@ -92,6 +87,10 @@ function odfListStart(node: XmlNode | undefined): number | undefined {
   const value = Number(start);
   return value >= 0 && value <= 2_147_483_647 ? value : undefined;
 }
+const odfMarkerlessItem = (item: XmlNode) =>
+  item.name === "text:list-item" &&
+  item.children.some((child) => child.name === "text:list") &&
+  !item.children.some((child) => child.name === "text:p" || child.name === "text:h");
 // Writer hides text whose character style sets text:display="none"; a style without it inherits from its
 // parent style, and a span whose styles set nothing inherits from the enclosing span.
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
@@ -206,12 +205,11 @@ async function odfHtml(
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
     );
-  if (node.name === "text:s" || node.name === "text:tab")
-    return boundedMarkup(
-      decorate(
-        `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
-      ),
-    );
+  if (node.name === "text:s" || node.name === "text:tab") {
+    const space =
+      node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100, 0));
+    return space && boundedMarkup(decorate(`<span data-odf-whitespace>${space}</span>`));
+  }
   if (node.name === "text:line-break") return boundedMarkup("<br>");
   if (node.name === "text:hidden-text") {
     const value = node.attrs["text:string-value"];
@@ -307,7 +305,7 @@ async function odfHtml(
       : node.name === "text:list-item" || node.name === "text:list-header"
         ? list
         : ["", 0];
-  const numberingLevel =
+  const numberStyle =
     node.name === "text:list"
       ? listStyles
           .get(nextList[0])
@@ -315,9 +313,10 @@ async function odfHtml(
             (level) =>
               level.name === "text:list-level-style-number" &&
               level.attrs["text:level"] === String(nextList[1]) &&
-              !!level.attrs["style:num-format"],
+              level.attrs["style:num-format"] !== undefined,
           )
       : undefined;
+  const numberingLevel = numberStyle?.attrs["style:num-format"] ? numberStyle : undefined;
   const style =
     node.name === "text:span" || paragraph
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
@@ -369,6 +368,7 @@ async function odfHtml(
     else if (html) runs.push([html, frame]);
   }
   if (paragraph && childHidden && !children) return "";
+  if (odfMarkerlessItem(node)) return children;
   const tags: Record<string, string> = {
     "text:p": "p",
     "text:h": "h2",
@@ -414,20 +414,26 @@ async function odfHtml(
     node.attrs["text:continue-list"] ??
     (node.attrs["text:continue-numbering"] === "true" ? styleKey : undefined);
   const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
-  const start =
+  let start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && inOrderedList ? node : numberingLevel)
       : continuedFrom + 1;
   if (numberingLevel) {
+    let seen = continuedFrom !== undefined;
     let last = (start ?? 1) - 1;
-    for (const item of node.children)
-      if (item.name === "text:list-item") last = odfListStart(item) ?? last + 1;
+    for (const item of node.children) {
+      if (item.name !== "text:list-item") continue;
+      if (!odfMarkerlessItem(item)) last = odfListStart(item) ?? last + 1;
+      else if (!seen) start = ++last + 1;
+      seen = true;
+    }
     listEnds.set(styleKey, last);
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
   if (normalStyle) attributes += " data-odf-normal-style";
+  if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
@@ -741,7 +747,11 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-        const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
+        const plain = notebookPlainText(notebookText(data["text/plain"]));
+        const plainIsBlank = !plain.trim();
+        if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+          return { kind: "text" as const, text: plain };
+        }
         const raw = notebookText(
           output.text ??
             (plainIsBlank ? undefined : data["text/plain"]) ??
@@ -810,6 +820,19 @@ const rtfCodePageLabel = (codePage: number) =>
       874: "windows-874",
       10000: "macintosh",
       10007: RTF_MAC_CYRILLIC,
+      20866: "koi8-r",
+      21866: "koi8-u",
+      28591: "iso-8859-1",
+      28592: "iso-8859-2",
+      28593: "iso-8859-3",
+      28594: "iso-8859-4",
+      28595: "iso-8859-5",
+      28596: "iso-8859-6",
+      28597: "iso-8859-7",
+      28598: "iso-8859-8",
+      28599: "iso-8859-9",
+      28603: "iso-8859-13",
+      28605: "iso-8859-15",
       54936: "gb18030",
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
@@ -841,7 +864,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
-  const fonts = new Map<number, TextDecoder>();
+  const fontCharsets = new Map<number, TextDecoder>();
+  const fontCodePages = new Map<number, TextDecoder>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -883,7 +907,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let encodedLength = 0;
   const decodeBytes = () => {
     if (!encodedLength) return;
-    const decoder = fonts.get(state.font) ?? state.decoder;
+    const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
     const text = decoder.decode(encoded.subarray(0, encodedLength));
     // Microsoft CP10007 and the browser's Mac Cyrillic decoder differ at three byte values.
     run += escape(
@@ -1024,12 +1048,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.fontTable = true;
         state.skip = true;
       } else if (word === "deff") state.font = defaultFont = arg;
-      else if (word === "f") state.font = arg;
-      else if (word === "fcharset" && state.fontTable) {
+      else if (word === "f") {
+        state.font = arg;
+        if (state.fontTable) {
+          fontCharsets.delete(arg);
+          fontCodePages.delete(arg);
+        }
+      } else if (word === "fcharset" && state.fontTable) {
         const label = (
           {
             0: "windows-1252",
-            1: state.decoder.encoding,
             77: "macintosh",
             89: RTF_MAC_CYRILLIC,
             128: "shift_jis",
@@ -1048,7 +1076,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
+        if (label) fontCharsets.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
+        else if (arg === 1) fontCharsets.delete(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1059,7 +1088,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }));
+          fontCodePages.set(
+            state.font,
+            new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }),
+          );
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }

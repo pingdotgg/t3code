@@ -3,9 +3,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  type Project,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -237,6 +239,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getThreadRecords: () => Effect.die("unused record read"),
     getWorkspaceMoveBlocker: unused,
     hasUnsettledCheckpointCapture: unused,
+    hasUnreadSteer: unused,
     awaitActiveSteerDelivery: unused,
     getThreadProjection: unused,
     getCheckpointContext: unused,
@@ -247,6 +250,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     listProjectThreads: unused,
     sendToThread: unused,
     submitRunOutput: unused,
+    steerQueuedRun: unused,
     assertProviderInstanceEnabled: unused,
     isProviderInstanceEnabledForProject: unused,
     hasReceipt: unused,
@@ -299,7 +303,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     },
     { preconnect: () => {} },
   );
-  const project = {
+  const currentProject = yield* Ref.make<Project>({
     id: PROJECT_ID,
     title: "Project",
     workspaceRoot: "/workspace",
@@ -308,7 +312,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     createdAt: NOW,
     updatedAt: NOW,
     deletedAt: null,
-  };
+  });
   const relay = yield* AgentAwarenessRelay.make.pipe(
     Effect.provide(EnvironmentKeys.layer),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
@@ -325,20 +329,59 @@ const makeTestRelay = Effect.fnUntraced(function* (
       delete: unused,
       getByWorkspaceRoot: unused,
       workspaceScanDirectory: unused,
-      snapshot: Effect.succeed({ projects: [project], updatedAt: NOW }),
+      snapshot: Ref.get(currentProject).pipe(
+        Effect.map((project) => ({ projects: [project], updatedAt: NOW })),
+      ),
       listPage: unused,
       getShell: unused,
       listShells: unused,
       topologyRevision: Effect.succeed(0),
-      getById: () => Effect.succeedSome(project),
+      getById: () => Ref.get(currentProject).pipe(Effect.asSome),
     }),
+    Effect.provide(FetchHttpClient.layer),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
   );
-  return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
+  return {
+    relay,
+    secrets,
+    secretReads,
+    currentShell,
+    currentProject,
+    shellReads,
+    publications,
+    catchUp,
+  };
 });
 
 describe("AgentAwarenessRelay", () => {
+  it.effect.each(["command", "user_input"] as const)(
+    "publishes a second top-level %s wait that replaces the first",
+    (kind) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        const waitOn = (id: string, at: string) => {
+          const time = DateTime.makeUnsafe(at);
+          return Ref.set(
+            currentShell,
+            shell({
+              updatedAt: time,
+              pendingRuntimeRequest: { id: RuntimeRequestId.make(id), kind, createdAt: time },
+            }),
+          );
+        };
+        yield* waitOn("request-a", NOW);
+        yield* relay.publishThread(THREAD_ID);
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+
+        yield* waitOn("request-b", "2026-09-04T12:01:00.000Z");
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 2);
+        assert.equal(publications[1]?.state?.updatedAt, "2026-09-04T12:01:00.000Z");
+      }),
+  );
+
   it.effect("publishes the parent as needing approval while its subagent waits", () =>
     Effect.gen(function* () {
       const shells = yield* Ref.make(
@@ -516,6 +559,84 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("reads a tool completion only when it can end background work", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, shellReads, currentShell, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      const send = (event: OrchestrationV2DomainEvent) =>
+        Queue.offer(events, event).pipe(
+          Effect.andThen(Queue.take(pulls)),
+          Effect.andThen(relay.drain),
+        );
+      const now = yield* DateTime.now;
+      const runId = RunId.make("run:foreground");
+      const base = { threadId: THREAD_ID, occurredAt: now };
+      const tool = {
+        ...base,
+        id: EventId.make("event:command"),
+        type: "turn-item.updated",
+        payload: {
+          id: TurnItemId.make("command"),
+          type: "command_execution",
+          threadId: THREAD_ID,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          title: null,
+          input: "pwd",
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      const run = {
+        ...base,
+        id: EventId.make("event:running"),
+        type: "run.updated",
+        payload: {
+          id: runId,
+          threadId: THREAD_ID,
+          ordinal: 1,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          modelSelection: shell().modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:run"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* send(tool);
+      assert.lengthOf(shellReads, 1);
+      yield* send(run);
+      yield* send(tool);
+      assert.lengthOf(shellReads, 2);
+      yield* send({ ...run, payload: { ...run.payload, status: "completed", completedAt: now } });
+      yield* Ref.set(currentShell, shell({ status: "completed" }));
+      yield* send(tool);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+    }),
+  );
+
   it.effect("coalesces queued updates and reruns a thread dirtied during publishing", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -615,27 +736,43 @@ describe("AgentAwarenessRelay", () => {
       }),
   );
 
-  it.effect("does not heartbeat a thread that is waiting, so alerts do not repeat", () =>
-    Effect.gen(function* () {
-      const { relay, currentShell, publications } = yield* makeTestRelay();
-      yield* relay.start();
-      yield* Ref.set(
-        currentShell,
-        shell({
-          pendingRuntimeRequest: {
-            id: RuntimeRequestId.make("parent-request"),
-            kind: "command",
-            createdAt: DateTime.makeUnsafe(NOW),
-          },
-        }),
-      );
-      yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications[0]?.state?.phase, "waiting_for_approval");
-      const before = publications.length;
-      yield* TestClock.adjust("12 minutes");
-      yield* relay.drain;
-      assert.equal(publications.length, before);
-    }),
+  it.effect(
+    "re-reads a waiting thread without repeating its alert, so renames still reach it",
+    () =>
+      Effect.gen(function* () {
+        const { relay, currentShell, currentProject, publications } = yield* makeTestRelay();
+        yield* relay.start();
+        yield* Ref.set(
+          currentShell,
+          shell({
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("parent-request"),
+              kind: "command",
+              createdAt: DateTime.makeUnsafe(NOW),
+            },
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[0]?.state?.phase, "waiting_for_approval");
+        const before = publications.length;
+        // A later thread event moves the thread's time without changing the wait.
+        yield* Ref.update(currentShell, (thread) =>
+          thread === null
+            ? null
+            : { ...thread, updatedAt: DateTime.makeUnsafe("2026-09-04T12:00:00.013Z") },
+        );
+        yield* TestClock.adjust("12 minutes");
+        yield* relay.drain;
+        assert.equal(publications.length, before);
+
+        // A project rename emits no thread event; the sweep picks it up with the wait's own time.
+        yield* Ref.update(currentProject, (project) => ({ ...project, title: "Renamed project" }));
+        yield* TestClock.adjust("4 minutes");
+        yield* relay.drain;
+        assert.equal(publications.length, before + 1);
+        assert.equal(publications[before]?.state?.projectTitle, "Renamed project");
+        assert.equal(publications[before]?.state?.updatedAt, publications[0]?.state?.updatedAt);
+      }),
   );
 
   it.effect.each(["completed"] as const)(
@@ -809,8 +946,8 @@ describe("AgentAwarenessRelay", () => {
 
   it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
     Effect.gen(function* () {
-      let rateLimited = true;
-      const { relay, publications } = yield* makeTestRelay({
+      let rateLimited = false;
+      const { relay, currentShell, publications } = yield* makeTestRelay({
         respond: () =>
           rateLimited
             ? Response.json(
@@ -824,18 +961,42 @@ describe("AgentAwarenessRelay", () => {
               )
             : Response.json({ ok: true, deliveries: [] }),
       });
+      const completed = (id: string, at: DateTime.Utc) =>
+        shell({
+          status: "completed",
+          latestRunId: RunId.make(id),
+          latestRunCompletedAt: at,
+          updatedAt: at,
+        });
+      const first = DateTime.makeUnsafe(NOW);
+      yield* Ref.set(currentShell, completed("first", first));
       yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 1);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications[0]?.state?.phase, "completed");
 
-      // Neither the usual 1 s retry nor a fresh update reaches the relay during the pause.
+      rateLimited = true;
+      yield* Ref.set(currentShell, shell({ latestRunId: RunId.make("next") }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 2);
+
+      // The relay never saw the next run start. Its completion still needs to reach the relay.
       rateLimited = false;
       yield* TestClock.adjust("30 seconds");
+      const next = DateTime.add(first, { seconds: 35 });
+      yield* Ref.set(currentShell, completed("next", next));
       yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 1);
+      assert.equal(publications.length, 2);
 
       yield* TestClock.adjust("30 seconds");
       yield* relay.drain;
-      assert.equal(publications.length, 2);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 3);
+      assert.include(publications[2]?.state, {
+        phase: "completed",
+        updatedAt: DateTime.formatIso(next),
+      });
     }),
   );
 });
