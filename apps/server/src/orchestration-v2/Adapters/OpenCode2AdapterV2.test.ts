@@ -1739,6 +1739,51 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each([
+    {
+      action: "github_create_issue",
+      resources: ["*"],
+      metadata: { input: { title: "Fix approvals", labels: ["bug"] } },
+      prompt: "github_create_issue",
+      sourceTool: "execute",
+    },
+    {
+      action: "shell",
+      resources: ["rm -rf build/*"],
+      prompt: "rm -rf build/*",
+    },
+    {
+      action: "external_directory",
+      resources: ["/first/config.json", "/second/*"],
+      prompt: "/first/config.json\n/second/*",
+    },
+    { action: "custom", resources: [], prompt: "custom" },
+  ])("shows a $action permission prompt for $resources", ({ prompt, sourceTool, ...permission }) =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        ...(sourceTool === undefined
+          ? []
+          : [
+              ev("session.tool.input.started", {
+                ...toolOf(SESSION, shellAsk.source.id, shellAsk.source.messageID),
+                name: sourceTool,
+              }),
+            ]),
+        ev("permission.asked", { ...shellAsk, ...permission, save: ["*"] }),
+        ...permReply(shellAsk.id),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.respond({ requestId: (yield* turn.awaitRequest()).id, decision: "accept" });
+      yield* turn.awaitTerminal();
+      assert.deepInclude(
+        harness.turnItems(turn).find((item) => item.type === "approval_request"),
+        { prompt, title: permission.action },
+      );
+    }),
+  );
+
   it.effect("allows a thread's extra roots except ones matching siblings", () =>
     Effect.gen(function* () {
       const permissions = [
