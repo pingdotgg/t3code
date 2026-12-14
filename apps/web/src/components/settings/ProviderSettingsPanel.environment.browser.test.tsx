@@ -848,10 +848,10 @@ describe("EnvironmentProviderSettings health check interval", () => {
       state.updateSettings.mock.calls.map(([patch]) =>
         Duration.toSeconds(patch.backgroundActivity.overrides.providerHealthRefreshInterval),
       ),
-    ).toEqual([330, 300]);
+    ).toEqual([210, 180]);
     state.updateSettings.mockClear();
 
-    // Replacing 300 with 120 passes through 30, 3, an empty field, 1 and 12.
+    // Replacing 180 with 120 passes through 18, 1, an empty field, 1 and 12.
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}120");
     await expect.element(input).toHaveValue("120");
     expect(state.updateSettings).not.toHaveBeenCalled();
@@ -864,7 +864,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
     ).toEqual([120]);
 
     await act(() => state.updateSettings.mock.calls.at(-1)?.[1]?.onFailed?.());
-    await expect.element(input).toHaveValue("300");
+    await expect.element(input).toHaveValue("180");
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}120");
     // An Enter that confirms an IME candidate must not commit.
     for (const composition of [
@@ -905,7 +905,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}");
     await userEvent.tab();
 
-    await expect.element(input).toHaveValue("300");
+    await expect.element(input).toHaveValue("180");
     expect(state.updateSettings).not.toHaveBeenCalled();
   });
 });

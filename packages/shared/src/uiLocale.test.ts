@@ -38,6 +38,11 @@ describe("UI translations", () => {
     ],
     ["Pop out into window", "弹出到独立窗口"],
     ["Return to main window", "返回主窗口"],
+    ["Working section", "进行中分组"],
+    [
+      "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
+      "将正在工作和监控中的会话收进进行中分组。需要你处理时，它们会回到列表顶部。开启后，活动会话按时间排序，无法手动移动。",
+    ],
   ])("translates settings and action text: %s", (message, translated) => {
     expect(translateUi("zh-CN", message)).toBe(translated);
     expect(translateUi("en", message)).toBe(message);
