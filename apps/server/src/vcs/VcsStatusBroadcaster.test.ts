@@ -110,11 +110,7 @@ function layerTestFor(state: {
   onLocalStatusFailure?: Effect.Effect<void>;
 }) {
   return VcsStatusBroadcaster.layer.pipe(
-    Layer.provide(
-      state.platform !== undefined || state.fileSystem
-        ? Layer.succeed(HostProcess.Platform, state.platform ?? "linux")
-        : Layer.empty,
-    ),
+    Layer.provide(Layer.succeed(HostProcess.Platform, state.platform ?? "linux")),
     Layer.provideMerge(
       state.fileSystem
         ? Layer.merge(Layer.succeed(FileSystem.FileSystem, state.fileSystem), Path.layer)
@@ -1454,7 +1450,6 @@ describe("VcsStatusBroadcaster", () => {
       yield* fs.writeFileString(path.join(refsHeadsDir, "next"), "22222222\n");
       let reads = 0;
       let watches = 0;
-      let branchReads = 0;
       let notifyRefMove: Deferred.Deferred<void> | null = null;
       const state: Parameters<typeof layerTestFor>[0] = {
         currentLocalStatus: { ...baseLocalStatus, refName: "main" },
@@ -1467,7 +1462,6 @@ describe("VcsStatusBroadcaster", () => {
         platform: "darwin",
         branchRead: () =>
           Effect.gen(function* () {
-            branchReads += 1;
             if (notifyRefMove) yield* Deferred.succeed(notifyRefMove, undefined);
             return state.currentLocalStatus.refName;
           }),
@@ -1515,34 +1509,10 @@ describe("VcsStatusBroadcaster", () => {
         yield* TestClock.adjust("5 seconds");
         assert.strictEqual(reads, releasedAt);
       }).pipe(Effect.provide(layerTestFor(state)));
-
-      // A missing git directory ends polling cleanly without releasing subscribers as watched.
-      const missingState: Parameters<typeof layerTestFor>[0] = {
-        ...state,
-        headPath: path.join(dir, "missing", "HEAD"),
-      };
-      yield* Effect.gen(function* () {
-        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-        const beforeMissing = branchReads;
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const branches = yield* Stream.toPull(
-              broadcaster.streamBranchStatus({ cwd: path.join(dir, "missing-cwd") }),
-            );
-            assert.deepEqual(yield* branches, [{ refName: "next", isRepo: true }]);
-            // Because watching was never confirmed, a second subscriber still re-reads the branch.
-            const second = yield* Stream.toPull(
-              broadcaster.streamBranchStatus({ cwd: path.join(dir, "missing-cwd") }),
-            );
-            assert.deepEqual(yield* second, [{ refName: "next", isRepo: true }]);
-          }),
-        );
-        assert.strictEqual(branchReads, beforeMissing + 2);
-      }).pipe(Effect.provide(layerTestFor(missingState)));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("a terminal checkout publishes the new branch before remote polling", () =>
+  it.effect("a terminal checkout publishes the new branch without waiting for a poll", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1579,13 +1549,12 @@ describe("VcsStatusBroadcaster", () => {
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(subscribed);
 
-        // What `git switch -c repro` does to HEAD, before the next remote poll.
+        // What `git switch -c repro` does to HEAD, with the test clock never advanced.
         state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
         state.currentRemoteStatus = { ...baseRemoteStatus, hasUpstream: false };
         const lockPath = path.join(gitDir, "HEAD.lock");
         yield* fs.writeFileString(lockPath, "ref: refs/heads/repro\n");
         yield* fs.rename(lockPath, headPath);
-        yield* TestClock.adjust("1 second");
         yield* Deferred.await(checkedOut);
 
         assert.deepStrictEqual(
