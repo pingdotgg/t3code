@@ -1,5 +1,4 @@
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -149,22 +148,32 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
     } as const;
   }
 
-  const deadline =
-    (yield* Clock.currentTimeMillis) + Math.max(0, Duration.toMillis(options.waitBudget));
-  let retryDelayMs = PREFERRED_PORT_INITIAL_RETRY_MS;
-  while (true) {
-    const remainingMs = deadline - (yield* Clock.currentTimeMillis);
-    if (remainingMs <= 0) break;
-    yield* Effect.sleep(Duration.millis(Math.min(retryDelayMs, remainingMs)));
-    if (
-      yield* isDesktopBackendPortAvailable(net, DEFAULT_DESKTOP_BACKEND_PORT, options.useWslPrimary)
-    ) {
-      return {
-        port: DEFAULT_DESKTOP_BACKEND_PORT,
-        selectedByScan: true,
-      } as const;
+  const reclaimed = yield* Effect.gen(function* () {
+    let retryDelayMs = PREFERRED_PORT_INITIAL_RETRY_MS;
+    while (true) {
+      yield* Effect.sleep(Duration.millis(retryDelayMs));
+      if (
+        yield* isDesktopBackendPortAvailable(
+          net,
+          DEFAULT_DESKTOP_BACKEND_PORT,
+          options.useWslPrimary,
+        )
+      ) {
+        return true;
+      }
+      retryDelayMs = Math.min(retryDelayMs * 2, PREFERRED_PORT_MAX_RETRY_MS);
     }
-    retryDelayMs = Math.min(retryDelayMs * 2, PREFERRED_PORT_MAX_RETRY_MS);
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: options.waitBudget,
+      orElse: () => Effect.succeed(false),
+    }),
+  );
+  if (reclaimed) {
+    return {
+      port: DEFAULT_DESKTOP_BACKEND_PORT,
+      selectedByScan: true,
+    } as const;
   }
 
   for (let port = DEFAULT_DESKTOP_BACKEND_PORT + 1; port <= MAX_TCP_PORT; port += 1) {
