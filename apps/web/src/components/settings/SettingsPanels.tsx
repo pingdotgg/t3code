@@ -275,7 +275,7 @@ function AboutVersionSection() {
         setIsUpdateActionPending(false);
         return;
       }
-      void installDesktopUpdate(bridge)
+      void installDesktopUpdate(bridge, updateState?.downloadedVersion ?? undefined)
         .then((result) => {
           const actionError = getDesktopUpdateActionError(result);
           if (!actionError) return;

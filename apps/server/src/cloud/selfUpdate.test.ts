@@ -260,6 +260,8 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           (yield* harness.selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
         ).toBe("Example Corp manages T3 Code updates.");
       }
+      yield* TestClock.adjust("1 hour");
+      expect([...service.urls, ...desktop.urls]).toEqual([]);
       expect([...service.order, ...desktop.order]).toEqual([]);
     }),
   );
@@ -351,6 +353,46 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
       expect(order).toEqual(["download", "extract", "preflight", "preflight", "accept"]);
     }),
+  );
+
+  it.effect(
+    "an update during a background mirror download shares the archive and restarts once",
+    () =>
+      Effect.gen(function* () {
+        const downloading = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const transfers: string[] = [];
+        const { selfUpdate, order } = yield* makeHarness({
+          policy: {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { updates: { mode: "auto", feedUrl: "https://updates.example.com/" } },
+          },
+          httpClient: releaseHttpClient(
+            transfers,
+            [],
+            Deferred.succeed(downloading, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          ).pipe(
+            HttpClient.transform((response, request) =>
+              request.url.startsWith("https://updates.example.com/latest")
+                ? Effect.succeed(
+                    HttpClientResponse.fromWeb(request, new Response("version: 1.1.0")),
+                  )
+                : response,
+            ),
+          ),
+        });
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.await(downloading);
+        expect(order).toEqual([]);
+        const install = yield* Effect.forkChild(selfUpdate.update({ targetVersion: "1.1.0" }), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(release, undefined);
+        expect((yield* Fiber.join(install)).updateId).toBe("launcher-id");
+        expect(transfers).toEqual(["download"]);
+        expect(order).toEqual(["extract", "preflight", "preflight", "accept"]);
+      }),
   );
 
   it.effect("keeps preparing after the progress stream closes", () =>
@@ -452,7 +494,7 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
       input.executable === "own runtime"
         ? yield* fs.realPath(path.join(versionsDir, packageJson.version, "t3"))
         : "/usr/local/bin/node";
-    const removed = yield* ServerSelfUpdate.pruneRuntimesOnStart({
+    const removed = yield* ServerSelfUpdate.pruneRuntimes({
       baseDir,
       managed: input.managed ?? false,
     }).pipe(
