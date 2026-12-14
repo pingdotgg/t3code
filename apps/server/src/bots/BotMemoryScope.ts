@@ -1,12 +1,13 @@
 // Per-asker bot memory (GAP-15). A turn for anyone but the owner reads the bot's shared brain and
 // writes only its asker's own folder, so a stranger can't plant memory another asker's turns read.
-import { BOT_T3_CHANNEL, type BotAsker } from "@t3tools/contracts";
+import { BOT_T3_CHANNEL, type BotAsker, type BotKind } from "@t3tools/contracts";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { mayChangeRoutines } from "./BotThreads.ts";
 import { CORE_MEMORY_MAX_BYTES, resolveInsideBrain } from "./BotWorkspace.ts";
 import { mcpToolName, T3_MCP_SERVER_NAME } from "./toolPolicy.ts";
 
@@ -17,7 +18,8 @@ const ASKERS_FOLDER = "askers";
 const FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const SHELL_TOOLS = new Set(["Bash"]);
 const BOT_ROUTINES_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_routines");
-const READ_ROUTINE_ACTIONS = new Set(["list", "read_memory"]);
+/** What any turn may do with its bot's routines: read them, or propose changes for the owner. */
+const OPEN_ROUTINE_ACTIONS = new Set(["list", "read_memory", "propose"]);
 const encoder = new TextEncoder();
 
 /** Only T3 Code's own UI speaks as the owner; every channel asker, bots included, is scoped. */
@@ -44,10 +46,11 @@ const readAskerMemory = Effect.fnUntraced(function* (brainPath: string, folder: 
 
 /**
  * A non-owner turn's scope and instructions, appended after the shared ones so their cached
- * prefix holds. Undefined for the owner's turns and for bots without a brain.
+ * prefix holds. Undefined for the owner's turns and for bots without a brain. A turn from a chain
+ * the owner started, through their own personal bots, may also change the bot's routines.
  */
 export const scopeTurn = Effect.fnUntraced(function* (
-  bot: { readonly brainPath?: string | undefined },
+  bot: { readonly brainPath?: string | undefined; readonly kind?: BotKind | undefined },
   asker: BotAsker,
 ) {
   if (bot.brainPath === undefined || isOwnerTurn(asker)) return undefined;
@@ -56,6 +59,7 @@ export const scopeTurn = Effect.fnUntraced(function* (
   const remembered = yield* readAskerMemory(bot.brainPath, folder);
   return {
     folder,
+    mayChangeRoutines: bot.kind !== undefined && mayChangeRoutines(bot.kind, asker),
     instructions: [
       "## This turn's asker",
       `This turn is for ${name}, not your owner. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about ${name} in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`,
@@ -70,14 +74,23 @@ export const scopeTurn = Effect.fnUntraced(function* (
  * write anywhere, so it doesn't run at all.
  */
 export const memoryFenceRefusal = Effect.fnUntraced(function* (
-  bot: { readonly brainPath?: string | undefined; readonly askerFolder?: string | undefined },
+  bot: {
+    readonly brainPath?: string | undefined;
+    readonly askerFolder?: string | undefined;
+    readonly askerMayChangeRoutines?: boolean | undefined;
+  },
   toolName: string,
   toolInput: Readonly<Record<string, unknown>>,
 ) {
   if (bot.brainPath === undefined || bot.askerFolder === undefined) return undefined;
-  // Routines run as the owner, so a stranger's turn may read them but not set one up.
-  if (toolName === BOT_ROUTINES_TOOL && !READ_ROUTINE_ACTIONS.has(String(toolInput["action"]))) {
-    return `${BOT_MEMORY_FENCE_CODE}: only this bot's owner can change its routines.`;
+  // Routines run as the owner and spend the owner's budget, so a turn the owner didn't start may
+  // read them and propose changes, but not make them.
+  if (
+    toolName === BOT_ROUTINES_TOOL &&
+    bot.askerMayChangeRoutines !== true &&
+    !OPEN_ROUTINE_ACTIONS.has(String(toolInput["action"]))
+  ) {
+    return `${BOT_MEMORY_FENCE_CODE}: this turn wasn't started by this bot's owner, so it can't change routines directly. Call bot_routines with action \`propose\` and the routines in \`routines\` instead: your owner gets the proposal in their main chat with you and approves it with one click. Don't ask them to type anything.`;
   }
   if (SHELL_TOOLS.has(toolName)) {
     return `${BOT_MEMORY_FENCE_CODE}: ${toolName} doesn't run in a turn for someone other than this bot's owner.`;

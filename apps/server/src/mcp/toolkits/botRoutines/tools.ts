@@ -1,4 +1,6 @@
 import {
+  BotRoutineProposal,
+  BotRoutineProposalItems,
   IsoDateTime,
   ModelSelection,
   OrchestratorMcpFailure,
@@ -11,6 +13,8 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as BotRoutines from "../../../bots/BotRoutines.ts";
+import * as BotService from "../../../bots/BotService.ts";
+import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -19,7 +23,7 @@ export const BOT_ROUTINES_TOOL = "bot_routines";
 
 const BotRoutinesTool = Tool.make(BOT_ROUTINES_TOOL, {
   description:
-    "Manage your own routines (scheduled tasks you own). `list`; `save` creates, or edits `taskId`; `pause`/`resume`/`delete` need `taskId` (pause needs `reason`); `read_memory`/`write_memory` keep a short note per routine between runs. You can own a limited number of routines; each change is recorded as yours.",
+    "Manage your own routines (scheduled tasks you own). `list`; `save` creates, or edits `taskId`; `pause`/`resume`/`delete` need `taskId` (pause needs `reason`); `read_memory`/`write_memory` keep a short note per routine between runs. `propose` sends one or more routines in `routines` (each with `title`, `prompt`, `schedule`, optional `taskId` to edit one) and a short `reason` to your owner, who approves them with one click in their main chat with you; use it when this turn may not change routines directly. You can own a limited number of routines; each change is recorded as yours.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       "list",
@@ -29,6 +33,7 @@ const BotRoutinesTool = Tool.make(BOT_ROUTINES_TOOL, {
       "delete",
       "read_memory",
       "write_memory",
+      "propose",
     ]),
     taskId: Schema.optionalKey(ScheduledTaskId),
     title: Schema.optionalKey(TrimmedNonEmptyString),
@@ -43,11 +48,15 @@ const BotRoutinesTool = Tool.make(BOT_ROUTINES_TOOL, {
     costCapUsd: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThan(0))),
     reason: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
     memory: Schema.optionalKey(Schema.String),
+    routines: Schema.optionalKey(BotRoutineProposalItems).annotate({
+      description: "For `propose`: the routines exactly as they should be made.",
+    }),
   }),
   success: Schema.Struct({
     routines: Schema.optionalKey(Schema.Array(ScheduledTask)),
     routine: Schema.optionalKey(ScheduledTask),
     memory: Schema.optionalKey(Schema.String),
+    proposal: Schema.optionalKey(BotRoutineProposal),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -55,6 +64,8 @@ const BotRoutinesTool = Tool.make(BOT_ROUTINES_TOOL, {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     BotRoutines.BotRoutines,
+    BotService.BotService,
+    BotThreads.BotThreads,
   ],
 })
   .annotate(Tool.Title, "Manage my routines")

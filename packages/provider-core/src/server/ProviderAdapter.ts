@@ -101,6 +101,11 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
        * from running, since it could write anywhere.
        */
       askerFolder: Schema.optional(Schema.String),
+      /**
+       * Set with `askerFolder` when the owner started this turn's chain through their own
+       * personal bots: the turn may change the bot's routines, though its other fences hold.
+       */
+      askerMayChangeRoutines: Schema.optional(Schema.Boolean),
     }),
   ),
 });

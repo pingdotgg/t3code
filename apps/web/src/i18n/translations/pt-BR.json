@@ -10306,6 +10306,31 @@
   "1084f8006d251bf4": "Habilidades carregadas",
   "58d66028a650a8a7": "Salvar rotina",
   "06db1a9b68cf4f84": "Criar rotina",
+  "0e4d92577dc5bdcf": "Proposta de rotina",
+  "8ac908068b8340e2": "Aprovar rotina",
+  "0bbb02b23eb9dfa2": ["Aprovar ", ["count"], " rotinas"],
+  "f8c34604001ec9bf": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pediu uma rotina"
+  ],
+  "242b35c70438f148": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pediu ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " rotinas"
+  ],
+  "8abe95e6c25e67ba": "As rotinas rodam em seu nome e contam no seu orçamento.",
+  "97585565390197f6": "Descartar",
+  "8c4f27971ab7b7ab": "altera uma rotina existente",
   "1ed9f853fd24bf39": "OK",
   "b0eb7bb02f95c847": "Degradado",
   "f79d0a9196606eac": "Falhando",
@@ -10497,7 +10522,6 @@
     " caracteres."
   ],
   "3c8a9de1773bb67a": "Descartar seu comentário?",
-  "97585565390197f6": "Descartar",
   "abac141768d80661": "Continuar editando",
   "4ba4497d44b69930": "Não foi possível abrir a resposta citada",
   "9589508432b3f913": "Clique na citação para tentar novamente.",

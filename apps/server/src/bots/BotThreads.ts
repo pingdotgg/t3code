@@ -45,6 +45,28 @@ export const canRunUnfenced = (kind: BotKind, asker: BotAsker | undefined) =>
   ((asker?.channel === BOT_T3_CHANNEL && asker.id === T3_OWNER_ASKER.id) ||
     (asker?.channel === TEAM_RELAY_BOT_CHANNEL && asker.verifiedOwnerDm === true));
 
+/**
+ * Whether the owner started the chain this asker stands for: the owner in T3 Code, the owner's
+ * verified relay DM, or a bot-channel asker the server marked as sent from such a turn by one of
+ * the owner's personal bots. A routine or proactive check acts as the owner but was not asked by
+ * them. Every mark here is set by the server; nothing a message says can set one.
+ */
+export const ownerStarted = (asker: BotAsker) =>
+  asker.automated !== true &&
+  ((asker.channel === BOT_T3_CHANNEL && asker.id === T3_OWNER_ASKER.id) ||
+    (asker.channel === TEAM_RELAY_BOT_CHANNEL && asker.verifiedOwnerDm === true) ||
+    (asker.channel === BOT_CHANNEL && asker.ownerRooted === true));
+
+/**
+ * Routines run as the owner and spend the owner's budget, so only a chain the owner started may
+ * change a personal bot's routines directly. Anyone else's turn proposes them instead.
+ */
+export const mayChangeRoutines = (kind: BotKind, asker: BotAsker) =>
+  kind === "personal" && ownerStarted(asker);
+
+/** The routine and proactive askers: the owner's rights, marked as not asked by the owner. */
+export const AUTOMATED_OWNER_ASKER: BotAsker = { ...T3_OWNER_ASKER, automated: true };
+
 type MessageSource = Pick<
   OrchestrationV2ConversationMessage,
   "creationSource" | "senderThreadId" | "linkedSender"

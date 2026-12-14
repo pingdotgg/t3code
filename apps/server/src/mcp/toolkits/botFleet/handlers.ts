@@ -1,5 +1,6 @@
 import {
   BOT_T3_CHANNEL,
+  type BotAsker,
   type BotError,
   type OrchestrationV2ThreadShell,
   OrchestratorMcpFailure,
@@ -238,9 +239,13 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
       }
 
       let currentHop = 0;
+      let callerAsker: BotAsker | undefined;
       if (callerBot !== undefined && scope.thread !== undefined) {
         const turn = yield* currentTurn(scope.thread.threadId, callerShell);
-        if (turn !== undefined) currentHop = BotThreads.parseBotAskerRoute(turn.asker).hop;
+        if (turn !== undefined) {
+          currentHop = BotThreads.parseBotAskerRoute(turn.asker).hop;
+          callerAsker = turn.asker;
+        }
       }
 
       const nextHop = currentHop + 1;
@@ -280,6 +285,16 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
             ? callerShell?.title.trim() || `Thread ${scope.thread.threadId}`
             : scope.client?.label.trim() || "MCP client";
 
+      // The owner's own personal bot, in a turn the owner started, speaks for the owner to another
+      // of their personal bots. Recorded from the caller's turn, never from the message text.
+      const ownerRooted =
+        callerBot?.kind === "personal" &&
+        target.kind === "personal" &&
+        scope.thread?.subagent !== true &&
+        callerShell?.lineage.relationshipToParent !== "subagent" &&
+        callerAsker !== undefined &&
+        BotThreads.ownerStarted(callerAsker);
+
       const woken = yield* bots
         .wake({
           botId: target.id,
@@ -289,6 +304,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
             channel: BotThreads.BOT_CHANNEL,
             id: BotThreads.formatBotAskerId(callerSenderId, nextHop, scope.thread?.threadId),
             displayName: callerDisplayName,
+            ...(ownerRooted ? { ownerRooted: true as const } : {}),
           },
           text: params.text,
         })

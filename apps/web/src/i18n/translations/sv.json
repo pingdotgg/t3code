@@ -10225,6 +10225,31 @@
   "1084f8006d251bf4": "Inlästa färdigheter",
   "58d66028a650a8a7": "Spara rutin",
   "06db1a9b68cf4f84": "Skapa rutin",
+  "0e4d92577dc5bdcf": "Rutinförslag",
+  "8ac908068b8340e2": "Godkänn rutin",
+  "0bbb02b23eb9dfa2": ["Godkänn ", ["count"], " rutiner"],
+  "f8c34604001ec9bf": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bad om en rutin"
+  ],
+  "242b35c70438f148": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bad om ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " rutiner"
+  ],
+  "8abe95e6c25e67ba": "Rutiner körs som du och räknas mot din budget.",
+  "97585565390197f6": "Kasta",
+  "8c4f27971ab7b7ab": "ändrar en befintlig rutin",
   "1ed9f853fd24bf39": "OK",
   "b0eb7bb02f95c847": "Försämrad",
   "f79d0a9196606eac": "Misslyckas",
@@ -10416,7 +10441,6 @@
     " tecken."
   ],
   "3c8a9de1773bb67a": "Kasta din kommentar?",
-  "97585565390197f6": "Kasta",
   "abac141768d80661": "Fortsätt redigera",
   "4ba4497d44b69930": "Kunde inte öppna det citerade svaret",
   "9589508432b3f913": "Klicka på citatet för att försöka igen.",

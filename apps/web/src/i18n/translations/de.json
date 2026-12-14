@@ -10379,6 +10379,31 @@
   "1084f8006d251bf4": "Geladene Skills",
   "58d66028a650a8a7": "Routine speichern",
   "06db1a9b68cf4f84": "Routine erstellen",
+  "0e4d92577dc5bdcf": "Routinenvorschlag",
+  "8ac908068b8340e2": "Routine genehmigen",
+  "0bbb02b23eb9dfa2": [["count"], " Routinen genehmigen"],
+  "f8c34604001ec9bf": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hat eine Routine angefragt"
+  ],
+  "242b35c70438f148": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hat ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Routinen angefragt"
+  ],
+  "8abe95e6c25e67ba": "Routinen laufen in deinem Namen und zählen zu deinem Budget.",
+  "97585565390197f6": "Verwerfen",
+  "8c4f27971ab7b7ab": "ändert eine bestehende Routine",
   "1ed9f853fd24bf39": "OK",
   "b0eb7bb02f95c847": "Eingeschränkt",
   "f79d0a9196606eac": "Fehlerhaft",
@@ -10570,7 +10595,6 @@
     " Zeichen enthalten."
   ],
   "3c8a9de1773bb67a": "Kommentar verwerfen?",
-  "97585565390197f6": "Verwerfen",
   "abac141768d80661": "Weiter bearbeiten",
   "4ba4497d44b69930": "Die zitierte Antwort konnte nicht geöffnet werden",
   "9589508432b3f913": "Klicke auf das Zitat, um es erneut zu versuchen.",

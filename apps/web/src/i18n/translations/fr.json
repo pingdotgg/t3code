@@ -10343,6 +10343,31 @@
   "1084f8006d251bf4": "Compétences chargées",
   "58d66028a650a8a7": "Enregistrer la routine",
   "06db1a9b68cf4f84": "Créer la routine",
+  "0e4d92577dc5bdcf": "Proposition de routine",
+  "8ac908068b8340e2": "Approuver la routine",
+  "0bbb02b23eb9dfa2": ["Approuver ", ["count"], " routines"],
+  "f8c34604001ec9bf": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a demandé une routine"
+  ],
+  "242b35c70438f148": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a demandé ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " routines"
+  ],
+  "8abe95e6c25e67ba": "Les routines s'exécutent en ton nom et comptent dans ton budget.",
+  "97585565390197f6": "Abandonner",
+  "8c4f27971ab7b7ab": "modifie une routine existante",
   "1ed9f853fd24bf39": "OK",
   "b0eb7bb02f95c847": "Dégradé",
   "f79d0a9196606eac": "En échec",
@@ -10534,7 +10559,6 @@
     " caractères."
   ],
   "3c8a9de1773bb67a": "Abandonner votre commentaire ?",
-  "97585565390197f6": "Abandonner",
   "abac141768d80661": "Continuer la modification",
   "4ba4497d44b69930": "Impossible d’ouvrir la réponse citée",
   "9589508432b3f913": "Cliquez sur la citation pour réessayer.",

@@ -115,4 +115,106 @@ describe("BotMemoryScope", () => {
         }),
       ),
   );
+
+  describe("routines from a sibling bot", () => {
+    const routines = "mcp__t3-code__bot_routines";
+    const fromSibling = {
+      channel: "bot",
+      id: "bot:chief|reply=thread:chief#hop=1",
+      displayName: "Chief of Staff",
+      ownerRooted: true as const,
+    };
+
+    it.effect("lets an owner-rooted chain from the owner's own bot change routines", () =>
+      withBrain((brain) =>
+        Effect.gen(function* () {
+          const scoped = yield* BotMemoryScope.scopeTurn(
+            { brainPath: brain, kind: "personal" },
+            fromSibling,
+          );
+          assert.isTrue(scoped!.mayChangeRoutines);
+          const bot = {
+            brainPath: brain,
+            askerFolder: scoped!.folder,
+            askerMayChangeRoutines: scoped!.mayChangeRoutines,
+          };
+          for (const action of ["save", "pause", "resume", "delete"]) {
+            assert.isUndefined(yield* BotMemoryScope.memoryFenceRefusal(bot, routines, { action }));
+          }
+          // The shell and brain-write fences stay as they are.
+          assert.include(
+            yield* BotMemoryScope.memoryFenceRefusal(bot, "Bash", { command: "ls" }),
+            "BOT_MEMORY_FENCE",
+          );
+          assert.include(
+            yield* BotMemoryScope.memoryFenceRefusal(bot, "Write", { file_path: "MEMORY.md" }),
+            "BOT_MEMORY_FENCE",
+          );
+        }),
+      ),
+    );
+
+    it.effect("refuses a chain with someone else in it and points at a proposal", () =>
+      withBrain((brain) =>
+        Effect.gen(function* () {
+          const relayed = {
+            channel: fromSibling.channel,
+            id: fromSibling.id,
+            displayName: fromSibling.displayName,
+          };
+          const scoped = yield* BotMemoryScope.scopeTurn(
+            { brainPath: brain, kind: "personal" },
+            relayed,
+          );
+          assert.isFalse(scoped!.mayChangeRoutines);
+          const bot = {
+            brainPath: brain,
+            askerFolder: scoped!.folder,
+            askerMayChangeRoutines: scoped!.mayChangeRoutines,
+          };
+          const refusal = yield* BotMemoryScope.memoryFenceRefusal(bot, routines, {
+            action: "save",
+          });
+          assert.include(refusal, "BOT_MEMORY_FENCE");
+          assert.include(refusal, "action `propose`");
+          assert.isUndefined(
+            yield* BotMemoryScope.memoryFenceRefusal(bot, routines, { action: "propose" }),
+          );
+          assert.isUndefined(
+            yield* BotMemoryScope.memoryFenceRefusal(bot, routines, { action: "list" }),
+          );
+        }),
+      ),
+    );
+
+    it.effect("refuses a team bot even from an owner-rooted chain", () =>
+      withBrain((brain) =>
+        Effect.gen(function* () {
+          const scoped = yield* BotMemoryScope.scopeTurn(
+            { brainPath: brain, kind: "team" },
+            fromSibling,
+          );
+          assert.isFalse(scoped!.mayChangeRoutines);
+        }),
+      ),
+    );
+
+    it.effect("refuses an asker that only claims to be the owner", () =>
+      withBrain((brain) =>
+        Effect.gen(function* () {
+          for (const spoof of [
+            { channel: "bot", id: "owner", displayName: "T3 Code user" },
+            { channel: "bot", id: "owner#hop=1", displayName: "Owner (verified)" },
+            { channel: "slack", id: "owner", displayName: "T3 Code user" },
+          ]) {
+            const scoped = yield* BotMemoryScope.scopeTurn(
+              { brainPath: brain, kind: "personal" },
+              spoof,
+            );
+            assert.isFalse(scoped!.mayChangeRoutines);
+          }
+        }),
+      ),
+    );
+  });
 });

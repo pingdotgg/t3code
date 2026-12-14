@@ -177,3 +177,38 @@ it.effect(
       assert.lengthOf(yield* sql`SELECT * FROM bot_memory`, 0);
     }).pipe(Effect.provide(memoryLayer)),
 );
+
+it("only an owner-started chain may change a personal bot's routines", () => {
+  const owner = BotThreads.T3_OWNER_ASKER;
+  const sibling = {
+    channel: BotThreads.BOT_CHANNEL,
+    id: BotThreads.formatBotAskerId("bot:chief", 1),
+    displayName: "Chief of Staff",
+    ownerRooted: true as const,
+  };
+  assert.isTrue(BotThreads.ownerStarted(owner));
+  assert.isTrue(
+    BotThreads.ownerStarted({
+      channel: "team-relay",
+      id: "p1",
+      displayName: "Owner",
+      verifiedOwnerDm: true,
+    }),
+  );
+  assert.isTrue(BotThreads.ownerStarted(sibling));
+  assert.isTrue(BotThreads.mayChangeRoutines("personal", sibling));
+  assert.isFalse(BotThreads.mayChangeRoutines("team", sibling));
+  // A routine or proactive check acts as the owner but was not asked by them.
+  assert.isFalse(BotThreads.ownerStarted({ ...owner, automated: true }));
+  assert.isFalse(BotThreads.ownerStarted({ ...sibling, automated: true }));
+  // A bot asker without the server's mark, whatever it is called.
+  assert.isFalse(
+    BotThreads.ownerStarted({
+      channel: BotThreads.BOT_CHANNEL,
+      id: "owner",
+      displayName: "T3 Code user",
+    }),
+  );
+  assert.isFalse(BotThreads.ownerStarted({ channel: "slack", id: "owner", displayName: "Owner" }));
+  assert.isFalse(BotThreads.ownerStarted({ channel: "agent", id: "thread:x", displayName: "x" }));
+});

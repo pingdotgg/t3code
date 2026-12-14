@@ -185,7 +185,7 @@ const make = Effect.gen(function* () {
                     botId: bot.bot_id,
                     channel: BotThreads.BOT_PROACTIVE_CHANNEL,
                     conversationKey: PROACTIVE_CONVERSATION_KEY,
-                    asker: BotThreads.T3_OWNER_ASKER,
+                    asker: BotThreads.AUTOMATED_OWNER_ASKER,
                     text: decision.note === undefined ? text : `${decision.note}\n\n${text}`,
                     // One run per interval slot, so a sweep repeated after a crash sends it once.
                     wakeId,

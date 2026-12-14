@@ -53,6 +53,21 @@ export function createBotsEnvironmentAtoms<R, E>(
     registry: AtomRegistry.AtomRegistry,
   ) =>
     Effect.sync(() => registry.refresh(routines({ environmentId, input: { botId: input.botId } })));
+  const routineProposals = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:routine-proposals",
+    tag: WS_METHODS.botsRoutineProposals,
+  });
+  const refreshProposals = (
+    {
+      environmentId,
+      input,
+    }: { readonly environmentId: EnvironmentId; readonly input: { readonly botId: BotId } },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      registry.refresh(routineProposals({ environmentId, input: { botId: input.botId } }));
+      registry.refresh(routines({ environmentId, input: { botId: input.botId } }));
+    });
   const skills = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:skills",
     tag: WS_METHODS.botSkillsList,
@@ -136,6 +151,22 @@ export function createBotsEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    /** Routines a bot proposed from a turn its owner didn't start, waiting for the owner. */
+    routineProposals,
+    approveRoutineProposal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:approve-routine-proposal",
+      tag: WS_METHODS.botsApproveRoutineProposal,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshProposals,
+    }),
+    discardRoutineProposal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:discard-routine-proposal",
+      tag: WS_METHODS.botsDiscardRoutineProposal,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshProposals,
     }),
     /** A bot's skills with their versions, and its built-in behaviour switches. */
     skills,

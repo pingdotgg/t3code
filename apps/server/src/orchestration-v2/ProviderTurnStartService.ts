@@ -1321,16 +1321,20 @@ export const layer: Layer.Layer<
       // recorded asker its gateway token acts for.
       if (resolvedRuntimePolicy.bot?.brainPath !== undefined && Option.isSome(botThreads)) {
         const scoped = yield* Effect.result(
-          botThreads.value
-            .askerForMessage(projection.thread.id, run.userMessageId)
-            .pipe(
-              Effect.flatMap((asker) =>
-                BotMemoryScope.scopeTurn(resolvedRuntimePolicy.bot!, asker).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                ),
+          Effect.all({
+            asker: botThreads.value.askerForMessage(projection.thread.id, run.userMessageId),
+            policy: botThreads.value.forThread(projection.thread.id),
+          }).pipe(
+            Effect.flatMap(({ asker, policy }) =>
+              BotMemoryScope.scopeTurn(
+                { brainPath: resolvedRuntimePolicy.bot!.brainPath, kind: policy?.kind },
+                asker,
+              ).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
               ),
             ),
+          ),
         );
         if (scoped._tag === "Failure") {
           yield* settleStartFailure({
@@ -1348,6 +1352,7 @@ export const layer: Layer.Layer<
               ...resolvedRuntimePolicy.bot,
               instructions: `${resolvedRuntimePolicy.bot.instructions}\n\n${scoped.success.instructions}`,
               askerFolder: scoped.success.folder,
+              ...(scoped.success.mayChangeRoutines ? { askerMayChangeRoutines: true } : {}),
             },
           };
         }

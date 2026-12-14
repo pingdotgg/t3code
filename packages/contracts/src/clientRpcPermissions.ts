@@ -105,6 +105,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsPlanRoutineImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsApplyRoutineImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSetRoutineLimits]: AuthOrchestrationOperateScope,
+  // Approving makes routines that run as the owner, as saving a scheduled task does.
+  [WS_METHODS.botsApproveRoutineProposal]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsDiscardRoutineProposal]: AuthOrchestrationOperateScope,
   // The cap is an Admin's to change, as access is.
   [WS_METHODS.botsSetRoutineCap]: AuthAccessWriteScope,
   [WS_METHODS.botsBrainFileWrite]: AuthOrchestrationOperateScope,

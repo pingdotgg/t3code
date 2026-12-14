@@ -10120,6 +10120,31 @@
   "1084f8006d251bf4": "Loaded skills",
   "58d66028a650a8a7": "Save routine",
   "06db1a9b68cf4f84": "Create routine",
+  "0e4d92577dc5bdcf": "Routine proposal",
+  "8ac908068b8340e2": "Approve routine",
+  "0bbb02b23eb9dfa2": ["Approve ", ["count"], " routines"],
+  "f8c34604001ec9bf": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " asked for a routine"
+  ],
+  "242b35c70438f148": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " asked for ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " routines"
+  ],
+  "8abe95e6c25e67ba": "Routines run as you and count against your budget.",
+  "97585565390197f6": "Discard",
+  "8c4f27971ab7b7ab": "changes an existing routine",
   "1ed9f853fd24bf39": "OK",
   "b0eb7bb02f95c847": "Degraded",
   "f79d0a9196606eac": "Failing",
@@ -10311,7 +10336,6 @@
     " characters."
   ],
   "3c8a9de1773bb67a": "Discard your comment?",
-  "97585565390197f6": "Discard",
   "abac141768d80661": "Keep editing",
   "4ba4497d44b69930": "Could not open the cited response",
   "9589508432b3f913": "Click the citation to try again.",
