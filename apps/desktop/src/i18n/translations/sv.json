@@ -1,6 +1,22 @@
 {
   "eb8939d7f18bd058": "T3 Code kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
+  "a296e790f9a214aa": ["Byt till ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Vid bytet stängs ",
+    ["runningApp"],
+    ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."
+  ],
+  "ca6445ddae9080f7": ["Byt till ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["Det går inte att byta till ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Kontrollera att appen fortfarande är installerad och att du har behörighet att öppna den.",
+  "bc6141a0927f0417": [
+    "Efter det här meddelandet stängs ",
+    ["runningApp"],
+    ". Öppna ",
+    ["requestedApp"],
+    " själv för att fortsätta."
+  ],
   "64e0499bb84f2dbc": "Ange rotadressen till en aktiv T3 Code-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
@@ -24,19 +40,15 @@
     ["percent"],
     " %). T3 Code startar om när nedladdningen är klar."
   ],
-  "bf2b26aeee1552f1": [
-    "Version ",
-    ["version"],
-    " startade korrekt på den här datorn. Ladda ner och installera den för att gå tillbaka."
-  ],
-  "518893f91e445430": ["Ladda ner ", ["version"]],
-  "60372d4553a730fd": "Hämta en annan version från versionssidan.",
+  "542df728e6d87def": "Sök efter uppdateringar på versionssidan.",
   "c53bda742e62e95f": "Öppna versioner",
   "d9798df2bfdb7606": "Din organisations hanterade policy hindrade T3 Code från att starta. Skicka informationen nedan till din IT-administratör.",
+  "1b72f23fba113a64": "Den här versionen av T3 Code stöder inte databasens migreringshistorik. Använd den version som senast skrev till databasen eller installera en kompatibel uppdatering.",
   "c92718b6fe31d19d": "T3 Code kunde inte starta",
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "36376190a4b2e0fa": "Avsluta",
   "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
   "c7854618856ecd2f": [
     "Version ",
     ["version"],
@@ -118,10 +130,15 @@
   "50f30c68d9047924": [["origin"], " vill veta var du befinner dig"],
   "d2531b5fc19c58b3": [["origin"], " vill se text och bilder som kopierats till urklipp"],
   "3e5d36d1fd7f2bf4": "Tillåt T3 Code i Systeminställningar › Integritet och säkerhet och starta sedan om T3 Code.",
+  "3dc72d36f773ee32": "Lämna",
+  "21da1557b49dac2b": "Stanna",
+  "91e43e48467582a4": "Vill du lämna den här sidan?",
+  "024cc23f99870bbd": "Ändringar du har gjort kanske inte sparas.",
   "2605288cfd106cc8": ["Förhandsvisning · ", ["title"]],
   "5fc83e63e028cfed": "Förhandsvisning i webbläsaren",
   "9a977b37cce7d9ea": "Namnlös lösenordsnyckel",
   "8cfcc2b2943aae3e": "Välj en lösenordsnyckel",
+  "1cf3eda3c00343a1": "Om du har packat upp en AppImage kan du ändra genvägen så att den öppnar den ursprungliga AppImage-filen eller installera .deb-paketet på Ubuntu eller Debian. Om du använde en pakethanterare ska du uppdatera via den.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du har den senaste versionen!",
@@ -217,5 +234,8 @@
   "699e785bd8e7ccee": "Kopiera e-postadress",
   "7b82ecc522028dbb": "Kopiera bild",
   "a99041bf11de0677": "Skrivbordskonfiguration",
-  "4188ef53a7b02ef1": "Bilder"
+  "4188ef53a7b02ef1": "Bilder",
+  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
+  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
+  "9836bb67559ddebc": "Öppna nedladdningssidan"
 }

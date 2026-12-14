@@ -92,6 +92,9 @@ export function attachTimelineViewport(
 ): TimelineViewport & {
   readonly dispose: () => void;
 } {
+  // A thread pop-out's timeline is in another window, with its own selection, focus and events.
+  const doc = scrollNode.ownerDocument;
+  const view = doc.defaultView ?? window;
   const listeners = new Set<(navigation: TimelineNavigation) => void>();
   const followReleasedListeners = new Set<() => void>();
   let programmaticHolds = 0;
@@ -111,7 +114,7 @@ export function attachTimelineViewport(
     mouseHeld = false;
   };
   const selectingText = () => {
-    const selection = document.getSelection();
+    const selection = doc.getSelection();
     return (
       mouseHeld &&
       selection !== null &&
@@ -143,7 +146,7 @@ export function attachTimelineViewport(
       consumed ||
       !(event.target instanceof Node) ||
       (!scrollNode.contains(event.target) &&
-        ((event.target !== document.body && event.target !== document.documentElement) ||
+        ((event.target !== doc.body && event.target !== doc.documentElement) ||
           isInSideChatPane(scrollNode))) ||
       event.isComposing ||
       event.altKey ||
@@ -152,7 +155,7 @@ export function attachTimelineViewport(
       (event.shiftKey && !shiftSpace) ||
       eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
       (event.key === " " && eventPathContainsSelector(event, SPACE_ACTIVATED_SELECTOR)) ||
-      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
+      doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
       (scrollNode.contains(event.target) &&
         !isTimelineScrollTarget(event.target, scrollNode, direction === "up" ? -1 : 1))
     ) {
@@ -170,8 +173,7 @@ export function attachTimelineViewport(
   // the reader's: the browser clamps scrollTop when content briefly shrinks.
   const frameHasInput = () =>
     scrollNode.querySelector("iframe:hover") !== null ||
-    (document.activeElement instanceof HTMLIFrameElement &&
-      scrollNode.contains(document.activeElement));
+    (doc.activeElement instanceof HTMLIFrameElement && scrollNode.contains(doc.activeElement));
   const handleScroll = () => {
     if (
       scrolledUp({
@@ -200,20 +202,20 @@ export function attachTimelineViewport(
     if (!frame) return;
     const previous = frameHeights.get(frame);
     frameHeights.set(frame, height);
-    if (previous !== undefined && previous !== height && document.activeElement === frame) {
+    if (previous !== undefined && previous !== height && doc.activeElement === frame) {
       emit({ source: "command", releasesFollow: true });
       onFrameResize?.(frame);
     }
   };
   // Run before frame listeners resize rows, so an accordion cannot drag the reader to the end.
-  window.addEventListener("message", handleFrameResize, true);
+  view.addEventListener("message", handleFrameResize, true);
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
   scrollNode.addEventListener("wheel", handleWheel, { passive: true });
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
-  window.addEventListener("pointerup", releaseMouse, true);
-  window.addEventListener("pointercancel", releaseMouse, true);
-  const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown });
+  view.addEventListener("pointerup", releaseMouse, true);
+  view.addEventListener("pointercancel", releaseMouse, true);
+  const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown, view });
   return {
     scrollNode,
     subscribe: (listener) => {
@@ -238,15 +240,15 @@ export function attachTimelineViewport(
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {
-      window.removeEventListener("message", handleFrameResize, true);
+      view.removeEventListener("message", handleFrameResize, true);
       listeners.clear();
       followReleasedListeners.clear();
       scrollNode.removeEventListener("scroll", handleScroll);
       scrollNode.removeEventListener("wheel", handleWheel);
       scrollNode.removeEventListener("touchmove", handleTouchMove);
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("pointerup", releaseMouse, true);
-      window.removeEventListener("pointercancel", releaseMouse, true);
+      view.removeEventListener("pointerup", releaseMouse, true);
+      view.removeEventListener("pointercancel", releaseMouse, true);
       unregisterKeyDown();
     },
   };

@@ -18,8 +18,8 @@ import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
-  INLINE_CODE_FILE_LINK_REGEX,
-  inlineCodeFilePathCandidate,
+  inlineCodeFileLinkRegexFor,
+  isInlineCodeFileLink,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -81,19 +81,12 @@ function cached<T>(compute: (markdown: string) => T) {
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
-function isInlineCodeFileLink(code: string): boolean {
-  return (
-    INLINE_CODE_FILE_LINK_REGEX.test(code) ||
-    (/\s/.test(code) && inlineCodeFilePathCandidate(code) !== null)
-  );
-}
-
 /**
  * Rewrites multiline inline code spans containing file paths (e.g. paths wrapped across lines or
  * inside blockquotes) into explicit Markdown links so native renderers link them whole.
  * Skips scanning single-line or backtick-free strings.
  */
-const multilineFileLinks = cached((markdown: string) => {
+function computeMultilineFileLinks(markdown: string, fileLink: RegExp) {
   if (!markdown.includes("`") || (!markdown.includes("\n") && !markdown.includes("\r"))) {
     return { markdown, lineBySourceLine: null };
   }
@@ -114,7 +107,7 @@ const multilineFileLinks = cached((markdown: string) => {
     if (/[\r\n]/.test(raw)) {
       const code = raw.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim();
       if (
-        isInlineCodeFileLink(code) &&
+        isInlineCodeFileLink(code, fileLink) &&
         parseMarkdownFileLink(code) !== null &&
         !/[<>]/.test(code)
       ) {
@@ -139,10 +132,24 @@ const multilineFileLinks = cached((markdown: string) => {
     lineBySourceLine.push(line);
   }
   return { markdown: out + markdown.slice(cursor), lineBySourceLine };
-});
+}
 
-export const markdownWithMultilineFileLinks = (markdown: string) =>
-  multilineFileLinks(markdown).markdown;
+function cachedByFileLink<T>(compute: (markdown: string, fileLink: RegExp) => T) {
+  const caches = new Map<RegExp, (markdown: string) => T>();
+  return (markdown: string, fileLink: RegExp): T => {
+    let lookup = caches.get(fileLink);
+    if (lookup === undefined) {
+      lookup = cached((source) => compute(source, fileLink));
+      caches.set(fileLink, lookup);
+    }
+    return lookup(markdown);
+  };
+}
+
+const multilineFileLinks = cachedByFileLink(computeMultilineFileLinks);
+
+export const markdownWithMultilineFileLinks = (markdown: string, windowsDrivePaths?: boolean) =>
+  multilineFileLinks(markdown, inlineCodeFileLinkRegexFor(windowsDrivePaths)).markdown;
 
 function nativeHtmlFenceSource(markdown: string) {
   if (!/<(?:details|summary)(?=[\s/>])/i.test(markdown) || !/`{3}|~{3}/.test(markdown))
@@ -267,7 +274,7 @@ function embeddedLinkPrefix(markdown: string, kind: "video" | "file"): string {
 }
 
 /** Keeps native image destinations associated with their authored callback identity. */
-export const nativeMarkdownDocument = cached((markdown: string) => {
+const preparedNativeMarkdown = cachedByFileLink((markdown: string, fileLink) => {
   const imageHrefByUrl = new Map<string, string>();
   const canonicalImageHrefByUrl = new Map<string, string>();
   const videoByAlias = new Map<string, MarkdownImage>();
@@ -278,7 +285,7 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageUrlByHref = new Map<string, string>();
   const serializedHrefByUrl = new Map<string, string>();
   const html = nativeHtmlFenceSource(splitLeadingBom(markdown)[1]);
-  const rewritten = multilineFileLinks(html.markdown);
+  const rewritten = multilineFileLinks(html.markdown, fileLink);
   const lineBySourceLine =
     html.lineBySourceLine?.map((line) => rewritten.lineBySourceLine?.[line] ?? line) ??
     rewritten.lineBySourceLine;
@@ -322,48 +329,58 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
   };
 });
 
+export function nativeMarkdownDocument(markdown: string, windowsDrivePaths?: boolean) {
+  return preparedNativeMarkdown(markdown, inlineCodeFileLinkRegexFor(windowsDrivePaths));
+}
+
 /** Both visible and prewarmed documents need paragraph starts for md4c tables. */
 export const markdownForNativeRendering = (markdown: string): string =>
   nativeMarkdownDocument(markdown).text;
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
-function linkUrls(markdown: string): ReadonlySet<string> {
-  const prepared = markdownWithMultilineFileLinks(markdown);
+function linkUrls(markdown: string, fileLink: RegExp): ReadonlySet<string> {
+  const prepared = multilineFileLinks(markdown, fileLink).markdown;
   const urls = new Set<string>();
   if (prepared.includes("]("))
     for (const href of extractMarkdownLinkHrefs(prepared)) urls.add(href);
   if (prepared.includes("`")) {
     for (const span of extractInlineCodeSpans(prepared)) {
-      if (isInlineCodeFileLink(span)) urls.add(span);
+      if (isInlineCodeFileLink(span, fileLink)) urls.add(span);
     }
   }
   return urls;
 }
 
 /** The URLs of the document's markdown links and linked inline code spans. */
-const writtenLinkUrls = cached(linkUrls);
+const writtenLinkUrls = cachedByFileLink(linkUrls);
 export const markdownLinkUrls = cached((markdown) => {
-  const urls = new Set(writtenLinkUrls(markdown));
+  const urls = new Set(writtenLinkUrls(markdown, inlineCodeFileLinkRegexFor(undefined)));
   for (const video of nativeMarkdownDocument(markdown).videoByAlias.values()) urls.add(video.url);
   return urls;
 });
 
-const fileLinksByColor = new Map<string, (markdown: string) => string>();
+const fileLinksByColor = new Map<string, (markdown: string, fileLink: RegExp) => string>();
 
 /**
  * The document's file links as pills of their file name and icon, like apps/mobile's
  * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */
-export function markdownLinksJson(markdown: string, fileColor: string): string {
+export function markdownLinksJson(
+  markdown: string,
+  fileColor: string,
+  windowsDrivePaths?: boolean,
+): string {
   let compute = fileLinksByColor.get(fileColor);
   if (compute === undefined) {
-    compute = cached((text) => {
+    compute = cachedByFileLink((text, fileLink) => {
       const entries: MarkdownLinkEntry[] = [];
-      for (const url of writtenLinkUrls(text)) {
+      for (const url of writtenLinkUrls(text, fileLink)) {
         const href = normalizeMarkdownLinkDestination(url);
         const target =
-          SCHEME.test(href) && !/^file:/i.test(href) ? null : parseMarkdownFileLink(href);
+          SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href)
+            ? null
+            : parseMarkdownFileLink(href);
         if (target === null) continue;
         entries.push({
           url,
@@ -376,7 +393,7 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
     });
     fileLinksByColor.set(fileColor, compute);
   }
-  return compute(markdown);
+  return compute(markdown, inlineCodeFileLinkRegexFor(windowsDrivePaths));
 }
 
 export interface MarkdownImage {
@@ -1003,15 +1020,15 @@ function rewriteImageUrls(
           const fileLabel = normalizeForNative
             ? fileImageLabel(decodedUrl, parsed.image.alt)
             : undefined;
-          if (
-            normalizeForNative &&
-            (fileLabel !== undefined || mediaMimeType(nativeUrl)?.startsWith("video/"))
-          ) {
-            const label = (fileLabel ?? (parsed.image.alt || "▶"))
+          const video = normalizeForNative && mediaMimeType(nativeUrl)?.startsWith("video/");
+          const linked =
+            (fileLabel !== undefined || video) && inLinkLabel(lineStart + parsed.start);
+          if (fileLabel !== undefined || video) {
+            const label = (fileLabel ?? (parsed.image.alt || fileBasename(nativeUrl) || "▶"))
               .replace(/\r\n|[\r\n]/g, " ")
               .replace(/[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g, "\\$&");
             out += line.slice(cursor, parsed.start);
-            if (inLinkLabel(lineStart + parsed.start)) out += label;
+            if (linked) out += label;
             else {
               const destination = imageDestination(nativeUrl.replaceAll("\\", "\\\\"))!;
               const target =

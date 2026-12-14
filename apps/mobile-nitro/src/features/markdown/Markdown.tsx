@@ -77,12 +77,17 @@ export function prewarmMarkdown(
   text: string,
   theme: Theme,
   m: MessageResolver,
-  options?: { readonly splitImages?: boolean; readonly width?: number },
+  options?: {
+    readonly splitImages?: boolean;
+    readonly width?: number;
+    readonly windowsDrivePaths?: boolean;
+  },
 ): void {
   if (text.trim().length === 0) return;
   prewarmHost ??= new T3MarkdownView();
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
-  const styleJson = markdownStyleJson(theme, m, typography);
+  const windowsDrivePaths = options?.windowsDrivePaths;
+  const styleJson = markdownStyleJson(theme, m, typography, undefined, windowsDrivePaths);
   const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
   if (options?.splitImages) {
@@ -91,21 +96,27 @@ export function prewarmMarkdown(
       if (part.kind !== "markdown") continue;
       const source = parts.length === 1 ? text : part.text;
       if (source.trim().length === 0) continue;
-      const prepared = nativeMarkdownDocument(source);
+      const prepared = nativeMarkdownDocument(source, windowsDrivePaths);
       prewarmHost.prewarm(
         prepared.text,
         styleJson,
-        joinLinksJson(prepared.embeddedLinksJson, markdownLinksJson(prepared.text, fileColor)),
+        joinLinksJson(
+          prepared.embeddedLinksJson,
+          markdownLinksJson(prepared.text, fileColor, windowsDrivePaths),
+        ),
         width,
       );
     }
     return;
   }
-  const prepared = nativeMarkdownDocument(text);
+  const prepared = nativeMarkdownDocument(text, windowsDrivePaths);
   prewarmHost.prewarm(
     prepared.text,
     styleJson,
-    joinLinksJson(prepared.embeddedLinksJson, markdownLinksJson(prepared.text, fileColor)),
+    joinLinksJson(
+      prepared.embeddedLinksJson,
+      markdownLinksJson(prepared.text, fileColor, windowsDrivePaths),
+    ),
     width,
   );
 }
@@ -128,6 +139,8 @@ export interface MarkdownProps {
   readonly linksJson?: string;
   /** Where the text is drawn, when not on the thread's canvas. */
   readonly variant?: MarkdownStyleVariant;
+  /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
+  readonly windowsDrivePaths?: boolean;
   /** An image drawn inside the native renderer tapped; falls back to `onLinkPress`. */
   readonly onImagePress?: (url: string) => void;
   /** Called when a GFM task-list checkbox is toggled. */
@@ -158,6 +171,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
+        windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
         onTaskListItemPress={props.onTaskListItemPress}
         blockSlotsJson={props.blockSlotsJson}
@@ -184,6 +198,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
+            windowsDrivePaths={props.windowsDrivePaths}
             onImagePress={props.onImagePress}
             onTaskListItemPress={props.onTaskListItemPress}
             blockSlotsJson={props.blockSlotsJson}
@@ -206,6 +221,7 @@ const MarkdownText = memo(function MarkdownText(props: {
     | undefined;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
+  readonly windowsDrivePaths?: boolean | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
   readonly onTaskListItemPress?:
     | ((index: number, checked: boolean, text: string) => void)
@@ -217,17 +233,20 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
-  const styleJson = markdownStyleJson(theme, m, typography, props.variant);
+  const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
   const {
     text: preparedText,
     canonicalImageHrefByUrl,
     embeddedLinksJson,
     videoByAlias,
     fileHrefByAlias,
-  } = nativeMarkdownDocument(props.text);
+  } = nativeMarkdownDocument(props.text, props.windowsDrivePaths);
   const linksJson = joinLinksJson(
     embeddedLinksJson,
-    joinLinksJson(props.linksJson ?? "", markdownLinksJson(preparedText, fileLinkColor(theme))),
+    joinLinksJson(
+      props.linksJson ?? "",
+      markdownLinksJson(preparedText, fileLinkColor(theme), props.windowsDrivePaths),
+    ),
   );
   const {
     onLinkPress,

@@ -11,7 +11,8 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   detectComposerPullRequestTrigger,
-  isCurrencyAmountQuery,
+  detectComposerPathTrigger,
+  detectComposerSkillTrigger,
   isPathWord,
 } from "@t3tools/shared/composerTrigger";
 import {
@@ -296,26 +297,9 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = /^\p{Sc}/u.exec(token);
-  if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
-    return {
-      kind: "skill",
-      query: token.slice(skillPrefix[0].length),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  if (!token.startsWith("@")) {
-    return null;
-  }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 export function pastedPathQueryLength(
