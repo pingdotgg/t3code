@@ -148,4 +148,16 @@ describe("makeQuitShortcutHandler", () => {
     await harness.send(makeInput({ type: "keyUp" }));
     expect(harness.quit).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["darwin", "linux"] as const)(
+    "ignores %s quit chords when the other primary modifier is held",
+    async (platform) => {
+      const harness = makeHarness({ platform, mode: "direct" });
+      await harness.send(makeInput({ meta: true, control: true }));
+
+      expect(harness.preventDefault).not.toHaveBeenCalled();
+      expect(harness.quit).not.toHaveBeenCalled();
+      expect(harness.notifications).toEqual([]);
+    },
+  );
 });

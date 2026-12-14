@@ -897,6 +897,14 @@ export const layer: Layer.Layer<
           }
           return false;
         }
+        // A provider can announce a running turn and then reject the prompt.
+        if (input.terminal.promptDropped && input.run.restartContinuationOfRunId !== undefined) {
+          yield* Effect.logWarning("orchestration-v2.restart-continuation.prompt-dropped", {
+            threadId: input.run.threadId,
+            sourceRunId: input.run.restartContinuationOfRunId,
+            runId: input.run.id,
+          });
+        }
         const reason =
           input.terminal.status === "interrupted"
             ? ((input.loadRunInterruptReason === undefined
@@ -2123,6 +2131,15 @@ export const layer: Layer.Layer<
                 ),
                 Effect.forkIn(scope),
               );
+            } else if (
+              input.run.restartContinuationOfRunId !== undefined &&
+              startedRootTurn.status === "running"
+            ) {
+              yield* Effect.logInfo("orchestration-v2.restart-continuation.started", {
+                threadId: input.run.threadId,
+                sourceRunId: input.run.restartContinuationOfRunId,
+                runId: input.run.id,
+              });
             }
           } else if (deliveredEvent) {
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
