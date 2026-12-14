@@ -381,7 +381,8 @@ export const messageHitsQuery = (
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
 ) => sql`
-    WITH eligible AS MATERIALIZED (
+    -- Materializing eligible for even one global FTS hit would read every thread's JSON.
+    WITH eligible AS ${match !== null && projectIds === null ? sql`` : sql`MATERIALIZED`} (
       SELECT threads.thread_id, threads.project_id
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
