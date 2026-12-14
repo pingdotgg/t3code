@@ -1,4 +1,10 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  hiddenRepositories,
+  repositoryChoices,
+  withoutRepositories,
+  type RepositoryChoice,
+} from "@t3tools/client-runtime/moorage-repositories";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { selectGroupDefaultProject } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -14,10 +20,18 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "~/rightPanelStore";
-import { readProjects, useProjects } from "~/state/entities";
+import { readProjects, useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
 import type { ProjectEntry, WorkScope } from "./data";
 import { isCheckoutOf, isInRepository, repositoryKey } from "./repository";
-import { findScope, lastScopeSlug, rememberScope, useLastScopeSlug, useScope } from "./store";
+import { lastHiddenRepositories, useChosenRepositories } from "./repositoryChoice";
+import {
+  findScope,
+  lastScopeSlug,
+  rememberScope,
+  useLastScopeSlug,
+  useProducts,
+  useScope,
+} from "./store";
 
 /** What the breadcrumb's Product or Project leaves of the app. Null under All, which leaves everything. */
 export interface ProjectScope {
@@ -74,9 +88,63 @@ export function repositoryInScope(
   return scope.keys.some((key) => isInRepository(key, item));
 }
 
-/** The part of a pull request request that asks for the scope's repositories alone. */
-export function repositoriesInScope(scope: ProjectScope | null) {
-  return scope === null ? {} : { repositories: scope.keys };
+/** What the Pull requests and Issues pages read: the scope, less the repositories a person hid. */
+export interface ListScope {
+  readonly scope: ProjectScope | null;
+  /** The scope's repositories that are checked out, hidden ones too. */
+  readonly choices: ReadonlyArray<RepositoryChoice>;
+  readonly hidden: ReadonlyArray<string>;
+}
+
+/**
+ * Every repository the folders hold, and the hidden ones. A page asks its first question before the
+ * folders are known, so a repository hidden last time stays out until its folder says otherwise.
+ */
+export function useRepositories() {
+  const folders = useProjects();
+  const products = useProducts();
+  const chosen = useChosenRepositories();
+  const known = useAllEnvironmentShellsBootstrapped();
+  const own = keysOf(products.flatMap((product) => product.projects));
+  const choices = repositoryChoices(folders, own);
+  const hidden = hiddenRepositories(choices, chosen);
+  const awaited = known
+    ? []
+    : lastHiddenRepositories().filter(
+        (key) => chosen[key] !== true && !choices.some((choice) => choice.key === key),
+      );
+  return { choices, known, hidden: [...hidden, ...awaited] };
+}
+
+export function useListScope(): ListScope {
+  const scope = useProjectScope();
+  const { choices, hidden } = useRepositories();
+  const inside = (key: string) => scope === null || scope.keys.includes(key);
+  return {
+    scope,
+    choices: choices.filter((choice) => inside(choice.key)),
+    // Somebody who chose one Project asked for its repository, so nothing hides it there.
+    hidden: scope?.projects.length === 1 ? [] : hidden.filter(inside),
+  };
+}
+
+/** The part of a pull request request that asks for those repositories alone. */
+export function repositoriesInScope({ scope, hidden }: ListScope) {
+  return {
+    ...(scope === null ? {} : { repositories: scope.keys }),
+    ...withoutRepositories(hidden),
+  };
+}
+
+/** Whether a row belongs on the list. A server older than `excludeRepositories` sends hidden ones. */
+function isListed(
+  { scope, hidden }: ListScope,
+  item: { readonly host?: string | undefined; readonly repository: string },
+): boolean {
+  return (
+    (scope === null || repositoryInScope(scope, item)) &&
+    !hidden.some((key) => isInRepository(key, item))
+  );
 }
 
 /** The checkouts of one Project, whether or not it is the scope. */
@@ -118,13 +186,16 @@ export function foldersInScope(
 /** A folder can track other repositories too, and their rows come with it. */
 export function entriesInScope<
   Entry extends { readonly host: string; readonly repository: string },
->(scope: ProjectScope | null, entries: ReadonlyArray<Entry>): ReadonlyArray<Entry> {
-  return scope === null ? entries : entries.filter((entry) => repositoryInScope(scope, entry));
+>(list: ListScope, entries: ReadonlyArray<Entry>): ReadonlyArray<Entry> {
+  return list.scope === null && list.hidden.length === 0
+    ? entries
+    : entries.filter((entry) => isListed(list, entry));
 }
 
-/** Keeps what a page holds (rows, hosts, paging) for one Project from showing under another. */
-export function scopedPageKey(scope: ProjectScope | null, key: string): string {
-  return scope === null || key === "" ? key : `${key}@${scope.slug}`;
+/** Keeps what a page holds (rows, hosts, paging) for one choice of repositories from showing under another. */
+export function scopedPageKey({ scope, hidden }: ListScope, key: string): string {
+  if (key === "" || (scope === null && hidden.length === 0)) return key;
+  return `${key}@${[scope?.slug ?? "", ...hidden].join("-")}`;
 }
 
 /** A query without projects asks for every one of them, so under a Project each names its own. */
@@ -147,6 +218,10 @@ export function namingProjects<
   );
 }
 
+/** A Git host's own issues, rather than those of a tracker bound to a project, such as Linear. */
+export const isRepositoryTracker = (tracker: string) =>
+  sourceControlClients.definitions.some((definition) => definition.kind === tracker);
+
 /**
  * Whether an issue belongs to the Project: by its repository on a Git host, and by the project it
  * is bound to on a tracker of its own, such as Linear.
@@ -162,9 +237,18 @@ export function issueInScope(
   },
 ): boolean {
   if (scope === null) return true;
-  return sourceControlClients.definitions.some((definition) => definition.kind === issue.tracker)
+  return isRepositoryTracker(issue.tracker)
     ? repositoryInScope(scope, { host: issue.host, repository: issue.scope })
     : inScope(scope, issue);
+}
+
+/** Whether an issue belongs on the list: in the scope, and not of a repository a person hid. */
+export function issueListed(list: ListScope, issue: Parameters<typeof issueInScope>[1]): boolean {
+  return (
+    issueInScope(list.scope, issue) &&
+    (!isRepositoryTracker(issue.tracker) ||
+      isListed({ ...list, scope: null }, { host: issue.host, repository: issue.scope }))
+  );
 }
 
 /** Closes the tabs of a list page's panel that the chosen Project's list doesn't contain. */

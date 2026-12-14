@@ -1,29 +1,7 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { oneRepositorySpelling, repositoryKey } from "@t3tools/client-runtime/moorage-repositories";
 import { repositoryGroupingKeyOf, type RepositoryIdentity } from "@t3tools/contracts";
-import { parseGitRemoteRepository } from "@t3tools/shared/git";
 
-/** A web or Git address for what a person typed: they may leave out `https://`. */
-function remoteOf(written: string): string {
-  const text = written.trim();
-  const named = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^[^/\s]+:(?!\d+\/)/.test(text);
-  return named ? text : `https://${text}`;
-}
-
-/** Azure DevOps and Bitbucket answer on more than one host, so a key is compared in one spelling. */
-function oneSpelling(key: string): string {
-  return sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
-}
-
-/**
- * `github.com/owner/name` for any way of writing a repository (https, ssh, `.git`, capitals), the
- * same key T3 Code's server gives a checkout. Null for text that names no repository.
- */
-export function repositoryKey(written: string): string | null {
-  const remote = remoteOf(written);
-  return parseGitRemoteRepository(remote) === null
-    ? null
-    : oneSpelling(sourceControlClients.repositoryKeyFromRemote(remote));
-}
+export { repositoryKey };
 
 /** A typed repository as the settings show it: `github.com/Owner/name`. */
 export function repositoryLabel(written: string): string {
@@ -52,7 +30,7 @@ export function isCheckoutOf(key: string | null, folder: Folder): boolean {
     key !== null &&
     !folder.isScratch &&
     identity != null &&
-    oneSpelling(repositoryGroupingKeyOf(identity)) === key
+    oneRepositorySpelling(repositoryGroupingKeyOf(identity)) === key
   );
 }
 
@@ -65,5 +43,5 @@ export function isInRepository(
   const path = item.repository.toLowerCase();
   return item.host === undefined
     ? key.slice(key.indexOf("/") + 1) === path
-    : oneSpelling(`${item.host}/${path}`) === key;
+    : oneRepositorySpelling(`${item.host}/${path}`) === key;
 }

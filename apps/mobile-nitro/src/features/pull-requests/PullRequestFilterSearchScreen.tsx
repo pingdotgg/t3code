@@ -1,3 +1,4 @@
+import { withoutForkOriginals } from "@t3tools/client-runtime/moorage-repositories";
 import { useAtomValue } from "@effect/atom-react";
 import {
   pullRequestFilterChoices,
@@ -16,6 +17,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
+import { environmentProjects } from "../../state/threads.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -93,6 +95,7 @@ export function PullRequestFilterSearchScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestFilterSearch"];
   const { kind, environmentId, environmentIds, suggestions, labelColors } = params;
+  const projects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
   const [query, setQuery] = useState("");
@@ -104,6 +107,7 @@ export function PullRequestFilterSearchScreen() {
         kind,
         ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
         ...(sent ? { query: sent } : {}),
+        ...withoutForkOriginals(projects),
       },
     })),
   );

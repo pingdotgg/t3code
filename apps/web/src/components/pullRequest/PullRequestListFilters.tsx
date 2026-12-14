@@ -64,6 +64,7 @@ import { PullRequestActorAvatar } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
+import { RepositoriesSubmenu } from "~/moorage/products/RepositoryFilter";
 
 export interface PullRequestFilterOption<Value extends string> {
   readonly value: Value;
@@ -648,6 +649,8 @@ export function PullRequestFiltersMenu({
         ) : null}
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
+        <RepositoriesSubmenu />
+        <MenuSeparator />
         <PullRequestAuthorFilter
           value={filters.author}
           options={authorOptions}

@@ -5,7 +5,18 @@ import {
 } from "../../moorage/sidebar/PageSidebar";
 import { issuePagesInScope, pairsOutside, splitHidden } from "../../moorage/products/issueScope";
 import { useListGap } from "../../moorage/products/NotCheckedOut";
-import { inScope, issueInScope, useProjectScope } from "../../moorage/products/scope";
+import {
+  everyRepositoryHidden,
+  EveryRepositoryHidden,
+  HiddenRepositories,
+} from "../../moorage/products/RepositoryFilter";
+import {
+  inScope,
+  issueListed,
+  isRepositoryTracker,
+  repositoriesInScope,
+  useListScope,
+} from "../../moorage/products/scope";
 import { ScopeCrumbs } from "../../moorage/products/ScopeCrumbs";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
@@ -228,7 +239,8 @@ export function IssuesPage() {
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const moorageScope = useProjectScope();
+  const moorageList = useListScope();
+  const moorageScope = moorageList.scope;
   const listGap = useListGap("issues");
 
   const capableEnvironments = environments.filter(
@@ -258,6 +270,7 @@ export function IssuesPage() {
     ...(search.label?.length ? { labels: search.label } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
     ...(search.order ? { sort: search.order } : {}),
+    ...repositoriesInScope({ ...moorageList, scope: null }),
   };
   const everyProjectHidden =
     filterProjects.length > 0 &&
@@ -315,7 +328,7 @@ export function IssuesPage() {
       setPages((current) => new Map(current).set(environmentId, next)),
     );
   });
-  const heldInScope = issuePagesInScope(moorageScope, held);
+  const heldInScope = issuePagesInScope(moorageList, held);
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
   const loadMore = async (environmentId: EnvironmentId, host: string) => {
@@ -380,7 +393,7 @@ export function IssuesPage() {
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
-  ).filter(({ environmentId, input }) => issueInScope(moorageScope, { ...input, environmentId }));
+  ).filter(({ environmentId, input }) => issueListed(moorageList, { ...input, environmentId }));
 
   const hostOptions = hostOptionsFor(
     [...held.values()].flatMap((page) => page.answer.trackers),
@@ -598,6 +611,8 @@ export function IssuesPage() {
   // Every writable scope the workspace has, for the composer.
 
   const showTracker = groups.length > 1;
+  const noRepositoryShown =
+    everyRepositoryHidden(moorageList) && groups.every((group) => group.rows.length === 0);
   const noneAnswered = list.answers.length === 0;
 
   const listBody: ReactNode = !issuesSupported ? (
@@ -631,6 +646,8 @@ export function IssuesPage() {
         </Button>
       </EmptyContent>
     </Empty>
+  ) : noRepositoryShown ? (
+    <EveryRepositoryHidden list={moorageList} />
   ) : groups.length === 0 ? (
     <Empty>
       <EmptyMedia variant="icon">
@@ -859,6 +876,12 @@ export function IssuesPage() {
                       onAssignee={(assignee) => updateSearch({ assignee })}
                       projects={filterProjects}
                       hiddenProjects={issueProjectKeys(ownHidden.own)}
+                      showProjects={
+                        ownHidden.own.length > 0 ||
+                        [...held.values()].some((page) =>
+                          page.answer.trackers.some(({ tracker }) => !isRepositoryTracker(tracker)),
+                        )
+                      }
                       onHiddenProjects={(hidden) =>
                         updateSearch({ hideProjects: [...ownHidden.rest, ...hidden] })
                       }
@@ -892,6 +915,7 @@ export function IssuesPage() {
                 </PageSidebarSection>
               </PageSidebar>
               {listBody}
+              {noRepositoryShown ? null : <HiddenRepositories list={moorageList} />}
             </WorkspacePageContainer>
           </div>
         </div>

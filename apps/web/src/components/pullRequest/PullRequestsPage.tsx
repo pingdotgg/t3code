@@ -33,7 +33,12 @@ import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
 import { useListGap } from "~/moorage/products/NotCheckedOut";
-import { entriesInScope, repositoriesInScope, useProjectScope } from "~/moorage/products/scope";
+import { entriesInScope, repositoriesInScope, useListScope } from "~/moorage/products/scope";
+import {
+  everyRepositoryHidden,
+  EveryRepositoryHidden,
+  HiddenRepositories,
+} from "~/moorage/products/RepositoryFilter";
 import {
   collectPullRequestListFacets,
   narrowPullRequestsToFilters,
@@ -177,9 +182,9 @@ function usePendingListEntries(
   input: PullRequestListInput,
   listed: ReadonlyArray<EnvironmentPullRequestEntry> | undefined,
 ) {
-  const moorageScope = useProjectScope();
+  const moorageList = useListScope();
   const key = JSON.stringify(input);
-  const entries = entriesInScope(moorageScope, listed ?? []);
+  const entries = entriesInScope(moorageList, listed ?? []);
   return useAtomValue(
     Atom.make((get) =>
       entries.flatMap((entry) => {
@@ -231,7 +236,7 @@ export function PullRequestsPage() {
     linkedSelection,
     expectedHosts,
     hasProjects,
-    moorageScope,
+    moorageList,
   } = usePullRequestScope(search, hostReads);
   const listGap = useListGap("pull-requests");
   const rightPanelRef = capableEnvironments.length === 0 ? null : PULL_REQUESTS_PANEL_REF;
@@ -403,7 +408,7 @@ export function PullRequestsPage() {
             limit: pageSize,
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
             ...(projectIds ? { projectIds } : {}),
-            ...repositoriesInScope(moorageScope),
+            ...repositoriesInScope(moorageList),
             ...(search.host ? { host: search.host } : {}),
             ...(hasFilters ? { filters } : {}),
             ...(sentParsed.text ? { query: sentParsed.text } : {}),
@@ -434,7 +439,7 @@ export function PullRequestsPage() {
         limit: PAGE_SIZE,
         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         ...(projectIds ? { projectIds } : {}),
-        ...repositoriesInScope(moorageScope),
+        ...repositoriesInScope(moorageList),
         ...(search.host ? { host: search.host } : {}),
         ...(menuFiltered ? { filters: menuFilters } : {}),
       } satisfies PullRequestListInput,
@@ -457,7 +462,7 @@ export function PullRequestsPage() {
         limit: PAGE_SIZE,
         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         ...(projectIds ? { projectIds } : {}),
-        ...repositoriesInScope(moorageScope),
+        ...repositoriesInScope(moorageList),
         ...(search.host ? { host: search.host } : {}),
       } satisfies PullRequestListInput,
     }));
@@ -468,7 +473,7 @@ export function PullRequestsPage() {
     input: {
       ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
       ...(projectIds ? { projectIds } : {}),
-      ...repositoriesInScope(moorageScope),
+      ...repositoriesInScope(moorageList),
       ...(search.host ? { host: search.host } : {}),
     },
   }));
@@ -493,7 +498,7 @@ export function PullRequestsPage() {
           limit: PAGE_SIZE,
           ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
           ...(projectIds ? { projectIds } : {}),
-          ...repositoriesInScope(moorageScope),
+          ...repositoriesInScope(moorageList),
           ...(search.host ? { host: search.host } : {}),
           ...(menuFiltered ? { filters: menuFilters } : {}),
         } satisfies PullRequestListInput,
@@ -565,7 +570,7 @@ export function PullRequestsPage() {
       const cached = restoredPullRequestList(baselineTargets);
       // Rows of other Projects alone would read as an empty list until the answer arrives.
       const restored =
-        cached === null || entriesInScope(moorageScope, cached.entries).length > 0 ? cached : null;
+        cached === null || entriesInScope(moorageList, cached.entries).length > 0 ? cached : null;
       const restoredPartition = (involvement: PullRequestInvolvement) =>
         restoredPullRequestList(
           baselineTargets.map((target) => ({ ...target, input: { ...target.input, involvement } })),
@@ -790,7 +795,7 @@ export function PullRequestsPage() {
   const viewers = baselineQuery.data?.viewers ?? listData?.viewers ?? EMPTY_VIEWERS;
   const listErrors = baselineQuery.data?.errors ?? listData?.errors ?? [];
   const facets = collectPullRequestListFacets(
-    entriesInScope(moorageScope, [
+    entriesInScope(moorageList, [
       ...(facetQuery.data?.entries ?? []),
       ...(baselineQuery.data?.entries ?? listData?.entries ?? []),
     ]),
@@ -1366,6 +1371,7 @@ export function PullRequestsPage() {
     shownCount === 0 &&
     typedQuery.length === 0 &&
     (!querySettled || (showingCarried && listQuery.isPending));
+  const noRepositoryShown = shownCount === 0 && everyRepositoryHidden(moorageList);
   const listBody = (
     <>
       {!capabilityKnown ? (
@@ -1387,6 +1393,8 @@ export function PullRequestsPage() {
         />
       ) : carriedToNothing ? (
         <PullRequestListGhost rows={7} />
+      ) : noRepositoryShown ? (
+        <EveryRepositoryHidden list={moorageList} />
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
           hasProjects={hasProjects}
@@ -1456,6 +1464,7 @@ export function PullRequestsPage() {
           )}
         </div>
       ) : null}
+      {noRepositoryShown ? null : <HiddenRepositories list={moorageList} />}
     </>
   );
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [

@@ -2,7 +2,7 @@ import type { HeldIssuePage } from "@t3tools/client-runtime/issue-list";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
-import { inScope, issueInScope, type ProjectScope } from "./scope";
+import { inScope, issueListed, type ListScope, type ProjectScope } from "./scope";
 
 export type ProjectPairs = ReadonlyArray<readonly [EnvironmentId, ProjectId]>;
 
@@ -30,12 +30,13 @@ export function splitHidden(scope: ProjectScope | null, hidden: ProjectPairs | u
   };
 }
 
-/** A fork's checkout also reads the issues of the repository it came from; those are left out. */
+/** A fork's checkout also reads the issues of the repository it came from. */
 export function issuePagesInScope(
-  scope: ProjectScope | null,
+  list: ListScope,
   held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
-  if (scope === null) return held;
+  const { scope } = list;
+  if (scope === null && list.hidden.length === 0) return held;
   return new Map(
     [...held].map(([environmentId, page]) => {
       const trackerOf = (host: string) =>
@@ -44,7 +45,7 @@ export function issuePagesInScope(
         environmentId,
         {
           ...page,
-          entries: page.entries.filter((entry) => issueInScope(scope, { ...entry, environmentId })),
+          entries: page.entries.filter((entry) => issueListed(list, { ...entry, environmentId })),
           nextCursors: Object.fromEntries(
             Object.entries(page.nextCursors).filter(([key]) => {
               const space = key.indexOf(" ");
@@ -52,8 +53,8 @@ export function issuePagesInScope(
               const tracker = trackerOf(host);
               return (
                 tracker === undefined ||
-                scope.checkouts.some((checkout) =>
-                  issueInScope(scope, {
+                (scope?.checkouts ?? [{ id: "" }]).some((checkout) =>
+                  issueListed(list, {
                     environmentId,
                     projectId: checkout.id,
                     tracker,
@@ -67,7 +68,7 @@ export function issuePagesInScope(
           answer: {
             ...page.answer,
             scopes: page.answer.scopes?.filter((entry) =>
-              issueInScope(scope, { ...entry, environmentId }),
+              issueListed(list, { ...entry, environmentId }),
             ),
           },
         },

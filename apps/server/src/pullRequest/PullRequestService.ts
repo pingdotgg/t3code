@@ -384,12 +384,18 @@ export interface SupportedProject {
 /** Narrows after the read, so its index of every project's repositories stays whole. */
 function inRepositories(
   supported: ReadonlyArray<SupportedProject>,
-  repositories: ReadonlyArray<string> | undefined,
+  {
+    repositories,
+    excludeRepositories = [],
+  }: Pick<PullRequestListInput, "repositories" | "excludeRepositories">,
 ): ReadonlyArray<SupportedProject> {
-  if (repositories === undefined) return supported;
+  if (repositories === undefined && excludeRepositories.length === 0) return supported;
   const keyOf = (key: string) => sourceControlDefinitions.canonicalRepositoryKey(key.toLowerCase());
-  const wanted = new Set(repositories.map(keyOf));
-  return supported.filter(({ remote }) => wanted.has(keyOf(remote)));
+  const wanted = repositories && new Set(repositories.map(keyOf));
+  const excluded = new Set(excludeRepositories.map(keyOf));
+  return supported.filter(
+    ({ remote }) => wanted?.has(keyOf(remote)) !== false && !excluded.has(keyOf(remote)),
+  );
 }
 
 interface IndexedProjectRepo {
@@ -1684,7 +1690,7 @@ export const make = Effect.gen(function* () {
     const continuation = yield* decodeCursors(input.cursors);
     const { supported, unimplemented, viewerRoots, refinedProjectIdsByHost } =
       yield* listWorkspaceProjects(input);
-    const projects = inRepositories(supported, input.repositories);
+    const projects = inRepositories(supported, input);
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3075,10 +3081,7 @@ export const make = Effect.gen(function* () {
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
       ...new Map(
-        inRepositories(supported, input.repositories).map((project) => [
-          project.cursorKey,
-          project,
-        ]),
+        inRepositories(supported, input).map((project) => [project.cursorKey, project]),
       ).values(),
     ];
     const refOf = (project: SupportedProject) => ({
@@ -3704,6 +3707,7 @@ export const make = Effect.gen(function* () {
         projectId,
         projectIds,
         repositories,
+        excludeRepositories,
         host,
         limit,
         query,
@@ -3714,6 +3718,7 @@ export const make = Effect.gen(function* () {
         string | null,
         ReadonlyArray<string | ReadonlyArray<string> | null> | null,
         string | null,
+        ReadonlyArray<string> | null,
         ReadonlyArray<string> | null,
         ReadonlyArray<string> | null,
         string | null,
@@ -3728,6 +3733,7 @@ export const make = Effect.gen(function* () {
         ...(projectId === null ? {} : { projectId }),
         ...(projectIds === null ? {} : { projectIds }),
         ...(repositories === null ? {} : { repositories }),
+        ...(excludeRepositories === null ? {} : { excludeRepositories }),
         ...(host === null ? {} : { host }),
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
@@ -3763,6 +3769,7 @@ export const make = Effect.gen(function* () {
       input.projectId ?? null,
       input.projectIds === undefined ? null : [...input.projectIds].sort(),
       input.repositories === undefined ? null : [...input.repositories].sort(),
+      input.excludeRepositories === undefined ? null : [...input.excludeRepositories].sort(),
       input.host ?? null,
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).

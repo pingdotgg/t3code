@@ -51,7 +51,7 @@ import {
   namingProjects,
   foldersInScope,
   scopedPageKey,
-  useProjectScope,
+  useListScope,
 } from "~/moorage/products/scope";
 
 export interface PullRequestsSearch extends PullRequestListPreferences {
@@ -82,7 +82,8 @@ export function usePullRequestScope(
   const { environments } = useEnvironments();
   const allProjects = useProjects();
   const projectsKnown = useAllEnvironmentShellsBootstrapped();
-  const moorageScope = useProjectScope();
+  const moorageList = useListScope();
+  const moorageScope = moorageList.scope;
   const capableEnvironments = environments
     .filter((environment) => environment.serverConfig !== null)
     .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
@@ -107,7 +108,7 @@ export function usePullRequestScope(
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const environmentKey = scopedPageKey(moorageScope, pullRequestEnvironmentSetKey(environmentIds));
+  const environmentKey = scopedPageKey(moorageList, pullRequestEnvironmentSetKey(environmentIds));
   const scopedProjectId = resolveProjectScope(
     search.projectId,
     projects,
@@ -232,7 +233,7 @@ export function usePullRequestScope(
     expectedHosts,
     projectsKnown,
     hasProjects: !projectsKnown || everyProject.length > 0,
-    moorageScope,
+    moorageList,
   };
 }
 

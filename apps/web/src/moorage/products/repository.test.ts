@@ -1,3 +1,7 @@
+import {
+  hiddenRepositories,
+  repositoryChoices,
+} from "@t3tools/client-runtime/moorage-repositories";
 import type { RepositoryIdentity } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,6 +15,7 @@ const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => 
     : {
         origin: {
           canonicalKey: origin,
+          remoteUrl: `https://${origin}`,
         },
       }),
 });
@@ -45,5 +50,33 @@ describe("isCheckoutOf", () => {
   it("matches nothing without a repository on either side", () => {
     expect(isCheckoutOf(null, { repositoryIdentity: null })).toBe(false);
     expect(isCheckoutOf("github.com/owner/name", { repositoryIdentity: null })).toBe(false);
+  });
+});
+
+describe("the repositories the lists leave out", () => {
+  const original = "github.com/upstream/name";
+  const fork = { repositoryIdentity: identity(original, "github.com/owner/name") };
+  const hidden = (
+    folders: Parameters<typeof repositoryChoices>[0],
+    own: ReadonlyArray<string> = [],
+    chosen: Record<string, boolean> = {},
+  ) => hiddenRepositories(repositoryChoices(folders, own), chosen);
+
+  it("starts with a fork's original alone, unless it is somebody's own too", () => {
+    expect(hidden([fork])).toEqual([original]);
+    expect(hidden([fork, { repositoryIdentity: identity(original) }])).toEqual([]);
+    expect(hidden([fork], [original])).toEqual([]);
+  });
+
+  it("keeps the original a fork on another host came from, the only one that is read", () => {
+    expect(hidden([{ repositoryIdentity: identity(original, "gitlab.com/owner/name") }])).toEqual(
+      [],
+    );
+  });
+
+  it("does what a person chose", () => {
+    expect(hidden([fork], [], { [original]: true, "github.com/owner/name": false })).toEqual([
+      "github.com/owner/name",
+    ]);
   });
 });

@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { FolderGit2Icon, PlusIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
 import { Button } from "~/components/ui/button";
@@ -12,10 +12,10 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { useAllEnvironmentShellsBootstrapped } from "~/state/entities";
 import { setFirstStart } from "./firstStart";
 import { repositoryLabel } from "./repository";
-import { useProjectScope, type ProjectScope } from "./scope";
+import { rememberHiddenRepositories } from "./repositoryChoice";
+import { useProjectScope, useRepositories, type ProjectScope } from "./scope";
 
 export const notCheckedOutTitle = ({ name, projects }: ProjectScope) =>
   projects.length === 1
@@ -59,7 +59,11 @@ export function NotCheckedOut({
 /** What a list page shows instead of a list it cannot read for the Project. Null when it can. */
 export function useListGap(page: "issues" | "pull-requests"): ReactNode {
   const scope = useProjectScope();
-  const known = useAllEnvironmentShellsBootstrapped();
+  const { known, hidden } = useRepositories();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps what this browser hid for the next visit's first request, which goes out before the folders are known
+  useEffect(() => {
+    if (known) rememberHiddenRepositories(hidden);
+  }, [known, hidden]);
   if (scope === null) return null;
   if (scope.checkouts.length === 0)
     return known ? <NotCheckedOut scope={scope} page={page} /> : <PullRequestListGhost rows={7} />;

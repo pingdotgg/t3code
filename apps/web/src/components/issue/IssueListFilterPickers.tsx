@@ -27,6 +27,7 @@ import {
 import { useIssueFilterCandidates } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { textDirection } from "~/textDirection";
+import { RepositoriesSubmenu } from "~/moorage/products/RepositoryFilter";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
@@ -47,6 +48,8 @@ export function IssueFiltersMenu(props: {
   onAssignee: (assignee: string | undefined) => void;
   projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   hiddenProjects: ReadonlySet<string>;
+  /** Repositories says the same for a Git host's issues, so this is for other trackers and old views. */
+  showProjects: boolean;
   onHiddenProjects: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
   const gt = useGT();
@@ -70,7 +73,8 @@ export function IssueFiltersMenu(props: {
         ) : null}
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
-        {props.projects.length > 0 || props.hiddenProjects.size > 0 ? (
+        <RepositoriesSubmenu />
+        {props.showProjects ? (
           <ProjectsSubmenu searchable={props.projects.length > PROJECT_SEARCH_THRESHOLD}>
             <MenuSubTrigger>
               <FolderGit2Icon aria-hidden className="size-3.5" />

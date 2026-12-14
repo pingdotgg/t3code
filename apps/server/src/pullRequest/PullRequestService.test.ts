@@ -322,6 +322,10 @@ it.effect("lists a fork's own pull requests beside the original's, or alone when
     const own = yield* service.list({ state: "open", repositories: ["github.com/Me/App"] });
     assert.deepStrictEqual(rows(own.entries), ["me/app#1"]);
     assert.deepStrictEqual(read, ["me/app"]);
+    read.length = 0;
+    const rest = yield* service.list({ state: "open", excludeRepositories: ["github.com/Up/App"] });
+    assert.deepStrictEqual(rows(rest.entries), ["me/app#1"]);
+    assert.deepStrictEqual(read, ["me/app"]);
     const detail = yield* service.detail({
       projectId: "p1" as ProjectId,
       repository: "me/app",
