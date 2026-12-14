@@ -2610,6 +2610,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.deepStrictEqual(rootMetadata.files, rootSource.files);
         assert.isTrue(rootMetadata.patchesDeferred);
         assert.isEmpty(rootMetadata.diff);
+        const blob = yield* git(upstream, ["rev-parse", "HEAD:README.md"]);
+        for (const commitSha of [blob, "0".repeat(40)]) {
+          const error = yield* driver
+            .getReviewDiffPreview({ cwd: upstream, commitSha })
+            .pipe(Effect.flip);
+          assert.include(error.detail, "no longer available");
+        }
 
         yield* writeTextFile(upstream, "README.md", "# boundary\n");
         yield* git(upstream, ["commit", "-am", "boundary"]);

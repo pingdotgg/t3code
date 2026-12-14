@@ -310,7 +310,6 @@
   ],
   "0568df9cac2ba75c": "All reviews",
   "056a1fc91fc59885": "Other Bluetooth",
-  "056a7d2d40da10d3": "Favorites only",
   "05753ca3b1acbbab": "Close request review",
   "057fab7da6954f84": ["The ", ["server"], " app is open full screen"],
   "058972e7c62aada7": "Hard reload",
@@ -1740,6 +1739,7 @@
     ]
   ],
   "21a55baa48b25330": "Workstation",
+  "21b356f469c39669": "Unread",
   "21bb835e9417726d": "Add your feedback and check your permissions before submitting.",
   "21e816caa15266ba": "Snoozed",
   "21edb7ff285440e2": "Every minute",
@@ -1889,6 +1889,7 @@
     ]
   ],
   "2533fb04e87ded96": "Searching...",
+  "2538540e3b2f58ed": "Turn on boring sidebar",
   "255cee0e782b345c": "New thread in…",
   "256409632e6de6bb": "No cached data",
   "2574c185a04794cc": "Could not unlink T3 Chat account.",
@@ -2376,6 +2377,7 @@
     ]
   ],
   "2e7dc4607c528a79": "Retry. If it keeps failing, sign out of T3 Connect and sign in again.",
+  "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "2ea232f9a98b7594": "Toggle inspector",
   "2ea75752b27ee653": ["Open unresolved discussion in ", ["path"]],
@@ -2608,6 +2610,7 @@
   ],
   "32b9a8aee18479fd": "Posting…",
   "32dfb3ede9a2a65f": "Edit navigation tabs",
+  "32f0cde520fa2f89": "Open automation",
   "32f47785ff4bbcbc": "Next Saturday",
   "32f50e2de26da758": "Version",
   "32fc3d65c651252d": "Confirm action",
@@ -2823,6 +2826,7 @@
   "368847897cf93ad9": "Completed",
   "369d06ab8037283f": "Applies to the route marked In use. Other routes may have different permissions and have not been checked.",
   "36c7621ada1896ee": "Navigation entries",
+  "36cb362e5532a52c": "Turn off boring sidebar",
   "36dae310b3c1b364": "Available after the first message",
   "36e611becc48c0fc": "No project scripts",
   "36ece9a6a959f73c": "Could not start the clone.",
@@ -2875,13 +2879,13 @@
   "37f9b68c26ad0411": [["provider"], " API key reference"],
   "380ac33a4ff9f22e": "Loading environments",
   "380b52407948a23a": "Start, update, and stop tasks.",
-  "3810eda57e4cf9bb": "Show legacy models",
   "3819e28f9f4791d8": ["Open or restart T3 Code on ", ["host"], "."],
   "381a989d1c911bf6": ["Edit ", ["title"]],
   "381cb077d77f652c": "Cancelled",
   "382039fd6af12147": "Force stopping...",
   "38333eaa6421616f": "Clear goal",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
+  "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "385b362d0b1d06ed": ["This browser cannot decode the Duo panel's ", ["codec"], " stream."],
   "385c8e2059f2f19d": "Next Thursday",
   "38681b9b2bc2d623": [
@@ -3577,7 +3581,6 @@
   "44ac2acedecb3119": "Show full script",
   "44cce1ae2a0c6181": "Arrange threads…",
   "44cf6b259a833938": "Open terminal to start a shell.",
-  "44e006e05711cd76": "Option",
   "44ee1be42114cad0": ["Use ", ["prefix"], " followed by the issue ID and a short description."],
   "44efb3045fac788d": "Cancel download",
   "44ffe89f0d8b4186": [
@@ -3626,6 +3629,7 @@
   "45ec6d84fb794278": "Paste or share the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
   "45ec8af7ad5160ba": "Couldn’t load transcription models",
   "45f8a509e1694a73": "version",
+  "45fa5f7cada5d246": "In the web or desktop sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "46031a631d8ffd36": "Loading agents…",
   "4614a422f1430cd7": "Name",
@@ -3904,7 +3908,6 @@
   "4ac409f8bf70ce6e": "Other",
   "4ade356cf0d939f4": "Browser viewer could not start. Reconnect to try again.",
   "4ae4eca99dafb0dc": "This device is waiting for approval on the host.",
-  "4ae50f4e814f3569": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.",
   "4ae5ac137a95b084": "Could not update goal",
   "4afa63da40a79c24": "System",
   "4aff4e6968acdaf6": [
@@ -4353,6 +4356,7 @@
   "53c4c5ac161a2ca9": "Choose a thread from the sidebar or start a new task.",
   "53d01f19a9e8e793": "Chooses the repositories the new worktree holds",
   "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
+  "53e02d9eaab60f5a": "Second button",
   "53e6bb4bce806746": "unavailable environment",
   "53f35f1717b3e5fa": [
     [
@@ -4558,7 +4562,6 @@
   "589f0207741dde84": "Send response",
   "58b82eb1b1c08051": ["Downloaded ", ["fileName"]],
   "58bba35acd5e6ed1": ["Unsupported image type for '", ["name"], "'."],
-  "58ca2fa0558f5710": "Done",
   "58d242340f308726": "Browse host files, search workspaces, and inspect local changes.",
   "58df920ec2681250": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the T3 Code team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "58e23a6b8c7566f8": "Filter review files",
@@ -5324,7 +5327,6 @@
   "6852a074969dc277": "No conversation yet",
   "685d0fc8abc6fe08": "Prompt from a link",
   "686852c3d9caee81": "Time uses the environment's time zone, which may differ from your phone's.",
-  "686ff5c5493e3e5b": "Model filters",
   "688280f8a1e75025": "Turn off",
   "688481c7d3782a33": "New worktree",
   "689e6589f69aad05": "Source",
@@ -5374,7 +5376,6 @@
   "69643c4709fff61e": [["hours"], "h ", ["minutes"], "m ", ["seconds"], "s"],
   "696d4f99ef8a6902": "Custom instructions",
   "697f0f771b311982": "Couldn't update this review request. Try again.",
-  "6981a79a41fb2188": "Save",
   "6984eaf8ef935d1e": "Move thread",
   "699cbc0e36dd2d82": [["host"], " could not establish a WebSocket connection."],
   "69ab232e17f6e4b2": "Deregister",
@@ -7082,6 +7083,7 @@
   "863a6af8f7742c8a": "Reconnect to save changes.",
   "8644905e6409f91f": [["url"], " failed"],
   "864ca44018ff0359": "Clear search history",
+  "86542df2932ed704": "A full swipe runs the first button. Snooze opens a time picker.",
   "8657b4fbc05cc08e": "Verify Google account",
   "8675caa4e8cd50ba": "Hidden",
   "867c4eca1aa35e9d": "Changes",
@@ -7893,7 +7895,6 @@
   ],
   "9240bd2df689ab30": "Read projects and threads. Cannot start, message or change anything.",
   "9244ee7f89e09a0a": ["Link ", ["targetName"]],
-  "92482884b20a2264": "Cancel thread settings",
   "925784e5630d12ab": "This app is not connected to it",
   "926484cbb3c88023": "This issue is outside every project's own scope, so it is read-only here.",
   "928d3424675dfce4": [
@@ -8801,6 +8802,7 @@
   "9f8348a59b2613e2": "Background setup",
   "9f88f92f3dc304d1": "watching",
   "9f8dd2a1ed8088ef": ["Reorder ", ["title"]],
+  "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "9fa1f2b28f48c18f": "Disable auto-merge?",
   "9fb5b0ab2b41bf4d": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
   "9fb98cdaf4b1fde3": "Loading video",
@@ -8887,7 +8889,6 @@
     ["host"],
     "."
   ],
-  "a146ee1d9ef69ff7": "Manage hidden models",
   "a149aff06bdfa175": [
     "Agents in this project stop working in ",
     ["name"],
@@ -8935,6 +8936,7 @@
   "a23cffd25d5f1c06": "Enter a valid API key.",
   "a2412ead2d9184c9": "Could not archive thread",
   "a243612ac78996e2": "That browser is no longer available to import from.",
+  "a244ed9424fae977": "Reset swipe actions",
   "a247e53b9889d3d3": [
     [
       "count",
@@ -9208,6 +9210,7 @@
   "a68b246164e32833": "Name, e.g. Work",
   "a6932d527b6e3772": "Work waits on disk reads and writes most of the time, so agents run slowly.",
   "a69a73702723349c": "Could not unregister relay mobile device.",
+  "a6a0b3a2fd82fcfe": "Full swipe",
   "a6acbdd310cb0a6e": "Link a machine to this environment",
   "a6d75673728ca8b7": [
     [
@@ -9562,6 +9565,7 @@
   "ae2a38475f21d31b": "All sections are hidden",
   "ae2afe28c1d8d481": "Picture in picture",
   "ae34c537dfc5679e": "Provider-managed agent",
+  "ae5217891f33d8de": "Agent access for 24h",
   "ae80ac26ce50c78c": [
     [
       "started",
@@ -9638,7 +9642,6 @@
     " runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "af67486ef9577b7b": "This task previously ran more than once per minute. Saving requires an interval of at least 1 minute.",
-  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
   "af6e26f55b8534f4": ["Make sure T3 Code is running on ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Save the ZIP to open it in another app."],
@@ -9960,7 +9963,6 @@
   "b554ce38015db36b": "The environment rejected the authentication request.",
   "b55a208cde6310e5": [["host"], " did not answer in time"],
   "b55a46e7bc8068f6": [["environment"], " doesn't share its localhost"],
-  "b574088365d63a31": ["Hide model: ", ["provider"], ", ", ["model"]],
   "b586099637c674fd": [
     [
       "status",
@@ -10468,7 +10470,6 @@
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],
   "c168c9fffdde7ad8": "The environment could not authorize the connection.",
   "c16b049429b1d52c": "Mentioning you",
-  "c1899370994a56c8": "Provider",
   "c191069dded46bcc": "This environment is disconnected. Reconnect before saving.",
   "c19358bac32e58e8": "This connection cannot control this task. You can still edit your draft.",
   "c197c95f5ed66584": "Only this computer can call this address. Link T3 Connect for a public URL.",
@@ -11428,6 +11429,7 @@
     ]
   ],
   "d3a4862f72c90c1e": "This app cannot be shown.",
+  "d3ce7a072d357cf3": "Swipe actions",
   "d3d4ee48c1a1c271": "Could not cancel the download",
   "d3e9f11d91301868": [["mark"], "  ", ["hop"], " · Not checked"],
   "d3ea21118ce2b4eb": "Changing labels needs triage access on this repository.",
@@ -12126,6 +12128,7 @@
   ],
   "df2361ee48971150": "Project source",
   "df24e9b98e68ec95": ["Stop ", ["position"], " of ", ["total"]],
+  "df402692553d8fd4": "Other output",
   "df4264a13829e7f0": "Loading messages…",
   "df46d80683a60ebe": ["Enter code ", ["code"], " on the sign-in page."],
   "df4fdf30955a7955": "Compacting before the cache expires…",
@@ -12436,6 +12439,7 @@
   "e2b627ac127b8f23": ["The server returned status ", ["status"], "."],
   "e2c145d54ad3df58": "Remove agent credits when merging",
   "e2dd1df33d37f171": "ChatGPT usage limit reached",
+  "e2e8254c030c566c": "Hidden from agent",
   "e2fb20ffcf133b45": "Changed files",
   "e302302d2510a1fc": "Waiting for the machine to connect",
   "e302d19ce54a659b": "Open a device in the Device panel",
@@ -12853,7 +12857,6 @@
       }
     ]
   ],
-  "eb063890f20c2cbb": "Catalog",
   "eb14f029220a1981": "Dismiss error",
   "eb1ec0903b8ed338": "This machine has no linked machines.",
   "eb2c6bd744940fda": "Generated DPoP public key is invalid.",
@@ -12924,7 +12927,6 @@
     "."
   ],
   "ec88a8212d95fe67": "Don't show this again",
-  "ec8d146a2c411dc1": ["Show model: ", ["provider"], ", ", ["model"]],
   "ec9cf2df4d5f01da": "Context unavailable. The reference was copied without its payload. Copy it again from the original message or remove it.",
   "eca8f0f5e82dca02": "Diagnostics",
   "ecba5df38e97ffdd": "Projects",
@@ -13766,7 +13768,6 @@
   "fcf990eb937638a9": "Init submodules",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
   "fcfef3208e148d3c": "Check for issues",
-  "fd0e3dabf28f6c06": "Thread settings",
   "fd121a8a212b5242": "This connection cannot manage provider accounts.",
   "fd16edb8e14be650": "Relay T3 Chat link request timed out.",
   "fd18f42dccbb6610": "Delete task?",

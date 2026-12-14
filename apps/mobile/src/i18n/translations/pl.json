@@ -326,7 +326,6 @@
   ],
   "0568df9cac2ba75c": "Wszystkie przeglądy",
   "056a1fc91fc59885": "Inne Bluetooth",
-  "056a7d2d40da10d3": "Tylko ulubione",
   "05753ca3b1acbbab": "Zamknij żądanie przeglądu",
   "057fab7da6954f84": ["The ", ["server"], " app is open full screen"],
   "058972e7c62aada7": "Twarde odświeżenie",
@@ -1821,6 +1820,7 @@
     ]
   ],
   "21a55baa48b25330": "Stacja robocza",
+  "21b356f469c39669": "Nieczytane",
   "21bb835e9417726d": "Dodaj swoją opinię i sprawdź swoje uprawnienia przed wysłaniem.",
   "21e816caa15266ba": "Uśpione",
   "21edb7ff285440e2": "Co minutę",
@@ -1978,6 +1978,7 @@
     ]
   ],
   "2533fb04e87ded96": "Szukanie...",
+  "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
   "255cee0e782b345c": "Nowy wątek w…",
   "256409632e6de6bb": "Brak danych w pamięci podręcznej",
   "2574c185a04794cc": "Nie udało się odłączyć konta T3 Chat.",
@@ -2503,6 +2504,7 @@
     ]
   ],
   "2e7dc4607c528a79": "Spróbuj ponownie. Jeśli błąd nadal występuje, wyloguj się z T3 Connect i zaloguj się ponownie.",
+  "2e7e31ce49484ffa": ["Otwiera wątek. Przesuń w lewo, aby zobaczyć akcje ", ["actions"], "."],
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "2ea232f9a98b7594": "Przełącz inspektor",
   "2ea75752b27ee653": ["Otwórz nierozwiązaną dyskusję w ", ["path"]],
@@ -2753,6 +2755,7 @@
   ],
   "32b9a8aee18479fd": "Wysyłanie…",
   "32dfb3ede9a2a65f": "Edytuj karty nawigacji",
+  "32f0cde520fa2f89": "Otwórz automatyzację",
   "32f47785ff4bbcbc": "W przyszłą sobotę",
   "32f50e2de26da758": "Wersja",
   "32fc3d65c651252d": "Potwierdź działanie",
@@ -2985,6 +2988,7 @@
   "368847897cf93ad9": "Ukończono",
   "369d06ab8037283f": "Dotyczy trasy oznaczonej W użyciu. Inne trasy mogą mieć inne uprawnienia i nie zostały sprawdzone.",
   "36c7621ada1896ee": "Elementy nawigacji",
+  "36cb362e5532a52c": "Wyłącz nieciekawy panel boczny",
   "36dae310b3c1b364": "Dostępne po pierwszej wiadomości",
   "36e611becc48c0fc": "Brak skryptów projektu",
   "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
@@ -3039,13 +3043,13 @@
   "37f9b68c26ad0411": ["Nazwa klucza API ", ["provider"]],
   "380ac33a4ff9f22e": "Wczytywanie środowisk",
   "380b52407948a23a": "Uruchamianie, aktualizowanie i zatrzymywanie zadań.",
-  "3810eda57e4cf9bb": "Pokaż starsze modele",
   "3819e28f9f4791d8": ["Otwórz lub zrestartuj T3 Code na ", ["host"], "."],
   "381a989d1c911bf6": ["Edytuj ", ["title"]],
   "381cb077d77f652c": "Anulowano",
   "382039fd6af12147": "Wymuszanie zatrzymania...",
   "38333eaa6421616f": "Wyczyść cel",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
+  "3842b7c563d94e76": "Przytrzymaj wątek. W „Więcej” (potem „Organizuj”, jeśli jest widoczne) wybierz „Dodaj do grupy” lub „Przenieś do grupy”. Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "385b362d0b1d06ed": [
     "Ta przeglądarka nie potrafi dekodować strumienia ",
     ["codec"],
@@ -3799,7 +3803,6 @@
   "44ac2acedecb3119": "Pokaż pełny skrypt",
   "44cce1ae2a0c6181": "Uporządkuj wątki…",
   "44cf6b259a833938": "Otwórz terminal, aby uruchomić powłokę.",
-  "44e006e05711cd76": "Opcja",
   "44ee1be42114cad0": ["Użyj ", ["prefix"], ", po którym nastąpi ID zgłoszenia i krótki opis."],
   "44efb3045fac788d": "Cancel download",
   "44ffe89f0d8b4186": [
@@ -3852,6 +3855,7 @@
   "45ec6d84fb794278": "Paste or share the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
   "45ec8af7ad5160ba": "Nie udało się wczytać modeli transkrypcji",
   "45f8a509e1694a73": "wersja",
+  "45fa5f7cada5d246": "W przeglądarce lub aplikacji komputerowej na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "46031a631d8ffd36": "Ładowanie agentów…",
   "4614a422f1430cd7": "Nazwa",
@@ -4148,7 +4152,6 @@
   "4ac409f8bf70ce6e": "Inne",
   "4ade356cf0d939f4": "Nie udało się uruchomić przeglądarki podglądu. Połącz się ponownie i spróbuj ponownie.",
   "4ae4eca99dafb0dc": "To urządzenie czeka na zatwierdzenie na hoście.",
-  "4ae50f4e814f3569": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Przytrzymaj wątek, aby dodać go do grupy, albo nagłówek grupy, aby zmienić jej nazwę lub ją rozgrupować.",
   "4ae5ac137a95b084": "Nie udało się zaktualizować celu",
   "4afa63da40a79c24": "System",
   "4aff4e6968acdaf6": [
@@ -4617,6 +4620,7 @@
   "53c4c5ac161a2ca9": "Wybierz wątek z paska bocznego albo zacznij nowe zadanie.",
   "53d01f19a9e8e793": "Wybiera repozytoria zawarte w nowym worktree",
   "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
+  "53e02d9eaab60f5a": "Drugi przycisk",
   "53e6bb4bce806746": "niedostępne środowisko",
   "53f35f1717b3e5fa": [
     [
@@ -4838,7 +4842,6 @@
   "589f0207741dde84": "Wyślij odpowiedź",
   "58b82eb1b1c08051": ["Pobrano ", ["fileName"]],
   "58bba35acd5e6ed1": ["Nieobsługiwany typ obrazu dla '", ["name"], "'."],
-  "58ca2fa0558f5710": "Gotowe",
   "58d242340f308726": "Przeglądanie plików hosta, przeszukiwanie obszarów roboczych i sprawdzanie lokalnych zmian.",
   "58df920ec2681250": "Gdy aplikacja ulega awarii albo napotyka błąd, wysyła komunikat błędu, ślad stosu, wersję aplikacji oraz model urządzenia i wersję systemu operacyjnego do zespołu T3 Code. Każde uruchomienie wysyła też czasy startu. Raporty zawierają losowy identyfikator tej instalacji.",
   "58e23a6b8c7566f8": "Filtruj przeglądane pliki",
@@ -5656,7 +5659,6 @@
   "6852a074969dc277": "Brak rozmowy",
   "685d0fc8abc6fe08": "Prompt z linku",
   "686852c3d9caee81": "Czas używa strefy czasowej środowiska, która może różnić się od strefy Twojego telefonu.",
-  "686ff5c5493e3e5b": "Filtry modeli",
   "688280f8a1e75025": "Wyłącz",
   "688481c7d3782a33": "Nowy worktree",
   "689e6589f69aad05": "Źródło",
@@ -5707,7 +5709,6 @@
   "69643c4709fff61e": [["hours"], " godz. ", ["minutes"], " min ", ["seconds"], " s"],
   "696d4f99ef8a6902": "Niestandardowe instrukcje",
   "697f0f771b311982": "Nie udało się zaktualizować tego żądania przeglądu. Spróbuj ponownie.",
-  "6981a79a41fb2188": "Zapisz",
   "6984eaf8ef935d1e": "Przenieś wątek",
   "699cbc0e36dd2d82": [["host"], " nie mógł nawiązać połączenia WebSocket."],
   "69ab232e17f6e4b2": "Wyrejestruj",
@@ -7634,6 +7635,7 @@
   "863a6af8f7742c8a": "Połącz ponownie, aby zapisać zmiany.",
   "8644905e6409f91f": [["url"], " failed"],
   "864ca44018ff0359": "Wyczyść historię wyszukiwania",
+  "86542df2932ed704": "Przesunięcie do końca uruchamia pierwszy przycisk. Opcja „Uśpij” otwiera wybór godziny.",
   "8657b4fbc05cc08e": "Zweryfikuj konto Google",
   "8675caa4e8cd50ba": "Ukryte",
   "867c4eca1aa35e9d": "Zmiany",
@@ -8580,7 +8582,6 @@
   ],
   "9240bd2df689ab30": "Odczyt projektów i wątków. Nie może uruchamiać, wysyłać wiadomości ani zmieniać czegokolwiek.",
   "9244ee7f89e09a0a": ["Połącz ", ["targetName"]],
-  "92482884b20a2264": "Anuluj ustawienia wątku",
   "925784e5630d12ab": "Ta aplikacja nie jest z tym połączona",
   "926484cbb3c88023": "To zgłoszenie jest poza zakresem każdego projektu, więc tutaj jest tylko do odczytu.",
   "928d3424675dfce4": [
@@ -9556,6 +9557,7 @@
   "9f8348a59b2613e2": "Konfiguracja w tle",
   "9f88f92f3dc304d1": "obserwowanie",
   "9f8dd2a1ed8088ef": ["Zmień kolejność ", ["title"]],
+  "9f93cd2411723c4a": "Przytrzymaj wątek. Wybierz „Więcej” → „Dodaj do grupy” lub „Więcej” → „Grupa”, jeśli wątek jest już w grupie. Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "9fa1f2b28f48c18f": "Wyłączyć automatyczne scalanie?",
   "9fb5b0ab2b41bf4d": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
   "9fb98cdaf4b1fde3": "Ładowanie wideo",
@@ -9646,7 +9648,6 @@
     ["host"],
     "."
   ],
-  "a146ee1d9ef69ff7": "Zarządzaj ukrytymi modelami",
   "a149aff06bdfa175": [
     "Agenci w tym projekcie przestają pracować w ",
     ["name"],
@@ -9698,6 +9699,7 @@
   "a23cffd25d5f1c06": "Wprowadź prawidłowy klucz API.",
   "a2412ead2d9184c9": "Nie udało się zarchiwizować wątku",
   "a243612ac78996e2": "Ta przeglądarka nie jest już dostępna do importu.",
+  "a244ed9424fae977": "Przywróć domyślne akcje przesunięcia",
   "a247e53b9889d3d3": [
     [
       "count",
@@ -9981,6 +9983,7 @@
   "a68b246164e32833": "Nazwa, np. Praca",
   "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
   "a69a73702723349c": "Nie udało się wyrejestrować urządzenia mobilnego z relaya.",
+  "a6a0b3a2fd82fcfe": "Pełne przesunięcie",
   "a6acbdd310cb0a6e": "Połącz maszynę z tym środowiskiem",
   "a6d75673728ca8b7": [
     [
@@ -10395,6 +10398,7 @@
   "ae2a38475f21d31b": "Wszystkie sekcje są ukryte",
   "ae2afe28c1d8d481": "Obraz w obrazie",
   "ae34c537dfc5679e": "Agent zarządzany przez dostawcę",
+  "ae5217891f33d8de": "Dostęp agenta 24 h",
   "ae80ac26ce50c78c": [
     [
       "started",
@@ -10503,7 +10507,6 @@
     " uruchamia wersję T3 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."
   ],
   "af67486ef9577b7b": "To zadanie wcześniej uruchamiało się częściej niż raz na minutę. Zapisanie wymaga interwału co najmniej 1 minuty.",
-  "af6b4f3907152a1f": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Grupy twórz i edytuj w wersji internetowej lub na komputerze.",
   "af6e26f55b8534f4": ["Upewnij się, że T3 Code działa na ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Zapisz ZIP, aby otworzyć go w innej aplikacji."],
@@ -10847,7 +10850,6 @@
   "b554ce38015db36b": "Środowisko odrzuciło żądanie uwierzytelnienia.",
   "b55a208cde6310e5": [["host"], " nie odpowiedział na czas"],
   "b55a46e7bc8068f6": [["environment"], " nie udostępnia swojego localhostu"],
-  "b574088365d63a31": ["Ukryj model: ", ["provider"], ", ", ["model"]],
   "b586099637c674fd": [
     [
       "status",
@@ -11402,7 +11404,6 @@
   "c1600e511e771dce": ["Środowisko ", ["environmentId"], " nie jest połączone."],
   "c168c9fffdde7ad8": "Środowisko nie mogło autoryzować połączenia.",
   "c16b049429b1d52c": "Wspominające Ciebie",
-  "c1899370994a56c8": "Dostawca",
   "c191069dded46bcc": "To środowisko jest rozłączone. Połącz ponownie przed zapisaniem.",
   "c19358bac32e58e8": "To połączenie nie może kontrolować tego zadania. Nadal możesz edytować szkic.",
   "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Połącz T3 Connect, aby uzyskać publiczny URL.",
@@ -12482,6 +12483,7 @@
     ]
   ],
   "d3a4862f72c90c1e": "Tej aplikacji nie można wyświetlić.",
+  "d3ce7a072d357cf3": "Akcje przesunięcia",
   "d3d4ee48c1a1c271": "Nie udało się anulować pobierania",
   "d3e9f11d91301868": [["mark"], "  ", ["hop"], " · Nie sprawdzono"],
   "d3ea21118ce2b4eb": "Zmiana etykiet wymaga dostępu do triage w tym repozytorium.",
@@ -13253,6 +13255,7 @@
   ],
   "df2361ee48971150": "Źródło projektu",
   "df24e9b98e68ec95": ["Punkt ", ["position"], " z ", ["total"]],
+  "df402692553d8fd4": "Pozostałe wyjście",
   "df4264a13829e7f0": "Ładowanie wiadomości…",
   "df46d80683a60ebe": ["Enter code ", ["code"], " on the sign-in page."],
   "df4fdf30955a7955": "Kompaktowanie przed wygaśnięciem cache…",
@@ -13661,6 +13664,7 @@
   "e2b627ac127b8f23": ["Serwer zwrócił status ", ["status"], "."],
   "e2c145d54ad3df58": "Usuwaj informacje o autorstwie agentów przy scalaniu",
   "e2dd1df33d37f171": "Osiągnięto limit użycia ChatGPT",
+  "e2e8254c030c566c": "Ukryte przed agentem",
   "e2fb20ffcf133b45": "Zmienione pliki",
   "e302302d2510a1fc": "Oczekiwanie na połączenie komputera",
   "e302d19ce54a659b": "Otwórz urządzenie w panelu Device",
@@ -14104,7 +14108,6 @@
       }
     ]
   ],
-  "eb063890f20c2cbb": "Katalog",
   "eb14f029220a1981": "Odrzuć błąd",
   "eb1ec0903b8ed338": "Ten komputer nie ma powiązanych komputerów.",
   "eb2c6bd744940fda": "Wygenerowany klucz publiczny DPoP jest nieprawidłowy.",
@@ -14181,7 +14184,6 @@
     "."
   ],
   "ec88a8212d95fe67": "Nie pokazuj tego ponownie",
-  "ec8d146a2c411dc1": ["Pokaż model: ", ["provider"], ", ", ["model"]],
   "ec9cf2df4d5f01da": "Kontekst niedostępny. Odwołanie zostało skopiowane bez swojego ładunku. Skopiuj je ponownie z oryginalnej wiadomości albo usuń.",
   "eca8f0f5e82dca02": "Diagnostyka",
   "ecba5df38e97ffdd": "Projekty",
@@ -15083,7 +15085,6 @@
   "fcf990eb937638a9": "Zainicjalizuj submoduły",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
   "fcfef3208e148d3c": "Sprawdź problemy",
-  "fd0e3dabf28f6c06": "Ustawienia wątku",
   "fd121a8a212b5242": "To połączenie nie może zarządzać kontami dostawców.",
   "fd16edb8e14be650": "Przekroczono limit czasu żądania linku T3 Chat relaya.",
   "fd18f42dccbb6610": "Usunąć zadanie?",

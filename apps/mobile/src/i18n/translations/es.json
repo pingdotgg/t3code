@@ -311,7 +311,6 @@
   ],
   "0568df9cac2ba75c": "Todas las revisiones",
   "056a1fc91fc59885": "Otros Bluetooth",
-  "056a7d2d40da10d3": "Solo favoritos",
   "05753ca3b1acbbab": "Cerrar solicitud de revisión",
   "057fab7da6954f84": ["La app ", ["server"], " está abierta a pantalla completa"],
   "058972e7c62aada7": "Recarga forzada",
@@ -1760,6 +1759,7 @@
     ]
   ],
   "21a55baa48b25330": "Estación de trabajo",
+  "21b356f469c39669": "No leído",
   "21bb835e9417726d": "Añade tus comentarios y revisa tus permisos antes de enviar.",
   "21e816caa15266ba": "Pospuesto",
   "21edb7ff285440e2": "Cada minuto",
@@ -1913,6 +1913,7 @@
     ]
   ],
   "2533fb04e87ded96": "Buscando...",
+  "2538540e3b2f58ed": "Activar la barra lateral simple",
   "255cee0e782b345c": "Nuevo hilo en…",
   "256409632e6de6bb": "No hay datos en caché",
   "2574c185a04794cc": "No se pudo desvincular la cuenta de T3 Chat.",
@@ -2422,6 +2423,7 @@
     ]
   ],
   "2e7dc4607c528a79": "Reintenta. Si sigue fallando, cierra sesión en T3 Connect y vuelve a iniciar sesión.",
+  "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "2ea232f9a98b7594": "Mostrar u ocultar inspector",
   "2ea75752b27ee653": ["Abrir la conversación sin resolver en ", ["path"]],
@@ -2654,6 +2656,7 @@
   ],
   "32b9a8aee18479fd": "Publicando…",
   "32dfb3ede9a2a65f": "Editar pestañas de navegación",
+  "32f0cde520fa2f89": "Abrir automatización",
   "32f47785ff4bbcbc": "El próximo sábado",
   "32f50e2de26da758": "Versión",
   "32fc3d65c651252d": "Confirmar acción",
@@ -2869,6 +2872,7 @@
   "368847897cf93ad9": "Completado",
   "369d06ab8037283f": "Se aplica a la ruta marcada como En uso. Otras rutas pueden tener permisos distintos y no se han comprobado.",
   "36c7621ada1896ee": "Elementos de navegación",
+  "36cb362e5532a52c": "Desactivar la barra lateral simple",
   "36dae310b3c1b364": "Disponible tras el primer mensaje",
   "36e611becc48c0fc": "No hay scripts del proyecto",
   "36ece9a6a959f73c": "No se pudo iniciar la clonación.",
@@ -2921,13 +2925,13 @@
   "37f9b68c26ad0411": ["Referencia de la clave de API de ", ["provider"]],
   "380ac33a4ff9f22e": "Cargando entornos",
   "380b52407948a23a": "Iniciar, actualizar y detener tareas.",
-  "3810eda57e4cf9bb": "Mostrar modelos antiguos",
   "3819e28f9f4791d8": ["Abre o reinicia T3 Code en ", ["host"], "."],
   "381a989d1c911bf6": ["Editar ", ["title"]],
   "381cb077d77f652c": "Cancelada",
   "382039fd6af12147": "Forzando la detención...",
   "38333eaa6421616f": "Borrar objetivo",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
+  "3842b7c563d94e76": "Mantén pulsado un hilo. En «Más» y luego «Organizar» si aparece, elige «Añadir al grupo» o «Mover al grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "385b362d0b1d06ed": [
     "Este navegador no puede decodificar la transmisión ",
     ["codec"],
@@ -3628,7 +3632,6 @@
   "44ac2acedecb3119": "Mostrar el script completo",
   "44cce1ae2a0c6181": "Organizar hilos…",
   "44cf6b259a833938": "Abre la terminal para iniciar un shell.",
-  "44e006e05711cd76": "Opción",
   "44ee1be42114cad0": [
     "Usa ",
     ["prefix"],
@@ -3680,6 +3683,7 @@
   "45ec6d84fb794278": "Paste or share the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
   "45ec8af7ad5160ba": "No se pudieron cargar los modelos de transcripción",
   "45f8a509e1694a73": "versión",
+  "45fa5f7cada5d246": "En la barra lateral de la web o la app de escritorio, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "45fefda8ed839d5d": "No se pudo sincronizar el hilo.",
   "46031a631d8ffd36": "Cargando agentes…",
   "4614a422f1430cd7": "Nombre",
@@ -3962,7 +3966,6 @@
   "4ac409f8bf70ce6e": "Otras",
   "4ade356cf0d939f4": "No se pudo iniciar el visor del navegador. Vuelve a conectarte para intentarlo de nuevo.",
   "4ae4eca99dafb0dc": "Este dispositivo está esperando aprobación en el host.",
-  "4ae50f4e814f3569": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Mantén pulsado un hilo para añadirlo a un grupo, o el encabezado de un grupo para renombrarlo o desagruparlo.",
   "4ae5ac137a95b084": "No se pudo actualizar el objetivo",
   "4afa63da40a79c24": "Sistema",
   "4aff4e6968acdaf6": [
@@ -4411,6 +4414,7 @@
   "53c4c5ac161a2ca9": "Elige un hilo de la barra lateral o inicia una tarea nueva.",
   "53d01f19a9e8e793": "Elige los repositorios que contiene el nuevo worktree",
   "53d86c6c1d6bd54c": "Añádelo solo si el equipo muestra este código.",
+  "53e02d9eaab60f5a": "Segundo botón",
   "53e6bb4bce806746": "entorno no disponible",
   "53f35f1717b3e5fa": [
     [
@@ -4622,7 +4626,6 @@
   "589f0207741dde84": "Enviar respuesta",
   "58b82eb1b1c08051": ["Se descargó ", ["fileName"]],
   "58bba35acd5e6ed1": ["Tipo de imagen no compatible para '", ["name"], "'."],
-  "58ca2fa0558f5710": "Hecho",
   "58d242340f308726": "Explorar archivos del host, buscar en espacios de trabajo e inspeccionar cambios locales.",
   "58df920ec2681250": "Cuando la app falla o encuentra un error, envía al equipo de T3 Code el mensaje de error, la traza de la pila, la versión de la app y el modelo y la versión del sistema del dispositivo. Cada inicio también envía tiempos de arranque. Los informes llevan un ID aleatorio para esta instalación.",
   "58e23a6b8c7566f8": "Filtrar archivos de la revisión",
@@ -5400,7 +5403,6 @@
   "6852a074969dc277": "Aún no hay conversación",
   "685d0fc8abc6fe08": "Prompt desde un enlace",
   "686852c3d9caee81": "La hora usa la zona horaria del entorno, que puede ser distinta de la de tu teléfono.",
-  "686ff5c5493e3e5b": "Filtros de modelos",
   "688280f8a1e75025": "Desactivar",
   "688481c7d3782a33": "Nuevo worktree",
   "689e6589f69aad05": "Origen",
@@ -5450,7 +5452,6 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "696d4f99ef8a6902": "Instrucciones personalizadas",
   "697f0f771b311982": "No se pudo actualizar esta solicitud de revisión. Inténtalo de nuevo.",
-  "6981a79a41fb2188": "Guardar",
   "6984eaf8ef935d1e": "Mover hilo",
   "699cbc0e36dd2d82": [["host"], " no pudo establecer una conexión WebSocket."],
   "69ab232e17f6e4b2": "Dar de baja",
@@ -7190,6 +7191,7 @@
   "863a6af8f7742c8a": "Vuelve a conectarte para guardar los cambios.",
   "8644905e6409f91f": ["Falló ", ["url"]],
   "864ca44018ff0359": "Borrar historial de búsqueda",
+  "86542df2932ed704": "Al deslizar hasta el final se activa el primer botón. Posponer abre el selector de hora.",
   "8657b4fbc05cc08e": "Verificar cuenta de Google",
   "8675caa4e8cd50ba": "Oculto",
   "867c4eca1aa35e9d": "Cambios",
@@ -8011,7 +8013,6 @@
   ],
   "9240bd2df689ab30": "Leer proyectos e hilos. No puede iniciar, enviar mensajes ni cambiar nada.",
   "9244ee7f89e09a0a": ["Vincular ", ["targetName"]],
-  "92482884b20a2264": "Cancelar ajustes del hilo",
   "925784e5630d12ab": "Esta app no está conectada a ella",
   "926484cbb3c88023": "Esta issue está fuera del ámbito de todos los proyectos, así que aquí es de solo lectura.",
   "928d3424675dfce4": [
@@ -8919,6 +8920,7 @@
   "9f8348a59b2613e2": "Configuración en segundo plano",
   "9f88f92f3dc304d1": "en seguimiento",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
+  "9f93cd2411723c4a": "Mantén pulsado un hilo. Elige «Más» → «Añadir al grupo» o, si ya está agrupado, «Más» → «Grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "9fa1f2b28f48c18f": "¿Desactivar la fusión automática?",
   "9fb5b0ab2b41bf4d": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
   "9fb98cdaf4b1fde3": "Cargando el vídeo",
@@ -9005,7 +9007,6 @@
     ["host"],
     "."
   ],
-  "a146ee1d9ef69ff7": "Gestionar modelos ocultos",
   "a149aff06bdfa175": [
     "Los agentes de este proyecto dejan de trabajar en ",
     ["name"],
@@ -9053,6 +9054,7 @@
   "a23cffd25d5f1c06": "Introduce una clave de API válida.",
   "a2412ead2d9184c9": "No se pudo archivar el hilo",
   "a243612ac78996e2": "Ese navegador ya no está disponible para importar.",
+  "a244ed9424fae977": "Restablecer acciones al deslizar",
   "a247e53b9889d3d3": [
     [
       "count",
@@ -9326,6 +9328,7 @@
   "a68b246164e32833": "Nombre, p. ej., Trabajo",
   "a6932d527b6e3772": "El trabajo espera la mayor parte del tiempo a lecturas y escrituras del disco, así que los agentes van lentos.",
   "a69a73702723349c": "No se pudo dar de baja el dispositivo móvil en el relay.",
+  "a6a0b3a2fd82fcfe": "Deslizar del todo",
   "a6acbdd310cb0a6e": "Vincular una máquina a este entorno",
   "a6d75673728ca8b7": [
     [
@@ -9697,6 +9700,7 @@
   "ae2a38475f21d31b": "Todas las secciones están ocultas",
   "ae2afe28c1d8d481": "Imagen en imagen",
   "ae34c537dfc5679e": "Agente gestionado por el proveedor",
+  "ae5217891f33d8de": "Acceso del agente 24 h",
   "ae80ac26ce50c78c": [
     [
       "started",
@@ -9779,7 +9783,6 @@
     " ejecuta una versión de T3 Code que no puede abrir sus páginas de localhost en este dispositivo. Actualízala allí y vuelve a intentarlo."
   ],
   "af67486ef9577b7b": "Esta tarea se ejecutaba antes más de una vez por minuto. Para guardar se requiere un intervalo de al menos 1 minuto.",
-  "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
   "af6e26f55b8534f4": ["Asegúrate de que T3 Code se está ejecutando en ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Guarda el ZIP para abrirlo en otra app."],
@@ -10110,7 +10113,6 @@
   "b554ce38015db36b": "El entorno rechazó la solicitud de autenticación.",
   "b55a208cde6310e5": [["host"], " no respondió a tiempo"],
   "b55a46e7bc8068f6": [["environment"], " no comparte su localhost"],
-  "b574088365d63a31": ["Ocultar modelo: ", ["provider"], ", ", ["model"]],
   "b586099637c674fd": [
     [
       "status",
@@ -10645,7 +10647,6 @@
   "c1600e511e771dce": ["El entorno ", ["environmentId"], " no está conectado."],
   "c168c9fffdde7ad8": "El entorno no pudo autorizar la conexión.",
   "c16b049429b1d52c": "Que te mencionan",
-  "c1899370994a56c8": "Proveedor",
   "c191069dded46bcc": "Este entorno está desconectado. Vuelve a conectarlo antes de guardar.",
   "c19358bac32e58e8": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",
   "c197c95f5ed66584": "Solo este equipo puede llamar a esta dirección. Vincula T3 Connect para tener una URL pública.",
@@ -11610,6 +11611,7 @@
     ]
   ],
   "d3a4862f72c90c1e": "No se puede mostrar esta app.",
+  "d3ce7a072d357cf3": "Acciones al deslizar",
   "d3d4ee48c1a1c271": "No se pudo cancelar la descarga",
   "d3e9f11d91301868": [["mark"], "  ", ["hop"], " · Sin comprobar"],
   "d3ea21118ce2b4eb": "Para cambiar etiquetas se necesita acceso de triaje en este repositorio.",
@@ -12325,6 +12327,7 @@
   ],
   "df2361ee48971150": "Código fuente del proyecto",
   "df24e9b98e68ec95": ["Parada ", ["position"], " de ", ["total"]],
+  "df402692553d8fd4": "Otra salida",
   "df4264a13829e7f0": "Cargando mensajes…",
   "df46d80683a60ebe": ["Introduce el código ", ["code"], " en la página de inicio de sesión."],
   "df4fdf30955a7955": "Compactando antes de que caduque la caché…",
@@ -12633,6 +12636,7 @@
   "e2b627ac127b8f23": ["El servidor devolvió el estado ", ["status"], "."],
   "e2c145d54ad3df58": "Quitar créditos de agentes al fusionar",
   "e2dd1df33d37f171": "Se alcanzó el límite de uso de ChatGPT",
+  "e2e8254c030c566c": "Oculto para el agente",
   "e2fb20ffcf133b45": "Archivos modificados",
   "e302302d2510a1fc": "Esperando a que el equipo se conecte",
   "e302d19ce54a659b": "Abrir un dispositivo en el panel Dispositivo",
@@ -13074,7 +13078,6 @@
       }
     ]
   ],
-  "eb063890f20c2cbb": "Catálogo",
   "eb14f029220a1981": "Descartar error",
   "eb1ec0903b8ed338": "Esta máquina no tiene máquinas vinculadas.",
   "eb2c6bd744940fda": "La clave pública DPoP generada no es válida.",
@@ -13145,7 +13148,6 @@
     "."
   ],
   "ec88a8212d95fe67": "No volver a mostrar",
-  "ec8d146a2c411dc1": ["Mostrar modelo: ", ["provider"], ", ", ["model"]],
   "ec9cf2df4d5f01da": "Contexto no disponible. La referencia se copió sin su contenido. Vuelve a copiarla desde el mensaje original o quítala.",
   "eca8f0f5e82dca02": "Diagnóstico",
   "ecba5df38e97ffdd": "Proyectos",
@@ -14003,7 +14005,6 @@
   "fcf990eb937638a9": "Inicializar submódulos",
   "fcfd9931dae568c4": "Conecta un entorno para cambiar sus ajustes.",
   "fcfef3208e148d3c": "Revisar incidencias",
-  "fd0e3dabf28f6c06": "Ajustes del hilo",
   "fd121a8a212b5242": "Esta conexión no puede gestionar las cuentas de proveedores.",
   "fd16edb8e14be650": "Se agotó el tiempo de la solicitud de vínculo de T3 Chat en el relay.",
   "fd18f42dccbb6610": "¿Eliminar la tarea?",

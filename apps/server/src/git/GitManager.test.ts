@@ -69,6 +69,7 @@ import type {
   SourceControlProvider,
   SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -936,8 +937,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
 
       expect(remote?.pr ?? null).toBeNull();
-      expect(count("config --get branch.feature/turn-end.remote")).toBe(1);
-      expect(count("config --get-all remote.origin.url")).toBe(1);
+      const hostingConfigReads = (commands: ReadonlyArray<string>) =>
+        commands.filter((args) => args.startsWith("config -z --get-regexp ")).length;
+      expect(hostingConfigReads(gitCommands)).toBe(1);
+      expect(count("config --get branch.feature/turn-end.remote")).toBe(0);
+      expect(count("config --get-all remote.origin.url")).toBe(0);
 
       // The thread's PR backfill can reach the lookup before the status refresh does.
       const backfillCommands: string[] = [];
@@ -951,10 +955,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { cwd: repoDir },
         { refreshUpstream: false, refreshMissingPullRequest: true },
       );
+      expect(hostingConfigReads(backfillCommands)).toBe(1);
       expect(
         backfillCommands.filter((args) => args === "config --get branch.feature/turn-end.remote")
           .length,
-      ).toBe(1);
+      ).toBe(0);
 
       // A fresh identity check reads git itself, not what local status just read.
       yield* manager.invalidateLocalStatus(repoDir);
@@ -4045,15 +4050,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         sourceControlProvider: {
           ...github,
           listChangeRequests: (input) =>
-            Effect.fail(
-              new SourceControlProviderFailure({
+            Effect.gen(function* () {
+              expect(yield* SourceControlRateLimit.Interactive).toBe(true);
+              return yield* new SourceControlProviderFailure({
                 provider: github.kind,
                 operation: "listChangeRequests",
                 cwd: input.cwd,
                 detail:
                   "GitHub API rate limit exceeded. Requests resume at 2026-11-30 18:05:00 UTC.",
-              }),
-            ),
+              });
+            }),
         },
       });
       const createLimited = Effect.flip(
