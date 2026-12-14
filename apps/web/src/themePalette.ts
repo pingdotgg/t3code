@@ -83,6 +83,7 @@ export {
   getThemeModes,
   themeIdFromName,
   THEME_FILE_VERSION,
+  withInstalledThemeId,
 } from "@t3tools/shared/themeFile";
 export type {
   ThemeCollection,

@@ -390,9 +390,12 @@ export function makeQuietVisibleTurnItemsSelector() {
  * @public
  */
 export function makeTimelineVisibleTurnItemsSelector() {
+  // Compared with the last rows seen, not the held ones, so each delta's one-index hint applies.
+  let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
   let previous = EMPTY_VISIBLE_TURN_ITEMS;
   return (next: OrchestrationV2ThreadProjection["visibleTurnItems"]) => {
-    if (!sameApartFromStreamedAssistantText(previous, next)) previous = next;
+    if (!sameApartFromStreamedAssistantText(lastSeen, next)) previous = next;
+    lastSeen = next;
     return previous;
   };
 }
@@ -448,10 +451,11 @@ export function makeQueueWorkflowSelector() {
 
 /** @public */
 export function makeRunStopSelector() {
-  let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems"> | null = null;
+  let previous: Pick<ThreadStructure, "runs" | "turnItems"> | null = null;
   let stop: RunStopPresentation | null = null;
-  return (state: EnvironmentThreadState): RunStopPresentation | null => {
-    const projection = Option.getOrNull(state.data);
+  return (
+    projection: Pick<ThreadStructure, "runs" | "turnItems"> | null,
+  ): RunStopPresentation | null => {
     if (projection === null) {
       previous = null;
       stop = null;
@@ -523,13 +527,12 @@ export function makeTurnSubagentsSelector() {
 
 /** @public */
 export function makeCheckpointSummariesSelector() {
-  let previous: Pick<
-    OrchestrationV2ThreadProjection,
-    "checkpoints" | "checkpointScopes" | "messages"
-  > | null = null;
+  let previous: Pick<ThreadStructure, "checkpoints" | "checkpointScopes" | "messages"> | null =
+    null;
   let value = EMPTY_CHECKPOINT_SUMMARIES;
-  return (state: EnvironmentThreadState): ReadonlyArray<ThreadCheckpointSummary> => {
-    const projection = Option.getOrNull(state.data);
+  return (
+    projection: Pick<ThreadStructure, "checkpoints" | "checkpointScopes" | "messages"> | null,
+  ): ReadonlyArray<ThreadCheckpointSummary> => {
     if (projection === null) {
       previous = null;
       value = EMPTY_CHECKPOINT_SUMMARIES;
@@ -673,10 +676,19 @@ export function createEnvironmentThreadDetailAtoms<E>(
     const separator = key.lastIndexOf("\u0000");
     const thread = key.slice(0, separator);
     const itemId = key.slice(separator + 1);
+    let previous = EMPTY_VISIBLE_TURN_ITEMS;
+    let index = -1;
     return Atom.make((get) => {
-      const item = get(visibleTurnItemsAtomFamily(thread)).find(
-        (visibleItem) => visibleItem.item.id === itemId,
-      )?.item;
+      const rows = get(visibleTurnItemsAtomFamily(thread));
+      // A delta that replaced only this row keeps it, and every earlier row, where it was.
+      if (
+        getProjectionArrayReplacementIndex(previous, rows) !== index ||
+        rows[index]?.item.id !== itemId
+      ) {
+        index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
+      }
+      previous = rows;
+      const item = rows[index]?.item;
       return item?.type === "assistant_message" ? item.text : null;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
   });
@@ -687,7 +699,19 @@ export function createEnvironmentThreadDetailAtoms<E>(
       select(get(threadStateValueAtomFamily(key)), get(quietThreadAtomFamily(key))),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));
   });
-  const runStopAtomFamily = stateFamily("environment-thread-run-stop", makeRunStopSelector);
+  // Read from the structure, which holds through streamed text.
+  const structureFamily = <A>(
+    label: string,
+    makeSelector: () => (projection: ThreadStructure | null) => A,
+  ) =>
+    Atom.family((key: string) => {
+      const select = makeSelector();
+      return Atom.make((get) => select(get(quietThreadAtomFamily(key))?.projection ?? null)).pipe(
+        Atom.setIdleTTL(0),
+        Atom.withLabel(`${label}:${key}`),
+      );
+    });
+  const runStopAtomFamily = structureFamily("environment-thread-run-stop", makeRunStopSelector);
   const queuedCountAtomFamily = stateFamily(
     "environment-thread-queue-count",
     makeQueuedCountSelector,
@@ -703,7 +727,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-turn-subagents:${key}`),
     );
   });
-  const checkpointSummariesAtomFamily = stateFamily(
+  const checkpointSummariesAtomFamily = structureFamily(
     "environment-thread-checkpoint-summaries",
     makeCheckpointSummariesSelector,
   );

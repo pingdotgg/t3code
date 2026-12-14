@@ -6,7 +6,6 @@ import {
   BrowserLinkTarget,
   BrowserRecordingFrameRate,
   BrowserSearchEngine,
-  ClientSettingsPatch,
   DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
   DEFAULT_BROWSER_LINK_TARGET,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
@@ -24,6 +23,7 @@ import {
   PreviewZoomFactor,
   resolveBrowserProfiles,
 } from "@t3tools/contracts";
+import { ClientSettingsPatch } from "../../domain/settings/clientSettingsPatch.ts";
 import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { EllipsisVertical, Plus } from "lucide";

@@ -1351,7 +1351,10 @@ const make = Effect.gen(function* () {
       Effect.map(refOf(threadId), (ref) => {
         const select = makeRunStopSelector();
         return Stream.zipLatest(
-          threads.changes(ref).pipe(Stream.map(select), Stream.changes),
+          threads.changes(ref).pipe(
+            Stream.map((state) => select(Option.getOrNull(state.data))),
+            Stream.changes,
+          ),
           backgroundWork(threadId).pipe(
             Stream.map((work) => work.length > 0),
             Stream.changes,

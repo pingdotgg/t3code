@@ -54,8 +54,7 @@ import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
-  getQuestionAnswerPreview,
-  getQuestionAnswerText,
+  getQuestionAnswerHistory,
   getQuestionTextPreview,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
@@ -94,7 +93,6 @@ import {
   type OrchestrationV2TurnItem,
   type ChatAttachment,
   ComposerContextRecord,
-  type UserInputAttachmentAnswerPayload,
   parseGoalCommand,
   OrchestrationV2ExecutionNode,
   CheckpointId,
@@ -1563,23 +1561,6 @@ export function workGroupSummary(
 }
 
 /** apps/web QuestionAnswerHistory: each question with its answer, in question order. */
-function questionAnswerHistory(answer: UserInputAttachmentAnswerPayload) {
-  const ids = new Set([
-    ...Object.keys(answer.questionTextById ?? {}),
-    ...Object.keys(answer.answers),
-    ...Object.keys(answer.attachmentsByQuestionId),
-  ]);
-  return [...ids].map((id) => ({
-    question: answer.questionTextById?.[id] ?? "",
-    answer: [
-      getQuestionAnswerText(answer.answers[id]),
-      ...(answer.attachmentsByQuestionId[id] ?? []).map((attachment) => attachment.name),
-    ]
-      .filter(Boolean)
-      .join(", "),
-  }));
-}
-
 /**
  * A row's tool icon: the one its provider sent, else, as apps/web useMcpServerIcon, T3's icon
  * for the MCP server its source key (`mcp:<name>`) names.
@@ -1706,14 +1687,19 @@ function workEntryFor(
     case "todo_list":
       return { ...base, steps: item.steps.map((s) => ({ text: s.text, status: s.status })) };
     case "user_input_request":
-      return item.questionAnswer
-        ? {
-            ...base,
-            label: getQuestionTextPreview(item.questionAnswer) || base.label,
-            answer: getQuestionAnswerPreview(item.questionAnswer),
-            qa: questionAnswerHistory(item.questionAnswer),
-          }
-        : base;
+      if (!item.questionAnswer) return base;
+      const history = getQuestionAnswerHistory(item.questionAnswer, item.questions);
+      return {
+        ...base,
+        label: getQuestionTextPreview(item.questionAnswer) || base.label,
+        answer: history.preview,
+        qa: history.entries.map((entry) => ({
+          question: entry.question ?? "",
+          answer: [entry.text, ...entry.attachments.map((attachment) => attachment.name)]
+            .filter(Boolean)
+            .join(", "),
+        })),
+      };
     default:
       return base;
   }

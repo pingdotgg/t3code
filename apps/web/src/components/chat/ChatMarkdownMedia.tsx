@@ -14,7 +14,11 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 
-import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
+import {
+  useAssetUrlRefresh,
+  useAssetUrlState,
+  useShownImageAssetUrlState,
+} from "../../assets/assetUrls";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
@@ -467,7 +471,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   const resource = props.resource;
   const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
-  const assetUrl = useAssetUrlState(
+  const liveAssetUrl = useAssetUrlState(
     props.environmentId,
     props.pending ? null : resource,
     workspaceMutationId !== undefined &&
@@ -478,6 +482,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       ? workspaceMutationId
       : undefined,
   );
+  const shownAssetUrl = useShownImageAssetUrlState(props.environmentId, resource, liveAssetUrl);
+  // Playback fetches from the URL, so a video follows the live state.
+  const assetUrl = props.kind === "video" ? liveAssetUrl : shownAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const fallbackSrc = assetUrl._tag === "Failure" ? props.fallbackSrc : undefined;
   const missingFileAccess =

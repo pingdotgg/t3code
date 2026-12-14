@@ -12,6 +12,8 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   type EnvironmentId,
+  type ScheduledTaskId,
+  type ScheduledTaskListResult,
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -79,5 +81,27 @@ export function useEnvironmentScopeDenied(
       ? NO_SESSION_STATE_ATOM
       : environmentSession.sessionStateAtom(environmentId),
     (result) => sessionDeniesScope(result, scope),
+  );
+}
+
+const NO_SCHEDULED_TASKS_ATOM = Atom.make(AsyncResult.initial<ScheduledTaskListResult>()).pipe(
+  Atom.withLabel("nitro:scheduled-tasks:none"),
+);
+
+export function useScheduledTaskTitle(
+  environmentId: EnvironmentId,
+  scheduledTaskId: ScheduledTaskId | undefined,
+): string | undefined {
+  return useAtomValue(
+    scheduledTaskId === undefined
+      ? NO_SCHEDULED_TASKS_ATOM
+      : serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+    (result) => {
+      if (scheduledTaskId === undefined) return undefined;
+      const title = AsyncResult.getOrElse(result, () => null)
+        ?.tasks.find((task) => task.id === scheduledTaskId)
+        ?.title.trim();
+      return title || undefined;
+    },
   );
 }

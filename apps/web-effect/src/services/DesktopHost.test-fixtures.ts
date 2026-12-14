@@ -18,6 +18,7 @@ export const fakeDesktopBridge = (overrides: Partial<DesktopBridge> = {}): Deskt
   onNotificationBadgeClear: unfaked("onNotificationBadgeClear"),
   onTrackpadScrollBegin: unfaked("onTrackpadScrollBegin"),
   onTrackpadScrollEnd: unfaked("onTrackpadScrollEnd"),
+  onSystemResume: unfaked("onSystemResume"),
   revealWindow: unfaked("revealWindow"),
   allowThreadPopout: unfaked("allowThreadPopout"),
   revealThreadPopout: unfaked("revealThreadPopout"),

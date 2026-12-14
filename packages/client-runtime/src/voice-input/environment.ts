@@ -436,14 +436,16 @@ const prewarms = new WeakMap<PreparedConnection, { readonly startedAt: number }>
 export function prewarmEnvironmentSpeech(
   prepared: PreparedConnection,
   run: (effect: ReturnType<typeof prewarmEnvironmentSpeechModel>) => Promise<unknown>,
+  canSend: () => boolean,
 ) {
+  if (!canSend()) return;
   const startedAt = performance.now();
   const previous = prewarms.get(prepared);
   if (previous && startedAt - previous.startedAt < PREWARM_INTERVAL_MS) return;
   const attempt = { startedAt };
   prewarms.set(prepared, attempt);
   const isCurrent = () => prewarms.get(prepared) === attempt;
-  void run(prewarmEnvironmentSpeechModel(prepared, isCurrent))
+  void run(prewarmEnvironmentSpeechModel(prepared, () => isCurrent() && canSend()))
     .then(
       (settled) => settled === true,
       () => false,

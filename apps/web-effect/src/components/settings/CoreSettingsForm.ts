@@ -5,11 +5,11 @@ import type { M } from "gt-i18n";
 import {
   AuthOrchestrationOperateScope,
   ClientServerSettingsPatch,
-  ClientSettingsPatch,
   EnvironmentId,
   NotificationMode,
   type ClientSettings,
 } from "@t3tools/contracts";
+import { ClientSettingsPatch } from "../../domain/settings/clientSettingsPatch.ts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
