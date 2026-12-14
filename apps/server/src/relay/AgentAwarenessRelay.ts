@@ -385,12 +385,26 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   return {
     projectId: input.thread.value.projectId,
     state:
-      isSnoozed(input.thread.value, input.nowMs) || snoozedCompletion(input.thread.value, state)
+      (isSnoozed(input.thread.value, input.nowMs) &&
+        input.pendingSubagentRequest === null &&
+        !backgroundWaitWokeSnooze(input.thread.value)) ||
+      snoozedCompletion(input.thread.value, state)
         ? null
         : sanitizeRelayAgentActivityState(state),
     subagentWait: childDrivesWait ? input.pendingSubagentRequest : null,
     reason: "snapshot",
   };
+}
+
+/** Like the client: a background wait marked after the snooze wakes the thread. */
+function backgroundWaitWokeSnooze(thread: AgentAwarenessThread): boolean {
+  return (thread.pendingBackgroundTasks ?? []).some(
+    (task) =>
+      task.needsUserAction === true &&
+      (thread.snoozedAt == null ||
+        task.needsUserActionAt === undefined ||
+        DateTime.toEpochMillis(thread.snoozedAt) < Date.parse(task.needsUserActionAt)),
+  );
 }
 
 // Checked at completion time, so a completion processed after the wake stays silent too.
