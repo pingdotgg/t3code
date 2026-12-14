@@ -17,6 +17,9 @@ const Pubkey = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const GroupId = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/));
 const EventId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const Sha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+/** An environment or thread id named in an agent tag: short and free of markup. */
+export const TEAM_RELAY_AGENT_REF_ID = /^[A-Za-z0-9:._-]{1,128}$/;
+const TeamRelayAgentRefId = Schema.String.check(Schema.isPattern(TEAM_RELAY_AGENT_REF_ID));
 
 /** A group conversation (channel, standard DM or shared thread), or a confidential DM with one person. */
 export const TeamRelayConversation = Schema.Union([
@@ -89,6 +92,16 @@ export const TeamRelayChatMessage = Schema.Struct({
   attachments: Schema.Array(TeamRelayAttachment),
   /** A bot's reply: the bot thread (a shared T3 thread) that answered it. */
   botThread: Schema.optionalKey(GroupId),
+  /**
+   * Sent by an agent for its author (tag `["t3_agent", environmentId, threadId]`), with the T3
+   * thread the agent ran in when its ids fit a tag. Only the author's environment can open it.
+   */
+  sentByAgent: Schema.optionalKey(
+    Schema.Struct({
+      environmentId: Schema.optionalKey(TeamRelayAgentRefId),
+      threadId: Schema.optionalKey(TeamRelayAgentRefId),
+    }),
+  ),
   /**
    * A bot asking Yes/No: answering sends `answer_approval` to `groupId`, the bot thread. Only
    * the asker's keys (`askers`) can answer; the bot's host checks that itself.

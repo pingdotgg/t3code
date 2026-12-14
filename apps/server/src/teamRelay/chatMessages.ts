@@ -1,7 +1,8 @@
-import type {
-  TeamRelayAttachment,
-  TeamRelayChatMessage,
-  TeamRelayReaction,
+import {
+  TEAM_RELAY_AGENT_REF_ID,
+  type TeamRelayAttachment,
+  type TeamRelayChatMessage,
+  type TeamRelayReaction,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "./nostr.ts";
@@ -32,8 +33,32 @@ const attachmentsOf = (event: Pick<NostrEvent, "tags">): Array<TeamRelayAttachme
 
 const GROUP_ID = /^[a-z0-9_-]{1,64}$/;
 
+/** Tag `["t3_agent", environmentId?, threadId?]`: an agent sent this for its author. */
+const AGENT_TAG = "t3_agent";
+
+export const agentTag = (agent: {
+  readonly environmentId: string;
+  readonly threadId: string;
+}): Array<string> =>
+  TEAM_RELAY_AGENT_REF_ID.test(agent.environmentId) && TEAM_RELAY_AGENT_REF_ID.test(agent.threadId)
+    ? [AGENT_TAG, agent.environmentId, agent.threadId]
+    : [AGENT_TAG];
+
+const sentByAgentOf = (event: NostrEvent): TeamRelayChatMessage["sentByAgent"] => {
+  const tag = event.tags.find((candidate) => candidate[0] === AGENT_TAG);
+  if (tag === undefined) return undefined;
+  const [, environmentId, threadId] = tag;
+  return environmentId !== undefined &&
+    threadId !== undefined &&
+    TEAM_RELAY_AGENT_REF_ID.test(environmentId) &&
+    TEAM_RELAY_AGENT_REF_ID.test(threadId)
+    ? { environmentId, threadId }
+    : {};
+};
+
 const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
   const botThread = tagValue(event, "t3_thread");
+  const sentByAgent = sentByAgentOf(event);
   const approval = event.tags.find((tag) => tag[0] === "approval");
   const refs = threadRefsOf(event);
   const mentions = [...new Set(tagValues(event, "p").filter((p) => HEX.test(p)))];
@@ -53,6 +78,7 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
     edited: false,
     attachments: attachmentsOf(event),
     ...(botThread !== undefined && GROUP_ID.test(botThread) ? { botThread } : {}),
+    ...(sentByAgent === undefined ? {} : { sentByAgent }),
     ...(approval?.[1] !== undefined && approval[2] !== undefined && GROUP_ID.test(approval[1])
       ? {
           approval: {
