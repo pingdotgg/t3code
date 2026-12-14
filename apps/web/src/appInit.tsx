@@ -112,6 +112,13 @@ function startClientAppearance(): void {
       if (previous?.windowTint !== settings.windowTint) {
         root.style.setProperty("--window-tint", `${settings.windowTint}%`);
       }
+      if (previous?.sidePanelTint !== settings.sidePanelTint) {
+        if (settings.sidePanelTint == null) {
+          root.style.removeProperty("--side-panel-tint");
+        } else {
+          root.style.setProperty("--side-panel-tint", `${settings.sidePanelTint}%`);
+        }
+      }
       if (previous?.sidebarTint !== settings.sidebarTint) {
         root.style.setProperty("--sidebar-tint", `${settings.sidebarTint}%`);
       }

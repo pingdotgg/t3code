@@ -417,6 +417,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("glass blur tint transparency opacity")],
   },
   {
+    id: "setting-side-panel-tint",
+    title: msg("Side panel tint"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
     id: "setting-glass-blur",
     title: msg("Panel blur"),
     to: "/settings/appearance",

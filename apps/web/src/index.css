@@ -1927,8 +1927,7 @@ body {
   overscroll-behavior: auto;
 }
 
-/* The native material sits behind both panes. Tint each pane once so that
-   an opaque chat can still have a clear sidebar, and vice versa. */
+/* Paint sibling columns separately so their tints never stack. */
 @media (prefers-reduced-transparency: no-preference) {
   html.window-glass,
   html.window-glass body {
@@ -1954,8 +1953,49 @@ body {
     background-color: transparent;
   }
 
-  html.window-glass [data-preview-panel-mode="inline"]:has([data-terminal-owner="right-panel"]) {
+  html.window-glass
+    :is([data-slot="sidebar-inset"], [data-thread-popout]):has(> [data-chat-workspace]) {
     background-color: transparent;
+  }
+
+  html.window-glass
+    :is([data-slot="sidebar-inset"], [data-thread-popout])
+    > [data-chat-workspace]
+    > [data-chat-column] {
+    background-color: color-mix(in srgb, var(--background) var(--window-tint, 70%), transparent);
+  }
+
+  html.window-glass [data-chat-workspace] > [data-preview-panel-mode="inline"] {
+    background-color: color-mix(
+      in srgb,
+      var(--background) var(--side-panel-tint, var(--window-tint, 70%)),
+      transparent
+    );
+  }
+
+  /* Clear panel shells, leaving controls, overlays and embedded pages alone. */
+  html.window-glass
+    [data-chat-workspace]
+    > [data-preview-panel-mode="inline"]
+    [data-right-panel-surface-content]
+    :is(.flex.flex-col.bg-background:is(.flex-1, .h-full), [data-surface-subheader].bg-background) {
+    background-color: transparent;
+  }
+
+  /* The explorer keeps its own background even when it fills the Files tab. */
+  html.window-glass
+    [data-chat-workspace]
+    > [data-preview-panel-mode="inline"]
+    [data-right-panel-surface-content]
+    aside:has([data-file-browser-panel]) {
+    background-color: transparent;
+  }
+
+  html.window-glass
+    [data-chat-workspace]
+    > [data-preview-panel-mode="inline"]
+    .file-preview-virtualizer {
+    --code-background: transparent;
   }
 
   /* The popup already filters the workspace. A second blur and scrim behind

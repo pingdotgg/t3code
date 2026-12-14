@@ -521,6 +521,7 @@ export const ClientSettingsSchema = Schema.Struct({
   windowMaterial: WindowMaterial.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
   windowTint: GlassTint.pipe(Schema.withDecodingDefault(Effect.succeed(70))),
   sidebarTint: GlassTint.pipe(Schema.withDecodingDefault(Effect.succeed(78))),
+  sidePanelTint: Schema.NullOr(GlassTint).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   glassBlur: GlassBlur.pipe(Schema.withDecodingDefault(Effect.succeed(16))),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
