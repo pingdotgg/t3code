@@ -7887,6 +7887,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cached",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "8d8b53f61fcb4f53": [
     [
@@ -13370,7 +13371,6 @@
   "5de57696f3ecc2e5": "Hides the group's threads.",
   "1055bdbfa8f7525f": "Threads in a group list together, also across projects and machines.",
   "1d712cbfb1c36bc6": "Group name",
-  "45fa5f7cada5d246": "In the web or desktop sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "2f50aa20dc2b1bf0": "Thread groups",
   "d8869422c5aa73ba": "boring sidebar",
   "389e6062b31e2e28": "group by project",
@@ -13877,6 +13877,7 @@
   "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
   "21b356f469c39669": "Unread",
   "32f0cde520fa2f89": "Open automation",
+  "280f5129804c69ed": [["label"], " (optional)"],
   "d046d8f320b87c45": [
     ["origin"],
     " is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address."

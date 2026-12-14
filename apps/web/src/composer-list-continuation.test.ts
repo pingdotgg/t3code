@@ -123,6 +123,13 @@ describe("composer list indentation", () => {
     expect(applyEdit(value, edit)).toBe("9. a\n10. b\n    - c");
   });
 
+  it("keeps an unselected sibling's children nested when Shift+Tab renumbers it to 10", () => {
+    const value = "8. Plan\n   1. Review\n9. Build\n   - Test";
+    const start = value.indexOf("Review");
+    const edit = listOutdentForTab(value, start, start + "Review".length)!;
+    expect(applyEdit(value, edit)).toBe("8. Plan\n9. Review\n10. Build\n    - Test");
+  });
+
   it("keeps the caret off a renumbered marker when the selection ends at a line start", () => {
     const value = "8. a\n   1. b\n9. c";
     const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("9"))!;
