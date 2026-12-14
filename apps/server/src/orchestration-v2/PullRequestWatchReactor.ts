@@ -45,6 +45,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -915,6 +916,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   }, passes.withPermit);
 
   const sweep = pass(undefined).pipe(
+    Effect.provideService(VcsProcess.Background, true),
     Effect.catchCause(logFailure("pull request watch sweep failed", {})),
     Effect.withSpan("PullRequestWatchReactor.sweep"),
   );

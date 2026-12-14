@@ -34,6 +34,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
@@ -491,16 +492,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeCrypto.layer,
             layerWatchSource({
               detail: () =>
-                Effect.succeed({
-                  ...watchedPullRequestDetail({
-                    projectId,
-                    number: 15,
-                    at: "2026-10-02T12:00:00.000Z",
-                  }),
-                  state: "merged" as const,
-                  mergedAt: "2026-10-02T12:00:00.000Z",
-                  mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
-                  mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
+                Effect.gen(function* () {
+                  assert.isTrue(yield* VcsProcess.Background);
+                  return {
+                    ...watchedPullRequestDetail({
+                      projectId,
+                      number: 15,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    state: "merged" as const,
+                    mergedAt: "2026-10-02T12:00:00.000Z",
+                    mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
+                    mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
+                  };
                 }),
               activity: () =>
                 Effect.succeed({
