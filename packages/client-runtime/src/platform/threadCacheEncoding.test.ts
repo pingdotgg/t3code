@@ -12,8 +12,10 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
@@ -23,6 +25,7 @@ import {
 import {
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
+  makeThreadCacheWriteOrder,
 } from "./threadCacheEncoding.ts";
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
@@ -93,6 +96,25 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
+  it.effect("finishing a cleared save leaves its replacement and other environments writable", () =>
+    Effect.gen(function* () {
+      const order = makeThreadCacheWriteOrder();
+      const other = yield* order.beginSave("other", v2ThreadId);
+      const save = order.beginSave(environmentId, v2ThreadId);
+      const oldScope = yield* Scope.make();
+      const old = yield* save.pipe(Scope.provide(oldScope));
+      order.clearEnvironment(environmentId);
+      const currentScope = yield* Scope.make();
+      const current = yield* save.pipe(Scope.provide(currentScope));
+      expect(old()).toBe(false);
+      yield* Scope.close(oldScope, Exit.void);
+      expect(current()).toBe(true);
+      yield* Scope.close(currentScope, Exit.void);
+      expect(current()).toBe(false);
+      expect(other()).toBe(true);
+    }),
+  );
+
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
       const encode = makeStoredThreadSnapshotEncoder({ format: "full" });

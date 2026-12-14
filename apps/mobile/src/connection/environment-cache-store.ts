@@ -210,7 +210,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+      const isLatest = yield* threadWriteOrder.beginSave(environmentId, threadId);
       yield* waitUntilScrollIdle;
       if (!isLatest()) return;
       const payload = yield* encodeStoredThreadSnapshot({
@@ -233,7 +233,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
             encoded,
           ),
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
-    }),
+    }, Effect.scoped),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return database

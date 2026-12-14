@@ -113,27 +113,33 @@ interface EncodedRow {
 }
 
 /**
- * Thread saves yield while encoding, so they can finish after a later save, a
- * removal, or an environment clear. Each takes a ticket when it starts; a save
- * writes only while no newer ticket exists for its thread or environment.
+ * Thread saves yield while encoding. Only the latest save can write, and its
+ * ticket lives in the save's scope so finishing never re-enables an older save.
  */
 export function makeThreadCacheWriteOrder() {
-  let latest = 0;
-  const tickets = new Map<string, number>();
-  const threadKey = (environmentId: string, threadId: string) =>
-    `${environmentId}\u0000${threadId}`;
+  const tickets = new Map<string, Map<string, symbol>>();
+  const removeThread = (environmentId: string, threadId: string) => {
+    const threads = tickets.get(environmentId);
+    if (threads?.delete(threadId) && threads.size === 0) tickets.delete(environmentId);
+  };
   return {
-    beginSave: (environmentId: string, threadId: string) => {
-      const ticket = ++latest;
-      const key = threadKey(environmentId, threadId);
-      tickets.set(key, ticket);
-      return () => tickets.get(key) === ticket && (tickets.get(environmentId) ?? 0) < ticket;
-    },
-    removeThread: (environmentId: string, threadId: string) => {
-      tickets.set(threadKey(environmentId, threadId), ++latest);
-    },
+    beginSave: (environmentId: string, threadId: string) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const threads = tickets.get(environmentId) ?? new Map<string, symbol>();
+          const ticket = Symbol();
+          threads.set(threadId, ticket);
+          tickets.set(environmentId, threads);
+          return () => tickets.get(environmentId)?.get(threadId) === ticket;
+        }),
+        (isLatest) =>
+          Effect.sync(() => {
+            if (isLatest()) removeThread(environmentId, threadId);
+          }),
+      ),
+    removeThread,
     clearEnvironment: (environmentId: string) => {
-      tickets.set(environmentId, ++latest);
+      tickets.delete(environmentId);
     },
   };
 }

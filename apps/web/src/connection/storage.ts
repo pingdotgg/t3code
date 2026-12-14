@@ -1038,11 +1038,12 @@ export const layer = Layer.effectContext(
       ),
       saveThread: Effect.fn("storage.saveThread")(
         function* (environmentId, snapshot) {
-          const key = threadCacheKey(environmentId, snapshot.projection.thread.id);
-          const isLatest = threadWriteOrder.beginSave(environmentId, snapshot.projection.thread.id);
+          const threadId = snapshot.projection.thread.id;
+          const key = threadCacheKey(environmentId, threadId);
+          const isLatest = yield* threadWriteOrder.beginSave(environmentId, threadId);
           const encoded = yield* encodeStoredThreadSnapshot({
             environmentId,
-            threadId: snapshot.projection.thread.id,
+            threadId,
             snapshot,
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
           if (!isLatest()) return;
@@ -1052,6 +1053,7 @@ export const layer = Layer.effectContext(
             onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
           });
         },
+        Effect.scoped,
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"
             ? cause

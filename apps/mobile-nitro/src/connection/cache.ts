@@ -192,7 +192,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     ),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+      const isLatest = yield* threadWriteOrder.beginSave(environmentId, threadId);
       yield* waitUntilScrollIdle;
       if (!isLatest()) return;
       const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
@@ -205,7 +205,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         onNone: () => remove(path, "save-thread"),
         onSome: (payload) => write(path, payload, "save-thread"),
       });
-    }),
+    }, Effect.scoped),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return remove(paths.thread(environmentId, threadId), "remove-thread");
@@ -234,6 +234,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
     clear: Effect.fn("NitroCache.clear")((environmentId) => {
+      threadWriteOrder.clearEnvironment(environmentId);
       sharedQueryStore.clearEnvironment(environmentId);
       return remove(paths.environment(environmentId), "clear-environment");
     }),
