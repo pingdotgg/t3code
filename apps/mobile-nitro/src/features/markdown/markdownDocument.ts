@@ -5,7 +5,8 @@ import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
-  inlineCodeFilePathCandidate,
+  inlineCodeFileLinkRegexFor,
+  isInlineCodeFileLink,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -67,19 +68,27 @@ function cached<T>(compute: (markdown: string) => T) {
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
-function isInlineCodeFileLink(code: string): boolean {
-  return (
-    INLINE_CODE_FILE_LINK_REGEX.test(code) ||
-    (/\s/.test(code) && inlineCodeFilePathCandidate(code) !== null)
-  );
-}
+const multilineFileLinksByPattern = new Map<RegExp, (markdown: string) => string>();
 
 /**
  * Rewrites multiline inline code spans containing file paths (e.g. paths wrapped across lines or
  * inside blockquotes) into explicit Markdown links so native renderers link them whole.
  * Fast-paths single-line or backtick-free strings with zero allocations.
  */
-export const markdownWithMultilineFileLinks = cached((markdown: string): string => {
+export function markdownWithMultilineFileLinks(
+  markdown: string,
+  windowsDrivePaths?: boolean,
+): string {
+  const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
+  let compute = multilineFileLinksByPattern.get(fileLink);
+  if (compute === undefined) {
+    compute = cached((text) => multilineFileLinks(text, fileLink));
+    multilineFileLinksByPattern.set(fileLink, compute);
+  }
+  return compute(markdown);
+}
+
+function multilineFileLinks(markdown: string, fileLink: RegExp): string {
   if (!markdown.includes("`") || (!markdown.includes("\n") && !markdown.includes("\r"))) {
     return markdown;
   }
@@ -153,7 +162,7 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
     if (/[\r\n]/.test(raw) && !inFence(close)) {
       const code = raw.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim();
       if (
-        isInlineCodeFileLink(code) &&
+        isInlineCodeFileLink(code, fileLink) &&
         parseMarkdownFileLink(code) !== null &&
         !/[<>]/.test(code)
       ) {
@@ -166,7 +175,7 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
     pos = spanEnd;
   }
   return cursor === 0 ? markdown : out + markdown.slice(cursor);
-});
+}
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkUrls(markdown: string): ReadonlySet<string> {
@@ -176,7 +185,7 @@ function linkUrls(markdown: string): ReadonlySet<string> {
     for (const href of extractMarkdownLinkHrefs(prepared)) urls.add(href);
   if (prepared.includes("`")) {
     for (const span of extractInlineCodeSpans(prepared)) {
-      if (isInlineCodeFileLink(span)) urls.add(span);
+      if (isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX)) urls.add(span);
     }
   }
   return urls;

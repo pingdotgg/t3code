@@ -34,14 +34,14 @@ export interface EventContext {
 }
 
 export interface BuiltProviderEvents {
-  readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
   /**
    * The committed domain event that shows the server finished ingesting `events`. Unset when
    * the server may store nothing, such as for an event it ignores; the step then only settles.
    */
   readonly ingested?: (event: OrchestrationV2DomainEvent) => boolean;
   /** Ends the session's event stream after `events`: at EOF, or failed as a process exit does. */
-  readonly end?: "eof" | ProviderAdapter.ProviderAdapterV2Error;
+  readonly end?: "eof" | ProviderAdapter.ProviderAdapterError;
   readonly sessionUnavailable?: true;
 }
 
@@ -61,7 +61,7 @@ const providerTurn = (
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
   usedTokens?: number,
-): Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "provider_turn.updated" }> => ({
+): Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
   providerTurn: {
@@ -122,7 +122,7 @@ const runtimeRequest = (
   responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
   createdAt: DateTime.Utc,
   nodeId = turn.rootNodeId,
-): ProviderAdapter.ProviderAdapterV2Event => ({
+): ProviderAdapter.ProviderAdapterEvent => ({
   type: "runtime_request.updated",
   driver: turn.driver,
   threadId: turn.threadId,
