@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   handoffArgs,
+  handoffKey,
   handoffTaken,
   buildRepairPrompt,
   buildResolverPrompt,
@@ -502,6 +503,22 @@ describe("buildRepairPrompt", () => {
     expect(prompt).toContain("RESOLVER-DECLINED:");
     expect(prompt).toContain("RESOLVER-RESOLVED:");
     expect(prompt).toContain(`more than ${MAX_REPAIR_FILES} files`);
+  });
+});
+
+describe("handoffKey", () => {
+  it("keeps a failure without a resolver cause on its step and commit", () => {
+    expect(handoffKey("merge", "abc", undefined)).toBe("merge:abc");
+  });
+
+  it("tells a new resolver failure at the same commit from the one already handed off", () => {
+    const expired = handoffKey("merge", "abc", "resolver failed: Authentication failed (expired)");
+    const timeout = handoffKey("merge", "abc", "resolver failed: Timeout: run exceeded its budget");
+    expect(expired).toMatch(/^merge:abc:[0-9a-f]{12}$/);
+    expect(timeout).not.toBe(expired);
+    expect(handoffKey("merge", "abc", "resolver failed: Authentication failed (expired)")).toBe(
+      expired,
+    );
   });
 });
 

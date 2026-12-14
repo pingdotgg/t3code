@@ -9,6 +9,7 @@
 // off to graybox V3, whose work on it speaks in the Owner's Slack DM - and hands
 // off again every FORK_SYNC_RENOTIFY_DAYS nights while the same failure repeats.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -79,6 +80,21 @@ export function decideRehandoff(input: {
     handoff: true,
     nightsSinceLast: Number.isFinite(ageMs) ? Math.max(0, Math.floor(ageMs / DAY_MS)) : undefined,
   };
+}
+
+/**
+ * Names a failure for the re-notification check and graybox's handoff: the
+ * step and commit, plus a digest of the resolver's own failure when there is
+ * one, so a new resolver failure at the same commit is handed off again.
+ */
+export function handoffKey(
+  step: string,
+  commit: string,
+  resolverCause: string | undefined,
+): string {
+  if (resolverCause === undefined) return `${step}:${commit}`;
+  const digest = NodeCrypto.createHash("sha256").update(resolverCause).digest("hex").slice(0, 12);
+  return `${step}:${commit}:${digest}`;
 }
 
 export function parseRenotifyDays(raw: string | undefined): number {
@@ -401,10 +417,13 @@ class StepFailed extends Error {
   readonly step: string;
   /** What the failed command printed, when a command failed. */
   readonly output: string | undefined;
-  constructor(step: string, message: string, output?: string) {
+  /** The resolver's own failure, worded the same every night it recurs. */
+  readonly resolverCause: string | undefined;
+  constructor(step: string, message: string, output?: string, resolverCause?: string) {
     super(message);
     this.step = step;
     this.output = output;
+    this.resolverCause = resolverCause;
   }
 }
 
@@ -607,11 +626,12 @@ function runResolver(step: string, prompt: string, timeoutSeconds: number) {
     },
   });
   const failure = resolverFailure(result.stdout);
-  if (result.status !== 0 || failure)
-    throw new StepFailed(
-      step,
-      failure ?? `hcn exited ${result.status}; see log for timeout or failure`,
-    );
+  if (result.status !== 0 || failure) {
+    const message = failure ?? `hcn exited ${result.status}; see log for timeout or failure`;
+    // A declining resolver words its reason anew each night; the decline itself is the cause.
+    const cause = /^RESOLVER-DECLINED:/m.test(message) ? "RESOLVER-DECLINED" : message;
+    throw new StepFailed(step, message, undefined, cause);
+  }
 }
 
 /**
@@ -683,6 +703,8 @@ function resolveConflicts(conflicts: string[]) {
     throw new StepFailed(
       "merge",
       `${attempt}\nNot enough to continue: ${String(error)}\nConflict files:\n${conflicts.join("\n")}`,
+      undefined,
+      error instanceof StepFailed ? error.resolverCause : undefined,
     );
   }
 }
@@ -752,6 +774,8 @@ function repairCheck(step: string, failure: string, refs: Refs) {
     throw new StepFailed(
       step,
       `${attempt}\nNot enough to continue: ${String(error)}\n\nWhat the ${step} step printed:\n${failure}`,
+      undefined,
+      error instanceof StepFailed ? error.resolverCause : undefined,
     );
   }
 }
@@ -1251,7 +1275,16 @@ async function main(): Promise<Outcome> {
         }
       }
     }
-    handoff(step, reason, `${step}:${refs.originMain}`, refs);
+    handoff(
+      step,
+      reason,
+      handoffKey(
+        step,
+        refs.originMain,
+        error instanceof StepFailed ? error.resolverCause : undefined,
+      ),
+      refs,
+    );
     return { kind: "handoff", reason: step };
   }
 }
