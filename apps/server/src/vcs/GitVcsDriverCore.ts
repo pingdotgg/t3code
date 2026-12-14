@@ -3066,6 +3066,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
+  // A linked worktree with its own config.worktree can override remotes, so it skips the
+  // caches keyed by the common dir.
+  const resolveSharedStatusCacheKey = Effect.fn("GitVcsDriver.resolveSharedStatusCacheKey")(
+    function* (cwd: string) {
+      const paths = yield* resolveRepositoryPaths(cwd).pipe(Effect.orElseSucceed(() => null));
+      const worktreeRoot = paths?.worktreeRoot;
+      if (!paths || !worktreeRoot) return null;
+      if (path.resolve(paths.gitCommonDir) === path.resolve(worktreeRoot, ".git")) {
+        return paths.gitCommonDir;
+      }
+      const ownsConfig = yield* fileSystem.readFileString(path.join(worktreeRoot, ".git")).pipe(
+        Effect.flatMap((content) => {
+          const gitDir = /^gitdir:\s*(.+)$/m.exec(content)?.[1]?.trim();
+          return gitDir
+            ? fileSystem.exists(path.join(path.resolve(worktreeRoot, gitDir), "config.worktree"))
+            : Effect.succeed(true);
+        }),
+        Effect.orElseSucceed(() => true),
+      );
+      return ownsConfig ? null : paths.gitCommonDir;
+    },
+  );
+
   // Local-only repositories are normal and status polls them, so the span succeeds with null.
   // Callers that need a remote fail in their own span.
   const findPrimaryRemoteName = Effect.fn("resolvePrimaryRemoteName")(function* (cwd: string) {
@@ -3764,26 +3787,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ).pipe(Effect.orElseSucceed(() => 0));
     }
 
-    const repositoryPaths = yield* resolveRepositoryPaths(cwd).pipe(
-      Effect.orElseSucceed(() => null),
-    );
-    const canShareCommonDirCache =
-      repositoryPaths !== null &&
-      repositoryPaths.worktreeRoot !== null &&
-      (path.resolve(repositoryPaths.gitCommonDir) ===
-        path.resolve(repositoryPaths.worktreeRoot, ".git") ||
-        (yield* fileSystem.readFileString(path.join(repositoryPaths.worktreeRoot, ".git")).pipe(
-          Effect.flatMap((content) => {
-            const match = /^gitdir:\s*(.+)$/m.exec(content);
-            if (!match?.[1]) return Effect.succeed(false);
-            const worktreeGitDir = path.resolve(repositoryPaths.worktreeRoot!, match[1].trim());
-            return fileSystem
-              .exists(path.join(worktreeGitDir, "config.worktree"))
-              .pipe(Effect.map((exists) => !exists));
-          }),
-          Effect.orElseSucceed(() => false),
-        )));
-    const sharedCacheKey = canShareCommonDirCache ? repositoryPaths.gitCommonDir : null;
+    const sharedCacheKey = yield* resolveSharedStatusCacheKey(cwd);
     const hasPrimaryRemote =
       sharedCacheKey === null
         ? yield* listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
