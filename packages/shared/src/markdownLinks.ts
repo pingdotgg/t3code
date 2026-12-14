@@ -1,3 +1,4 @@
+import type { FindMathRanges } from "./composerInlineTokens.ts";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
@@ -1077,9 +1078,32 @@ function visitLinkTails(
   }
 }
 
+// md4c recognizes bare URLs, www names and email before decoding entities. Code stays literal.
+function preventLabelAutolinks(label: string) {
+  const escape = (text: string) =>
+    text.replace(
+      /(?<=https?|ftp):(?=\/\/)|(?<=www)\.|(?<!\\)@/gi,
+      (char) => `&#${char.charCodeAt(0)};`,
+    );
+  if (!label.includes("`")) return escape(label);
+  let result = "";
+  let cursor = 0;
+  visitLinkTails(label, undefined, (start, end) => {
+    result += escape(label.slice(cursor, start)) + label.slice(start, end);
+    cursor = end;
+  });
+  return result + escape(label.slice(cursor));
+}
+
 /** Native renderers assign link styling and accessibility before a tap reaches the app. */
-export function markdownWithInertLinkLabels(text: string, canOpen: (href: string) => boolean) {
+export function markdownWithInertLinkLabels(
+  text: string,
+  canOpen: (href: string) => boolean,
+  findMath?: FindMathRanges,
+) {
   if (!text.includes("](")) return text;
+  let math: ReturnType<FindMathRanges> | undefined;
+  let mathIndex = 0;
   let result = "";
   let cursor = 0;
   visitLinkTails(text, (href, from, end, start, image) => {
@@ -1091,6 +1115,11 @@ export function markdownWithInertLinkLabels(text: string, canOpen: (href: string
     ) {
       return;
     }
+    if (findMath) {
+      math ??= findMath(text);
+      while ((math[mathIndex]?.end ?? Infinity) <= start) mathIndex++;
+      if ((math[mathIndex]?.start ?? Infinity) <= start) return;
+    }
     const label = text.slice(start + 1, from - 1);
     // Removing a wrapper around an image would turn it into a standalone media block.
     if (label.includes("![")) return;
@@ -1101,7 +1130,9 @@ export function markdownWithInertLinkLabels(text: string, canOpen: (href: string
       PARAGRAPH_INTERRUPTION_PATTERN.test(firstLine) ||
       SETEXT_UNDERLINE_PATTERN.test(firstLine);
     result += text.slice(cursor, start);
-    const inline = startsBlock ? `&#${label.charCodeAt(0)};${label.slice(1)}` : label;
+    const inline = preventLabelAutolinks(
+      startsBlock ? `&#${label.charCodeAt(0)};${label.slice(1)}` : label,
+    );
     // An unescaped bang would turn the next link into an image.
     result += text[end] === "[" ? inline.replace(/(?<!\\)((?:\\\\)*)!$/, "$1&#33;") : inline;
     cursor = end;

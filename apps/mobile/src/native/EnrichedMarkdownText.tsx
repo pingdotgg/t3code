@@ -1,5 +1,6 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownLinks";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
@@ -275,7 +276,13 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     // Keep link wrappers until after file detection so paths inside labels stay inert.
     const finish = (text: string) =>
       markdownWithTextDirection(
-        canOpenLink ? markdownWithInertLinkLabels(text, canOpenLink) : text,
+        canOpenLink
+          ? markdownWithInertLinkLabels(
+              text,
+              canOpenLink,
+              mathEnabled ? markdownMathRanges : undefined,
+            )
+          : text,
         mathEnabled,
       );
     if (!fileEmbedLabel) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownLinks";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { markdownForNativeRendering } from "./markdownDocument";
@@ -18,6 +19,21 @@ it.each(["# Heading", "> Quote", "- Task", "1. Chapter", "---", "~~~", "/tmp/not
     ]);
   },
 );
+
+it("keeps math and authored autolinks around inactive URL labels", async () => {
+  const markdown = render(
+    "$[0,1]()$ [https://example.com]() [www.example.org](obsidian://open) https://example.net",
+  );
+  const tree = await parseEnrichedMarkdown(
+    markdownWithInertLinkLabels(markdown, () => false, markdownMathRanges),
+    { latexMath: true, permissiveAutolinks: true },
+  );
+  expect(tree.children?.[0]?.children).toMatchObject([
+    { type: "LatexMathInline", children: [{ content: "[0,1]()" }] },
+    { type: "Text", content: " https://example.com www.example.org " },
+    { type: "Link", attributes: { url: "https://example.net" } },
+  ]);
+});
 
 it("keeps the link after an inert exclamation mark", async () => {
   const markdown = render("[Ready!]()[Read](README.md)");

@@ -8,6 +8,7 @@ import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMark
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownLinks";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import {
   fileBasename,
   isAbsolutePath,
@@ -711,8 +712,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       markdownWithInertLinkLabels(
         renderCodexInlineDirectivesAsMarkdown(props.text),
         (href) => messageLinkTarget(href).kind !== "none",
+        props.variant === "userBubble" ? undefined : markdownMathRanges,
       ),
-    [props.text],
+    [props.text, props.variant],
   );
 
   const mediaContext = useMemo<MessageImageContext>(
