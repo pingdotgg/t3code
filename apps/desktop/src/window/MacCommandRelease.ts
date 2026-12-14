@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- The sample timer is owned by the Electron window input lifecycle.
+// oxlint-disable effecttsgo/global-timers -- The sample timer is owned by the Electron window input lifecycle.
 
 const SAMPLE_INTERVAL_MS = 100;
 const COMBINED_SESSION_STATE = 0;
