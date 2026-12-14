@@ -22,10 +22,12 @@ import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { supportsBotToolPolicy } from "../../bots/toolPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  CodexProviderCapabilitiesV2,
   createCodexAdapterV2,
   type CodexAdapterV2DriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -222,6 +224,7 @@ export const CodexDriver: ProviderDriver<
     });
     const stampIdentity: typeof stampInstance = (draft) => ({
       ...stampInstance(draft),
+      supportsBotToolPolicy: supportsBotToolPolicy(CodexProviderCapabilitiesV2),
       // The vendor installer puts `codex` on PATH, so it cannot fill a custom binary path.
       setup: {
         canAuthenticate: true,

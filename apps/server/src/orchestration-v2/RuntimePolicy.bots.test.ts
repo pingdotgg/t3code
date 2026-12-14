@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   BotId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderCapabilities,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -13,11 +14,20 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as BotThreads from "../bots/BotThreads.ts";
+import { AntigravityProviderCapabilitiesV2 } from "./Adapters/AntigravityAdapterV2.ts";
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
+const antigravity = ProviderInstanceId.make("antigravity");
+const capabilities = new Map<ProviderInstanceId, OrchestrationV2ProviderCapabilities>([
+  [claude, ClaudeProviderCapabilitiesV2],
+  [codex, CodexProviderCapabilitiesV2],
+  [antigravity, AntigravityProviderCapabilitiesV2],
+]);
 const botThreadId = ThreadId.make("thread:bot");
 const plainThreadId = ThreadId.make("thread:plain");
 
@@ -78,10 +88,7 @@ const layer = (
         Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
           get: (instanceId) =>
             Effect.succeed({
-              getCapabilities: () =>
-                Effect.succeed({
-                  toolPolicy: { enforcement: instanceId === claude ? "native" : "none" },
-                } as never),
+              getCapabilities: () => Effect.succeed(capabilities.get(instanceId)!),
             } as never),
         }),
       ),
@@ -216,11 +223,14 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("refuses a bot's turn on a provider that cannot fence its tools", () =>
-  Effect.gen(function* () {
-    const error = yield* resolve(botThreadId, codex).pipe(Effect.flip);
-    assert.strictEqual(error._tag, "RuntimePolicyBotRefusedError");
-  }).pipe(Effect.provide(layer())),
+it.effect.each([codex, antigravity])(
+  "refuses a bot's turn on %s even in approval-required mode",
+  (instanceId) =>
+    Effect.gen(function* () {
+      const error = yield* resolve(botThreadId, instanceId).pipe(Effect.flip);
+      assert.instanceOf(error, RuntimePolicy.RuntimePolicyBotRefusedError);
+      assert.strictEqual(error.reason, "provider-cannot-enforce-tool-policy");
+    }).pipe(Effect.provide(layer())),
 );
 
 it.effect("refuses a turn for a bot that is turned off", () =>

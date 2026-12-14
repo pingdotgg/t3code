@@ -59,6 +59,14 @@ and permission claims match what the protocol can enforce.
   token is minted per turn and cannot change mid-turn (the provider holds the header), so before
   each call to that server, and again after an approval wait, the adapter checks the session's
   `botGatewayTokenExpired` and refuses the call with a "retry" message; never pre-approve it.
+  - **Codex app-server.** The bot equivalents of `exec_command`, `apply_patch`, `view_image`
+    and `web_search` are `Bash`, `Edit` or `Write`, `Read` and `WebSearch`, respectively.
+    The app-server exposes no general built-in allowlist. Attaching an MCP server registers
+    resource tools such as `read_mcp_resource` that bypass the server's tool filters and
+    approval requests even in a read-only sandbox. Host policy can skip a thread's hooks.
+  - **Antigravity.** ACP permission requests are optional. Workspace reads (`Read`) can run
+    without one, and the profile can attach servers beyond those in `session/new`. Filtering
+    the client's server list and denying permission requests cannot enforce a bot's policy.
 - **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
   `startupPhase` on its provider session, and only when the protocol says so: a notification or an
   awaited request with one meaning, never a timer. Clear it the moment the provider can be doing

@@ -32,10 +32,13 @@ const auditRow = (id: number, kind: string, outcome: string): BotAuditEntry => (
 });
 
 it("uses the instance’s tool policy support even when it differs from the legacy driver default", () => {
-  const driver = ProviderDriverKind.make("other");
   const claude = ProviderDriverKind.make("claudeAgent");
-  expect(supportsBotToolPolicy({ driver, supportsBotToolPolicy: true })).toBe(true);
-  expect(supportsBotToolPolicy({ driver })).toBe(false);
+  for (const name of ["codex", "antigravity"]) {
+    const driver = ProviderDriverKind.make(name);
+    expect(supportsBotToolPolicy({ driver })).toBe(false);
+    expect(supportsBotToolPolicy({ driver, supportsBotToolPolicy: false })).toBe(false);
+    expect(supportsBotToolPolicy({ driver, supportsBotToolPolicy: true })).toBe(true);
+  }
   expect(supportsBotToolPolicy({ driver: claude, supportsBotToolPolicy: false })).toBe(false);
   expect(supportsBotToolPolicy({ driver: claude })).toBe(true);
 });

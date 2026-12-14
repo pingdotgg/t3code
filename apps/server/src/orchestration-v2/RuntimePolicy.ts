@@ -18,7 +18,12 @@ import * as Schema from "effect/Schema";
 
 import * as BotThreads from "../bots/BotThreads.ts";
 import * as BotWorkspace from "../bots/BotWorkspace.ts";
-import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
+import {
+  botToolAllowed,
+  mcpToolName,
+  supportsBotToolPolicy,
+  T3_MCP_SERVER_NAME,
+} from "../bots/toolPolicy.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -279,7 +284,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           Effect.flatMap((adapter) => adapter.getCapabilities()),
           Effect.mapError(resolveError(input)),
         );
-        if (capabilities.toolPolicy.enforcement !== "native") {
+        if (!supportsBotToolPolicy(capabilities)) {
           return yield* new RuntimePolicyBotRefusedError({
             threadId: input.thread.id,
             reason: "provider-cannot-enforce-tool-policy",

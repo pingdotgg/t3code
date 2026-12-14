@@ -19,6 +19,7 @@ import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageL
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { supportsBotToolPolicy } from "../../bots/toolPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -172,7 +173,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
       ...stampInstanceIdentity(provider),
-      supportsBotToolPolicy: ClaudeProviderCapabilitiesV2.toolPolicy.enforcement === "native",
+      supportsBotToolPolicy: supportsBotToolPolicy(ClaudeProviderCapabilitiesV2),
       setup: { canAuthenticate: true, canInstall },
     });
 
