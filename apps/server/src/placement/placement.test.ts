@@ -852,38 +852,48 @@ describe("local placement worker", () => {
     }),
   );
 
-  it.effect("turns the recovery sweep's snooze for a near reset into a resume", () =>
-    Effect.gen(function* () {
-      const failedAt = 1_000_000;
-      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(failedAt + 10 * 60_000));
-      const { worker, dispatched, arms } = yield* harness({
-        thread: profileThread({
-          status: "failed",
-          activityRunStatus: undefined,
-          activeRunId: null,
-          lastErrorClass: "usage_limit",
-          usageLimitResetAt: resetAt,
-          latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
-          limitRecovery: {
-            runId: "run-active",
-            resetAt,
-            autoResume: false,
-            snooze: true,
-            requestId: "limit-arm:thr-q",
-          },
-        }),
-        settings: { ...codingSettings(), snoozeLimitedThreads: true },
-        nowMs: () => failedAt + 1_000,
-      });
-      yield* worker.sweep();
-      expect(arms).toHaveLength(0);
-      expect(dispatched).toEqual([
-        expect.objectContaining({
-          type: "thread.metadata.update",
-          limitRecovery: { runId: "run-active", resetAt, autoResume: true },
-        }),
-      ]);
-    }),
+  it.effect.each([
+    { stopped: false, resumes: true },
+    { stopped: true, resumes: false },
+  ])(
+    "turns the recovery sweep's snooze for a near reset into a resume: $resumes",
+    ({ stopped, resumes }) =>
+      Effect.gen(function* () {
+        const failedAt = 1_000_000;
+        const resetAt = DateTime.formatIso(DateTime.makeUnsafe(failedAt + 10 * 60_000));
+        const { worker, dispatched, arms } = yield* harness({
+          thread: profileThread({
+            status: "failed",
+            activityRunStatus: undefined,
+            activeRunId: null,
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: resetAt,
+            latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+            latestRunStopRequested: stopped,
+            limitRecovery: {
+              runId: "run-active",
+              resetAt,
+              autoResume: false,
+              snooze: true,
+              requestId: "limit-arm:thr-q",
+            },
+          }),
+          settings: { ...codingSettings(), snoozeLimitedThreads: true },
+          nowMs: () => failedAt + 1_000,
+        });
+        yield* worker.sweep();
+        expect(arms).toHaveLength(0);
+        expect(dispatched).toEqual(
+          resumes
+            ? [
+                expect.objectContaining({
+                  type: "thread.metadata.update",
+                  limitRecovery: { runId: "run-active", resetAt, autoResume: true },
+                }),
+              ]
+            : [],
+        );
+      }),
   );
 
   it.effect("asks for a usage reading while it holds a refusal a reading could end", () =>
