@@ -48,6 +48,22 @@ const unresolvedPullRef = {
   path: ["repository", "pullRequest", "baseRef", "compare"],
 };
 const pullRequestInput = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+const mergeMethods = {
+  mergeCommitAllowed: true,
+  squashMergeAllowed: true,
+  rebaseMergeAllowed: true,
+};
+const pullRequestRule = (...allowedMergeMethods: string[]) => ({
+  type: "PULL_REQUEST",
+  parameters: { __typename: "PullRequestParameters", allowedMergeMethods },
+});
+const branchRules = (nodes: ReadonlyArray<unknown>) => ({
+  nodes,
+  pageInfo: { hasNextPage: false, endCursor: null },
+});
+const branchMergeRules = (rules: ReturnType<typeof branchRules>) => ({
+  data: { repository: { ...mergeMethods, ref: { rules, refUpdateRule: null } } },
+});
 const refusedReviewerResponse = () =>
   Effect.succeed(output(encodeJson({ ...coreResponse(), errors: [refusedReviewer] })));
 
@@ -587,6 +603,14 @@ const checkContextsPage = (
 
 const pullRequestRefs = encodeJson({ base: { sha: "a1b2c3d" }, head: { sha: "b1c2d3e" } });
 const pullRequestMergeBase = encodeJson({ merge_base_commit: { sha: "c1d2e3f" } });
+
+const workflowApprovalInput = {
+  ...pullRequestInput,
+  headSha: "abc123",
+  headBranch: "feat/page",
+  headRepositoryOwner: "octocat",
+  isCrossRepository: true,
+};
 
 const workflowApprovalDetail = (headRefOid = "abc123", isCrossRepository = true) =>
   coreResponse({
@@ -1836,6 +1860,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
   ) => ({
     data: {
       repository: {
+        ...mergeMethods,
         autoMergeAllowed,
         pullRequest: {
           id: "PR_7",
@@ -1843,6 +1868,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           isMergeQueueEnabled: false,
           isInMergeQueue: false,
           mergeStateStatus: "BLOCKED",
+          baseRefName: "main",
           baseRef: { compare: { behindBy: 2 } },
           ...pullRequest,
         },
@@ -1856,6 +1882,66 @@ layer("GitHubPullRequestApi.layer", (it) => {
       },
     },
   });
+
+  it.effect("omits cloud branch fields from GitHub Enterprise detail and write queries", () =>
+    Effect.gen(function* () {
+      route(
+        ["query PullRequestCoreEnterprise", coreResponse()],
+        ["query PullRequestActionStateEnterprise", actionState()],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const enterprise = { ...pullRequestInput, host: "ghe.example.com" };
+      yield* cli.getPullRequestDetail(enterprise);
+      yield* cli.runPullRequestAction({ ...enterprise, action: "merge", mergeMethod: "rebase" });
+      const queries = mockedExecute.mock.calls.flatMap(([call]) =>
+        call.kind === "graphql" ? [call.query] : [],
+      );
+      expect(queries.slice(0, 2)).toEqual([
+        expect.stringContaining("query PullRequestCoreEnterprise("),
+        expect.stringContaining("query PullRequestActionStateEnterprise("),
+      ]);
+      for (const query of queries.slice(0, 2)) {
+        expect(query).not.toMatch(/\b(?:stack|rules|refUpdateRule|RepositoryRuleConnection)\b/);
+      }
+      expect(variablesOf("mergePullRequest(")).toEqual([
+        { input: { pullRequestId: "PR_7", mergeMethod: "REBASE" } },
+      ]);
+    }),
+  );
+
+  it.effect.each(["merge", "enable-auto-merge"] as const)(
+    "uses the base branch's allowed method for %s",
+    (action) =>
+      Effect.gen(function* () {
+        route([
+          "query PullRequestActionState",
+          actionState({
+            baseRef: { compare: null, rules: branchRules([pullRequestRule("SQUASH")]) },
+          }),
+        ]);
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const refused = yield* Effect.flip(
+          cli.runPullRequestAction({ ...pullRequestInput, action, mergeMethod: "merge" }),
+        );
+        expect(refused).toMatchObject({
+          _tag: "GitHubMergeMethodUnavailableError",
+          branch: "main",
+          allowed: ["squash"],
+        });
+        expect(variablesOf("mergePullRequest(")).toEqual([]);
+        expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([]);
+        yield* cli.runPullRequestAction({
+          ...pullRequestInput,
+          action,
+          expectedHeadSha: "reviewed",
+        });
+        expect(
+          variablesOf(action === "merge" ? "mergePullRequest(" : "enablePullRequestAutoMerge("),
+        ).toEqual([
+          { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH", expectedHeadOid: "reviewed" } },
+        ]);
+      }),
+  );
 
   it.effect.each([
     { queued: false, field: "mergePullRequest", state: "MERGED", autoMergeRequest: null },
@@ -2142,20 +2228,21 @@ layer("GitHubPullRequestApi.layer", (it) => {
             },
           ],
         ],
+        ["PullRequestBaseMergeRules", branchMergeRules(branchRules([pullRequestRule("SQUASH")]))],
+        ["merge-async", { status: "merged", details: {} }],
         ["PullRequestNodeId", { data: { repository: { pullRequest: { id: "PR_7" } } } }],
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const target = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
-      yield* cli.runPullRequestAction({
+      const stackTarget = {
         ...target,
-        action: "enable-auto-merge",
-        mergeMethod: "squash",
         stackNumber: 3,
         expectedStackHeads: [
           { number: 6, headSha: "aaa" },
           { number: 7, headSha: "bbb" },
         ],
-      });
+      };
+      yield* cli.runPullRequestAction({ ...stackTarget, action: "enable-auto-merge" });
       yield* cli.runPullRequestAction({ ...target, action: "disable-auto-merge", stackNumber: 3 });
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([
         {
@@ -2169,6 +2256,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ]);
       expect(variablesOf("DisableStackAutoMerge")).toEqual([{ pullRequestId: "PR_7" }]);
       expect(restCallsTo("merge-async")).toEqual([]);
+      yield* cli.runPullRequestAction({ ...stackTarget, action: "merge" });
+      expect(restCallsTo("merge-async")[0]?.body).toMatchObject({
+        merge_method: "squash",
+        sha: "bbb",
+      });
+      expect(variablesOf("PullRequestBaseMergeRules").map((variables) => variables["ref"])).toEqual(
+        ["refs/heads/main", "refs/heads/main"],
+      );
     }),
   );
 
@@ -2251,7 +2346,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
           action: "approve-workflows",
         });
 
-        expect(variablesOf("PullRequestHeads")[0]).toEqual({
+        const headReads = variablesOf("PullRequestHeads");
+        expect(headReads).toHaveLength(3);
+        expect(headReads[0]).toEqual({
           owner: "acme",
           name: "web",
           head: "feat/page",
@@ -2342,47 +2439,87 @@ layer("GitHubPullRequestApi.layer", (it) => {
     ),
   );
 
+  it.effect("skips head lookups when neither REST nor known runs need approval for this PR", () =>
+    Effect.gen(function* () {
+      workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7]), workflowRuns([]));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const read = cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+
+      expect(yield* read).toEqual([]);
+      expect(
+        yield* read.pipe(
+          Effect.provideService(KnownWorkflowRuns, {
+            headSha: "abc123",
+            runs: [
+              { id: 10, status: "completed", conclusion: "success", head_branch: "feat/page" },
+              {
+                id: 12,
+                status: "action_required",
+                head_branch: "feat/page",
+                pull_requests: [{ number: 8 }],
+              },
+            ],
+          }),
+        ),
+      ).toEqual([]);
+
+      expect(restCallsTo("actions/runs?")).toHaveLength(1);
+      expect(variablesOf("PullRequestHeads")).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "reserves workflow head lookups for interactive callers when GraphQL quota is low",
+    () =>
+      Effect.gen(function* () {
+        workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7]), workflowRuns([10]));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const quota = yield* GitHubQuota.GitHubQuota;
+        yield* quota.observe(workflowApprovalInput.host, graphqlQuota(100));
+        const read = cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+
+        expect((yield* Effect.flip(read))._tag).toBe("SourceControlRateLimitPausedError");
+        expect(variablesOf("PullRequestHeads")).toEqual([]);
+
+        const runs = yield* read.pipe(
+          Effect.provideService(SourceControlRateLimit.Interactive, true),
+        );
+        expect(runs.map((run) => run.id)).toEqual([10]);
+        expect(variablesOf("PullRequestHeads")).toHaveLength(1);
+      }).pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "workflow-approval")),
+  );
+
   it.effect("counts revalidated runs that wait on a maintainer as GitHub reports them", () =>
     Effect.gen(function* () {
       workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7]), workflowRuns([]));
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const runs = yield* cli
-        .listWorkflowRunsRequiringApproval({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "github.com",
-          number: 7,
+      const runs = yield* cli.listWorkflowRunsRequiringApproval(workflowApprovalInput).pipe(
+        Effect.provideService(KnownWorkflowRuns, {
           headSha: "abc123",
-          headBranch: "feat/page",
-          headRepositoryOwner: "octocat",
-          isCrossRepository: true,
-        })
-        .pipe(
-          Effect.provideService(KnownWorkflowRuns, {
-            headSha: "abc123",
-            runs: [
-              {
-                id: 10,
-                status: "completed",
-                conclusion: "action_required",
-                head_branch: "feat/page",
-                pull_requests: [{ number: 7 }],
-              },
-              {
-                id: 12,
-                status: "completed",
-                conclusion: "action_required",
-                head_branch: "feat/page",
-                pull_requests: [{ number: 8 }],
-              },
-              { id: 11, status: "completed", conclusion: "success", head_branch: "feat/page" },
-            ],
-          }),
-        );
+          runs: [
+            {
+              id: 10,
+              status: "completed",
+              conclusion: "action_required",
+              head_branch: "feat/page",
+              pull_requests: [{ number: 7 }],
+            },
+            {
+              id: 12,
+              status: "completed",
+              conclusion: "action_required",
+              head_branch: "feat/page",
+              pull_requests: [{ number: 8 }],
+            },
+            { id: 11, status: "completed", conclusion: "success", head_branch: "feat/page" },
+          ],
+        }),
+      );
 
       expect(runs.map((run) => run.id)).toEqual([10]);
       assert.strictEqual(restCallsTo("actions/runs?").length, 0);
+      expect(variablesOf("PullRequestHeads")).toHaveLength(1);
     }),
   );
 
@@ -2418,26 +2555,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
-  it.effect.each([true])("refuses ambiguous workflow approval (fork: %s)", (isCrossRepository) =>
+  it.effect("refuses a waiting workflow on an ambiguous fork head", () =>
     Effect.gen(function* () {
-      workflowApprovalRoutes(
-        () => workflowApprovalDetail("abc123", isCrossRepository),
-        heads([7, 8], isCrossRepository),
-        workflowRuns([]),
-      );
+      workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7, 8]), workflowRuns([10]));
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
       const error = yield* Effect.flip(
-        cli.listWorkflowRunsRequiringApproval({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "github.com",
-          number: 7,
-          headSha: "abc123",
-          headBranch: "feat/page",
-          headRepositoryOwner: isCrossRepository ? "octocat" : "acme",
-          isCrossRepository,
-        }),
+        cli.listWorkflowRunsRequiringApproval(workflowApprovalInput),
       );
 
       expect(error).toMatchObject({
@@ -2919,6 +3043,67 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ]);
       expect(detail.checks).toHaveLength(2);
       expect(detail.checksState).toBe("failing");
+    }),
+  );
+
+  it.effect("intersects merge methods from all rules on the PR's base branch", () =>
+    Effect.gen(function* () {
+      const response = coreResponse({
+        baseRef: {
+          compare: null,
+          rules: {
+            nodes: [pullRequestRule("MERGE", "SQUASH")],
+            pageInfo: { hasNextPage: true, endCursor: "next" },
+          },
+        },
+      });
+      response.data.repository.squashMergeAllowed = true;
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(response))));
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(encodeJson(branchMergeRules(branchRules([pullRequestRule("SQUASH", "REBASE")])))),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(variablesOf("PullRequestCore")[0]?.["branchRules"]).toBe(true);
+      expect(variablesOf("PullRequestBaseMergeRules")[0]).toMatchObject({
+        ref: `refs/heads/${detail.baseBranch}`,
+        after: "next",
+      });
+      expect(detail.viewerAccess.mergeCapabilities).toEqual({
+        merge: false,
+        squash: true,
+        rebase: false,
+      });
+    }),
+  );
+
+  it.effect("reads the stack trunk rules for an upper layer", () =>
+    Effect.gen(function* () {
+      route(
+        [
+          "PullRequestCore",
+          coreResponse({
+            baseRefName: "lower-layer",
+            stack: { baseRefName: "release" },
+            baseRef: { compare: null, rules: branchRules([pullRequestRule("MERGE")]) },
+          }),
+        ],
+        [
+          "PullRequestBaseMergeRules",
+          branchMergeRules(branchRules([{ type: "REQUIRED_LINEAR_HISTORY", parameters: null }])),
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.baseBranch).toBe("lower-layer");
+      expect(variablesOf("PullRequestBaseMergeRules")[0]?.["ref"]).toBe("refs/heads/release");
+      expect(detail.viewerAccess.mergeCapabilities).toEqual({
+        merge: false,
+        squash: true,
+        rebase: true,
+      });
     }),
   );
 

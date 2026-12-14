@@ -13,6 +13,7 @@ import {
 
 export {
   createKeybindingShortcutMatcher,
+  ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
   EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
@@ -140,6 +141,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
   { key: "mod+shift+e", command: "composer.effort", when: "!terminalFocus" },
+  {
+    key: "ctrl+shift+,",
+    command: "composer.decreaseEffort",
+    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+  },
+  {
+    key: "ctrl+shift+.",
+    command: "composer.increaseEffort",
+    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+  },
   { key: "mod+shift+a", command: "composer.mode", when: "!terminalFocus" },
   { key: "mod+shift+x", command: "composer.workspace", when: "!terminalFocus" },
   { key: "mod+shift+g", command: "composer.branch", when: "!terminalFocus" },
@@ -171,8 +182,11 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "l", command: "usage.limits", when: "usagePageOpen" },
   { key: "mod+shift+1", command: "usage.period.day", when: "usagePageOpen" },
   { key: "mod+shift+2", command: "usage.period.week", when: "usagePageOpen" },
-  { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
-  { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
+  // macOS reserves Cmd+Shift+3 and Cmd+Shift+4 for screenshots, so the app never sees them there.
+  { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen && !isMac" },
+  { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen && !isMac" },
+  { key: "mod+alt+3", command: "usage.period.month", when: "usagePageOpen && isMac" },
+  { key: "mod+alt+4", command: "usage.period.quarter", when: "usagePageOpen && isMac" },
 ];
 
 function normalizeKeyToken(token: string): string {
