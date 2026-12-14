@@ -318,7 +318,7 @@ function UsageSourcesEnvironmentSection(props: {
               entry.source.format === "openaiCosts"
                 ? t("OpenAI Costs (Codex API)")
                 : entry.source.format === "meituanOidc"
-                  ? t("Meituan OIDC (CatPaw & FRIDAY)")
+                  ? t("Meituan personal quota")
                   : t("HTTP quota endpoint")
             }`}
             descriptionNumberOfLines={2}
@@ -398,6 +398,8 @@ function SourceEditor(props: {
     sourceId === undefined
       ? undefined
       : settings.usageLimitSources[UsageLimitSourceId.make(sourceId)];
+  const showMeituanQuotaOption =
+    settings.meituanIntegrationEnabled === true || original?.format === "meituanOidc";
   const [format, setFormat] = useState<HttpUsageLimitSourceFormat>(
     original?.format === "openaiCosts"
       ? "openaiCosts"
@@ -408,9 +410,6 @@ function SourceEditor(props: {
   const [label, setLabel] = useState(original?.label ?? "");
   const [url, setUrl] = useState(original?.url ?? "");
   const [keyDraft, setKeyDraft] = useState("");
-  const [cookieDomainsText, setCookieDomainsText] = useState(
-    original?.cookieDomains?.join(", ") ?? "",
-  );
   const [budgetText, setBudgetText] = useState(
     original?.monthlyBudgetUsd !== undefined
       ? String(original.monthlyBudgetUsd)
@@ -497,7 +496,6 @@ function SourceEditor(props: {
       label,
       url: effectiveUrl,
       managementKey: meituanOidc ? "" : managementKey,
-      cookieDomainsText,
       monthlyBudgetUsd: openAiCosts ? parsedBudget : null,
       providerInstanceId:
         openAiCosts && providerInstanceId !== NO_PROVIDER_INSTANCE
@@ -569,14 +567,18 @@ function SourceEditor(props: {
               options={[
                 { value: "quota", label: t("HTTP quota endpoint") },
                 { value: "openaiCosts", label: t("OpenAI Costs (Codex API)") },
-                { value: "meituanOidc", label: t("Meituan OIDC") },
+                ...(showMeituanQuotaOption
+                  ? [{ value: "meituanOidc", label: t("Meituan personal quota") }]
+                  : []),
               ]}
               selected={format}
               onSelect={(value) => {
                 if (
                   !saving &&
                   canWrite &&
-                  (value === "quota" || value === "openaiCosts" || value === "meituanOidc")
+                  (value === "quota" ||
+                    value === "openaiCosts" ||
+                    (showMeituanQuotaOption && value === "meituanOidc"))
                 ) {
                   changeFormat(value);
                 }
@@ -711,16 +713,11 @@ function SourceEditor(props: {
               })}
             </View>
           ) : null}
-          {!openAiCosts && !meituanOidc
-            ? field("Browser cookie domains (optional)", cookieDomainsText, setCookieDomainsText, {
-                placeholder: t("console.catpaw.sankuai.com, friday.sankuai.com"),
-              })
-            : null}
           {field("Label (optional)", label, setLabel, {
             placeholder: openAiCosts
               ? t("Codex API")
               : meituanOidc
-                ? t("Meituan OIDC")
+                ? t("Meituan personal quota")
                 : t("Defaults to the source's host name"),
           })}
           <ListToggleRow
