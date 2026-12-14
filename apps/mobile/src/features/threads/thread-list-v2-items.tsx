@@ -780,17 +780,7 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
       },
     )}`,
     ...(props.sharedWakeLabelText ? [props.sharedWakeLabelText] : []),
-    ...(heading.pullRequestCount > 0
-      ? [
-          gt`${plural(
-            { count: heading.pullRequestCount },
-            {
-              one: part`${{ shown: pullRequestLabel }} thread with a pull request`,
-              other: part`${{ shown: pullRequestLabel }} threads with a pull request`,
-            },
-          )}`,
-        ]
-      : []),
+    ...(heading.pullRequestCount > 0 ? [gt`Pull requests: ${{ count: pullRequestLabel }}`] : []),
   ].join(", ");
   return (
     <View
