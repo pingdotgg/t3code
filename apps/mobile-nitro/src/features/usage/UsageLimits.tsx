@@ -223,7 +223,25 @@ function PoolWindowRow(props: {
       <View layout={{ flexDirection: "row", gap: 4 }}>
         {pool.columns.map((member, index) => {
           if (!member.window) {
-            return <View key={member.account.key} layout={{ flex: 1, height: 28 }} />;
+            return pool.kind === "session" ? (
+              <View
+                key={member.account.key}
+                layout={{
+                  flex: 1,
+                  height: 28,
+                  borderWidth: 1,
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
+                style={{ borderColor: theme.border, cornerRadius: 6 }}
+              >
+                <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                  {String(index + 1)}
+                </Text>
+              </View>
+            ) : (
+              <View key={member.account.key} layout={{ flex: 1, height: 28 }} />
+            );
           }
           const { account, window } = member;
           const remaining = remainingPercent(window);
@@ -328,15 +346,10 @@ function PoolWindowRow(props: {
       {summary}
       <View>
         {pool.columns.map(({ account, window }, index) => {
-          if (!window) return null;
+          if (!window && pool.kind !== "session") return null;
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
-          const reset = resetLabels(window, now, m);
-          return (
-            <Pressable
-              key={account.key}
-              onPress={() => openAccount(account)}
-              layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}
-            >
+          const identity = (
+            <>
               <View
                 layout={{
                   width: 20,
@@ -347,7 +360,9 @@ function PoolWindowRow(props: {
                 }}
                 style={{ background: theme.subtle, cornerRadius: 6 }}
               >
-                <View layout={FILL} style={{ background: color, opacity: 0.35 }} />
+                {window ? (
+                  <View layout={FILL} style={{ background: color, opacity: 0.35 }} />
+                ) : null}
                 <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
                   {String(index + 1)}
                 </Text>
@@ -363,6 +378,28 @@ function PoolWindowRow(props: {
               >
                 {accountName(account, m)}
               </Text>
+            </>
+          );
+          const layout = {
+            minHeight: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+          } as const;
+          if (!window) {
+            return (
+              <View key={account.key} layout={layout}>
+                {identity}
+                <Text fontSize={14} color={theme.secondary}>
+                  {m(msg("Not reported"))}
+                </Text>
+              </View>
+            );
+          }
+          const reset = resetLabels(window, now, m);
+          return (
+            <Pressable key={account.key} onPress={() => openAccount(account)} layout={layout}>
+              {identity}
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                 {`${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
               </Text>
