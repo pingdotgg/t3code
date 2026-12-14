@@ -16,6 +16,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
+import { createUpdateProgress } from "./updateProgress.ts";
 
 export const layer = (config: ServerConfig.ServerConfig["Service"]) =>
   BootService.layer({
@@ -143,7 +144,27 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
       targetVersion: packageJson.version,
     });
   }
-  const plan = yield* service.install(options);
+  // A first install can spend minutes downloading the runtime; say so instead of looking hung.
+  const progress = createUpdateProgress();
+  let announced = false;
+  const plan = yield* service
+    .install({
+      ...options,
+      onProgress: (event) => {
+        if (event.stage === "cached") return;
+        if (!announced) {
+          announced = true;
+          progress.heading("Downloading T3 Code for the background service", packageJson.version);
+        }
+        progress.report(event);
+      },
+    })
+    .pipe(
+      Effect.ensuring(Effect.sync(progress.finish)),
+      Effect.onError(() =>
+        status.installed ? Effect.void : Console.error("The background service was not installed."),
+      ),
+    );
   return {
     changed: true,
     previouslyInstalled: status.installed,
