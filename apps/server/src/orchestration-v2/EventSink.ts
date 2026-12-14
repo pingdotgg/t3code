@@ -65,7 +65,7 @@ const unclaimedSetup = JSON.stringify({ setupOwner: null });
 
 export type LaunchDraft = Pick<
   OrchestrationV2AppThread,
-  "projectId" | "worktreePath" | "branch"
+  "projectId" | "worktreePath" | "branch" | "archivedAt"
 > & {
   /** Only an explicit launch requires a fully empty history. A normal first run can follow an import. */
   readonly allowExistingMessages: boolean;
@@ -1321,7 +1321,7 @@ const layerBase: Layer.Layer<
             }
             // The old server wrote its own binding after creation. Only a later
             // choice of workspace must invalidate a prompt under the original key.
-            const { launchSequence } = input.expectedDraft;
+            const { launchSequence, archivedAt } = input.expectedDraft;
             const moved =
               launchSequence === undefined
                 ? sql`0`
@@ -1336,6 +1336,8 @@ const layerBase: Layer.Layer<
               input.commandType !== "thread.metadata.update" ||
               input.launchResult !== undefined ||
               startsRun;
+            // Branch sync includes archived drafts. Match the archive time so a restore wins.
+            const blockedByArchive = archivedAt !== null && input.launchResult !== "branch";
             const [draft] = yield* sql<{ readonly preparing: number; readonly changed: number }>`
               SELECT json_extract(payload_json, '$.worktreePath') IS NOT ${input.expectedDraft.worktreePath}
                 OR json_extract(payload_json, '$.branch') IS NOT ${input.expectedDraft.branch}
@@ -1343,7 +1345,8 @@ const layerBase: Layer.Layer<
                 ${needsSetup ? sql`EXISTS (${emptySetup(input.threadId)})` : sql`0`} AS preparing
               FROM orchestration_v2_projection_threads
               WHERE thread_id = ${input.threadId} AND project_id = ${input.expectedDraft.projectId}
-                AND archived_at IS NULL AND deleted_at IS NULL
+                AND archived_at IS ${archivedAt === null ? null : DateTime.formatIso(archivedAt)}
+                AND deleted_at IS NULL
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${input.threadId}
                 )
@@ -1351,7 +1354,7 @@ const layerBase: Layer.Layer<
                   SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${input.threadId}
                 ))
             `;
-            if (!draft || draft.preparing || draft.changed) {
+            if (!draft || blockedByArchive || draft.preparing || draft.changed) {
               return yield* new LaunchDraftChangedError({
                 threadId: input.threadId,
                 reason: draft?.preparing ? "preparing" : "invalid-draft",

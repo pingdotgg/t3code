@@ -46,6 +46,8 @@ export const makeReconcile = Effect.gen(function* () {
     // Status events may queue behind a generated rename or another checkout.
     if ((yield* git.currentBranch(input.cwd)) !== input.refName) return;
     for (const thread of sharing) {
+      const logRejection = (cause: unknown) =>
+        Effect.logWarning("Worktree branch update was rejected", { threadId: thread.id, cause });
       yield* threads
         .dispatch({
           type: "thread.metadata.update",
@@ -57,11 +59,8 @@ export const makeReconcile = Effect.gen(function* () {
         })
         .pipe(
           Effect.catchTags({
-            OrchestratorDispatchError: (cause) =>
-              Effect.logWarning("Worktree branch update was rejected", {
-                threadId: thread.id,
-                cause,
-              }),
+            OrchestratorDispatchError: logRejection,
+            OrchestratorCommandRejectedError: logRejection,
           }),
         );
     }

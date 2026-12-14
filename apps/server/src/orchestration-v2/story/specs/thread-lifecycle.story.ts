@@ -232,6 +232,23 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("tracks a branch switch without restoring an archived worktree draft", () => {
+    const story = Story.make({ name: "archived-worktree-branch" });
+    const draft = Thread.ref("archived-draft");
+    const worktreePath = "/worktree";
+    return story(
+      Story.when(Thread.create(draft, { branch: "main", worktreePath })),
+      Story.when(Thread.archive(draft)),
+      Story.when(
+        Thread.updateMetadata(draft, { branch: "feature", expectedWorktreePath: worktreePath }),
+      ),
+      Story.projection(draft, ({ thread }) => {
+        assert.equal(thread.branch, "feature");
+        assert.isNotNull(thread.archivedAt);
+      }),
+    );
+  });
+
   it.effect("rejects archiving an idle parent until its delegated child completes", () => {
     const story = Story.make({ name: "lifecycle-archive-delegated-parent" });
     const parent = Thread.ref("archive-parent");

@@ -796,6 +796,7 @@ function launchDraft(thread: OrchestrationV2AppThread, requiredProjectId?: Proje
     projectId: requiredProjectId ?? thread.projectId,
     worktreePath: thread.worktreePath,
     branch: thread.branch,
+    archivedAt: thread.archivedAt,
     allowExistingMessages: requiredProjectId === undefined,
   };
 }
