@@ -154,7 +154,9 @@ export function deriveThreadRelationshipGraph(input: {
         sourceThreadId: transfer.sourceThreadId,
         targetThreadId: transfer.targetThreadId,
         kind: "transfer",
-        status: transfer.status,
+        // A fork's transfer stays pending until the fork's first turn starts, so the fork is idle, not queued.
+        status:
+          transfer.type === "fork" && transfer.status === "pending" ? "idle" : transfer.status,
       });
     }
   }

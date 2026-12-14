@@ -2150,6 +2150,48 @@ describe("PiAdapterV2", () => {
     }),
   );
 
+  piTest(
+    "records turnTokenUsage summed over every assistant message of the turn",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      const assistantEnd = (usage: Record<string, number>) => ({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          provider: "anthropic",
+          model: "claude-haiku-4-5",
+          content: [],
+          usage,
+        },
+      });
+      // A tool call then the answer: two model requests in one turn.
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        assistantEnd({ input: 10, cacheRead: 0, cacheWrite: 41_825, output: 130 }),
+        pi.assistantStart,
+        assistantEnd({ input: 8, cacheRead: 41_825, cacheWrite: 173, output: 46 }),
+        pi.agentEnd(),
+        pi.settled(),
+      );
+      const completed = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.status === "completed",
+      );
+      assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        inputTokens: 83_841,
+        cachedInputTokens: 41_825,
+        cacheCreationTokens: 41_998,
+        outputTokens: 176,
+      });
+    }),
+  );
+
   piEach(
     [false, true],
     "does not publish a whitespace-only text block (completes after a stream flush: %s)",
