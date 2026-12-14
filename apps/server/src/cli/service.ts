@@ -35,7 +35,9 @@ export type ServiceReconcileResult =
       readonly plan: BootService.BootServicePlan;
     };
 
-const SERVICE_ENV_KEY = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/u;
+// util.parseEnv takes any text before `=` as the key, so match it the same way
+// or a quoted multiline value under an unusual key is read as separate lines.
+const SERVICE_ENV_KEY = /^\s*(?:export\s+)?([^\s#=][^=]*)=/u;
 
 /**
  * Sets or removes (`undefined`) entries in `service.env` text and keeps every
@@ -67,7 +69,7 @@ export const upsertServiceEnv = (
     const span = source.slice(index, end);
     offset += span.reduce((length, part) => length + part.length + 1, 0);
     index = end;
-    const key = match?.[1];
+    const key = match?.[1]?.trimEnd();
     if (key === undefined || !Object.hasOwn(entries, key)) {
       lines.push(span.join("\n"));
       continue;

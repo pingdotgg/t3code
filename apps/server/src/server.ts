@@ -20,6 +20,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -260,6 +261,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -720,7 +722,11 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
-  BackgroundCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
+  Effect.gen(function* () {
+    const orchestrator = yield* OrchestratorV2;
+    const service = yield* BackgroundCompactionService.make;
+    yield* service.start(orchestrator.streamDomainEvents);
+  }),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(
@@ -823,6 +829,31 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      // A removed or disabled server won't start again to report recovery.
+      const changes = yield* settings.subscribeChanges;
+      let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+      yield* changes.pipe(
+        Stream.runForEach((current) => {
+          const before = previous;
+          previous = current;
+          return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
+            if (definedBy === "agent") return isAgentMcpServerOff(current, name);
+            if (before === undefined) return false;
+            const config = (value: typeof current) =>
+              projectId === null
+                ? value.mcpServers[name]
+                : value.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+            return JSON.stringify(config(before)) !== JSON.stringify(config(current));
+          });
+        }),
+        Effect.forkScoped,
+      );
+    }),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.

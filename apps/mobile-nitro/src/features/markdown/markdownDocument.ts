@@ -197,7 +197,9 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
       for (const url of markdownLinkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
         const target =
-          SCHEME.test(href) && !/^file:/i.test(href) ? null : parseMarkdownFileLink(href);
+          SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href)
+            ? null
+            : parseMarkdownFileLink(href);
         if (target === null) continue;
         entries.push({
           url,

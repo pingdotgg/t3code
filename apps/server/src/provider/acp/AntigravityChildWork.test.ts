@@ -1310,6 +1310,110 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
   );
 
   it.effect(
+    "keeps a coordinator that sent an interim status at work while its own subagent still runs",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const grandchild = "6bed82cd-b742-4d7b-9bfd-128918c4aa93";
+        // Shapes as agy 1.5.30 writes them (e.g. /teamwork): the coordinator posts a progress
+        // update to the root, then waits on a Worker it launched, which is still running a command.
+        const profile = yield* detachedChildProfile({
+          lastStep: {
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-06T23:14:00Z",
+            content: "Waiting for the Worker subagent to report.",
+          },
+          parentMessages: [
+            {
+              id: "status",
+              recipient: ROOT,
+              sender: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-06T23:13:59.665Z",
+              content: "STATUS: coordinator started, worker running",
+              sourceMetadata: {
+                tool: {
+                  conversationId: CHILD,
+                  toolCall: { id: "call_status", name: "send_message" },
+                },
+              },
+            },
+          ],
+        });
+        const write = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+        yield* write(
+          [CHILD, ".system_generated", "subagents", `${grandchild}.json`],
+          JSON.stringify({
+            conversationId: grandchild,
+            subagentDescriptor: { typeName: "self", role: "Worker" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* write(
+          [grandchild, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            id: "launch",
+            sender: CHILD,
+            recipient: grandchild,
+            timestamp: "2026-12-06T23:13:58Z",
+            content: "Run `sleep 150` and report back.",
+            sourceMetadata: {
+              tool: {
+                conversationId: CHILD,
+                toolCall: { id: "call_worker", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+        yield* write(
+          [grandchild, ".system_generated", "logs", "transcript.jsonl"],
+          [
+            {
+              step_index: 1,
+              source: "MODEL",
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              created_at: "2026-12-06T23:13:58Z",
+              tool_calls: [{ name: "run_command", args: { CommandLine: '"sleep 150"' } }],
+            },
+            {
+              step_index: 2,
+              source: "MODEL",
+              type: "GENERIC",
+              status: "RUNNING",
+              created_at: "2026-12-06T23:13:58Z",
+              content: `Tool is running as a background task with task id: ${grandchild}/task-2`,
+            },
+          ]
+            .map((step) => `${JSON.stringify(step)}\n`)
+            .join(""),
+        );
+        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
+        // Once the Worker reports to the coordinator, the coordinator's earlier status is final.
+        yield* write(
+          [CHILD, ".system_generated", "messages", "worker-report.json"],
+          JSON.stringify({
+            id: "worker-report",
+            sender: grandchild,
+            recipient: CHILD,
+            timestamp: "2026-12-06T23:16:30Z",
+            content: "Done.",
+          }),
+        );
+        expect(yield* childAtWork(profile)).toEqual([[], []]);
+      }),
+  );
+
+  it.effect(
     "reports active swarm worker transcript progress and open tools, ignoring parked, killed, and coordinator members",
     () =>
       Effect.gen(function* () {

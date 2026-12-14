@@ -119,6 +119,7 @@ const isRuby = (node: Root | Element) => node.type === "element" && node.tagName
 // Where implicit cell and row closing stops, so a table inside a cell keeps its own.
 const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
+const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".split(" "));
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -252,6 +253,14 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
+    // Table parts outside a table are ignored, as in an HTML parser; keeping them traps </p>.
+    if (
+      !inSvg &&
+      TABLE_PARTS.has(tagName) &&
+      !stack.some((node) => node.type === "element" && node.tagName === "table")
+    ) {
+      continue;
+    }
     if (!inSvg && (tagName === "li" || tagName === "dd" || tagName === "dt")) {
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;

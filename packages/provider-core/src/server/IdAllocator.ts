@@ -164,6 +164,10 @@ export interface IdAllocatorV2Derive {
     readonly runId: RunId;
     readonly signal: string;
   }) => TurnItemId;
+  readonly pendingProviderThread: (input: {
+    readonly driver: ProviderDriverKind;
+    readonly attemptId: RunAttemptId;
+  }) => ProviderThreadId;
   readonly providerThread: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeThreadId: string;
@@ -247,7 +251,7 @@ const makeDeriveSubagentThread =
     return ThreadId.make(`thread:subagent:${digest}`);
   };
 
-export function deriveProviderThread(input: {
+function deriveProviderThread(input: {
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly nativeThreadId: string;
@@ -298,6 +302,9 @@ const DELEGATED_TASK_THREAD_PREFIX = joinId("thread", "delegated-task", "");
 export const isDelegatedTaskThread = (threadId: ThreadId): boolean =>
   threadId.startsWith(DELEGATED_TASK_THREAD_PREFIX);
 
+const compactDigest = (key: string) =>
+  NodeCrypto.createHash("sha256").update(key).digest("base64url").slice(0, 22);
+
 export const derive: IdAllocatorV2Derive = {
   providerSession: (input) =>
     ProviderSessionId.make(
@@ -314,15 +321,19 @@ export const derive: IdAllocatorV2Derive = {
     TurnItemId.make(joinId("turn-item", "created-thread", input.commandId)),
   threadFromProviderThread: deriveThreadFromProviderThread,
   subagentThread: makeDeriveSubagentThread(new Set()),
+  // OpenCode re-derives run IDs on resume. Roots and attempts are allocated only
+  // at creation and read from the saved run, so they can omit the nested thread ID.
   run: (input) => RunId.make(joinId("run", "thread", input.threadId, "ordinal", input.ordinal)),
   runAttempt: (input) =>
-    RunAttemptId.make(joinId("run-attempt", "run", input.runId, "attempt", input.attemptOrdinal)),
-  rootNode: (input) => NodeId.make(joinId("node", "run", input.runId, "root")),
+    RunAttemptId.make(joinId("run-attempt", compactDigest(input.runId), input.attemptOrdinal)),
+  rootNode: (input) => NodeId.make(joinId("node", "run", compactDigest(input.runId))),
   rootNodeAttempt: (input) =>
-    NodeId.make(joinId("node", "run", input.runId, "attempt", input.attemptOrdinal, "root")),
+    NodeId.make(joinId("node", "run", compactDigest(input.runId), input.attemptOrdinal)),
   userTurnItem: (input) => TurnItemId.make(joinId("turn-item", "message", input.messageId)),
   runSignalTurnItem: (input) =>
     TurnItemId.make(joinId("turn-item", "run", input.runId, "signal", input.signal)),
+  pendingProviderThread: ({ driver, attemptId }) =>
+    ProviderThreadId.make(`provider-thread:${compactDigest(joinId("pending", driver, attemptId))}`),
   providerThread: deriveProviderThread,
   providerTurn: (input) =>
     ProviderTurnId.make(
