@@ -1530,25 +1530,27 @@ describe("provider-bound HTTP quota accounts", () => {
         { entry: { target: { label } }, serverConfig: { providers, usageLimitSources } },
       ] as const;
 
-    // Fresher snapshot from an environment without the bound provider still wins.
-    const fresher = collectLimitAccounts(
-      new Map([
-        env(
-          "env-a",
-          "Laptop",
-          [copilot],
-          [sharedSource(checkedAt, [{ ...window, usedPercent: 40 }])],
-        ),
-        env(
-          "env-b",
-          "Desktop",
-          [],
-          [sharedSource("2026-09-03T11:30:00.000Z", [{ ...window, usedPercent: 65 }])],
-        ),
-      ]),
-    );
+    // Fresher snapshot from an environment without the bound provider wins and drops removed unbound rows.
+    const olderWithUnbound = {
+      ...sharedSource(checkedAt, [{ ...window, usedPercent: 40 }]),
+      quotaAccounts: [
+        ...sharedSource(checkedAt, [{ ...window, usedPercent: 40 }]).quotaAccounts,
+        { id: "old-unbound", label: "Legacy", windows: [window] },
+      ],
+    };
+    const fresherMap = new Map([
+      env("env-a", "Laptop", [copilot], [olderWithUnbound]),
+      env(
+        "env-b",
+        "Desktop",
+        [],
+        [sharedSource("2026-09-03T11:30:00.000Z", [{ ...window, usedPercent: 65 }])],
+      ),
+    ]);
+    const fresher = collectLimitAccounts(fresherMap);
     expect(fresher).toHaveLength(1);
     expect(fresher[0]?.limits.windows[0]?.usedPercent).toBe(65);
+    expect(collectHttpQuotaSources(fresherMap)).toEqual([]);
 
     // Newer successful source with empty windows clears stale readings.
     expect(
@@ -1625,5 +1627,32 @@ describe("provider-bound HTTP quota accounts", () => {
     );
     expect(distinct).toHaveLength(2);
     expect(new Set(distinct.map((account) => account.key)).size).toBe(2);
+
+    // Distinct HTTP quota accounts bound to one authenticated provider keep separate rows.
+    const multiAccountSource = {
+      ...sharedSource(checkedAt, [], cursorA.instanceId),
+      quotaAccounts: [
+        {
+          id: "credits",
+          label: "Credits",
+          providerInstanceId: cursorA.instanceId,
+          windows: [{ ...window, id: "credits", usedPercent: 20 }],
+        },
+        {
+          id: "requests",
+          label: "Requests",
+          providerInstanceId: cursorA.instanceId,
+          windows: [{ ...window, id: "requests", usedPercent: 80 }],
+        },
+      ],
+    };
+    const multi = collectLimitAccounts(
+      new Map([
+        env("env-a", "Laptop", [cursorAFallback], [multiAccountSource]),
+        env("env-b", "Desktop", [cursorAFallback], [multiAccountSource]),
+      ]),
+    );
+    expect(multi.map((account) => account.limits.windows[0]?.id)).toEqual(["credits", "requests"]);
+    expect(multi.every((account) => account.environments.length === 2)).toBe(true);
   });
 });
