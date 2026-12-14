@@ -494,9 +494,11 @@ it.effect("the maintenance pass purges threads deleted before purging existed", 
     // A late transcript import leaves a content event as the stream head.
     const sink = yield* EventSink.EventSinkV2;
     yield* sink.write({
-      events: [itemEvent(deleted.id, now, itemSpecs[1], 0, "event:purge:late-item")],
+      events: [itemEvent(deleted.id, now, itemSpecs[1], 40, "event:purge:late-item")],
     });
     const sql = yield* SqlClient.SqlClient;
+    const sharedText = sql`SELECT id FROM orchestration_event_texts WHERE thread_id = ${deleted.id}`;
+    assert.lengthOf(yield* sharedText, 1);
     yield* sql`
       INSERT INTO orchestration_v2_effect_outbox (
         effect_id, command_id, thread_id, effect_type, payload_json, status,
@@ -526,9 +528,10 @@ it.effect("the maintenance pass purges threads deleted before purging existed", 
     const leaked = yield* sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM orchestration_events
       WHERE stream_id = ${deleted.id}
-        AND (payload_json LIKE '%reasoning:0%' OR payload_json LIKE ${`%${deleted.title}%`})
+        AND (stream_text IS NOT NULL OR payload_json LIKE '%reasoning:40%' OR payload_json LIKE ${`%${deleted.title}%`})
     `;
     assert.equal(leaked[0]?.count, 0);
+    assert.isEmpty(yield* sharedText);
     const renamedLeaks = yield* sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM orchestration_events
       WHERE stream_id = ${renamed.id} AND payload_json LIKE ${`%${renamed.title}%`}
