@@ -1235,7 +1235,7 @@ it.effect("keeps two hosts of one provider kind as two accounts", () =>
   }),
 );
 
-it.effect("stops new reads after a rate limit while leaving manual actions available", () =>
+it.effect("stops new reads only for shared rate limits and leaves manual actions available", () =>
   Effect.gen(function* () {
     let listCalls = 0;
     let actionCalls = 0;
@@ -1249,12 +1249,13 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
             Effect.sync(() => {
               listCalls += 1;
             }).pipe(
-              Effect.andThen(
+              Effect.andThen(() =>
                 Effect.fail(
                   new PullRequestProviderError({
                     provider: SourceControlProviderKind.make("github"),
                     operation: "listChangeRequests",
                     reason: "rate-limited",
+                    rateLimitResource: listCalls === 1 ? "graphql" : undefined,
                     detail: "GitHub API rate limit exceeded.",
                   }),
                 ),
@@ -1268,6 +1269,7 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
       ],
     });
 
+    const scoped = yield* service.list({ state: "closed", involvement: "all" });
     const first = yield* service.list({ state: "open", involvement: "all" });
     const paused = yield* service.list({ state: "open", involvement: "authored" });
     yield* service.runAction({
@@ -1277,7 +1279,8 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
       action: "close",
     });
 
-    assert.strictEqual(listCalls, 1);
+    assert.lengthOf(scoped.errors, 1);
+    assert.strictEqual(listCalls, 2);
     assert.strictEqual(actionCalls, 1);
     assert.lengthOf(first.errors, 1);
     assert.lengthOf(paused.errors, 1);
