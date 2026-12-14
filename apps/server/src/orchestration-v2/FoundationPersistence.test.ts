@@ -56,7 +56,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
 import { restoreHistoryBlock } from "../persistence/HistoryBlocks.ts";
 import { packNodesStep, restoreHistoryNodes } from "../persistence/HistoryNodes.ts";
-import { packItemsStep } from "../persistence/HistoryItems.ts";
+import { packItemsStep, restoreHistoryItems } from "../persistence/HistoryItems.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -537,6 +537,8 @@ it.effect(
         positions: sql`SELECT * FROM orchestration_v2_turn_item_positions ORDER BY ordinal`,
       });
       const before = yield* read;
+      const ordinary = sql`SELECT * FROM orchestration_v2_projection_turn_items ORDER BY turn_item_id`;
+      const original = yield* ordinary;
       const sequence = yield* sink.latestSequence();
       const pack = packItemsStep(sql, DateTime.formatIso(now), null, () => Effect.void);
       assert.equal((yield* pack).packedRows, 2);
@@ -547,6 +549,12 @@ it.effect(
         yield* sql`SELECT turn_item_id FROM orchestration_v2_projection_turn_items`,
         [{ turn_item_id: "app" }],
       );
+      const [block] = yield* sql<{ block_id: number }>`SELECT block_id FROM history_blocks`;
+      yield* sql
+        .withTransaction(restoreHistoryBlock(sql, "items", block!.block_id, restoreHistoryItems))
+        .pipe(Effect.provideService(SqlClient.SafeIntegers, true));
+      assert.deepEqual(yield* ordinary, original);
+      assert.equal((yield* pack).packedRows, 2);
       const change = {
         ...first,
         id: EventId.make("changed"),
