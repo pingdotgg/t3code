@@ -17,6 +17,7 @@ import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
   environmentConnectionOf,
   partitionThreads,
+  resolveGroupHeadingStatus,
   resolveThreadStatus,
   resolveTopStatus,
   sidebarThreadOf,
@@ -53,6 +54,14 @@ const topLabel = (status: string, phase: string) => {
 };
 
 describe("sidebar rows", () => {
+  it("a collapsed group heading shows its most urgent member's status, as apps/web", () => {
+    const statusOf = (...rows: ReadonlyArray<ReturnType<typeof thread>>) =>
+      resolveGroupHeadingStatus(rows)?.status ?? null;
+    assert.strictEqual(statusOf(thread("idle", "a")), null);
+    assert.strictEqual(statusOf(thread("idle", "a"), thread("running", "b")), "working");
+    assert.strictEqual(statusOf(thread("running", "a"), thread("failed", "b")), "failed");
+  });
+
   it("say a running thread's environment is down, as apps/web's rows do", () => {
     assert.strictEqual(topLabel("running", "backoff"), "Reconnecting");
     assert.strictEqual(topLabel("running", "offline"), "Offline");

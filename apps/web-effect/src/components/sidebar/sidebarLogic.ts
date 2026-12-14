@@ -820,6 +820,48 @@ export function resolveFolderDot(
   return null;
 }
 
+// Lower is more urgent. A status left out leaves the heading its count.
+const HEADING_STATUS_RANK: Partial<Record<SidebarThreadStatus, number>> = {
+  input: 0,
+  approval: 1,
+  request: 2,
+  limited: 2,
+  failed: 3,
+  preparing: 5,
+  working: 5,
+  waiting: 6,
+};
+const UNREAD_DONE_RANK = 4;
+
+/**
+ * apps/web's SidebarThreadGroup `resolveHeadingStatus`: the member whose row status is most
+ * urgent, which a collapsed group heading shows in place of its count; null when none has one.
+ */
+export function resolveGroupHeadingStatus(
+  members: ReadonlyArray<SidebarThread>,
+): {
+  readonly thread: SidebarThread;
+  readonly status: SidebarThreadStatus;
+  readonly unread: boolean;
+} | null {
+  let best: {
+    readonly thread: SidebarThread;
+    readonly status: SidebarThreadStatus;
+    readonly unread: boolean;
+    readonly rank: number;
+  } | null = null;
+  for (const thread of members) {
+    const status = resolveThreadStatus(thread);
+    const unread = status === "ready" && isUnreadThread(thread);
+    const rank =
+      status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
+    if (rank !== undefined && (best === null || rank < best.rank)) {
+      best = { thread, status, unread, rank };
+    }
+  }
+  return best;
+}
+
 /** Active threads grouped under their projects, pinned projects first, empty ones kept. */
 /**
  * Project folders in apps/web's boring sidebar: one per project with active threads, in project

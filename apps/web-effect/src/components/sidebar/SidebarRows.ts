@@ -89,6 +89,7 @@ import {
   type EnvironmentConnection,
   type FolderPage,
   resolveFolderDot,
+  resolveGroupHeadingStatus,
   type TopStatusIcon,
   wokeAtUnseen,
   currentPullRequestUrl,
@@ -1725,7 +1726,17 @@ export interface OutlineRow {
  */
 export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) {
   const { group, members, collapsed, active, section } = heading;
-  const dot = collapsed ? resolveFolderDot(members) : null;
+  const headingStatus = collapsed ? resolveGroupHeadingStatus(members) : null;
+  const status =
+    headingStatus === null
+      ? null
+      : resolveTopStatus({
+          thread: headingStatus.thread,
+          status: headingStatus.status,
+          isUnread: headingStatus.unread,
+          isWoke: false,
+          resolve: ctx.m,
+        });
   const pullRequestCount = members.filter(
     (member) => currentPullRequestUrl(member) !== null,
   ).length;
@@ -1810,10 +1821,6 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
               .class("min-w-0 flex-1 truncate")
               .attr("dir", textDirection(group.name))
               .children(group.name),
-            dot !== null &&
-              h.span
-                .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
-                .children(h.span.class("sr-only").children(ctx.m(FOLDER_DOT_LABEL[dot]))),
             heading.sharedWakeAt !== null &&
               h.span
                 .attr("data-shared-wake", "")
@@ -1842,10 +1849,19 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
                 ),
             h.span
               .class(
-                "min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/heading:opacity-0 not-any-pointer-coarse:group-any-hover/heading:opacity-0",
+                "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/heading:opacity-0 not-any-pointer-coarse:group-any-hover/heading:opacity-0",
                 menuOpen ? "not-any-pointer-coarse:opacity-0" : "",
               )
-              .children(`${members.length}${heading.partial ? "+" : ""}`),
+              .children(
+                status === null
+                  ? `${members.length}${heading.partial ? "+" : ""}`
+                  : [
+                      h.span
+                        .class("inline-flex", status.className)
+                        .children(StatusIcon(h, status.icon, 12)),
+                      h.span.class("sr-only").children(status.label),
+                    ],
+              ),
           ),
         // Sits over the count, which hides while this shows. The open menu takes the hover.
         h.span
