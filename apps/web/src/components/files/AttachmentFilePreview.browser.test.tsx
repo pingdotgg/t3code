@@ -1108,6 +1108,40 @@ it("reopens a workspace PDF on the page the reader left after switching threads"
   }
 });
 
+it("opens a workspace PDF over the page limit in the browser's own viewer", async () => {
+  assetUrlState.mockReset();
+  pdfOpens.length = 0;
+  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
+  const url = URL.createObjectURL(planningPdf(Array.from({ length: 2_001 }, (_, i) => `P${i}`)));
+  assetUrlState.mockReturnValue({
+    _tag: "Success",
+    url: `${url}#preview`,
+    expiresAt: Date.now() + 3_600_000,
+  });
+  try {
+    await using screen = await render(
+      <div className="flex h-[600px] w-[320px]">
+        <WorkspaceBrowserPreview
+          environmentId={EnvironmentId.make("test")}
+          threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make(url) }}
+          draft={false}
+          absolutePath="/repo/long.pdf"
+          workspaceRoot="/repo"
+          title="Long PDF"
+          workspaceMutationId="one"
+        />
+      </div>,
+    );
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("iframe")?.src.startsWith(url)).toBe(true),
+    );
+    expect(screen.container.textContent).not.toContain("2,000 pages");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it", async () => {
   assetUrlState.mockReset();
   pdfOpens.length = 0;

@@ -37,6 +37,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
 import { createPositionMemory } from "./previewPosition";
@@ -107,6 +108,7 @@ function PdfDocument(props: {
   );
 }
 
+// Keep signed URL renewals from reloading the same revision.
 function PdfDocumentRevision(props: {
   src: string;
   title: string;
@@ -117,9 +119,26 @@ function PdfDocumentRevision(props: {
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
 }) {
+  const [src] = useState(props.src);
+  const [tooManyPages, setTooManyPages] = useState(false);
   const openLink = useOpenLink(props.threadRef);
-  // Not the browser's own PDF viewer: it reports no reading position, so a remount would lose it.
-  return (
+  // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
+  // expose only the first page, even when pdfViewerEnabled reports support.
+  const native =
+    props.isLocalFile &&
+    !isElectron &&
+    navigator.pdfViewerEnabled &&
+    !/iPad|iPhone|iPod/.test(navigator.userAgent) &&
+    !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  // The browser's own viewer reports no reading position, so it only takes PDFs PDF.js declines.
+  return native && tooManyPages ? (
+    // oxlint-disable-next-line react/iframe-missing-sandbox -- Chromium's PDF plugin requires an unsandboxed frame; src is an exact-file asset grant.
+    <iframe
+      src={`${src.split("#", 1)[0]}#navpanes=0&view=FitH`}
+      title={props.title}
+      className="block h-full min-h-0 w-full flex-1 border-0 bg-white"
+    />
+  ) : (
     <Suspense fallback={<FileSurfaceLoading />}>
       <PdfViewer
         src={props.src}
@@ -131,6 +150,7 @@ function PdfDocumentRevision(props: {
         onOpenLink={(url, event) => {
           void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
         }}
+        onTooManyPages={native ? () => setTooManyPages(true) : undefined}
         actions={props.actions}
       />
     </Suspense>
@@ -139,7 +159,7 @@ function PdfDocumentRevision(props: {
 
 /**
  * HTML runs in a sandboxed frame with an opaque origin, so a page cannot reach
- * the app's session or storage. PDFs use the lazy PDF.js viewer.
+ * the app's session or storage. PDFs use the lazy PDF.js viewer, or a native one for PDFs it declines.
  */
 export function BrowserDocumentFrame(props: {
   readonly src: string;

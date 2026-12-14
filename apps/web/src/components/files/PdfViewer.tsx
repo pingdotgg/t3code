@@ -270,6 +270,8 @@ export default function PdfViewer(props: {
   initialView?: PdfViewState;
   onViewChange?: (view: PdfViewState) => void;
   onOpenLink?: (url: string, event: MouseEvent) => void;
+  /** Hands a PDF over the page limit to another viewer instead of showing the limit error. */
+  onTooManyPages?: (() => void) | undefined;
   actions?: ReactNode;
 }) {
   const gt = useGT();
@@ -342,6 +344,10 @@ export default function PdfViewer(props: {
     setFindError(null);
     setFinding(false);
   };
+  const handOffTooManyPages = useEffectEvent(() => {
+    props.onTooManyPages?.();
+    return props.onTooManyPages !== undefined;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the PDF fetch, load timeout, and pdf.js document task across source changes, retries, and unmounts.
   useEffect(() => {
     const controller = new AbortController();
@@ -373,6 +379,8 @@ export default function PdfViewer(props: {
           setIncorrectPassword(reason === PasswordResponses.INCORRECT_PASSWORD);
         };
         const document = await task.promise;
+        if (document.numPages > MAX_PAGES && !controller.signal.aborted && handOffTooManyPages())
+          return;
         if (document.numPages > MAX_PAGES)
           throw new Error(
             m(msg("Preview limited to 2,000 pages. Save this PDF to read it in full.")),
