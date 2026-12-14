@@ -608,6 +608,7 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   recentRuns: Schema.Array(OrchestratorMcpThreadRun),
   items: Schema.Array(OrchestratorMcpThreadTimelineItem),
   nextPosition: Schema.NullOr(NonNegativeInt),
+  /** Newer items exist after `nextPosition`. Says nothing about older items; see `earlierPosition`. */
   hasMore: Schema.Boolean,
   /** null when nothing is older than the page. Missing from peers that only read forward. */
   earlierPosition: Schema.optional(Schema.NullOr(NonNegativeInt)),
