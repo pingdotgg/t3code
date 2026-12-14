@@ -207,6 +207,28 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect("keeps the other skills when the built-in skills do not fit the scan budget", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const reviewDirectory = path.join(input.cwd, ".agents", "skills", "review");
+      const reviewPath = yield* writeSkill(reviewDirectory, "---\nname: review\n---\n");
+      // The skills root and the review folder together list exactly the 10,000 entries allowed.
+      for (let index = 0; index < 9_998; index += 1) {
+        yield* fileSystem.writeFileString(path.join(reviewDirectory, `asset-${index}`), "");
+      }
+      yield* writeSkill(
+        path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills", "guide"),
+        "---\nname: guide\n---\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "review", path: reviewPath, scope: "project", enabled: true },
+      ]);
+    }),
+  );
+
   it.effect("keeps a skill whose plain description contains ': ', as agy does", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
