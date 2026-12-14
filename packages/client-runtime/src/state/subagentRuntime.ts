@@ -26,8 +26,7 @@ export type RuntimeSubagentStatus =
   | "interrupted";
 
 export interface SubagentUsage {
-  /** Absent while a running workflow member has reported tool calls but no tokens yet. */
-  readonly totalTokens?: number;
+  readonly totalTokens: number;
   readonly inputTokens?: number;
   readonly cachedInputTokens?: number;
   readonly outputTokens?: number;
@@ -165,15 +164,9 @@ function workflowUsage(source: {
   readonly toolCalls?: number | undefined;
   readonly durationMs?: number | undefined;
 }): SubagentUsage | null {
-  if (
-    source.totalTokens === undefined &&
-    source.toolCalls === undefined &&
-    source.durationMs === undefined
-  ) {
-    return null;
-  }
+  if (source.totalTokens === undefined) return null;
   return {
-    ...(source.totalTokens === undefined ? {} : { totalTokens: source.totalTokens }),
+    totalTokens: source.totalTokens,
     ...(source.toolCalls === undefined ? {} : { toolUses: source.toolCalls }),
     ...(source.durationMs === undefined ? {} : { durationMs: source.durationMs }),
   };

@@ -9714,21 +9714,6 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         ];
 
         yield* h.finishTurn("Launched the workflow.");
-        // Between turns Claude still sends tool counts, without a snapshot.
-        yield* h.claude.emitAndWait(
-          F.taskProgress({
-            taskId: WORKFLOW_TASK_ID,
-            toolUseId: WORKFLOW_TOOL_USE_ID,
-            description: "Alpha: alpha:one",
-            workflowAgentToolCalls: [{ index: 1, toolCalls: 3 }],
-          }),
-        );
-        assert.deepEqual(
-          wfCoordinatorEvents(h)
-            .at(-1)
-            ?.subagent.workflow?.agents.map((agent) => agent.toolCalls),
-          [3, undefined],
-        );
         // Unrelated failing turn does not stop the running workflow.
         yield* h.startTurn("Do another task.", { providerTurnOrdinal: 2 });
         yield* h.claude.emit(
@@ -9899,7 +9884,6 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
                 workflowAgentToolCalls: [{ index: 1, toolCalls: 2 }],
               }),
             );
-            assert.equal(wfCoordinatorEvents(h).at(-1)?.subagent.workflow?.agents[0]?.toolCalls, 2);
             yield* TestClock.adjust("10 seconds");
             yield* h.harness.awaitMatchingEvent(
               () => wfMemberItems(h, threadId).length >= itemsBefore + 2,

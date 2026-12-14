@@ -54,7 +54,7 @@ const groupsOf = (subagents: ReadonlyArray<ProjectedSubagent>) =>
 
 describe("projectedSubagentsToRuntime workflow expansion", () => {
   it("uses a settled member's wall-clock completion separately from its execution duration", () => {
-    const [, settled, stopped, failed, reused, working] = projectedSubagentsToRuntime([
+    const [, settled, stopped, failed, reused] = projectedSubagentsToRuntime([
       subagent({
         status: "completed",
         completedAt: at("2026-08-01T10:00:09.000Z"),
@@ -77,7 +77,6 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
             member({ index: 2, state: "failed", stopped: true, result: "Stopped" }),
             member({ index: 3, state: "failed", result: "Boom" }),
             member({ index: 4, state: "completed", cached: true }),
-            member({ index: 5, toolCalls: 2 }),
           ],
         },
       }),
@@ -85,8 +84,6 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect([stopped?.status, stopped?.error]).toEqual(["cancelled", null]);
     expect([failed?.status, failed?.error]).toEqual(["failed", "Boom"]);
     expect([reused?.cached, failed?.cached, reused?.usage]).toEqual([true, undefined, null]);
-    // Claude counts a member's tool calls before it reports any tokens.
-    expect(working?.usage).toEqual({ toolUses: 2 });
     expect(settled?.status).toBe("completed");
     expect(settled?.completedAt).toBe("2026-08-01T10:00:04.432Z");
     expect(settled?.result).toBe("A1");

@@ -25,7 +25,6 @@ import {
   hasClaudeWorkflowSnapshot,
   mergeClaudeWorkflowProgress,
   parseClaudeWorkflowRunHandles,
-  raisesClaudeWorkflowToolCalls,
 } from "./claudeWorkflowProgress.ts";
 import {
   createClaudeAutoMemoryRestoreCollector,
@@ -11940,16 +11939,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const applyWorkflowProgressWithoutTurn = Effect.fnUntraced(function* (message: SDKMessage) {
           if (message.type !== "system" || message.subtype !== "task_progress") return;
+          if (!hasClaudeWorkflowSnapshot(message)) return;
           const taskId = message.task_id;
           const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           if (
             registered === undefined ||
             registered.task.workflow === undefined ||
-            registered.task.status !== "running" ||
-            !(
-              hasClaudeWorkflowSnapshot(message) ||
-              raisesClaudeWorkflowToolCalls(registered.task.workflow, message)
-            )
+            registered.task.status !== "running"
           )
             return;
           const workflow = mergeClaudeWorkflowProgress({
@@ -13768,13 +13764,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               liveQuery.nativeThreadId,
               message.task_id,
             );
-            const coordinatorWorkflow = (yield* Ref.get(sessionSubagentsByTaskId)).get(
-              message.task_id,
-            )?.task.workflow;
-            const carriesWorkflowTelemetry =
-              hasClaudeWorkflowSnapshot(message) ||
-              raisesClaudeWorkflowToolCalls(coordinatorWorkflow, message);
-            const isWorkflowCoordinator = coordinatorWorkflow !== undefined;
+            const carriesWorkflowTelemetry = hasClaudeWorkflowSnapshot(message);
+            const isWorkflowCoordinator =
+              (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id)?.task.workflow !==
+              undefined;
             if (
               (carriesWorkflowTelemetry || (progress.length > 0 && !isWorkflowCoordinator)) &&
               !context.ignoredTaskIds.has(message.task_id) &&
