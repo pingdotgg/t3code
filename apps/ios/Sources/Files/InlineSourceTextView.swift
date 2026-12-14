@@ -402,19 +402,17 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
         setNeedsLayout()
     }
 
-    // Lay out a page on each side. Measuring only to the target can move it during a tap.
+    // Measure through a swipe on either side so new glyphs don't move the
+    // target during a tap or hold up the first scroll after a jump.
     private func measurePage(at offset: Int) {
         guard layoutManager.allowsNonContiguousLayout else { return }
-        let page = Int(ceil(bounds.height / numberFont.lineHeight))
+        let page = max(1, Int(ceil(bounds.height / numberFont.lineHeight)))
+        let margin = page * 6
         let index = firstLine(after: offset) - 1
-        let after = index + page + 1
-        if page > 0, after < lineStarts.count {
-            let first = lineStarts[max(0, index - page)]
-            layoutManager.ensureLayout(forCharacterRange: NSRange(first..<lineStarts[after]))
-        } else {
-            // At EOF, UITextView can keep its estimated height and clip the last lines.
-            layoutManager.allowsNonContiguousLayout = false
-        }
+        let first = lineStarts[max(0, index - margin)]
+        let after = index + margin + 1
+        let end = after < lineStarts.count ? lineStarts[after] : textStorage.length
+        layoutManager.ensureLayout(forCharacterRange: NSRange(first..<end))
     }
 
     private func showAnchor(at offset: Int, distance: CGFloat) {
@@ -697,8 +695,10 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
             let row = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             return row.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
         }
-        guard let start = position(from: beginningOfDocument, offset: offset) else { return nil }
-        return caretRect(for: start)
+        // Asking UITextView for a caret on the empty line after a final newline
+        // can move TextKit's estimated rows in the middle of numbering them.
+        let row = layoutManager.extraLineFragmentRect
+        return row.isEmpty ? nil : row.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
     }
 
     override func layoutSubviews() {
