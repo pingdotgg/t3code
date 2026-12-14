@@ -1702,7 +1702,7 @@ function FilePreviewPanelContent({
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: error.message,
+        description: thrownErrorMessage(error, m) ?? error.message,
       }),
   });
   const isCopied = hasCopied && copiedPath === previewPath;
@@ -2325,7 +2325,7 @@ function LargeFileActions(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: error.message,
+        description: thrownErrorMessage(error, m) ?? error.message,
       }),
   });
   const isCopied = hasCopied && copiedPath === props.absolutePath;

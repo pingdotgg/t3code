@@ -194,7 +194,7 @@ export function AttachmentFilePreview(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: error.message,
+        description: thrownErrorMessage(error, messages) ?? error.message,
       }),
   });
   // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents

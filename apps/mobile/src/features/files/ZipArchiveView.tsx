@@ -162,7 +162,6 @@ async function readArchiveBody(
 }
 
 async function openArchive(bytes: ArrayBuffer, signal: AbortSignal, password?: string) {
-  const m = await getMessages();
   let files: Awaited<ReturnType<typeof boundedZip>>;
   try {
     files = await boundedZip(bytes, ARCHIVE_MAX_BYTES, {
@@ -177,6 +176,7 @@ async function openArchive(bytes: ArrayBuffer, signal: AbortSignal, password?: s
       (cause.code === "password-required" || cause.code === "password-incorrect")
     )
       return { status: "locked", bytes, incorrect: cause.code === "password-incorrect" } as const;
+    const m = await getMessages();
     throw new ZipFailureError({
       failure: {
         title: msg("Couldn't browse this ZIP"),

@@ -325,7 +325,7 @@ export function ServerUpdateAction({
       toastManager.add({
         type: "error",
         title: gt`Could not copy update command`,
-        description: error.message,
+        description: thrownErrorMessage(error, messages) ?? error.message,
       });
     },
   });

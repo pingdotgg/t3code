@@ -297,11 +297,12 @@ export function ThemeSearchSection({
         onInstalled(imported, { updated });
       }
     } catch (cause) {
+      const m = await getMessages();
       if (!installSignal.aborted) {
         setError(
           cause instanceof Error
-            ? (thrownErrorMessage(cause, messages) ?? cause.message)
-            : gt`That theme could not be added.`,
+            ? (thrownErrorMessage(cause, m) ?? cause.message)
+            : m(msg("That theme could not be added.")),
         );
       }
     }

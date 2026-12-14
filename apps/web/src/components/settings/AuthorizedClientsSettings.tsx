@@ -251,7 +251,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 ? gt`Could not copy pairing URL`
                 : gt`Could not copy pairing code`
             : gt`Clipboard copy unavailable`,
-          description: canCopyToClipboard ? error.message : gt`Showing the full value instead.`,
+          description: canCopyToClipboard
+            ? (thrownErrorMessage(error, m) ?? error.message)
+            : gt`Showing the full value instead.`,
         }),
       );
     },
