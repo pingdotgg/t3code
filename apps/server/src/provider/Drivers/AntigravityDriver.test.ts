@@ -1444,4 +1444,74 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.assertClosed;
     }),
   );
+
+  it.effect.skipIf(windowsHost)(
+    "syncs materialized user skills on snapshot refresh when the profile exists",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-home-" });
+        const skillDir = path.join(fakeHome, ".gemini", "config", "skills", "review");
+        const instanceId = ProviderInstanceId.make("antigravity-skill-refresh");
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+        yield* fs.makeDirectory(skillDir, { recursive: true });
+        yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), "v1");
+
+        const instance = yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "Skill refresh",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [{ name: "HOME", value: fakeHome, sensitive: false }],
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              supported: true,
+              state: Effect.succeed(noManagedRuntime),
+              changes: Stream.make(noManagedRuntime),
+              latestVersion: Effect.succeed(null),
+              latestVersionChanges: Stream.make(null),
+              fetchChannelVersion: Effect.succeed(null),
+              invalidateUpdateCheck: Effect.void,
+              checkForUpdate: Effect.void,
+              compatibility: () => Effect.undefined,
+              resolve: () =>
+                Effect.succeed({
+                  executablePath: "/mock/agy",
+                  source: "override",
+                  version: "1.5.22",
+                  managedVersionDirectory: null,
+                }),
+              acquire: () => Effect.die("unused"),
+            }),
+          ),
+        );
+
+        // Refresh does not create a profile directory for an uninitialized instance.
+        yield* instance.snapshot.refresh;
+        expect(yield* fs.exists(directories.profile)).toBe(false);
+
+        // Once the profile exists, refresh materializes updates from ~/.gemini/config/skills.
+        yield* fs.makeDirectory(directories.profile, { recursive: true });
+        yield* instance.snapshot.refresh;
+        const profileSkill = path.join(
+          directories.profile,
+          "config",
+          "skills",
+          "review",
+          "SKILL.md",
+        );
+        expect(yield* fs.readFileString(profileSkill)).toBe("v1");
+
+        yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), "v2");
+        yield* instance.snapshot.refresh;
+        expect(yield* fs.readFileString(profileSkill)).toBe("v2");
+      }),
+  );
 });

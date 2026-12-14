@@ -215,6 +215,7 @@ it.effect("reads skill targets from live provider instances", () =>
 it.effect("refreshes provider skill discoveries after a shared location changes", () =>
   Effect.gen(function* () {
     const cached = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+    const refreshedInstances = yield* Ref.make<ReadonlyArray<string>>([]);
     const provider = yield* decodeProvider({
       instanceId: "codex",
       driver: "codex",
@@ -241,11 +242,25 @@ it.effect("refreshes provider skill discoveries after a shared location changes"
             Layer.mock(ProviderRegistry.ProviderRegistry)({
               getProviders: Ref.get(cached),
               refresh: () => Ref.set(cached, [provider]).pipe(Effect.as([provider])),
+              refreshInstance: (id) =>
+                Ref.update(refreshedInstances, (items) => [...items, id]).pipe(Effect.as([])),
             }),
           ),
           Layer.provide(
             Layer.mock(ServerSettings.ServerSettingsService)({
-              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              getSettings: Effect.succeed({
+                ...DEFAULT_SERVER_SETTINGS,
+                providerInstances: {
+                  antigravity: {
+                    driver: ProviderDriverKind.make("antigravity"),
+                    enabled: true,
+                  },
+                  "antigravity-work": {
+                    driver: ProviderDriverKind.make("antigravity"),
+                    enabled: true,
+                  },
+                },
+              }),
             }),
           ),
           Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
@@ -262,6 +277,25 @@ it.effect("refreshes provider skill discoveries after a shared location changes"
     ]);
     expect(yield* host.discovered).toEqual([
       { name: "review", path: "/fixture/.agents/skills/review/SKILL.md", provider: "codex" },
+    ]);
+    yield* host.refresh([
+      { id: "custom-gemini", label: "Custom", directory: "/fixture/.gemini/config/skills" },
+    ]);
+    expect((yield* Ref.get(refreshedInstances)).toSorted()).toEqual([
+      "antigravity",
+      "antigravity-work",
+    ]);
+    yield* Ref.set(refreshedInstances, []);
+    yield* host.refresh([
+      {
+        id: "custom-cli",
+        label: "Antigravity CLI",
+        directory: "/fixture/.gemini/antigravity-cli/skills",
+      },
+    ]);
+    expect((yield* Ref.get(refreshedInstances)).toSorted()).toEqual([
+      "antigravity",
+      "antigravity-work",
     ]);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

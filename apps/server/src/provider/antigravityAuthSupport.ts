@@ -1,4 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- rmdir must refuse non-empty paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- lstat distinguishes symlinks without following them and rmdir refuses non-empty paths.
 import * as NodeFSP from "node:fs/promises";
 
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
@@ -298,6 +298,526 @@ export function antigravityUsageEnvironment(
   };
 }
 
+const MANAGED_SKILLS_MANIFEST = ".t3-managed-skills.json";
+const STAGING_ENTRY_PREFIX = ".t3-sync-";
+const MAX_SYNC_SKILLS_PER_ROOT = 1_000;
+const MAX_SYNC_FILES_PER_SKILL = 1_000;
+const MAX_SYNC_BYTES_PER_SKILL = 25 * 1024 * 1024;
+const MAX_SYNC_BYTES_PER_ROOT = 256 * 1024 * 1024;
+const SKIPPED_SKILL_SUBENTRIES = new Set([".git", "node_modules"]);
+const ManagedSkillsManifest = Schema.Struct({
+  version: Schema.Literal(1),
+  entries: Schema.Record(Schema.String, Schema.String),
+});
+type ManagedSkillsManifest = typeof ManagedSkillsManifest.Type;
+const decodeManagedSkillsManifest = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ManagedSkillsManifest),
+);
+const encodeManagedSkillsManifest = Schema.encodeSync(Schema.fromJsonString(ManagedSkillsManifest));
+
+class AntigravitySkillSyncError extends Schema.TaggedError<
+  AntigravitySkillSyncError,
+  { readonly brand: unique symbol }
+>()("AntigravitySkillSyncError", {
+  destination: Schema.String,
+  reason: Schema.Literals(["io", "escaped-symlink", "budget-exhausted", "unexpected-type"]),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "escaped-symlink":
+        return `Antigravity skill contained a link escaping its root at ${this.destination}.`;
+      case "budget-exhausted":
+        return `Antigravity skill exceeded sync limits at ${this.destination}.`;
+      case "unexpected-type":
+        return `Antigravity skill destination has an unexpected file type at ${this.destination}.`;
+      case "io":
+        return `Could not sync Antigravity user skills at ${this.destination}.`;
+    }
+  }
+}
+
+type MaterializedSkillSnapshot =
+  | {
+      readonly kind: "file";
+      readonly digest: string;
+      readonly bytes: Uint8Array;
+      readonly mode: number;
+    }
+  | {
+      readonly kind: "directory";
+      readonly digest: string;
+      readonly directories: ReadonlyArray<string>;
+      readonly files: ReadonlyArray<{
+        readonly relativePath: string;
+        readonly bytes: Uint8Array;
+        readonly mode: number;
+      }>;
+    };
+
+function isInsideRoot(path: Path.Path, root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate);
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
+}
+
+function isErrnoCode(cause: unknown, codes: ReadonlyArray<string>): boolean {
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    typeof cause.code === "string" &&
+    codes.includes(cause.code)
+  );
+}
+
+// Per-entry helpers run inside syncAntigravityUserSkills's tracing span.
+const lstatIfPresent = Effect.fnUntraced(function* (filePath: string) {
+  return yield* Effect.tryPromise({
+    try: () =>
+      NodeFSP.lstat(filePath).catch((cause) =>
+        isErrnoCode(cause, ["ENOENT", "ENOTDIR"]) ? undefined : Promise.reject(cause),
+      ),
+    catch: (cause) => new AntigravitySkillSyncError({ destination: filePath, reason: "io", cause }),
+  });
+});
+
+const sha256Hex = Effect.fnUntraced(function* (bytes: Uint8Array) {
+  const input =
+    bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? (bytes as Uint8Array<ArrayBuffer>)
+      : bytes.slice();
+  const digest = yield* Effect.promise(() => globalThis.crypto.subtle.digest("SHA-256", input));
+  return Hex.encode(new Uint8Array(digest));
+});
+
+const snapshotSkillEntry = Effect.fnUntraced(function* (input: {
+  readonly sourceEntryPath: string;
+  readonly remainingRootBytes: { value: number };
+}): Effect.fn.Return<
+  MaterializedSkillSnapshot,
+  AntigravitySkillSyncError | PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const entryRealRoot = yield* fs.realPath(input.sourceEntryPath);
+  const rootInfo = yield* fs.stat(entryRealRoot);
+  const textEncoder = new TextEncoder();
+
+  if (rootInfo.type === "File") {
+    const declaredSize = Number(rootInfo.size);
+    if (declaredSize > MAX_SYNC_BYTES_PER_SKILL || declaredSize > input.remainingRootBytes.value) {
+      return yield* new AntigravitySkillSyncError({
+        destination: input.sourceEntryPath,
+        reason: "budget-exhausted",
+      });
+    }
+    const bytes = yield* fs.readFile(entryRealRoot);
+    if (
+      bytes.byteLength > MAX_SYNC_BYTES_PER_SKILL ||
+      bytes.byteLength > input.remainingRootBytes.value
+    ) {
+      return yield* new AntigravitySkillSyncError({
+        destination: input.sourceEntryPath,
+        reason: "budget-exhausted",
+      });
+    }
+    const hash = yield* sha256Hex(bytes);
+    const mode = (rootInfo.mode & 0o777) | 0o600;
+    const digest = yield* sha256Hex(textEncoder.encode(`file\0${mode & 0o111}\0${hash}`));
+    input.remainingRootBytes.value -= bytes.byteLength;
+    return { kind: "file", digest, bytes, mode };
+  }
+
+  if (rootInfo.type !== "Directory") {
+    return yield* new AntigravitySkillSyncError({
+      destination: input.sourceEntryPath,
+      reason: "unexpected-type",
+    });
+  }
+
+  const directories: Array<string> = [];
+  const files: Array<{
+    readonly relativePath: string;
+    readonly bytes: Uint8Array;
+    readonly mode: number;
+  }> = [];
+  const hashes: Array<string> = [];
+  let entryCount = 0;
+  let skillBytes = 0;
+
+  const visit = Effect.fnUntraced(function* (
+    directory: string,
+    relative: string,
+    ancestors: ReadonlySet<string>,
+  ): Effect.fn.Return<void, AntigravitySkillSyncError | PlatformError.PlatformError> {
+    const real = yield* fs.realPath(directory);
+    if (!isInsideRoot(path, entryRealRoot, real) || ancestors.has(real)) {
+      return yield* new AntigravitySkillSyncError({
+        destination: directory,
+        reason: "escaped-symlink",
+      });
+    }
+    const nextAncestors = new Set([...ancestors, real]);
+    for (const childName of (yield* fs.readDirectory(directory)).toSorted()) {
+      if (SKIPPED_SKILL_SUBENTRIES.has(childName)) continue;
+      const childPath = path.join(directory, childName);
+      const childReal = yield* fs.realPath(childPath);
+      if (!isInsideRoot(path, entryRealRoot, childReal)) {
+        return yield* new AntigravitySkillSyncError({
+          destination: childPath,
+          reason: "escaped-symlink",
+        });
+      }
+      const info = yield* fs.stat(childReal);
+      const relativePath = relative ? path.join(relative, childName) : childName;
+      const posixRelative = relativePath.split(path.sep).join("/");
+      if (info.type === "Directory") {
+        if (++entryCount > MAX_SYNC_FILES_PER_SKILL) {
+          return yield* new AntigravitySkillSyncError({
+            destination: childPath,
+            reason: "budget-exhausted",
+          });
+        }
+        directories.push(relativePath);
+        hashes.push(`dir\0${posixRelative}`);
+        yield* visit(childPath, relativePath, nextAncestors);
+      } else if (info.type === "File") {
+        const declaredSize = Number(info.size);
+        if (
+          declaredSize > MAX_SYNC_BYTES_PER_SKILL ||
+          skillBytes + declaredSize > MAX_SYNC_BYTES_PER_SKILL ||
+          skillBytes + declaredSize > input.remainingRootBytes.value
+        ) {
+          return yield* new AntigravitySkillSyncError({
+            destination: childPath,
+            reason: "budget-exhausted",
+          });
+        }
+        const bytes = yield* fs.readFile(childReal);
+        skillBytes += bytes.byteLength;
+        if (
+          ++entryCount > MAX_SYNC_FILES_PER_SKILL ||
+          skillBytes > MAX_SYNC_BYTES_PER_SKILL ||
+          skillBytes > input.remainingRootBytes.value
+        ) {
+          return yield* new AntigravitySkillSyncError({
+            destination: childPath,
+            reason: "budget-exhausted",
+          });
+        }
+        const hash = yield* sha256Hex(bytes);
+        const mode = (info.mode & 0o777) | 0o600;
+        files.push({ relativePath, bytes, mode });
+        hashes.push(`file\0${posixRelative}\0${mode & 0o111}\0${hash}`);
+      } else {
+        return yield* new AntigravitySkillSyncError({
+          destination: childPath,
+          reason: "unexpected-type",
+        });
+      }
+    }
+  });
+
+  yield* visit(entryRealRoot, "", new Set());
+  input.remainingRootBytes.value -= skillBytes;
+  const digest = yield* sha256Hex(textEncoder.encode(`dir\0${hashes.join("\0")}`));
+  return { kind: "directory", digest, directories, files };
+});
+
+const writeMaterializedSkillEntry = Effect.fnUntraced(function* (input: {
+  readonly destinationRoot: string;
+  readonly entryName: string;
+  readonly snapshot: MaterializedSkillSnapshot;
+}): Effect.fn.Return<
+  void,
+  AntigravitySkillSyncError | PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const targetPath = path.join(input.destinationRoot, input.entryName);
+  const stagingPath =
+    input.snapshot.kind === "file"
+      ? yield* fs.makeTempFile({
+          directory: input.destinationRoot,
+          prefix: `${STAGING_ENTRY_PREFIX}stage-`,
+        })
+      : yield* fs.makeTempDirectory({
+          directory: input.destinationRoot,
+          prefix: `${STAGING_ENTRY_PREFIX}stage-`,
+        });
+  let backupParent: string | undefined;
+
+  yield* Effect.gen(function* () {
+    if (input.snapshot.kind === "file") {
+      yield* fs.writeFile(stagingPath, input.snapshot.bytes);
+      yield* fs.chmod(stagingPath, input.snapshot.mode);
+    } else {
+      for (const relativeDirectory of input.snapshot.directories) {
+        yield* fs.makeDirectory(path.join(stagingPath, relativeDirectory), { recursive: true });
+      }
+      for (const file of input.snapshot.files) {
+        const filePath = path.join(stagingPath, file.relativePath);
+        yield* fs.writeFile(filePath, file.bytes);
+        yield* fs.chmod(filePath, file.mode);
+      }
+    }
+
+    const hadExisting = (yield* lstatIfPresent(targetPath)) !== undefined;
+    let backupPath: string | undefined;
+    if (hadExisting) {
+      backupParent = yield* fs.makeTempDirectory({
+        directory: input.destinationRoot,
+        prefix: `${STAGING_ENTRY_PREFIX}backup-`,
+      });
+      backupPath = path.join(backupParent, "entry");
+      yield* fs.rename(targetPath, backupPath);
+    }
+    yield* fs
+      .rename(stagingPath, targetPath)
+      .pipe(
+        Effect.tapError(() =>
+          backupPath !== undefined
+            ? fs.rename(backupPath, targetPath).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+      );
+  }).pipe(
+    Effect.ensuring(
+      fs
+        .remove(stagingPath, { recursive: true, force: true })
+        .pipe(
+          Effect.ignore,
+          Effect.andThen(
+            Effect.suspend(() =>
+              backupParent === undefined
+                ? Effect.void
+                : fs.remove(backupParent, { recursive: true, force: true }).pipe(Effect.ignore),
+            ),
+          ),
+        ),
+    ),
+  );
+});
+
+function manifestEntriesEqual(
+  left: Readonly<Record<string, string>>,
+  right: Readonly<Record<string, string>>,
+): boolean {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key) || left[key] !== right[key]) return false;
+  }
+  return true;
+}
+
+/**
+ * Private GEMINI_HOME isolates credentials and hooks, and Antigravity's native `read_file`
+ * enforces a strict path boundary after resolving symlinks. Materialize global skills from
+ * `~/.gemini` into the private profile as real files so symlinked skills stay readable.
+ */
+export const syncAntigravityUserSkills = Effect.fn("syncAntigravityUserSkills")(function* (input: {
+  readonly profileDirectory: string;
+  readonly userHome: string;
+}): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const destinations = antigravityUserSkillDirectories(path, input.profileDirectory);
+  const sources = antigravityUserSkillDirectories(path, path.join(input.userHome, ".gemini"));
+
+  for (const [destination, source] of [
+    [destinations[0], sources[0]],
+    [destinations[1], sources[1]],
+  ] as const) {
+    yield* Effect.gen(function* () {
+      if (path.resolve(destination) === path.resolve(source)) return;
+      const manifestPath = path.join(destination, MANAGED_SKILLS_MANIFEST);
+      const sourceInfo = yield* fs
+        .stat(source)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+      const destLstat = yield* lstatIfPresent(destination);
+
+      if (sourceInfo?.type !== "Directory") {
+        if (destLstat === undefined) return;
+        if (destLstat.isSymbolicLink()) {
+          yield* fs.remove(destination);
+          return;
+        }
+        if (destLstat.isDirectory()) {
+          const manifestInfo = yield* lstatIfPresent(manifestPath);
+          if (manifestInfo?.isFile()) {
+            yield* fs.remove(destination, { recursive: true, force: true });
+          }
+        }
+        return;
+      }
+
+      if (destLstat !== undefined && !destLstat.isSymbolicLink()) {
+        const realSource = yield* fs.realPath(source);
+        const realDestination = yield* fs.realPath(destination);
+        if (realSource === realDestination) return;
+      }
+
+      // Manifest writes run inside syncAntigravityUserSkills's span.
+      const writeManifest = Effect.fnUntraced(function* (
+        entries: Readonly<Record<string, string>>,
+      ) {
+        const tempManifest = yield* fs.makeTempFile({
+          directory: destination,
+          prefix: `${STAGING_ENTRY_PREFIX}manifest-`,
+        });
+        yield* fs
+          .writeFileString(
+            tempManifest,
+            `${encodeManagedSkillsManifest({ version: 1, entries })}\n`,
+          )
+          .pipe(
+            Effect.andThen(fs.rename(tempManifest, manifestPath)),
+            Effect.ensuring(fs.remove(tempManifest, { force: true }).pipe(Effect.ignore)),
+          );
+      });
+
+      let previousManifest: ManagedSkillsManifest;
+      if (destLstat === undefined) {
+        yield* fs.makeDirectory(destination, { recursive: true });
+        previousManifest = { version: 1, entries: {} };
+        // Mark ownership before writing skills so an interrupted first sync still recovers.
+        yield* writeManifest(previousManifest.entries);
+      } else if (destLstat.isSymbolicLink()) {
+        yield* fs.remove(destination);
+        yield* fs.makeDirectory(destination, { recursive: true });
+        previousManifest = { version: 1, entries: {} };
+        yield* writeManifest(previousManifest.entries);
+      } else if (destLstat.isDirectory()) {
+        const manifestInfo = yield* lstatIfPresent(manifestPath);
+        if (manifestInfo?.isFile()) {
+          previousManifest = yield* fs.readFileString(manifestPath).pipe(
+            Effect.flatMap(decodeManagedSkillsManifest),
+            Effect.orElseSucceed(() => ({ version: 1 as const, entries: {} })),
+          );
+        } else {
+          // A real non-empty folder without T3's manifest holds user-owned content and is left alone.
+          const existingEntries = yield* fs.readDirectory(destination);
+          if (existingEntries.length > 0) return;
+          previousManifest = { version: 1, entries: {} };
+          yield* writeManifest(previousManifest.entries);
+        }
+      } else {
+        return yield* new AntigravitySkillSyncError({
+          destination,
+          reason: "unexpected-type",
+        });
+      }
+
+      const remainingRootBytes = { value: MAX_SYNC_BYTES_PER_ROOT };
+      const allSourceNames = (yield* fs.readDirectory(source))
+        .filter((name) => !name.startsWith("."))
+        .toSorted();
+      const sourceNames = allSourceNames.slice(0, MAX_SYNC_SKILLS_PER_ROOT);
+      const truncatedSourceNames = allSourceNames.slice(MAX_SYNC_SKILLS_PER_ROOT);
+      const nextEntries: Record<string, string> = {};
+      const preservedNames = new Set<string>();
+      const preservePrevious = Effect.fnUntraced(function* (name: string) {
+        preservedNames.add(name);
+        const previousDigest = Object.hasOwn(previousManifest.entries, name)
+          ? previousManifest.entries[name]
+          : undefined;
+        if (
+          previousDigest !== undefined &&
+          (yield* lstatIfPresent(path.join(destination, name))) !== undefined
+        ) {
+          nextEntries[name] = previousDigest;
+        }
+      });
+
+      if (truncatedSourceNames.length > 0) {
+        yield* Effect.logWarning("Antigravity user skill sync hit the per-root skill limit.", {
+          source,
+          destination,
+          limit: MAX_SYNC_SKILLS_PER_ROOT,
+          skippedCount: truncatedSourceNames.length,
+        });
+        for (const name of truncatedSourceNames) {
+          yield* preservePrevious(name);
+        }
+      }
+
+      for (const name of sourceNames) {
+        const sourceEntryPath = path.join(source, name);
+        const targetPath = path.join(destination, name);
+        const snapshotResult = yield* snapshotSkillEntry({
+          sourceEntryPath,
+          remainingRootBytes,
+        }).pipe(Effect.result);
+        if (snapshotResult._tag === "Failure") {
+          yield* Effect.logWarning("Skipping Antigravity user skill during profile sync.", {
+            source: sourceEntryPath,
+            destination: targetPath,
+            error: snapshotResult.failure,
+          });
+          yield* preservePrevious(name);
+          continue;
+        }
+        const snapshot = snapshotResult.success;
+
+        const existingTarget = yield* lstatIfPresent(targetPath);
+        const matchesKind =
+          existingTarget !== undefined &&
+          !existingTarget.isSymbolicLink() &&
+          (snapshot.kind === "directory" ? existingTarget.isDirectory() : existingTarget.isFile());
+        const upToDate =
+          matchesKind &&
+          Object.hasOwn(previousManifest.entries, name) &&
+          previousManifest.entries[name] === snapshot.digest;
+        if (!upToDate) {
+          const writeResult = yield* writeMaterializedSkillEntry({
+            destinationRoot: destination,
+            entryName: name,
+            snapshot,
+          }).pipe(Effect.result);
+          if (writeResult._tag === "Failure") {
+            yield* Effect.logWarning(
+              "Failed to write Antigravity user skill during profile sync.",
+              {
+                source: sourceEntryPath,
+                destination: targetPath,
+                error: writeResult.failure,
+              },
+            );
+            yield* preservePrevious(name);
+            continue;
+          }
+        }
+        nextEntries[name] = snapshot.digest;
+      }
+
+      for (const existingName of yield* fs.readDirectory(destination)) {
+        if (existingName === MANAGED_SKILLS_MANIFEST) continue;
+        if (Object.hasOwn(nextEntries, existingName) || preservedNames.has(existingName)) continue;
+        yield* fs.remove(path.join(destination, existingName), { recursive: true, force: true });
+      }
+
+      if (!manifestEntriesEqual(previousManifest.entries, nextEntries)) {
+        yield* writeManifest(nextEntries);
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Antigravity user skills could not be synced into the profile.", {
+          destination,
+          source,
+          error,
+        }),
+      ),
+    );
+  }
+});
+
 class AntigravitySkillLinkError extends Schema.TaggedError<
   AntigravitySkillLinkError,
   { readonly brand: unique symbol }
@@ -314,7 +834,7 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials and hooks; link global rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -322,19 +842,10 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const userGemini = path.join(input.userHome, ".gemini");
-  const links = antigravityUserSkillDirectories(path, input.profileDirectory);
-  const targets = antigravityUserSkillDirectories(path, userGemini);
-  for (const [link, target] of [
-    [links[0], targets[0]],
-    [links[1], targets[1]],
-    ...antigravityUserConfigFiles.map(
-      (segments) =>
-        [
-          path.join(input.profileDirectory, ...segments),
-          path.join(userGemini, ...segments),
-        ] as const,
-    ),
-  ] as const) {
+  for (const [link, target] of antigravityUserConfigFiles.map(
+    (segments) =>
+      [path.join(input.profileDirectory, ...segments), path.join(userGemini, ...segments)] as const,
+  )) {
     yield* Effect.gen(function* () {
       // The harness creates these folders itself, and mkdir fails on a dangling link.
       if (!(yield* fs.exists(target))) {
@@ -392,6 +903,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  readonly syncUserSkills?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -502,6 +1014,9 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       ),
     );
   yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome });
+  if (input.syncUserSkills !== false) {
+    yield* syncAntigravityUserSkills({ profileDirectory: geminiHome, userHome });
+  }
   return profile;
 });
 

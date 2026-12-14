@@ -175,23 +175,46 @@ const make = Effect.gen(function* () {
     Effect.map((rows) => (rows[0]?.count ?? 0) > 0),
     Effect.mapError((cause) => new SkillManagerError({ operation: "busy", reason: "io", cause })),
   );
+  // Canonicalization runs inside SkillHost.refresh's tracing span.
+  const canonicalDirectory = Effect.fnUntraced(function* (directory: string) {
+    return yield* fs.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory)));
+  });
   const refresh = Effect.fn("SkillHost.refresh")(function* (bound: ReadonlyArray<SkillTarget>) {
+    const sharedDirectory = yield* canonicalDirectory(path.join(home, ".agents", "skills"));
+    const boundDirectories = new Set(
+      yield* Effect.forEach(bound, (target) => canonicalDirectory(target.directory)),
+    );
     if (
-      bound.some(
-        (target) =>
-          target.id === "directory:shared" ||
-          target.directory === path.join(home, ".agents", "skills"),
-      )
+      bound.some((target) => target.id === "directory:shared") ||
+      boundDirectories.has(sharedDirectory)
     ) {
       yield* providers.refresh();
       return;
     }
-    const ids = [
-      ...new Set(
-        bound.flatMap((target) => (target.providerInstanceId ? [target.providerInstanceId] : [])),
-      ),
-    ];
-    yield* Effect.forEach(ids, (id) => providers.refreshInstance(id), { discard: true });
+    const ids = new Set<ProviderInstanceId>(
+      bound.flatMap((target) => (target.providerInstanceId ? [target.providerInstanceId] : [])),
+    );
+    if (boundDirectories.size > 0) {
+      const currentTargets = yield* targets.pipe(Effect.orElseSucceed(() => []));
+      for (const candidate of currentTargets) {
+        if (!candidate.providerInstanceId) continue;
+        const candidateDirectory = yield* canonicalDirectory(candidate.directory);
+        if (boundDirectories.has(candidateDirectory)) {
+          ids.add(candidate.providerInstanceId);
+          continue;
+        }
+        // Antigravity reads both ~/.gemini/config/skills and ~/.gemini/antigravity-cli/skills.
+        const geminiRoot = path.dirname(path.dirname(candidate.directory));
+        const [configSkills, cliSkills] = antigravityUserSkillDirectories(path, geminiRoot);
+        if (
+          path.resolve(candidate.directory) === path.resolve(configSkills) &&
+          boundDirectories.has(yield* canonicalDirectory(cliSkills))
+        ) {
+          ids.add(candidate.providerInstanceId);
+        }
+      }
+    }
+    yield* Effect.forEach([...ids], (id) => providers.refreshInstance(id), { discard: true });
   });
   const discovered = providers.getProviders.pipe(
     Effect.map((entries) =>
