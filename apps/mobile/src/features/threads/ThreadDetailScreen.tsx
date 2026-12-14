@@ -925,6 +925,23 @@ function ThreadDetailBody(
   }, [deferredId, deferred, setDeferredId]);
   const visibleUserInput = deferred === null ? props.activePendingUserInput : null;
   const floatingStatus = ((): FloatingWorkingStatus | null => {
+    const question =
+      deferred !== null && props.activePendingUserInput !== null
+        ? {
+            kind: "question" as const,
+            label: gt`Agent has a question`,
+            disabled: dictating,
+            onPress: () => {
+              const current = voice.session.getSnapshot();
+              const busy =
+                current.ownerKey === (props.composerDraftKey ?? selectedThreadKey) &&
+                voiceInputBlocksSubmission(current.state);
+              if (openDictationQuestion(appAtomRegistry, selectedThreadKey, deferred, busy)) {
+                Keyboard.dismiss();
+              }
+            },
+          }
+        : null;
     const connectionStatus = connectionFloatingStatus(
       {
         connectionError: props.connectionError,
@@ -934,8 +951,14 @@ function ThreadDetailBody(
       },
       messages,
     );
-    if (connectionStatus !== null && !props.draftMode) {
-      return connectionStatus;
+    if (connectionStatus?.kind === "connection" && !props.draftMode) {
+      // A cached question can be opened without reconnecting.
+      return question === null
+        ? connectionStatus
+        : {
+            ...connectionStatus,
+            action: { ...question, accessibilityLabel: question.label },
+          };
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
     if (runStop !== null && contentPresentationKind === "ready") {
@@ -963,22 +986,7 @@ function ThreadDetailBody(
             : null,
       };
     }
-    if (deferred !== null && props.activePendingUserInput !== null) {
-      return {
-        kind: "question",
-        label: gt`Agent has a question`,
-        disabled: dictating,
-        onPress: () => {
-          const current = voice.session.getSnapshot();
-          const busy =
-            current.ownerKey === (props.composerDraftKey ?? selectedThreadKey) &&
-            voiceInputBlocksSubmission(current.state);
-          if (openDictationQuestion(appAtomRegistry, selectedThreadKey, deferred, busy)) {
-            Keyboard.dismiss();
-          }
-        },
-      };
-    }
+    if (question !== null) return question;
     if (props.activePendingApproval !== null || props.activePendingUserInput !== null) {
       return null;
     }

@@ -84,7 +84,8 @@ export function FloatingWorkingControl(props: {
   const actions: ReadonlyArray<FloatingStatusAction> =
     props.status?.kind === "goal"
       ? props.status.actions
-      : props.status?.kind === "stop" && props.status.action !== null
+      : (props.status?.kind === "stop" || props.status?.kind === "connection") &&
+          props.status.action
         ? [props.status.action]
         : [];
   const hasQueue = props.queuedCount > 0;
@@ -92,13 +93,16 @@ export function FloatingWorkingControl(props: {
   const [previewWidth, setPreviewWidth] = useState(0);
   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
   const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
-  const availableLabelWidth = Math.max(
+  const availableStatusWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
       reservedWidth -
-      (actions.length > 0 ? actionWidth : 0) -
       (hasQueue ? queueWidth : 0) -
       (hasPreview ? previewWidth : 0),
+  );
+  const availableLabelWidth = Math.max(
+    0,
+    availableStatusWidth - (actions.length > 0 ? actionWidth : 0),
   );
   const labelWidth = Math.max(
     0,
@@ -224,6 +228,11 @@ export function FloatingWorkingControl(props: {
                 accessibilityState={{ disabled: action.disabled }}
                 disabled={action.disabled}
                 onPress={action.onPress}
+                style={
+                  props.status?.kind === "connection"
+                    ? { maxWidth: Math.max(CONTROL_HEIGHT, availableStatusWidth * 0.6) }
+                    : undefined
+                }
                 className={`h-11 items-center justify-center px-3 active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
               >
                 <Text className="font-t3-medium text-xs text-foreground" numberOfLines={1}>
