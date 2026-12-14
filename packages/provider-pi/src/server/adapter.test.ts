@@ -2618,6 +2618,7 @@ describe("PiAdapterV2", () => {
     [
       {
         name: "raw length",
+        prompt: "Hello pi",
         stopReason: "stop",
         rawStopReason: "length",
         content: [],
@@ -2625,17 +2626,26 @@ describe("PiAdapterV2", () => {
       },
       {
         name: "tool call",
+        prompt: "Hello pi",
         stopReason: "length",
         rawStopReason: undefined,
         content: [{ type: "toolCall", id: "tool", name: "test", arguments: {} }],
         status: "completed",
       },
+      {
+        name: "slash-prefixed model prompt",
+        prompt: "/skill:review",
+        stopReason: "length",
+        rawStopReason: undefined,
+        content: [{ type: "thinking", thinking: "reasoning only" }],
+        status: "failed",
+      },
     ] as const,
     "handles $name",
-    ({ stopReason, rawStopReason, content, status }) =>
+    ({ prompt, stopReason, rawStopReason, content, status }) =>
       Effect.gen(function* () {
         const { fake, thread } = yield* openPi();
-        const turn = yield* beginTurn(thread, fake);
+        const turn = yield* beginTurn(thread, fake, prompt);
         yield* fake.emitAll(
           {
             type: "message_end",
@@ -2648,28 +2658,62 @@ describe("PiAdapterV2", () => {
       }),
   );
 
-  piTest(
-    "clears a length failure when a later assistant response succeeds",
-    Effect.gen(function* () {
-      const { fake, thread } = yield* openPi();
-      const turn = yield* beginTurn(thread, fake);
-      yield* fake.emitAll(
-        { type: "message_end", message: { role: "assistant", content: [], stopReason: "length" } },
-        pi.retryStart(1, 2, 1_000, "output limit"),
-        {
-          type: "message_end",
-          message: {
-            role: "assistant",
-            content: [{ type: "text", text: "Recovered" }],
-            stopReason: "stop",
+  piEach(
+    [
+      {
+        name: "a later response completes",
+        events: [
+          {
+            type: "message_end",
+            message: { role: "assistant", content: [], stopReason: "length" },
           },
-        },
-        pi.retryEnd(1),
-        pi.agentEnd(),
-        pi.settled(),
-      );
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-    }),
+          pi.retryStart(1, 2, 1_000, "output limit"),
+          {
+            type: "message_end",
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "Recovered" }],
+              stopReason: "stop",
+            },
+          },
+          pi.retryEnd(1),
+        ],
+        status: "completed",
+      },
+      {
+        name: "an empty retry after a provider error fails",
+        events: [
+          {
+            type: "message_end",
+            message: {
+              role: "assistant",
+              content: [],
+              stopReason: "error",
+              errorMessage: "overloaded",
+            },
+          },
+          pi.retryStart(1, 2, 1_000, "overloaded"),
+          {
+            type: "message_end",
+            message: {
+              role: "assistant",
+              content: [{ type: "thinking", thinking: "reasoning only" }],
+              stopReason: "length",
+            },
+          },
+          pi.retryEnd(1),
+        ],
+        status: "failed",
+      },
+    ] as const,
+    "resolves a retried length stop: $name",
+    ({ events, status }) =>
+      Effect.gen(function* () {
+        const { fake, thread } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        yield* fake.emitAll(...events, pi.agentEnd(), pi.settled());
+        assert.equal((yield* turn.awaitTerminal()).status, status);
+      }),
   );
 
   piTest(

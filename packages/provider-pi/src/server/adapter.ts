@@ -2668,13 +2668,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 message: recordString(message, "errorMessage") ?? "Pi reported a model error.",
                 class: "provider_error",
               });
-            } else if (
-              stopReason !== "error" &&
-              stopReason !== "aborted" &&
-              !hasOutput &&
-              !turn.promptMayBeCommandOnly &&
-              turn.failure === null
-            ) {
+            } else if (stopReason !== "error" && stopReason !== "aborted" && !hasOutput) {
               const usage = recordField(message, "usage");
               const outputTokens = nonNegativeInteger(usage, "output");
               const reasoningTokens = nonNegativeInteger(usage, "reasoning");
@@ -2685,7 +2679,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   : `Pi returned an empty assistant response without a tool call (${context}). Try again or check the model configuration.`,
                 class: "provider_error",
               });
-              turn.failure = turn.emptyOutputFailure;
+              if (turn.failure === null) turn.failure = turn.emptyOutputFailure;
             }
             if (length && hasText && stopReason !== "error" && stopReason !== "aborted") {
               yield* emitSystemNotice(
