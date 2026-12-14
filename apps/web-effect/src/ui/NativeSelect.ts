@@ -8,6 +8,7 @@ export interface NativeSelectOption<V extends string = string> {
   readonly value: V;
   readonly label: string;
   readonly disabled?: boolean | undefined;
+  readonly dir?: "ltr" | "rtl" | undefined;
 }
 
 // apps/web's select trigger sizes. `appearance-none` keeps the browser from drawing the value
@@ -64,6 +65,7 @@ export const NativeSelect = <M, V extends string>(
           .key(option.value)
           .attr("value", option.value)
           .attr("disabled", option.disabled ? "" : undefined)
+          .attr("dir", option.dir)
           .children(option.label),
       ),
     );

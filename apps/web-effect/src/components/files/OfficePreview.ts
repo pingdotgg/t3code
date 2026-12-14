@@ -947,9 +947,11 @@ export const OfficePreviewNoDeps = Html.component({
                         label: m(msg({ context: "noun, spreadsheet sheet picker" })`Sheet`),
                         value: String(page),
                         size: "compact",
+                        dir: textDirection(sheetName(page)),
                         options: sheets.map((item, index) => ({
                           value: String(index),
                           label: item.name ?? sheetName(index),
+                          dir: textDirection(item.name ?? sheetName(index)),
                         })),
                         onChange: (value) =>
                           OfficePreviewMessage.PickedPage({ index: Number(value) }),
