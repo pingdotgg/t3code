@@ -234,10 +234,22 @@ const BATCH_LABELS: Record<
   }),
 };
 
+/** The list row just above the group, or just below it when nothing is above. */
+function rowBeside(root: HTMLElement): HTMLElement | null {
+  const rows = [
+    ...(root.parentElement?.closest("ul")?.querySelectorAll<HTMLElement>("[data-sidebar-row]") ??
+      []),
+  ];
+  const above = (row: HTMLElement) =>
+    (root.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+  return rows.findLast(above) ?? rows.find((row) => !above(row)) ?? null;
+}
+
 /**
  * Things that stop agents until the user acts: expired sign-ins, MCP sign-ins, machines whose
- * memory refuses every scheduled run, held accounts and manual steps. It sits under the threads that wait on an answer and collapses to three rows;
- * "and N more" lists the rest in place, each with its own action.
+ * memory refuses every scheduled run, held accounts and manual steps. It sits under the threads
+ * that wait on an answer and collapses to three rows; "and N more" lists the rest in place, each
+ * with its own action.
  */
 export function SidebarNeedsYouSystemGroup(props: {
   readonly selection: Pick<
@@ -270,11 +282,13 @@ export function SidebarNeedsYouSystemGroup(props: {
     if (root === null || index === null || document.activeElement !== document.body) return;
     const rows = root.querySelectorAll<HTMLElement>("[data-system-row]");
     const target = rows[Math.min(index, rows.length - 1)]?.querySelector<HTMLElement>("button, a");
-    // The last blocker took the whole group with it, so the box's own first row is next.
+    // The last blocker took the whole group with it, so the box's own first row is next; a window
+    // too narrow for the box lists the group among the threads, where the row beside it is.
+    const box = root.closest("section");
     const next =
       target ??
       root.querySelector<HTMLElement>("[data-system-toggle]") ??
-      root.closest("section")?.querySelector<HTMLElement>("[data-sidebar-row]");
+      (box === null ? rowBeside(root) : box.querySelector<HTMLElement>("[data-sidebar-row]"));
     // Focusing a row of this group records it again.
     focusedRow.current = null;
     // The rows scroll in a short box, so the next one may sit out of view.

@@ -489,7 +489,8 @@ const ONCE_MEMORY_RETRY = Duration.minutes(5);
 // Long enough that a brief spike, which the next occurrence outlasts, raises no notice.
 const MEMORY_STARVATION_AFTER_MS = 60 * MINUTE_MS;
 const MEMORY_STARVATION_REREAD_NANOS = BigInt(5 * MINUTE_MS) * 1_000_000n;
-// One refusal of a sparse task is not a streak, however long ago it was.
+// One moment of refusals (a sparse task, or tasks due on the same tick) is not a streak, however
+// long ago it was.
 const MEMORY_STARVATION_MIN_REFUSALS = 2;
 // An automated scheduled occurrence deferred by the per-repo cap retries once a slot can open.
 const REPO_CAPACITY_RETRY = Duration.minutes(2);
@@ -7801,7 +7802,8 @@ export const layer = Layer.effect(
           readonly latest_at: string | null;
           readonly refusals: number;
         }>`
-          SELECT MIN(started_at) AS since, MAX(started_at) AS latest_at, COUNT(*) AS refusals
+          SELECT MIN(started_at) AS since, MAX(started_at) AS latest_at,
+            COUNT(DISTINCT started_at) AS refusals
           FROM scheduled_task_runs
           WHERE skip_reason = 'memory' AND started_at > (${lastScheduledStart})
         `.pipe(

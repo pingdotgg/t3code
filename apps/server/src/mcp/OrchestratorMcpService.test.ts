@@ -7982,6 +7982,31 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
     );
 
+    it.effect("lists the tasks when the memory refusal notice cannot be read", () =>
+      Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              [existing],
+              {},
+              {
+                memoryStarvation: Effect.fail(
+                  new ScheduledTaskError({ message: "Could not read scheduled task runs." }),
+                ),
+              },
+            ),
+          ),
+        );
+        const listed = yield* mcp.listScheduledTasks(client, {});
+        assert.deepEqual(
+          [listed.tasks.map((task) => task.scheduledTaskId), listed.memoryStarvation],
+          [[existing.id], undefined],
+        );
+      }),
+    );
+
     it.effect("a change names the chat that made it, or the client outside a chat", () =>
       Effect.gen(function* () {
         const at = "2026-11-13T19:41:29.000Z";

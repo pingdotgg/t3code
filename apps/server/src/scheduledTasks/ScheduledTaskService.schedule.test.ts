@@ -2454,6 +2454,47 @@ it.effect("one refusal of a task that runs every few hours raises no memory noti
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("two tasks refused on the same tick are one refusal, not a streak", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-12-07T12:00:00.000Z"));
+    const short = { kind: "pressure", totalBytes: 24 * 1024 ** 3, pressure: "warn" } as const;
+    const layer = runHistoryLayer(
+      () =>
+        Effect.succeed({ threadId: ThreadId.make("thread-same-tick"), resumed: false } as never),
+      Layer.empty,
+      Layer.mock(MemoryAdmission.MemoryAdmission)({
+        shortage: Effect.succeed(short),
+        largestHolder: Effect.succeed(null),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const everyThreeHours = { schedule: { type: "interval", everyMs: 3 * 60 * 60_000 } } as const;
+      const tasks = yield* Effect.forEach(["Morning digest", "Morning backup"], (name) =>
+        Effect.flatMap(historyTask(name, everyThreeHours), (input) =>
+          service.upsert(input, ScheduledTaskService.CHANGED_IN_APP),
+        ),
+      );
+      const refusalTimes = Effect.map(
+        Effect.forEach(tasks, ({ task }) => service.listRuns({ id: task.id })),
+        (lists) =>
+          lists.flatMap(({ runs }) =>
+            runs.filter((run) => run.skipReason === "memory").map((run) => run.startedAt),
+          ),
+      );
+
+      yield* TestClock.adjust("3 hours");
+      const [first, second] = yield* refusalTimes;
+      expect(second).toBe(first);
+      yield* TestClock.adjust("2 hours");
+      expect(yield* service.memoryStarvation).toBeNull();
+
+      yield* TestClock.adjust("1 hour");
+      expect(yield* service.memoryStarvation).toMatchObject({ since: first });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("the server warns once per memory streak, even when memory was free at first", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-12-07T12:00:00.000Z"));

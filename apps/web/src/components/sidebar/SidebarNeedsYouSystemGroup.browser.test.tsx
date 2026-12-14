@@ -136,6 +136,8 @@ function Harness(props: {
   readonly starvations?: ReadonlyArray<MemoryStarvationEntry>;
   /** Shows the group inside a Needs you box as short as a small window makes it. */
   readonly box?: { readonly waiting: readonly string[]; readonly finished?: readonly string[] };
+  /** Shows the group among the thread list's rows, as a window too narrow for the box lays it out. */
+  readonly list?: { readonly above: readonly string[]; readonly below: readonly string[] };
 }) {
   const [holds, setHolds] = useState(props.holds ?? []);
   const [signIns, setSignIns] = useState(props.detected ?? []);
@@ -175,6 +177,12 @@ function Harness(props: {
             onCaughtUp={() => {}}
           />
         </div>
+      ) : props.list ? (
+        <ul role="presentation" style={{ width: 280 }}>
+          {props.list.above.map(threadRow)}
+          <li role="none">{group}</li>
+          {props.list.below.map(threadRow)}
+        </ul>
       ) : (
         group
       )}
@@ -402,6 +410,21 @@ it("resolving blockers by keyboard keeps focus in the group, then on a thread in
   const first = screen.getByRole("treeitem", { name: "Approval 1", exact: true });
   await expect.element(first).toHaveFocus();
   await expect.element(first).toBeInViewport({ ratio: 1 });
+});
+
+it("resolving the last blocker in a window too narrow for the box keeps focus on the row above", async () => {
+  await using screen = await render(
+    <Harness
+      list={{ above: ["Approval 1", "Approval 2"], below: ["Later 1"] }}
+      holds={[hold("codex")]}
+    />,
+    { router: "/" },
+  );
+  (screen.getByRole("button", { name: "Try again: codex (Mac)" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("treeitem", { name: "Approval 2", exact: true }))
+    .toHaveFocus();
 });
 
 it("a blocker that arrives after the user left the group does not take focus", async () => {
