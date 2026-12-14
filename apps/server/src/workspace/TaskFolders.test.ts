@@ -397,6 +397,69 @@ it.live("resumes without a discovered nested repository whose source is gone", (
   ),
 );
 
+it.live("keeps a nested checkout whose source is gone recorded while it is on disk", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, run, repository } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "/deps/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore deps");
+      const dep = yield* repository("p/deps/fake_dep");
+      state.workspaceRoot = project;
+      state.trackedFolders = [{ ...tracked(dep)[0]!, discovered: true }];
+      const { taskFolder } = yield* create("feature");
+      const taskFolders = yield* TaskFolders.TaskFolders;
+
+      yield* fileSystem.remove(dep, { recursive: true });
+      state.trackedFolders = [];
+
+      yield* taskFolders.restore({
+        taskFolder: (yield* taskFolders.find(taskFolder.root))!,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("nothing to recreate"),
+      });
+      assert.deepEqual(
+        (yield* taskFolders.find(taskFolder.root))!.repositories,
+        taskFolder.repositories,
+      );
+    }),
+  ),
+);
+
+it.live("resumes without a clone in place of a nested repository the project no longer finds", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, run, repository } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "/deps/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore deps");
+      const dep = yield* repository("p/deps/fake_dep");
+      state.workspaceRoot = project;
+      state.trackedFolders = [{ ...tracked(dep)[0]!, discovered: true }];
+      const { taskFolder } = yield* create("feature");
+      const taskFolders = yield* TaskFolders.TaskFolders;
+
+      // A Mix project's deps/ is no longer scanned, and `mix deps.get` cloned the dependency anew.
+      yield* fileSystem.writeFileString(path.join(project, "mix.exs"), "");
+      const checkout = path.join(taskFolder.root, "deps", "fake_dep");
+      yield* fileSystem.remove(checkout, { recursive: true });
+      yield* run(taskFolder.root, "clone", "-q", dep, checkout);
+      state.trackedFolders = [];
+
+      yield* taskFolders.restore({
+        taskFolder: (yield* taskFolders.find(taskFolder.root))!,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("nothing to recreate"),
+      });
+      assert.deepEqual((yield* taskFolders.find(taskFolder.root))!.repositories, []);
+    }),
+  ),
+);
+
 it.live("adopts the checkouts a project's own layout command makes, and runs its teardown", () =>
   withState((state) =>
     Effect.gen(function* () {

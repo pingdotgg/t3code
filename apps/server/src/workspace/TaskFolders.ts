@@ -1919,8 +1919,8 @@ const make = Effect.gen(function* () {
     // A project that lays its own folder out rebuilds it; whatever is still missing after that
     // comes back as a plain checkout below.
     const config = yield* projectFile(taskFolder.projectRoot);
-    // A package manager may replace an excluded dependency's worktree with its own clone. The
-    // thread resumes without it instead of refusing the clone, unless the project tracks it by hand.
+    // A package manager may replace a dependency's worktree with its own clone. The thread resumes
+    // without it once the project excludes it or no longer finds it, unless it was added by hand.
     const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
       path.resolve(taskFolder.projectRoot, entry),
     );
@@ -1928,7 +1928,6 @@ const make = Effect.gen(function* () {
       isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
       isWithinRoot(path, repository.worktreePath, taskFolder.projectPath);
     const cloned = yield* Effect.filter(taskFolder.repositories, (repository) =>
-      ignored.some((root) => isWithinRoot(path, repository.repositoryPath, root)) &&
       nested(repository)
         ? fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
             Effect.map((stat) => stat.type === "Directory"),
@@ -1936,8 +1935,8 @@ const make = Effect.gen(function* () {
           )
         : Effect.succeed(false),
     );
-    // A nested repository deleted from the project (a package manager's clone, usually) has
-    // nothing to recreate its worktree from, so the thread resumes without it.
+    // A nested repository deleted from the project has nothing to recreate its worktree from. A
+    // checkout still on disk stays recorded so cleanup keeps guarding the edits in it.
     const sourceGone = (yield* exists(taskFolder.projectRoot))
       ? yield* Effect.filter(taskFolder.repositories, (repository) =>
           nested(repository)
@@ -1945,9 +1944,15 @@ const make = Effect.gen(function* () {
             : Effect.succeed(false),
         )
       : [];
-    let stale = sourceGone;
+    const unrestorable = yield* Effect.filter(sourceGone, (repository) =>
+      exists(repository.worktreePath),
+    );
+    let stale = sourceGone.filter((repository) => !unrestorable.includes(repository));
     if (cloned.length > 0) {
       const project = yield* readProject("create", taskFolder.projectId);
+      const listed = new Set(
+        (yield* trackedFolders(project)).map((folder) => path.resolve(folder.path)),
+      );
       const explicit = new Set(
         project.trackedFolders
           .filter((folder) => !folder.discovered)
@@ -1955,21 +1960,27 @@ const make = Effect.gen(function* () {
       );
       stale = [
         ...stale,
-        ...cloned.filter(
-          (repository) =>
-            !explicit.has(path.resolve(repository.repositoryPath)) && !stale.includes(repository),
-        ),
+        ...cloned.filter((repository) => {
+          const source = path.resolve(repository.repositoryPath);
+          return (
+            !explicit.has(source) &&
+            (!listed.has(source) || ignored.some((root) => isWithinRoot(path, source, root))) &&
+            !stale.includes(repository) &&
+            !unrestorable.includes(repository)
+          );
+        }),
       ];
     }
-    let repositories = taskFolder.repositories;
+    let recorded = taskFolder.repositories;
     if (stale.length > 0) {
       yield* Effect.logWarning("Resuming without nested repositories it can no longer restore", {
         root: taskFolder.root,
         repositories: stale.map((repository) => repository.repositoryPath),
       });
-      repositories = repositories.filter((repository) => !stale.includes(repository));
-      yield* store.put({ ...taskFolder, repositories });
+      recorded = recorded.filter((repository) => !stale.includes(repository));
+      yield* store.put({ ...taskFolder, repositories: recorded });
     }
+    const repositories = recorded.filter((repository) => !unrestorable.includes(repository));
     const present = yield* Effect.forEach(
       [taskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
       exists,
