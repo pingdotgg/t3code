@@ -368,6 +368,20 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               let branchPullRequest =
                 dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
+              // Every project-root thread shares the checkout's branch, so a thread that changed
+              // no files there has no claim on that branch's PR.
+              if (
+                branchPullRequest !== null &&
+                thread.worktreePath === null &&
+                !samePullRequest(thread.branchPullRequest, branchPullRequest)
+              ) {
+                const { checkpoints } = yield* orchestrator.getThreadRecords(thread.id, [
+                  "checkpoints",
+                ]);
+                if (!checkpoints.some((checkpoint) => checkpoint.files.length > 0)) {
+                  branchPullRequest = null;
+                }
+              }
               if (
                 branchPullRequest === null &&
                 thread.branch !== null &&

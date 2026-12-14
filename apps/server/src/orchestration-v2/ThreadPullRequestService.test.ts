@@ -150,6 +150,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
     readonly threads?: ReadonlyArray<OrchestrationV2AppThread>;
     readonly checkpointScopes?: ReadonlyArray<OrchestrationV2CheckpointScope>;
+    /** Threads given a checkpoint that changed a file. */
+    readonly threadsWithChanges?: ReadonlyArray<ThreadId>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly gitManager?: Partial<GitManager.GitManager["Service"]>;
     readonly pullRequestService?: Partial<PullRequestService.PullRequestService["Service"]>;
@@ -220,6 +222,21 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 threadId: thread.id,
                 occurredAt: thread.createdAt,
                 payload: thread,
+              },
+            ],
+          });
+        }
+        for (const threadId of options.threadsWithChanges ?? []) {
+          const event = checkpointCapturedEvent(threadId);
+          if (event.type !== "checkpoint.captured") throw new Error(event.type);
+          yield* eventSink.write({
+            events: [
+              {
+                ...event,
+                payload: {
+                  ...event.payload,
+                  files: [{ path: "src/index.ts", kind: "modified", additions: 1, deletions: 0 }],
+                },
               },
             ],
           });
@@ -635,6 +652,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const dependencies = makeHarnessLayer({
           projects: [project],
           threads,
+          threadsWithChanges: threads.map((thread) => thread.id),
           onPullRequestSnapshot: () =>
             Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
           onDispatch: (command) => {
@@ -879,6 +897,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const dependencies = makeHarnessLayer({
         projects: [project],
         threads: [thread],
+        threadsWithChanges: [thread.id],
         onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
         onDispatch: (command) => {
           commands.push(command);
