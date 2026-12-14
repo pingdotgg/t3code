@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -204,7 +204,7 @@ function harness() {
     queued,
     firstQueued: () => {
       const [job] = queued;
-      if (!job) throw new Error("no FCM job was queued");
+      assert(job, "no FCM job was queued");
       return job;
     },
     marked,
