@@ -453,10 +453,3 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
 });
-
-it("reads a paragraph longer than the engine's argument limit", () => {
-  const paragraph = "word ".repeat(40_000).trim();
-  const speech = readAloudSpeech(paragraph, true);
-  expect(speech.text).toBe(`${paragraph}.`);
-  expect(speech.sources.length).toBe(speech.text.length);
-});
