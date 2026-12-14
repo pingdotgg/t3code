@@ -72,6 +72,7 @@ import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -332,6 +333,7 @@ interface OpenAcpOptions {
   readonly testHooks?: AcpAdapterV2Options["testHooks"];
   readonly continuation?: boolean;
   readonly ensureThread?: boolean;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly runtime?:
     | FakeAcpRuntimeOptions
     | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
@@ -398,6 +400,9 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.promptSuggestions === undefined
+      ? {}
+      : { promptSuggestions: options.promptSuggestions }),
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
@@ -2167,6 +2172,42 @@ describe("AcpAdapterV2", () => {
         "interrupted",
       );
       assert.isFalse(items.some((i) => i.threadId === acp.threadId && i.type === "dynamic_tool"));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
+    Effect.gen(function* () {
+      const enabled = yield* Ref.make(true);
+      const acp = yield* openAcpHarness({ promptSuggestions: Ref.get(enabled) });
+      const suggest = (...prompts: ReadonlyArray<ReadonlyArray<EffectAcpSchema.ContentBlock>>) =>
+        acp.controller().emitSessionUpdate({
+          sessionUpdate: "prompt_suggestions_update",
+          suggestions: prompts.map((prompt) => ({ prompt })),
+        });
+      assert.deepEqual(acp.runtimeInputs[0]?.clientCapabilities?.session, {
+        promptSuggestions: {},
+      });
+      const { turn } = yield* acp.thread.turn("Add a subtract function.");
+      yield* suggest(
+        [{ type: "resource_link", uri: "file:///a.ts", name: "a.ts" }],
+        [{ type: "text", text: "  add tests for subtract\n" }],
+      );
+      assert.deepEqual(yield* acp.harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: ACP_TEST_DRIVER,
+        threadId: acp.threadId,
+        runId: turn.runId,
+        text: "add tests for subtract",
+      });
+      yield* suggest([]);
+      yield* Ref.set(enabled, false);
+      yield* suggest([{ type: "text", text: "run the tests" }]);
+      // The next turn's terminal drains the suggestions queued before it.
+      yield* acp.thread.turn("Run the tests.");
+      assert.deepEqual(
+        acp.eventsOf("prompt_suggestion.updated").map((event) => event.text),
+        ["add tests for subtract", ""],
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -4713,11 +4754,15 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("sends an image to an agent without image prompts as a file path", () =>
+  it.effect.each([false, true])("negotiates WAV audio separately from images (%s)", (audio) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const host = yield* ProviderHost.ProviderHost;
-      const acp = yield* openAcpHarness();
+      const acp = yield* openAcpHarness({
+        runtime: {
+          initializeResult: acpInit({ agentCapabilities: { promptCapabilities: { audio } } }),
+        },
+      });
       const screenshot = {
         type: "image",
         id: "screenshot-1",
@@ -4731,19 +4776,58 @@ describe("AcpAdapterV2", () => {
         screenshotPath,
         Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
       );
+      const bytes = Buffer.from(
+        "524946462600000057415645666d74201000000001000100803e0000007d00000200100064617461020000000000",
+        "hex",
+      );
+      const recording = {
+        type: "file",
+        id: "recording",
+        name: "voice.wav",
+        mimeType: "audio/wav",
+        sizeBytes: bytes.length,
+      } as const;
+      const recordingPath = host.resolveAttachmentPath(recording);
+      if (recordingPath === null) return assert.fail("expected a recording path");
+      yield* fs.writeFile(recordingPath, bytes);
+      const mislabeled = { ...recording, id: "mislabeled", name: "other.wav" };
+      const mislabeledPath = host.resolveAttachmentPath(mislabeled);
+      if (mislabeledPath === null) return assert.fail("expected a mislabeled file path");
+      yield* fs.writeFile(mislabeledPath, Buffer.alloc(bytes.length));
+      // A WAV full of padding must leave the entire inline budget for the recording.
+      const padding = Buffer.alloc(10 * 1024 * 1024);
+      padding.write("RIFF");
+      padding.writeUInt32LE(padding.length - 8, 4);
+      padding.write("WAVEJUNK", 8);
+      padding.writeUInt32LE(padding.length - 20, 16);
+      const empty = { ...recording, id: "no-audio", name: "empty.wav", sizeBytes: padding.length };
+      const emptyPath = host.resolveAttachmentPath(empty);
+      if (emptyPath === null) return assert.fail("expected an empty WAV path");
+      yield* fs.writeFile(emptyPath, padding);
       assert.equal(
-        (yield* acp.thread.turn("What is in this screenshot?", { attachments: [screenshot] }))
-          .terminal.status,
+        (yield* acp.thread.turn("What is in this screenshot?", {
+          attachments: [screenshot, mislabeled, empty, recording],
+        })).terminal.status,
         "completed",
       );
+      const blocks = acp.controller().prompts()[0]?.prompt ?? [];
       assert.deepEqual(
-        (acp.controller().prompts()[0]?.prompt ?? []).filter((b) => b.type !== "text"),
-        [],
+        blocks.filter((block) => block.type !== "text"),
+        audio ? [{ type: "audio", mimeType: "audio/wav", data: bytes.toString("base64") }] : [],
       );
-      assert.include(
-        promptText(acp.controller().prompts()[0]),
-        `[Attached image "screenshot.png" is saved at: ${screenshotPath}]`,
-      );
+      if (audio) {
+        const index = blocks.findIndex((block) => block.type === "audio");
+        assert.deepEqual(blocks[index - 1], {
+          type: "text",
+          text: `[Audio from ${recordingPath}]`,
+        });
+      }
+      const text = blocks
+        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+        .join("\n");
+      assert.include(text, `[Attached image "screenshot.png" is saved at: ${screenshotPath}]`);
+      assert.include(text, `[Attached file "voice.wav" is saved at: ${recordingPath}]`);
+      assert.include(text, `[Attached file "empty.wav" is saved at: ${emptyPath}]`);
     }).pipe(Effect.provide(layerTest)),
   );
 

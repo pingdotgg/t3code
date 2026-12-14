@@ -1065,6 +1065,10 @@ export const OrchestrationV2WorkflowAgent = Schema.Struct({
   agentId: Schema.optional(TrimmedNonEmptyString),
   childThreadId: Schema.optional(ThreadId),
   state: Schema.Literals(["queued", "running", "completed", "failed"]),
+  /** With `failed`: the run's stop ended this member. A flag, not a state, so clients that predate it still decode the member. */
+  stopped: Schema.optional(Schema.Boolean),
+  /** A resumed run reused the answer this member recorded in an earlier run; it did not run again. */
+  cached: Schema.optional(Schema.Boolean),
   phaseIndex: Schema.optional(NonNegativeInt),
   phaseTitle: Schema.optional(TrimmedNonEmptyString),
   model: Schema.optional(TrimmedNonEmptyString),
@@ -2677,6 +2681,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
+  /** The latest run is a completed scheduled task run with no reply. Absent from older servers. */
+  latestRunQuiet: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activityRunStatus: Schema.optional(
@@ -2772,6 +2778,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   latestRunCompletedAt: OrchestrationV2ThreadShell.fields.latestRunCompletedAt,
   latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
   latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
+  latestRunQuiet: OrchestrationV2ThreadShell.fields.latestRunQuiet,
   activeRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.activeRunId),
   activityRunStartedAt: OrchestrationV2ThreadShell.fields.activityRunStartedAt,
   activityRunStatus: OrchestrationV2ThreadShell.fields.activityRunStatus,

@@ -63,7 +63,7 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
 );
 
 // The IDE launcher's `bin` sits beside or in `resources/app`; only Kiro's router needs `ide`.
-const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (command: string) {
+const isIdeLauncher = Effect.fn("editor.isIdeLauncher")(function* (command: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const real = yield* fs.realPath(command).pipe(Effect.orElseSucceed(() => command));
@@ -102,6 +102,10 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
   const probeCursor = editor.id === "cursor" && platform !== "win32";
+  // Under WSL the Windows launcher downloads Cursor Server before it answers `--version`, and a
+  // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
+  const isWsl =
+    platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
@@ -123,7 +127,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         const [match] = yield* resolveCommandPaths(command, { env, until: () => true });
         if (match === undefined) continue;
         const resolved = (yield* Path.Path).resolve(match);
-        const ide = yield* isKiroIdeLauncher(resolved);
+        const ide = yield* isIdeLauncher(resolved);
         return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
       }
       if (platform === "win32" && editor.launchStyle === "line-column") {
@@ -272,14 +276,18 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     for (const resolved of matches) {
       if (resolved === null || rejected.has(resolved)) continue;
       const probed = probeCursor || (probeZed && path.basename(candidate) === "zed");
-      if (probed && !(yield* isEditorCommand(resolved, probeZed))) {
+      const accepted =
+        !probed ||
+        (probeCursor && isWsl && (yield* isIdeLauncher(resolved))) ||
+        (yield* isEditorCommand(resolved, probeZed));
+      if (!accepted) {
         rejected.add(resolved);
         continue;
       }
       return Option.some({
         command: resolved === matches[0] ? candidate : resolved,
         baseArgs:
-          editor.id === "kiro" && (platform !== "linux" || (yield* isKiroIdeLauncher(resolved)))
+          editor.id === "kiro" && (platform !== "linux" || (yield* isIdeLauncher(resolved)))
             ? []
             : baseArgs,
       });
