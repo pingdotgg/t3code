@@ -25,7 +25,7 @@ const decodeChildState = Schema.decodeUnknownOption(
 const decodeDelegation = Schema.decodeUnknownOption(
   Schema.Struct({
     messageId: Schema.String,
-    senderSessionId: Schema.optionalKey(Schema.String),
+    senderSessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     recipientSessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     content: Schema.Array(
       Schema.Struct({ type: Schema.String, text: Schema.optionalKey(Schema.String) }),
@@ -42,7 +42,12 @@ export function extractAcpSubagentSessionEvent(
   if (update.originalSessionUpdate === "subagent_update") {
     const child = decodeChildState(update.raw);
     if (Option.isNone(child)) return;
-    const { sessionId, title, description, state } = child.value;
+    const { sessionId, title, description } = child.value;
+    // Only running, requires_action and idle report activity. "unknown" is not an outcome in ACP,
+    // and an agent's own state value says nothing T3 can act on.
+    const state = ["running", "requires_action", "idle"].includes(child.value.state?.state ?? "")
+      ? child.value.state
+      : null;
     const unfinishedMessage = acpUnfinishedStopMessage(state?.stopReason);
     return {
       type: "state",
@@ -57,7 +62,7 @@ export function extractAcpSubagentSessionEvent(
                 ? "running"
                 : state.stopReason === "error" || unfinishedMessage !== undefined
                   ? "failed"
-                  : state.stopReason === "cancelled" || state.state === "unknown"
+                  : state.stopReason === "cancelled"
                     ? "cancelled"
                     : "completed",
           }),
