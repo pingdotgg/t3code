@@ -43,7 +43,7 @@ fork's file.
   `DESKTOP_HOME_DIRECTORY`); each place below uses them in a line or two:
   - Data folder `~/.moorage-next` when `T3CODE_HOME` is not set: `DesktopStatePaths.ts`, and inside
     WSL `apps/desktop/src/wsl/DesktopWslEnvironment.ts`. The server the app starts is given this
-    folder, so the server's own `~/.t3` default stays upstream's.
+    folder.
   - Electron profile `moorage-next`, which also holds the single-instance lock: `DesktopUserData.ts`.
     It never copies from T3 Code's profiles, and `DesktopLegacyLocalStorage.ts` never imports their
     settings.
@@ -59,6 +59,14 @@ fork's file.
   - Packaging: app ID, schemes, program name, `.deb` package name and paths in
     `scripts/build-desktop-artifact.ts`, and
     `apps/desktop/resources/linux/io.github.herki18.MoorageNext.metainfo.xml`.
+- The server's release source, background service and data folder:
+  `scripts/lib/moorage-next-identity.ts` puts the names from `productName.ts` in when the server is
+  built, so upstream's files and the tests that name T3 Code's merge unchanged. A build stops when
+  upstream has changed one of those lines; fix the list there, never the check. A server run from
+  source (`vp run dev`, `node src/bin.ts`) still has T3 Code's names.
+- Automatic updates: `apps/server/src/moorage/AutomaticUpdates.ts`, its switch in
+  `apps/web/src/moorage/updates/`, and the `automaticServerUpdates` setting in
+  `packages/contracts/src/settings.ts`.
 - `README.md`, `MOORAGE.md`, the second copyright line in `LICENSE`, `.local/` in `.gitignore`, and
   `scripts/moorage-next/`.
 
@@ -72,14 +80,36 @@ Code's workflows need paid runners and their secrets, so each one is disabled on
 Only ours run, all named `moorage-*.yml`:
 
 - `moorage-checks.yml`: the checks for a pull request's changed files.
-- `moorage-nightly-tests.yml`: the full test suites, every night on `main`, by hand, or on a pull
-  request given the label `full tests`. Give every merge from upstream that label.
+- `moorage-nightly-tests.yml`: the full test suites, for every change that lands on `main`, every
+  night, by hand, or on a pull request given the label `full tests`. Give every merge from upstream
+  that label.
+- `moorage-release.yml`: publishes `main` once those tests pass (Releases, below).
 
 A workflow that arrives with an upstream merge starts out enabled. After each merge, list them with
 `gh workflow list` and turn off any that is not ours with `gh workflow disable <name>`.
 
 Never use a runner label outside GitHub's standard ones: larger runners are billed for public
 repositories too.
+
+## Releases
+
+When the full tests pass for the newest commit on `main`, `moorage-release.yml` builds the server for
+Linux and Windows x64, starts the Windows one on a Windows machine, and publishes both with their
+checksums as a GitHub prerelease. Versions follow T3 Code's nightly numbering, for example
+`0.1.17-nightly.20261215.3`: the version after the one in `package.json`, so a release counts as newer
+than a server built from source.
+
+A server started by its service launcher (`t3 service install`) looks for a newer release every ten
+minutes and installs it once no agent is working. The launcher backs the database up, tries the new
+version, and goes back to the old version and data if it does not start; that release is then not
+tried again. **Settings > Maintenance > Update Moorage Next automatically** turns this off.
+
+- To withdraw a bad release, delete it on GitHub. Servers that already run it stay on it until a newer
+  one is published, so publish a fix.
+- Never push T3 Code's tags or reuse its version numbers here.
+- `scripts/moorage-next/build-release.sh <version> <folder>` builds the same files by hand, in a
+  checkout made for it. It needs `cargo-xwin` and Rust's `x86_64-pc-windows-msvc` target beside the
+  toolchain below.
 
 ## The installation on this machine
 
@@ -106,8 +136,8 @@ scripts/moorage-next/install.sh            # or: scripts/moorage-next/install.sh
 It builds the commit in a temporary worktree the way T3 Code's release builds its CLI archive,
 unpacks it into a new release folder, points the unit at it and restarts only
 `moorage-next.service`. It keeps the three newest releases; installing an older commit switches back
-to it. The unit runs `t3 serve` directly, not T3's service launcher, because the launcher updates
-itself from T3 Code's official releases. It sets `DO_NOT_TRACK=1`, so the fork sends no usage data
+to it. The unit runs `t3 serve` directly, without the service launcher, so it does not update itself.
+It sets `DO_NOT_TRACK=1`, so the fork sends no usage data
 to T3's servers. Without the launcher, `t3 serve` also writes a five-minute pairing
 link to the service log on every start, so the log is readable only by its owner.
 
