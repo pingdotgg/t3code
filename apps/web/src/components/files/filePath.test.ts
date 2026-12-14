@@ -5,6 +5,7 @@ import {
   fileBreadcrumbChildren,
   fileBreadcrumbs,
   isListableHostFolder,
+  joinHostPath,
   retainedBreadcrumbTrail,
 } from "./filePath";
 
@@ -101,5 +102,12 @@ describe("retainedBreadcrumbTrail", () => {
     ["\\\\nas\\share\\docs\\notes", "\\\\nas\\share", "\\\\nas\\share\\docs\\notes"],
   ])("from trail %j to %j keeps %j", (trail, path, expected) => {
     expect(retainedBreadcrumbTrail(trail, path)).toBe(expected);
+  });
+});
+
+describe("joinHostPath", () => {
+  it("joins a slash-spelled Windows drive root with one separator", () => {
+    expect(joinHostPath("C:/", "src/index.ts")).toBe("C:\\src\\index.ts");
+    expect(joinHostPath("/home/a\\b", "c.ts")).toBe("/home/a\\b/c.ts");
   });
 });
