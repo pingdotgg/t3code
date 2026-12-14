@@ -7534,8 +7534,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
         // A result that names a run answered that run's notice. A report that names another run
         // stays for the wake Claude starts for it. A wake offered before its result (`unanswered`)
-        // takes the reports that name no run, or the oldest report when each names one, and
-        // marks the rest as `offered`.
+        // takes the reports that name no run. When each names one, it takes the oldest that no
+        // earlier result may have answered, else the oldest. It marks the rest as `offered`.
         const takeWakeReports = (
           nativeThreadId: string,
           answeredRunId?: string,
@@ -7544,9 +7544,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           Ref.modify(wakeReportsByNativeThread, (current) => {
             const held = current.reports.get(nativeThreadId);
             if (held === undefined) return [held, current] as const;
-            const runIds = [...held.values()].map((entry) => entry.nativeRunId);
+            const entries = [...held.values()];
             const takenRunId =
-              answeredRunId ?? (unanswered && !runIds.includes(undefined) ? runIds[0] : undefined);
+              answeredRunId ??
+              (unanswered && entries.every((entry) => entry.nativeRunId !== undefined)
+                ? (entries.find((entry) => !entry.maybeAnswered) ?? entries[0])?.nativeRunId
+                : undefined);
             const kept = new Map(
               [...held]
                 .filter(
